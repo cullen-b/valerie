@@ -24,6 +24,7 @@ h1 { font-size: 34px; letter-spacing: -.9px; margin: 0; font-weight: 740; flex: 
 .tabs button { all: unset; padding: 7px 14px; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--dim); }
 .tabs button.on { background: var(--card2); color: var(--fg); }
 .tabs .n { color: var(--faint); font-weight: 500; margin-left: 4px; }
+.tabs[hidden] { display: none; }
 input { all: unset; flex: 1; min-width: 140px; padding: 10px 14px; border-radius: 12px; background: rgba(0,0,0,.3); border: 1px solid var(--line); font-size: 14.5px; user-select: text; }
 input:focus { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
 /* the list starts under the header however tall it wraps in a narrow window */
@@ -84,8 +85,8 @@ html.anim-plugins-window button.b.done[disabled] { opacity: 1; color: var(--ok);
 <div id="glow"></div>
 <div id="drag"></div>
 <header>
-  <div class="top"><h1>Plugins</h1><button class="x" id="close" title="Close">×</button></div>
-  <div class="sub">Plugins, layouts and panels people made for Valerie. Install one with a click, or ask your AI to make you one.</div>
+  <div class="top"><h1 id="h">Plugins</h1><button class="x" id="close" title="Close">×</button></div>
+  <div class="sub" id="lede">Plugins, layouts and panels people made for Valerie. Install one with a click, or ask your AI to make you one.</div>
   <div class="bar"><div class="tabs" id="tabs"></div><input id="q" placeholder="Search plugins and extensions…" autocomplete="off"></div>
 </header>
 <main id="main"><div class="wrap" id="list"></div></main>
@@ -95,7 +96,11 @@ const send = (o) => { if (/^(close|use_layout|duplicate_layout|open)$/.test(o.t)
 const $ = (s) => document.querySelector(s);
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function btn(text, cls, on) { const b = el("button", "b " + (cls || ""), text); b.onclick = on; return b; }
-const S = { tab: "browse", index: null, indexError: "", local: [], layouts: [], busy: {}, notes: {}, repo: "" };
+const S = { tab: "browse", index: null, indexError: "", local: [], offers: [], layouts: [], busy: {}, notes: {}, repo: "" };
+// Installed plugins and extensions, and apart from them the apps whose Safari extension isn't added yet (Extensions view).
+function setLocal(list) { S.local = list.filter((p) => p.kind !== "app_offer"); S.offers = list.filter((p) => p.kind === "app_offer"); }
+// "tab" events: "extensions" is the Extensions window; "plugins" leaves it for the Plugins window.
+function setTab(t) { const to = t === "plugins" ? (S.tab === "extensions" ? "browse" : S.tab) : t; if (to !== S.tab) armed = true; S.tab = to; }
 const pretty = (n) => n.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const versionOf = (e) => (e.files || []).map((f) => (f.sha256 || "").slice(0, 8)).join("");
 // A plugin and an extension can share a name, so busy states and notes go by both.
@@ -116,7 +121,7 @@ function motion(node, frames, ms, since, delay = 0, now = performance.now()) {
 let armed = true, reopened = false, arrivedAt = 0;
 const busySince = {}, ticks = {};
 function arrive() {
-  const cards = $("#list").querySelectorAll(".card"), waiting = S.index === null && !S.indexError && S.tab !== "mine";
+  const cards = $("#list").querySelectorAll(".card"), waiting = S.index === null && !S.indexError && S.tab !== "mine" && S.tab !== "extensions";
   if (armed && !document.hidden && (cards.length || !waiting)) { armed = false; arrivedAt = anim("plugins_window") && cards.length ? performance.now() : 0; }
   const now = performance.now();
   if (arrivedAt) cards.forEach((c, i) => motion(c, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], 220, arrivedAt, Math.min(i, 10) * 30, now));
@@ -295,10 +300,60 @@ function mineCard(p) {
   return c;
 }
 
+// The Extensions window (Manage Extensions): installed extensions, and Safari extensions in apps to add.
+function extStatus(p) {
+  return p.off_because || (p.running ? "running" : !p.enabled ? "off" : p.waiting ? "waiting for you to allow it" : "not loaded (you said Not Now)");
+}
+function extCard(p) {
+  const c = el("div", "card"), name = p.title || pretty(p.name);
+  const head = el("div", "head"), title = el("div", "title");
+  title.append(el("b", null, name), el("small", null, (p.version ? p.version + " · " : "") + extStatus(p)));
+  head.append(el("div", "ico", name[0]), title);
+  if (!p.off_because) {
+    const sw = el("button", "switch" + (p.enabled ? " on" : "")); sw.title = p.enabled ? "On" : "Off";
+    sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", String(!!p.enabled));
+    sw.setAttribute("aria-label", "Turn " + name + (p.enabled ? " off" : " on"));
+    sw.onclick = () => send({ ...msg("toggle", p), enabled: !p.enabled });
+    head.append(sw);
+  }
+  c.append(head, el("div", "desc", p.description || "(no description)"));
+  if (p.limits && p.limits.length) { const chips = el("div", "chips"), w = el("span", "chip warn", "won't work here: " + p.limits.join(", ")); chips.append(w); c.append(chips); }
+  const foot = el("div", "foot");
+  foot.append(btn("Remove", "ghost", () => send(msg("remove", p))), el("span", "grow"));
+  if (p.running && p.options) foot.append(btn("Options", "", () => send({ t: "ext_options", name: p.name })));
+  if (p.running && p.button) foot.append(btn("Open", "primary", () => send({ t: "ext_open", name: p.name })));
+  if (!p.off_because && p.enabled && !p.running && !p.waiting) foot.append(btn("Load", "primary", () => send({ ...msg("toggle", p), enabled: true })));
+  c.append(foot);
+  return c;
+}
+function offerCard(a) {
+  const c = el("div", "card"), head = el("div", "head"), title = el("div", "title");
+  title.append(el("b", null, a.name), el("small", null, "Safari extension that comes with the app"));
+  head.append(el("div", "ico", a.name[0]), title);
+  c.append(head, el("div", "desc", "The version made for Safari's engine, so the best choice. It can talk to its app too. Valerie asks before loading it."));
+  const foot = el("div", "foot"); foot.append(el("span", "grow"), btn("Add", "primary", () => send({ t: "add_app_ext", name: a.name })));
+  c.append(foot);
+  return c;
+}
+function drawExtensions(q, list) {
+  const mine = S.local.filter((p) => isExt(p) && hits(`${p.name} ${p.title || ""} ${p.description}`, q)), offers = S.offers.filter((a) => hits(a.name, q));
+  if (mine.length) { const g = el("div", "grid"); mine.forEach((p) => g.append(extCard(p))); list.append(g); }
+  else if (!S.local.some(isExt)) { const em = el("div", "empty"); em.append(el("b", null, "No extensions yet"), "Add one from an app below, or click Add to Valerie on a Chrome Web Store page."); list.append(em); }
+  if (offers.length) { list.append(el("h2", null, "From your apps")); const g = el("div", "grid"); offers.forEach((a) => g.append(offerCard(a))); list.append(g); }
+  const s = el("div", "share"), t = el("div", "t");
+  t.append(el("b", null, "Find more in the Chrome Web Store"), "Open an extension's page there and click Add to Valerie. Most work; Valerie says what won't.");
+  s.append(t, btn("Open the Chrome Web Store", "", () => send({ t: "chrome_store" }))); list.append(s);
+}
+
 function draw() { drawList(); arrive(); }
 function drawList() {
   const q = $("#q").value, list = $("#list"); list.replaceChildren();
   const tabs = $("#tabs"); tabs.replaceChildren();
+  const exts = S.tab === "extensions";
+  $("#h").textContent = exts ? "Extensions" : "Plugins";
+  $("#lede").textContent = exts ? "Your browser extensions. Open one, turn it on or off, or add more." : "Plugins, layouts and panels people made for Valerie. Install one with a click, or ask your AI to make you one.";
+  tabs.hidden = exts;
+  if (exts) { $("#q").placeholder = "Search extensions…"; return drawExtensions(q, list); }
   const market = S.index || [], listed = market.filter((e) => !isLayout(e));
   [["browse", "Plugins", S.index ? listed.filter((e) => !hasPanels(e)).length : null], ["layouts", "Layouts", S.layouts.length + market.filter((e) => isLayout(e) && !S.layouts.some((l) => l.name === e.name)).length], ["panels", "Panels", S.index ? listed.filter(hasPanels).length : null], ["mine", "Yours", S.local.length]].forEach(([id, label, n]) => {
     const b = el("button", S.tab === id ? "on" : "", label); if (n != null) b.append(el("span", "n", String(n)));
@@ -342,7 +397,7 @@ document.addEventListener("click", (e) => { const a = e.target.closest && e.targ
 
 window.market = {
   init(d) {
-    S.local = d.plugins || []; S.repo = d.repo || ""; S.layouts = d.layouts || []; S.onScreen = d.on_screen || "classic"; if (d.tab) S.tab = d.tab;
+    setLocal(d.plugins || []); S.repo = d.repo || ""; S.layouts = d.layouts || []; S.onScreen = d.on_screen || "classic"; if (d.tab) setTab(d.tab);
     if (d.accent) document.documentElement.style.setProperty("--accent", d.accent);
     if (d.font) document.body.style.fontFamily = `${d.font}, -apple-system, system-ui, sans-serif`;
     draw(); $("#q").focus();
@@ -350,8 +405,8 @@ window.market = {
   event(ev) {
     if (ev.type === "index") { S.index = ev.plugins || []; S.indexError = ""; }
     else if (ev.type === "index_error") { S.index = null; S.indexError = ev.detail || "unknown error"; }
-    else if (ev.type === "local") { S.local = ev.plugins || []; S.layouts = ev.layouts || S.layouts; if (ev.on_screen) S.onScreen = ev.on_screen; }
-    else if (ev.type === "tab") { if (ev.tab !== S.tab) armed = true; S.tab = ev.tab; }
+    else if (ev.type === "local") { setLocal(ev.plugins || []); S.layouts = ev.layouts || S.layouts; if (ev.on_screen) S.onScreen = ev.on_screen; }
+    else if (ev.type === "tab") setTab(ev.tab);
     else if (ev.type === "sharing") S.busy[key(ev)] = "Sharing";
     else if (ev.type === "installed") {
       const k = key(ev);

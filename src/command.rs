@@ -814,6 +814,8 @@ pub enum Command {
     ReportProblem,
     /// The browser extensions Valerie loaded (and their buttons).
     Extensions,
+    /// The Extensions window: turn extensions on and off, open their popups and options, add and remove them.
+    ManageExtensions,
     /// Open an extension's popup or options page.
     ExtensionAction {
         name: String,
@@ -882,6 +884,7 @@ impl Command {
                 | Command::Welcome
                 | Command::MakeIcon
                 | Command::PluginMarketplace
+                | Command::ManageExtensions
                 | Command::SharePlugin { .. }
                 // Only the person at the computer lets in what another machine sent, or handles the passphrase.
                 | Command::AllowFromOtherMachines
@@ -1069,6 +1072,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("play_spades", "Play Spades"),
     ("play_bridge", "Play Bridge"),
     ("extensions", "Extensions"),
+    ("manage_extensions", "Manage Extensions (turn them on and off, add and remove them)"),
     ("quit", "Quit Valerie"),
 ];
 

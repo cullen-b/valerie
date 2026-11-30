@@ -124,6 +124,8 @@ animations:
 # Each piece of text or chrome in the sidebar. Set to false to hide it.
 sidebar:
   nav_buttons: true        # back / forward / reload buttons at the top
+  extensions_button: true  # a puzzle-piece button between forward and reload that opens Manage Extensions (macOS 15.4
+                           # or later, while extensions.enabled is on). true | false
   history_menu: true       # right-click (or press and hold) back or forward for a menu of the tab's earlier or later
                            # pages; pick one to jump there. true | false
   url_bar: true            # the address pill (click it to edit the URL)
@@ -1304,15 +1306,19 @@ app:
                            # NVIDIA's driver is loaded) | on (always) | off (never)
 
 # Browser extensions: Safari-style web extensions (unpacked folders with a manifest.json), macOS 15.4 or later. Put
-# each extension's folder in the `extensions` folder next to this file; "Extensions" in the command bar lists them.
+# each extension's folder in the `extensions` folder next to this file; "Extensions" in the command bar opens them, and
+# "Manage Extensions" (or the puzzle-piece button by reload) turns them on and off, adds and removes them.
 # A Safari extension inside an app (a `Name.appex` bundle, or a symlink to one) also loads from that folder; those
 # are the best choice. Chrome Web Store ones run too, minus Chrome-only parts: `valerie extensions` says what won't work.
 extensions:
   enabled: true            # load the extensions in that folder. true | false
   turned_off: []           # extensions that stay off, by folder name, e.g. [youtube-theater]. The switches in
-                           # "Plugins" change this list; removing a name turns that extension back on
+                           # "Manage Extensions" change this list; removing a name turns that extension back on
   folder: ""               # where they live; empty = the extensions folder next to this file
   chrome_web_store: true   # Chrome Web Store pages get an "Add to Valerie" button, and `valerie extensions add <store link or id>`
                            # works. true | false
   offer_from_apps: true    # "Extensions" offers the Safari extensions that come with your installed apps (Bitwarden,
                            # 1Password, …) and `valerie extensions` lists them. true | false
+  in_command_bar: true     # type a running extension's name in the command bar to open its popup. true | false
+  switches_in_command_bar: false # "Extensions" in the command bar also lists Turn On / Turn Off for each one; false keeps
+                           # those in "Manage Extensions". true | false

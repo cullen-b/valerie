@@ -269,6 +269,10 @@ pub struct ExtensionsConfig {
     pub chrome_web_store: bool,
     #[serde(default = "yes")]
     pub offer_from_apps: bool,
+    #[serde(default = "yes")]
+    pub in_command_bar: bool,
+    #[serde(default)]
+    pub switches_in_command_bar: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -302,6 +306,8 @@ pub struct Layout {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SidebarConfig {
     pub nav_buttons: bool,
+    #[serde(default = "yes")]
+    pub extensions_button: bool,
     pub history_menu: bool,
     pub url_bar: bool,
     pub url_path: bool,

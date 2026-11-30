@@ -4229,6 +4229,7 @@ impl App {
             "agents": self.agents_running,
             "peek": self.sidebar_peek,
             "sidebar": self.config.sidebar,
+            "extensions_button": self.config.sidebar.extensions_button && self.config.extensions.enabled && crate::extensions::supported(),
             "vim": { "enabled": self.config.vim.enabled, "bindings": self.config.vim.bindings, "key_timeout_ms": self.config.vim.key_timeout_ms },
             "start_page": self.config.start_page,
             "start_html": self.config.start_page.strip_prefix("plugin:").and_then(|n| self.plugins.iter().find(|p| p.name == n.trim() && p.manifest.enabled)).map(|p| p.start_html.clone()),
@@ -4922,6 +4923,15 @@ impl App {
         for p in self.plugins.iter().filter(|p| p.active_in(&space_name)) {
             for c in p.manifest.commands.iter().filter(|c| c.command_bar) {
                 items.push(json!({ "kind": "plugin", "title": c.title, "sub": p.name, "cmd": { "cmd": "plugin", "plugin": p.name, "command": c.title } }));
+            }
+        }
+        // extensions.in_command_bar: typing an extension's name opens its popup.
+        if self.config.extensions.in_command_bar {
+            let loaded = crate::extensions::loaded();
+            if !loaded.is_empty() {
+                for e in crate::extensions::find(&crate::extensions::dir(&self.config.extensions)).into_iter().filter(|e| e.button && loaded.contains(&e.name)) {
+                    items.push(json!({ "kind": "extension", "title": e.title, "sub": "Open its popup", "cmd": { "cmd": "extension_action", "name": e.name } }));
+                }
             }
         }
         // Pages people and agents made (the built-in ones are the Downloads and History commands).
@@ -8735,6 +8745,7 @@ impl App {
             Command::PluginMarketplace => {
                 self.close_bar();
                 self.open_market();
+                self.market_send(&json!({ "type": "tab", "tab": "plugins" }));
             }
             Command::SharePlugin { name } => {
                 self.close_bar();
@@ -9673,6 +9684,12 @@ impl App {
             Command::Extensions => {
                 self.close_bar();
                 self.show_extensions();
+            }
+            Command::ManageExtensions => {
+                self.close_bar();
+                self.market_start_tab = Some("extensions");
+                self.open_market();
+                self.market_send(&json!({ "type": "tab", "tab": "extensions" }));
             }
             Command::ExtensionAction { name, options } => self.extension_action(&name, options),
             Command::AddExtension { app } if crate::chrome_store::extension_id(&app).is_some() => {
@@ -14228,10 +14245,23 @@ impl App {
         };
         out.extend(crate::extensions::find(&crate::extensions::dir(&self.config.extensions)).into_iter().map(|e| {
             json!({ "kind": crate::market::EXTENSION, "name": e.name, "title": e.title, "description": e.description, "running": loaded.contains(&e.name),
-                    "enabled": self.extension_on(&e.name), "off_because": off_because,
+                    "enabled": self.extension_on(&e.name), "off_because": off_because, "version": e.version, "button": e.button, "options": e.options,
+                    "limits": e.limits, "waiting": self.extension_on(&e.name) && !self.ext_denied.contains(&e.name),
                     "market_version": crate::market::installed_version(&e.dir), "matches": e.wants })
         }));
+        // Shown only in the Extensions view, as "Add" cards.
+        out.extend(self.extension_offers().into_iter().map(|a| json!({ "kind": "app_offer", "name": a.app })));
         out
+    }
+
+    /// Safari extensions in installed apps that aren't in the extensions folder yet (extensions.offer_from_apps).
+    fn extension_offers(&self) -> Vec<crate::extensions::InApp> {
+        if !self.config.extensions.offer_from_apps {
+            return vec![];
+        }
+        let found = crate::extensions::find(&crate::extensions::dir(&self.config.extensions));
+        let have: Vec<std::path::PathBuf> = found.iter().filter(|e| e.appex).filter_map(|e| std::fs::canonicalize(&e.dir).ok()).collect();
+        crate::extensions::in_apps().into_iter().filter(|a| !have.contains(&std::fs::canonicalize(&a.appex).unwrap_or_default())).collect()
     }
 
     fn market_message(&mut self, m: &Value, elwt: &EventLoopWindowTarget<UserEvent>) {
@@ -14340,6 +14370,15 @@ impl App {
                 }
             }
             "close" => self.close_market(),
+            "ext_open" | "ext_options" => {
+                self.close_market();
+                self.extension_action(&name, m["t"] == "ext_options");
+            }
+            "add_app_ext" => self.dispatch(Command::AddExtension { app: name }, elwt),
+            "chrome_store" => {
+                self.close_market();
+                self.open_tab("https://chromewebstore.google.com/category/extensions", None, true);
+            }
             "drag" => {
                 let _ = self.window.drag_window();
             }
@@ -15778,59 +15817,39 @@ impl App {
         crate::log::line("plugins", format!("{name} turned {}", if on { "on" } else { "off" }));
     }
 
-    /// The extensions in the command bar: open a popup or options page, or see why one isn't running.
+    /// The extensions in the command bar: open a popup or options page. Managing them is in "Manage Extensions".
     fn show_extensions(&mut self) {
         let found = crate::extensions::find(&crate::extensions::dir(&self.config.extensions));
-        // Safari extensions in installed apps that aren't in the folder yet.
-        let have: Vec<std::path::PathBuf> = found.iter().filter(|e| e.appex).filter_map(|e| std::fs::canonicalize(&e.dir).ok()).collect();
-        let offers: Vec<crate::extensions::InApp> = if self.config.extensions.offer_from_apps {
-            crate::extensions::in_apps().into_iter().filter(|a| !have.contains(&std::fs::canonicalize(&a.appex).unwrap_or_default())).collect()
-        } else {
-            vec![]
-        };
-        if found.is_empty() && offers.is_empty() {
-            return self.toast(&format!("No extensions yet: install an app that comes with a Safari extension, or put an unpacked extension's folder in {}", crate::extensions::dir(&self.config.extensions).display()));
-        }
+        let offers = self.extension_offers();
         let loaded = crate::extensions::loaded();
+        let switches = self.config.extensions.switches_in_command_bar && crate::extensions::supported() && self.config.extensions.enabled;
         let mut items = Vec::new();
-        for e in found {
+        for e in &found {
             let on = loaded.contains(&e.name);
-            let can_switch = crate::extensions::supported() && self.config.extensions.enabled;
-            let status = if !crate::extensions::supported() {
-                crate::extensions::unsupported_reason()
-            } else if !self.config.extensions.enabled {
-                "extensions are off (extensions.enabled)"
-            } else if on {
-                "running"
-            } else if self.ext_denied.contains(&e.name) {
-                "not loaded (you said Not Now)"
-            } else if !self.extension_on(&e.name) {
-                "turned off"
-            } else {
-                "waiting for you to allow it"
-            };
             let missing = if e.limits.is_empty() { String::new() } else { format!(" · won't work here: {}", e.limits.join(", ")) };
-            let sub = format!("{} {} · {status}{missing}", e.title, e.version);
+            let sub = format!("{} {}{missing}", e.title, e.version);
             let before = items.len();
             if on && e.button {
-                items.push(json!({ "kind": "plugin", "title": format!("{}: button / popup", e.title), "sub": sub, "cmd": { "cmd": "extension_action", "name": e.name } }));
+                items.push(json!({ "kind": "extension", "title": e.title, "sub": format!("Open its popup · {sub}"), "cmd": { "cmd": "extension_action", "name": e.name } }));
             }
             if on && e.options {
-                items.push(json!({ "kind": "plugin", "title": format!("{}: options", e.title), "sub": sub, "cmd": { "cmd": "extension_action", "name": e.name, "options": true } }));
+                items.push(json!({ "kind": "extension", "title": format!("{}: options", e.title), "sub": sub, "cmd": { "cmd": "extension_action", "name": e.name, "options": true } }));
             }
-            if can_switch {
+            if switches {
                 let turn_on = !self.extension_on(&e.name);
                 let title = format!("{} {}", if turn_on { "Turn On" } else { "Turn Off" }, e.title);
-                items.push(json!({ "kind": "plugin", "title": title, "sub": sub, "cmd": { "cmd": "toggle_plugin", "name": e.name, "on": turn_on, "extension": true } }));
+                items.push(json!({ "kind": "extension", "title": title, "sub": sub, "cmd": { "cmd": "toggle_plugin", "name": e.name, "on": turn_on, "extension": true } }));
             }
+            // Not running: the Extensions window says why and can turn it on.
             if items.len() == before {
-                items.push(json!({ "kind": "plugin", "title": e.title, "sub": sub, "cmd": { "cmd": "copy_text", "text": e.dir.to_string_lossy() } }));
+                items.push(json!({ "kind": "extension", "title": e.title, "sub": format!("Not running · {sub}"), "cmd": { "cmd": "manage_extensions" } }));
             }
         }
-        for a in offers {
-            let sub = format!("Safari extension that came with {} · Valerie asks before loading it", a.app);
-            items.push(json!({ "kind": "plugin", "title": format!("Add {}", a.app), "sub": sub, "cmd": { "cmd": "add_extension", "app": a.app } }));
+        if !offers.is_empty() {
+            let apps = offers.iter().map(|a| a.app.as_str()).collect::<Vec<_>>().join(", ");
+            items.push(json!({ "kind": "command", "title": "Add an Extension From Your Apps", "sub": apps, "cmd": { "cmd": "manage_extensions" } }));
         }
+        items.push(json!({ "kind": "command", "title": "Manage Extensions", "sub": "Turn them on and off, add and remove them", "cmd": { "cmd": "manage_extensions" } }));
         self.open_list("Extensions", items);
     }
 
