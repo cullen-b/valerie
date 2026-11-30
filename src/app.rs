@@ -1520,6 +1520,13 @@ fn ui_custom(page: &str, config: &Config) -> Value {
 }
 
 /// `animations:` as each window gets it: every switch, all off when `layout.animation_ms` is 0.
+// Short messages stay toast_seconds, long ones (80+ letters) toast_seconds_long; ui/content.js and chrome.html match this.
+fn toast_secs(config: &Config, msg: &str) -> f64 {
+    let long = config.toast_seconds_long.max(config.toast_seconds);
+    let t = ((msg.chars().count() as f64 - 20.0) / 60.0).clamp(0.0, 1.0);
+    config.toast_seconds + (long - config.toast_seconds) * t
+}
+
 fn animations_on(config: &Config) -> Value {
     let mut on = serde_json::to_value(&config.animations).unwrap_or_default();
     if config.layout.animation_ms <= 0.0 {
@@ -2033,7 +2040,7 @@ impl App {
             .map(|p| json!({ "matches": p.manifest.matches, "css": p.css, "spaces": p.manifest.spaces }))
             .collect();
         json!({ "vim": self.config.vim, "accent": self.theme_for(self.state.active_space).accent, "boost_css": css, "plugin_css": plugin_css, "edge": edge, "peek": self.sidebar_peek, "split_grab": self.split_grab.is_some(), "links": self.config.links, "escape_hints": self.config.escape_hints, "find": self.config.find, "tab_numbers": self.config.sidebar.tab_numbers, "tab_numbers_delay_ms": self.config.sidebar.tab_numbers_delay_ms, "tabs": { "autoplay_in_background": self.config.tabs.autoplay_in_background, "picture_in_picture_on_leave": self.config.tabs.picture_in_picture_on_leave, "play_when_shown": self.config.tabs.play_when_shown, "live_icons": self.config.tabs.live_icons, "undo_close": self.config.tabs.undo_close }, "reader": self.config.reader_view,
-            "privacy": self.config.privacy, "toast_seconds": self.config.toast_seconds, "animations": animations_on(&self.config),
+            "privacy": self.config.privacy, "toast_seconds": self.config.toast_seconds, "toast_seconds_long": self.config.toast_seconds_long, "animations": animations_on(&self.config),
             "network_log": if self.config.mcp.enabled { self.config.mcp.network_log.as_str() } else { "never" },
             "ui_css": user_css("page.css", &self.config), "strings": self.strings, "hide_menu": self.config.context_menu.hide,
             "sites": self.config.sites, "mouse": self.config.mouse, "plugin_contexts": self.plugin_contexts(),
@@ -4237,7 +4244,7 @@ impl App {
             "mouse": self.config.mouse,
             "undo_close": self.config.tabs.undo_close,
             "vibrancy": self.config.window.vibrancy,
-            "toast_seconds": self.config.toast_seconds,
+            "toast_seconds": self.config.toast_seconds, "toast_seconds_long": self.config.toast_seconds_long,
             "chats": {
                 "enabled": self.config.chats.enabled, "open": self.chats_open, "active": self.active_chat,
                 // Only drawn while Chats is open; leaving it out otherwise keeps chat activity from redrawing the sidebar.
@@ -4365,7 +4372,7 @@ impl App {
             // Chats covers the page and leaves the sidebar too narrow for a message.
             _ if self.chats_open && self.chat_view.is_some() => {
                 if let Some(v) = &self.chat_view {
-                    let _ = v.evaluate_script(&format!("window.chat && chat.toast({m}, {})", self.config.toast_seconds));
+                    let _ = v.evaluate_script(&format!("window.chat && chat.toast({m}, {})", toast_secs(&self.config, msg)));
                 }
             }
             _ => {

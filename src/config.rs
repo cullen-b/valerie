@@ -33,6 +33,7 @@ pub struct Config {
     pub history: HistoryConfig,
     pub downloads: DownloadsConfig,
     pub toast_seconds: f64,
+    pub toast_seconds_long: f64,
     #[serde(default)]
     pub animations: Animations,
     pub reader_view: ReaderConfig,

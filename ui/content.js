@@ -608,7 +608,13 @@ function toast(msg) {
   setTimeout(() => {
     if (anim("page_messages")) return leave(t, "page_messages", [{ opacity: 1, transform: "translateX(-50%)" }, { opacity: 0, transform: "translateX(-50%) translateY(6px)" }], 200);
     t.style.opacity = "0"; setTimeout(() => t.remove(), 250);
-  }, (cfg.toast_seconds || 1.5) * 1000);
+  }, toastMs(t.textContent));
+}
+
+// Short messages stay toast_seconds, long ones (80+ letters) toast_seconds_long, in between in between.
+function toastMs(text) {
+  const short = cfg.toast_seconds || 4.8, long = Math.max(short, cfg.toast_seconds_long || short);
+  return (short + (long - short) * Math.min(1, Math.max(0, (text.length - 20) / 60))) * 1000;
 }
 
 // ---------- scrolling ----------

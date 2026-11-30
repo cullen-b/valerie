@@ -93,7 +93,8 @@ window:
   vibrancy: none           # frosted glass behind the sidebar (macOS). one of: none | sidebar | window (the whole window)
   traffic_lights: auto     # the red / yellow / green window buttons. one of: auto (hidden while the sidebar is) | show | hide
 
-toast_seconds: 1.8         # how long the little messages ("Copied URL", "Zoom 110%") stay up
+toast_seconds: 4.8         # seconds the little messages ("Copied URL", "Zoom 110%") stay up when they're short (20 letters or fewer)
+toast_seconds_long: 6.8    # seconds a long message (80 letters or more) stays up; lengths in between get a time in between
 
 # Small animations, one switch each (true | false). `layout.animation_ms: 0` turns every one of them off, and so does
 # your computer's "reduce motion" setting.

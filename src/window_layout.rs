@@ -26,7 +26,7 @@ const BUILT_IN: &[(&str, &str)] = &[
 
 /// The settings sections a layout may bring: how the window looks, never what Valerie is allowed to do. Layouts arrive
 /// through sync and from other people, so anything that runs programs or reaches data stays out of reach.
-const LOOK_SECTIONS: &[&str] = &["layout", "sidebar", "window", "command_bar", "context_menu", "start_page", "toast_seconds"];
+const LOOK_SECTIONS: &[&str] = &["layout", "sidebar", "window", "command_bar", "context_menu", "start_page", "toast_seconds", "toast_seconds_long"];
 
 /// The shortcut back to the classic window: no layout can take it.
 pub const RESET_KEY: &str = "CmdOrCtrl+Alt+Shift+0";

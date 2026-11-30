@@ -127,7 +127,7 @@ changed in plain words. Some translations:
 | "Which tab is slowing everything down?" / "what's using my memory" | the `task_manager` command (each tab's memory and CPU; on a Mac it can end a runaway tab's process); `task_manager.sort_by: cpu` opens it sorted by CPU |
 | "Too fast" / "the animations make me dizzy" | `layout.animation_ms: 0` (also stops every small animation under `animations:`), `vim.smooth_scroll: false`, `sidebar.swipe_between_spaces: false` |
 | "Stop that one animation" (tabs sliding, the logo drawing, the ring after `f`) | its switch under `animations:` (e.g. `animations.tabs: false`); `config/default.yaml` lists them all |
-| "Messages vanish before I read them" | `toast_seconds: 5` |
+| "Messages vanish before I read them" | `toast_seconds: 7` (short messages), `toast_seconds_long: 9` (long ones) |
 | "Give the Merge button the key m" / "same `f` letters every time" | `sites: {{ gitlab.com: {{ hints: {{ Merge: m }} }} }}` (by what the button says, numbers ignored; 1-4 letters or digits, none starting another). Labels used once stay put on their own with `vim.remember_hints: true`; `vim.hint_labels: stable` keeps the rest steady |
 | "Copy text without the mouse" / "copy mode splits too much or too little" | `c` (`vim.bindings`, `copy_mode`): letters pick a part of the page, then a line, a word; `a` copies all of it. `vim.copy_zones` (how many parts at first) |
 | "Make it private" / "stop tracking me" | `content_blocking.enabled: true`, `privacy.strip_tracking: true`, `privacy.cookie_banners: reject` |
@@ -285,7 +285,7 @@ look like Windows 98"), that's a layout, with a panel for anything Valerie doesn
 title: My Window                 # its name in the command bar
 description: One line about it.
 settings:                        # look settings while it shows, over the user's: layout, sidebar, window, command_bar,
-  sidebar: {{ tab_height: 30 }}    # start_page, toast_seconds. Nothing else is allowed (layouts can't reach agents or data)
+  sidebar: {{ tab_height: 30 }}    # start_page, toast_seconds, toast_seconds_long. Nothing else is allowed (layouts can't reach agents or data)
 css:                             # CSS while it shows, per window: chrome, palette, chat, terminal, little, answer, welcome,
   chrome: 'body {{ opacity: .9 }}'   # plugins, page (the parts are listed under "Restyling Valerie itself")
 window:                          # leave this out to keep the usual window and only bring settings and CSS

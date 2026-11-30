@@ -1085,7 +1085,7 @@ window.chat = {
   focus() { $("#input").focus(); },
   toast(msg, seconds) {
     const t = $("#toast"); t.textContent = msg; t.classList.add("show");
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), (seconds || 1.8) * 1000);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), (seconds || 4.8) * 1000);
   },
   // Text from elsewhere (the terminal's Ask Agent) goes into the composer, ready for a question.
   insert(text) {
