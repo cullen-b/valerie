@@ -68,8 +68,8 @@ pub enum UserEvent {
     /// A pop-up the page opened without a click, blocked (links.block_popups).
     PopupBlocked { target: Target, url: String },
     ExternalScheme(String),
-    /// A tab asked for a Google address that names an account (pages.remember_google_account), redirects included.
-    GoogleAccount { target: Target, url: String },
+    /// A tab or one of its frames asked for an address that names an account (`remember_account`), redirects included.
+    SiteAccount { target: Target, url: String },
     /// The floating video's return button was pressed, in this webview (see `platform::is_webview`).
     VideoReturn(usize),
     /// A page's full screen changed what layout has to do (see platform::on_page_fullscreen).
@@ -2309,7 +2309,7 @@ impl App {
         let ipc_proxy = std::sync::Mutex::new(self.proxy.clone());
         let (page_key, page_theme) = (self.page_key.clone(), self.page_theme.clone());
         let popup_windows = self.config.links.popups == "window";
-        let remember_google = self.config.pages.remember_google_account;
+        let account_sites = self.account_sites().to_vec();
         let popup_floating = self.config.links.popup_look == "floating";
         let blocked_proxy = self.proxy.clone();
         let (camera, microphone) = (self.config.permissions.camera.clone(), self.config.permissions.microphone.clone());
@@ -2418,8 +2418,8 @@ impl App {
             })
             .with_navigation_handler(move |url| {
                 let scheme = scheme_of(&url);
-                if remember_google && routing::google_account(&url).is_some() {
-                    send(&p5, UserEvent::GoogleAccount { target, url: url.clone() });
+                if routing::account_in(&account_sites, &url).is_some() {
+                    send(&p5, UserEvent::SiteAccount { target, url: url.clone() });
                 }
                 if matches!(scheme.as_str(), "http" | "https" | "about" | "data" | "blob" | "file" | "valerie" | "webkit-extension") {
                     return true;
@@ -3978,23 +3978,28 @@ impl App {
         }
     }
 
-    /// Where `redirect` rules send an address, with the Google account last used on that site added
-    /// (pages.remember_google_account).
+    /// Where `redirect` rules send an address, with the account last used on that site added (`remember_account`).
     fn rewrite(&self, url: &str) -> String {
         let url = routing::redirect(&self.config.rules, url).unwrap_or_else(|| url.to_string());
-        let Some(site) = routing::google_site_without_account(&url).filter(|_| self.config.pages.remember_google_account) else { return url };
+        let Some((site, query)) = routing::site_without_account(self.account_sites(), &url) else { return url };
         let profile = self.site_profile(&url).unwrap_or_else(|| self.profile_for(self.state.active_space));
-        match self.state.google_accounts.get(&format!("{profile} {site}")) {
-            Some(account) => routing::with_google_account(&url, account),
+        match self.state.site_accounts.get(&format!("{profile} {site}")) {
+            Some(account) => routing::with_account(&url, query, account),
             None => url,
         }
     }
 
-    /// Note the Google account a tab's address names, for the next time its site opens (pages.remember_google_account).
-    fn remember_google_account(&mut self, tab: TabId, url: &str) {
-        let Some((site, account)) = routing::google_account(url).filter(|_| self.config.pages.remember_google_account) else { return };
+    /// The sites `remember_account` covers; none when it's off.
+    fn account_sites(&self) -> &[crate::config::AccountSite] {
+        let on = self.config.remember_account.enabled && self.config.pages.remember_google_account;
+        if on { &self.config.remember_account.sites } else { &[] }
+    }
+
+    /// Note the account a tab's address names, for the next time its site opens (`remember_account`).
+    fn remember_account(&mut self, tab: TabId, url: &str) {
+        let Some((site, account)) = routing::account_in(self.account_sites(), url) else { return };
         let profile = self.view_profiles.get(&tab).cloned().unwrap_or_else(|| self.profile_for(self.state.active_space));
-        if self.state.google_accounts.insert(format!("{profile} {site}"), account.clone()).as_ref() != Some(&account) {
+        if self.state.site_accounts.insert(format!("{profile} {site}"), account.clone()).as_ref() != Some(&account) {
             self.dirty = true;
         }
     }
@@ -5883,7 +5888,7 @@ impl App {
             UserEvent::Title { target, title } => UserEvent::Title { target: t(target), title },
             UserEvent::NewWindow { target, url } => UserEvent::NewWindow { target: t(target), url },
             UserEvent::PopupBlocked { target, url } => UserEvent::PopupBlocked { target: t(target), url },
-            UserEvent::GoogleAccount { target, url } => UserEvent::GoogleAccount { target: t(target), url },
+            UserEvent::SiteAccount { target, url } => UserEvent::SiteAccount { target: t(target), url },
             UserEvent::MarkdownChanged(target) => UserEvent::MarkdownChanged(t(target)),
             UserEvent::MarkdownSave { target, file, text } => UserEvent::MarkdownSave { target: t(target), file, text },
             UserEvent::PasswordToFill { target, origin, username, read } => UserEvent::PasswordToFill { target: t(target), origin, username, read },
@@ -10403,13 +10408,14 @@ impl App {
         match ev {
             UserEvent::Ipc { from, msg } => self.handle_ipc(from, msg, elwt),
             // Frames ask too, so only while the tab is on that site already (an account switch and its redirects).
-            UserEvent::GoogleAccount { target: Target::Tab(id), url } => {
-                let on = self.state.tabs.get(&id).and_then(|t| routing::google_site(&t.url));
-                if on.is_some() && on == routing::google_site(&url) {
-                    self.remember_google_account(id, &url);
+            UserEvent::SiteAccount { target: Target::Tab(id), url } => {
+                let site = |u: &str| routing::account_site(self.account_sites(), u).map(|(_, s)| s);
+                let on = self.state.tabs.get(&id).and_then(|t| site(&t.url));
+                if on.is_some() && on == site(&url) {
+                    self.remember_account(id, &url);
                 }
             }
-            UserEvent::GoogleAccount { .. } => {}
+            UserEvent::SiteAccount { .. } => {}
             UserEvent::PageLoad { target, url, finished } => match target {
                 Target::Tab(id)
                     if !finished
@@ -10449,7 +10455,7 @@ impl App {
                     if finished && !self.revealed && self.state.active_tab() == Some(id) {
                         self.pending_reveal = Some("active page loaded");
                     }
-                    self.remember_google_account(id, &url);
+                    self.remember_account(id, &url);
                     let mut visit = None;
                     if let Some(t) = self.state.tabs.get_mut(&id) {
                         if !url.is_empty() && url != "about:blank" {

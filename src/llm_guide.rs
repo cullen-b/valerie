@@ -230,7 +230,8 @@ If a wish needs something no setting covers, a boost (CSS for one site) or a plu
 - **Keep a site on its own account** (e.g. YouTube on a different Google account): add a profile under `profiles`
   (copy the existing list, it replaces the default) and map the site to it under `site_profiles`, e.g.
   `site_profiles: {{ youtube.com: YouTube }}`. Simpler, with both accounts signed in to one profile: Valerie already
-  opens each Google site on the account last used there (`pages.remember_google_account`, on by default).
+  opens each Google site on the account last used there (`remember_account`, on by default). Another site that picks
+  the account from its address can be added under `remember_account.sites` (copy the Google and YouTube entries too).
 - **Send a site to a space**: an entry in `routes` (this list replaces the default list, so copy the existing routes).
 - **Restyle a site**: a CSS file in `boosts/<host>.css`.
 - **Anything with logic** (several steps, page scripts, local programs): a plugin in `plugins/<name>/`.

@@ -625,9 +625,6 @@ pages:
   youtube_downloads: true  # YouTube is told Valerie is Chrome, so YouTube Premium's Download button shows (YouTube only
                            # offers it to Chrome, Edge, Firefox and Opera). A site's own user_agent in `sites:` still wins.
                            # false = YouTube sees the same browser as every other site
-  remember_google_account: true # signed in to several Google accounts? Each Google site (YouTube, Gmail, Drive...) opens
-                           # on the account you last used there, e.g. YouTube on one and Gmail on another. Only when the
-                           # address doesn't already name an account. false = Google's own default (your first account)
   markdown: true           # show Markdown files (.md, on this computer or the web) as formatted documents: headings,
                            # tables, highlighted code, task lists, GitHub-style notes. false = the plain text
   markdown_theme: auto     # their look. one of: auto (dark when your computer or dark_mode is) | light | dark
@@ -775,6 +772,27 @@ spaces:
 #     youtube.com: YouTube
 # Leaving the site from that tab keeps its profile (so sign-in pages work); other sites in new tabs use the space's.
 site_profiles: {}
+
+# Signed in to several accounts on one site at once? Each site below opens on the account you last used there, e.g.
+# YouTube on one Google account and Gmail on another. Most sites remember your account by themselves and need no entry;
+# these are the ones that choose it from the address. Valerie notes the account in addresses you visit and adds it to
+# addresses it opens (typed, bookmarks, new tabs) that don't name one.
+remember_account:
+  enabled: true            # false = every site opens on its own default account (Google: your first one). true | false
+  # Each entry: match = the site (a host, also covering its subdomains); query = the part of the address naming the
+  # account (Valerie adds it); path = optional, the folder in front of the account (u in mail.google.com/mail/u/1/);
+  # skip = hosts under match to leave alone, such as sign-in pages. Writing your own list replaces this one, so copy
+  # these entries along with yours.
+  sites:
+    - match: google.com
+      query: authuser
+      path: u
+      skip: [accounts.google.com]
+    - match: youtube.com
+      query: authuser
+      skip: [music.youtube.com]   # YouTube Music ignores the address
+    # - match: dropbox.com        # personal or work Dropbox
+    #   query: role
 
 # Air Traffic Control: links that match open in a space. A pattern matches the host ("*.edu", "github.com", which
 # also covers subdomains) or the whole URL if it contains "://" ("https://docs.google.com/*"). First match wins.

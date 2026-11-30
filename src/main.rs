@@ -109,6 +109,16 @@ pub fn config_problems() -> (Vec<String>, usize) {
                     }
                 }
             }
+            for s in &c.remember_account.sites {
+                if s.pattern.trim().is_empty() {
+                    problems.push("remember_account: a site has no `match` (the site, e.g. youtube.com)".into());
+                } else if s.query.trim().is_empty() {
+                    problems.push(format!("remember_account: {:?} has no `query` (the part of the address naming the account, e.g. authuser)", s.pattern));
+                }
+                if s.path.contains('/') {
+                    problems.push(format!("remember_account: {:?} has path {:?}; give one folder name without slashes, e.g. u", s.pattern, s.path));
+                }
+            }
             for s in &c.spaces {
                 if let Some(p) = &s.profile {
                     if !c.profiles.iter().any(|x| &x.name == p) {

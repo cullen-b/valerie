@@ -55,6 +55,7 @@ pub struct Config {
     pub routes: Vec<Route>,
     /// Host pattern → profile that site always uses.
     pub site_profiles: BTreeMap<String, Option<String>>,
+    pub remember_account: RememberAccountConfig,
     /// Another browser's shortcuts laid over Valerie's (see `shortcuts_like_keys`).
     pub shortcuts_like: String,
     pub keybindings: BTreeMap<String, Option<Binding>>,
@@ -1021,6 +1022,8 @@ pub struct PagesConfig {
     pub pause_when_covered: bool,
     pub youtube_sharp_start: bool,
     pub youtube_downloads: bool,
+    /// Older switch for `remember_account` (false turns it off).
+    #[serde(default = "yes")]
     pub remember_google_account: bool,
     pub quick_full_screen: bool,
     pub error_page: bool,
@@ -1120,6 +1123,25 @@ pub struct Theme {
 
 fn dark() -> String {
     "dark".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RememberAccountConfig {
+    pub enabled: bool,
+    pub sites: Vec<AccountSite>,
+}
+
+/// A site whose address names which signed-in account it shows (`remember_account.sites`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AccountSite {
+    #[serde(rename = "match")]
+    pub pattern: String,
+    #[serde(default)]
+    pub query: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub skip: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
