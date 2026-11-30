@@ -224,6 +224,9 @@ pub struct State {
     /// Zoom level per site (host), when tabs.zoom is "site".
     #[serde(default)]
     pub site_zoom: BTreeMap<String, f64>,
+    /// The Google account each Google site last used, per profile ("Personal youtube.com" → "1"; pages.remember_google_account).
+    #[serde(default)]
+    pub google_accounts: BTreeMap<String, String>,
     /// Sites where the user turned Valerie's dark mode on (true) or off (false), overriding pages.dark_mode.
     #[serde(default)]
     pub dark_sites: BTreeMap<String, bool>,

@@ -625,6 +625,9 @@ pages:
   youtube_downloads: true  # YouTube is told Valerie is Chrome, so YouTube Premium's Download button shows (YouTube only
                            # offers it to Chrome, Edge, Firefox and Opera). A site's own user_agent in `sites:` still wins.
                            # false = YouTube sees the same browser as every other site
+  remember_google_account: true # signed in to several Google accounts? Each Google site (YouTube, Gmail, Drive...) opens
+                           # on the account you last used there, e.g. YouTube on one and Gmail on another. Only when the
+                           # address doesn't already name an account. false = Google's own default (your first account)
   markdown: true           # show Markdown files (.md, on this computer or the web) as formatted documents: headings,
                            # tables, highlighted code, task lists, GitHub-style notes. false = the plain text
   markdown_theme: auto     # their look. one of: auto (dark when your computer or dark_mode is) | light | dark

@@ -125,9 +125,64 @@ pub fn resolve_input(input: &str, search_engine: &str) -> String {
     search_engine.replace("%s", &q)
 }
 
+/// The Google site an address is on, when that site picks its account from the address (`authuser=N` or `/u/N/`):
+/// the host without "www.". Sign-in pages and YouTube Music (which ignores the address) are left out.
+pub fn google_site(url: &str) -> Option<String> {
+    google_site_of(&url::Url::parse(url).ok()?)
+}
+
+fn google_site_of(u: &url::Url) -> Option<String> {
+    let host = u.host_str()?.trim_start_matches("www.").to_ascii_lowercase();
+    let google = host == "google.com" || host.ends_with(".google.com") || host == "youtube.com" || host.ends_with(".youtube.com");
+    (google && matches!(u.scheme(), "http" | "https") && host != "accounts.google.com" && host != "music.youtube.com").then_some(host)
+}
+
+/// The Google account an address asks for, with its site: ("youtube.com", "1") from `youtube.com/?authuser=1`,
+/// ("mail.google.com", "1") from `mail.google.com/mail/u/1/`.
+pub fn google_account(url: &str) -> Option<(String, String)> {
+    let u = url::Url::parse(url).ok()?;
+    let site = google_site_of(&u)?;
+    let from_query = u.query_pairs().find(|(k, _)| k == "authuser").map(|(_, v)| v.into_owned());
+    let mut segs = u.path_segments()?;
+    let from_path = std::iter::from_fn(|| segs.next()).skip_while(|s| *s != "u").nth(1).map(str::to_string);
+    let account = from_query.or(from_path)?;
+    let ok = !account.is_empty() && account.len() <= 100 && account.chars().all(|c| c.is_ascii_alphanumeric() || "@.+_-".contains(c));
+    ok.then_some((site, account))
+}
+
+/// The site an address is on, when it's a Google site that picks its account from the address and this one doesn't
+/// name one yet (so the last account used there can be added).
+pub fn google_site_without_account(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    let site = google_site_of(&u)?;
+    google_account(url).is_none().then_some(site)
+}
+
+/// `url` with `authuser=account` added to its query.
+pub fn with_google_account(url: &str, account: &str) -> String {
+    let Ok(mut u) = url::Url::parse(url) else { return url.to_string() };
+    u.query_pairs_mut().append_pair("authuser", account);
+    u.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn google_accounts_in_addresses() {
+        assert_eq!(google_account("https://www.youtube.com/?authuser=1"), Some(("youtube.com".into(), "1".into())));
+        assert_eq!(google_account("https://mail.google.com/mail/u/2/#inbox"), Some(("mail.google.com".into(), "2".into())));
+        assert_eq!(google_account("https://www.youtube.com/signin?action_handle_signin=true&authuser=0&next=%2F"), Some(("youtube.com".into(), "0".into())));
+        assert_eq!(google_account("https://accounts.google.com/x?authuser=1"), None);
+        assert_eq!(google_account("https://example.com/?authuser=1"), None);
+        assert_eq!(google_account("https://www.youtube.com/watch?v=abc"), None);
+        assert_eq!(google_site_without_account("https://www.youtube.com/watch?v=abc").as_deref(), Some("youtube.com"));
+        assert_eq!(google_site_without_account("https://mail.google.com/mail/u/0/"), None);
+        assert_eq!(google_site_without_account("https://music.youtube.com/"), None);
+        assert_eq!(with_google_account("https://www.youtube.com/watch?v=abc", "1"), "https://www.youtube.com/watch?v=abc&authuser=1");
+        assert_eq!(with_google_account("https://mail.google.com/", "1"), "https://mail.google.com/?authuser=1");
+    }
 
     #[test]
     fn globbing() {

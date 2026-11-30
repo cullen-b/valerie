@@ -228,7 +228,8 @@ If a wish needs something no setting covers, a boost (CSS for one site) or a plu
 - **Add a shortcut**: an entry under `keybindings`, e.g. `"CmdOrCtrl+Shift+G": {{ cmd: new_tab, url: "https://github.com" }}`.
 - **Keep a site on its own account** (e.g. YouTube on a different Google account): add a profile under `profiles`
   (copy the existing list, it replaces the default) and map the site to it under `site_profiles`, e.g.
-  `site_profiles: {{ youtube.com: YouTube }}`.
+  `site_profiles: {{ youtube.com: YouTube }}`. Simpler, with both accounts signed in to one profile: Valerie already
+  opens each Google site on the account last used there (`pages.remember_google_account`, on by default).
 - **Send a site to a space**: an entry in `routes` (this list replaces the default list, so copy the existing routes).
 - **Restyle a site**: a CSS file in `boosts/<host>.css`.
 - **Anything with logic** (several steps, page scripts, local programs): a plugin in `plugins/<name>/`.

@@ -1020,6 +1020,7 @@ pub struct PagesConfig {
     pub pause_when_covered: bool,
     pub youtube_sharp_start: bool,
     pub youtube_downloads: bool,
+    pub remember_google_account: bool,
     pub quick_full_screen: bool,
     pub error_page: bool,
     pub offline_game: bool,
