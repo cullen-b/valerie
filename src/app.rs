@@ -2594,6 +2594,21 @@ impl App {
         }
     }
 
+    /// Open every folded-up folder that holds `tab`, so the sidebar shows where it lives (sidebar.open_folder_of_active_tab).
+    fn open_folders_holding(&mut self, tab: TabId) {
+        let Some(s) = self.state.space_of(tab) else { return };
+        let space = &self.state.spaces[s];
+        let folders = [crate::state::folders_holding(&space.pinned, tab), crate::state::folders_holding(&space.kept, tab)].concat();
+        for f in folders {
+            if let Some(Node::Folder { open, .. }) = self.state.folder_mut(f) {
+                if !*open {
+                    *open = true;
+                    self.dirty = true;
+                }
+            }
+        }
+    }
+
     /// Fold up the folders holding `tab` that no longer hold an open page (sidebar.close_folder_with_last_tab).
     fn close_emptied_folders(&mut self, tab: TabId) {
         let Some(s) = self.state.space_of(tab) else { return };
@@ -4390,6 +4405,9 @@ impl App {
         self.state.space_mut().active = Some(tab);
         if let Some(t) = self.state.tabs.get_mut(&tab) {
             t.last_active = now();
+        }
+        if self.config.sidebar.open_folder_of_active_tab {
+            self.open_folders_holding(tab);
         }
         if was_preloaded {
             if let Some((u, ti)) = self.state.tabs.get(&tab).map(|t| (t.url.clone(), t.title.clone())) {
