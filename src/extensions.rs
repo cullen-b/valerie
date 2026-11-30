@@ -665,7 +665,7 @@ mod mac {
     }
 
     /// Load an extension folder; `done` gets an error message when it can't be.
-    pub fn load(name: String, dir: &std::path::Path, appex: bool, done: impl FnOnce(Result<(), String>) + 'static) {
+    pub fn load(name: String, dir: &std::path::Path, appex: bool, inspectable: bool, done: impl FnOnce(Result<(), String>) + 'static) {
         let (Some(ctrl), Some(ext_cls)) = (controller(), AnyClass::get(c"WKWebExtension")) else {
             return done(Err("this macOS can't run browser extensions (it needs macOS 15.4 or later)".into()));
         };
@@ -709,6 +709,11 @@ mod mac {
                 let base = NSString::from_str(&format!("webkit-extension://{id}/"));
                 let base: *mut AnyObject = msg_send![objc2::class!(NSURL), URLWithString: &*base];
                 let _: () = msg_send![&*ctx, setBaseURL: base];
+                // extensions.web_inspector: Safari's Develop menu can open its popup, pages and background.
+                if inspectable {
+                    let _: () = msg_send![&*ctx, setInspectable: true];
+                    let _: () = msg_send![&*ctx, setInspectionName: &*NSString::from_str(&name)];
+                }
                 let mut error: *mut AnyObject = std::ptr::null_mut();
                 let ok: bool = msg_send![&*ctrl, loadExtensionContext: &*ctx, error: &mut error];
                 if !ok {
@@ -855,7 +860,7 @@ mod other {
     pub fn loaded() -> Vec<String> {
         vec![]
     }
-    pub fn load(_name: String, _dir: &std::path::Path, _appex: bool, done: impl FnOnce(Result<(), String>) + 'static) {
+    pub fn load(_name: String, _dir: &std::path::Path, _appex: bool, _inspectable: bool, done: impl FnOnce(Result<(), String>) + 'static) {
         done(Err("browser extensions work on macOS 15.4 or later".into()))
     }
     pub fn unload(_name: &str) -> Result<(), String> {

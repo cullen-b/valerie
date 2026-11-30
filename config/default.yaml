@@ -1322,3 +1322,5 @@ extensions:
   in_command_bar: true     # type a running extension's name in the command bar to open its popup. true | false
   switches_in_command_bar: false # "Extensions" in the command bar also lists Turn On / Turn Off for each one; false keeps
                            # those in "Manage Extensions". true | false
+  web_inspector: true      # Safari's Develop menu (Develop > this Mac > Valerie) can inspect extensions' popups, pages and
+                           # background, to see why one misbehaves. Takes effect when an extension next loads. true | false
