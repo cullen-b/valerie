@@ -198,6 +198,7 @@ changed in plain words. Some translations:
 | "Don't leave Valerie running after an agent opened it" / "keep it running" | `mcp.quit_when_unused_minutes: 10` (minutes with no agent calls) / `0` (stays) |
 | "Use less memory when the window is closed" | `app.unload_when_closed_minutes: 1` (sooner) / `0` (keep pages loaded); `app.reload_when_reopened: false` (pages load only when clicked after reopening) |
 | "Video stops playing after Valerie has been open a long time" | `app.refresh_graphics: true` (on by default), `app.graphics_buffers_budget` (lower reacts sooner) |
+| "Stop putting my tabs to sleep" / "tabs reload when I switch spaces" | `app.sleep_tabs_at_buffers: 0` (never; default 14000, near macOS's limit) |
 | "An icon in the menu bar" / "things in the Dock menu" / "a different Dock icon" | `app.menu_bar_icon: "✦"`, `app.dock_menu: [new_tab, new_window]`, `app.icon: "~/Pictures/icon.png"` |
 | "Draw me my own app icon" | Write a 1024×1024 SVG and a PNG of it in the config folder's `icons/`, then `app.icon: "~/.config/valerie/icons/<name>.png"`. While `app.icon_keeps_v` is on (the default), the icon must contain a clear letter V for Valerie, in an element with `id="valerie-v"`. The `make_icon` command does this through the welcome guide; `app.icon_step` turns that guide step on or off |
 | "Answer me in French" / "always be brief" (the AI) | `agents.instructions: "Answer in French."` (or `agents.instructions_for.chat`) |

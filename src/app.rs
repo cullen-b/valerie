@@ -7681,12 +7681,14 @@ impl App {
     }
 
     /// macOS gives a process 16384 buffers; past that, pages and video stop drawing (YouTube shows "An error occurred").
-    /// Stay well under it: restart the process when nothing is on screen, sleep unused tabs, restart anyway as a last resort.
+    /// Restart the process (pages stay loaded) when nothing is on screen or past the budget; sleep unused tabs only near
+    /// the limit when a restart isn't allowed yet (app.sleep_tabs_at_buffers).
     fn tend_graphics_buffers(&mut self, pid: i32, count: u64) {
         if !self.config.app.refresh_graphics {
             return;
         }
         let budget = self.config.app.graphics_buffers_budget;
+        let sleep_at = self.config.app.sleep_tabs_at_buffers;
         let t = now();
         let nothing_on_screen = self.asleep_behind_closed_window() && self.views.is_empty() && self.littles.is_empty();
         if nothing_on_screen {
@@ -7695,7 +7697,13 @@ impl App {
             }
             return;
         }
-        if count < budget {
+        let urgent = sleep_at > 0 && count >= sleep_at;
+        let playing = !self.littles.is_empty() || self.views.keys().any(|id| self.state.tabs.get(id).is_some_and(|tab| tab.playing));
+        let restart_at = if playing { budget + budget * 7 / 8 } else { budget + budget / 2 };
+        if (urgent || count >= restart_at) && self.restart_graphics(pid, count, t, if urgent { "nearly out of buffers" } else if playing { "over budget" } else { "nothing is playing" }) {
+            return;
+        }
+        if !urgent {
             return;
         }
         let panes = self.panes();
@@ -7707,31 +7715,25 @@ impl App {
             .filter(|id| self.state.tabs.get(id).is_some_and(|tab| !tab.playing && self.site_settings(&tab.url).unload != Some(false)))
             .collect();
         idle.sort_by_key(|id| self.state.tabs.get(id).map_or(0, |tab| tab.last_active));
-        let keep = idle.len() / 2;
-        let slept = idle.len() - keep;
+        let slept = idle.len() - idle.len() / 2;
         for id in idle.into_iter().take(slept) {
             self.unload(id);
         }
         if slept > 0 {
-            crate::log::line("memory", format!("{count} graphics buffers in use (budget {budget}): put {slept} unused tabs to sleep"));
-            return self.render();
-        }
-        let playing = !self.littles.is_empty() || self.views.keys().any(|id| self.state.tabs.get(id).is_some_and(|tab| tab.playing));
-        if count >= budget + budget * 7 / 8 {
-            self.restart_graphics(pid, count, t, "nearly out of buffers");
-        } else if count >= budget + budget / 2 && !playing {
-            self.restart_graphics(pid, count, t, "nothing is playing");
+            crate::log::line("memory", format!("{count} graphics buffers in use (app.sleep_tabs_at_buffers {sleep_at}): put {slept} unused tabs to sleep"));
+            self.render();
         }
     }
 
-    fn restart_graphics(&mut self, pid: i32, count: u64, t: u64, why: &str) {
-        // WebKit gives up on every page if this process dies more than twice in 30 seconds.
+    /// Whether it restarted: WebKit gives up on every page if this process dies more than twice in 30 seconds.
+    fn restart_graphics(&mut self, pid: i32, count: u64, t: u64, why: &str) -> bool {
         if t.saturating_sub(self.graphics_restarted) < 600 {
-            return;
+            return false;
         }
         self.graphics_restarted = t;
         crate::log::line("memory", format!("restarted the graphics process with {count} buffers in use ({why})"));
         platform::stop_process(pid);
+        true
     }
 
     fn tick(&mut self) {

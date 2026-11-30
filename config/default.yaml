@@ -1272,10 +1272,12 @@ app:
                            # page that was open loads again in the background, most recently used first. true | false
                            # (false = they load when you click them)
   refresh_graphics: true   # keep video and pages drawing in long sessions (macOS; other systems ignore it): watch the
-                           # graphics buffers WebKit uses, restart its graphics process when the window is closed, and
-                           # put unused tabs to sleep when they run high. true | false (false = never step in)
-  graphics_buffers_budget: 8000   # buffers in use before that sleeping starts; restarts follow at 1.5 times this if
-                           # nothing is playing and 1.875 times it regardless. macOS's own limit is 16384. A number
+                           # graphics buffers WebKit uses and restart its graphics process (pages stay loaded) when the
+                           # window is closed or they run high. true | false (false = never step in)
+  graphics_buffers_budget: 8000   # restarts happen at 1.5 times this many buffers if nothing is playing, 1.875 times it
+                           # otherwise (at most every 10 minutes). macOS's own limit is 16384. A number
+  sleep_tabs_at_buffers: 14000   # near macOS's limit with a restart not allowed yet, put the older half of unused tabs
+                           # to sleep (they reload when clicked). A number; 8000 = the old, eager behaviour; 0 = never
   linux_nvidia_fix: auto   # Linux: pages are drawn without WebKit's DMA-BUF renderer, which shows blank or white pages
                            # with NVIDIA's own driver (it costs some drawing speed). Takes effect at the next start; a
                            # WEBKIT_DISABLE_DMABUF_RENDERER you set yourself always wins. one of: auto (only when

@@ -189,6 +189,7 @@ pub struct AppConfig {
     pub reload_when_reopened: bool,
     pub refresh_graphics: bool,
     pub graphics_buffers_budget: u64,
+    pub sleep_tabs_at_buffers: u64,
     pub linux_nvidia_fix: String,
 }
 
