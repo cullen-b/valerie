@@ -527,6 +527,10 @@ pub struct App {
     welcome_ai: Option<(String, Option<config::AgentDef>, String)>,
     /// The welcome guide is showing just this step (e.g. "sync" for the passphrase).
     welcome_only: Option<String>,
+    /// The icon the user's AI is drawing for the welcome guide's icon step: its SVG and PNG.
+    icon_try: Option<(PathBuf, PathBuf)>,
+    /// `app.icon` before the icon step first changed it, for "Your icon" to put back.
+    icon_before: Option<String>,
     /// Start the sync repo's history over on the next sync (just after the passphrase was set, so nothing readable stays).
     fresh_history: bool,
     /// The running sync carries `fresh_history`; and whether to sync again when it's done (something changed mid-way).
@@ -1872,6 +1876,8 @@ impl App {
             ai_picked_here: false,
             welcome_ai: None,
             welcome_only: None,
+            icon_try: None,
+            icon_before: None,
             fresh_history: false,
             fresh_in_flight: false,
             resync: false,
@@ -6703,12 +6709,10 @@ impl App {
         self.window.set_always_on_top(w.always_on_top);
         platform::set_window_opacity(&self.window, if w.opacity <= 0.0 { 1.0 } else { w.opacity });
         platform::set_vibrancy(&self.window, &self.chrome, &w.vibrancy);
-        let icon = self.config.app.icon.trim();
-        let icon = (!icon.is_empty()).then(|| match icon.strip_prefix("~/") {
-            Some(rest) => dirs::home_dir().unwrap_or_default().join(rest),
-            None => PathBuf::from(icon),
-        });
-        platform::set_app_icon(icon.as_deref().filter(|p| p.exists()));
+        let icon = self.app_icon_file();
+        platform::set_app_icon(icon.as_deref());
+        #[cfg(not(target_os = "macos"))]
+        self.window.set_window_icon(icon.as_deref().and_then(window_icon));
         let mut keys = Vec::new();
         self.global_keys.clear();
         for (accel, b) in self.config.global_keybindings.iter().filter_map(|(k, b)| b.as_ref().map(|b| (k, b))) {
@@ -8574,6 +8578,12 @@ impl App {
                     let r = crate::mcp::full_page(&p, Some(t as i64));
                     send(&p, UserEvent::Captured(r));
                 });
+            }
+            Command::MakeIcon => {
+                self.close_bar();
+                self.open_welcome();
+                self.welcome_only = Some("icon".into());
+                self.welcome_send(&json!({ "type": "only", "step": "icon" }));
             }
             Command::ConnectAiApps => {
                 self.open_welcome();
@@ -10726,7 +10736,9 @@ impl App {
                     self.reload_config();
                     self.build_menu();
                 }
-                if f.name.starts_with("Welcome") {
+                if f.name == ICON_RUN {
+                    self.icon_drawn(&f);
+                } else if f.name.starts_with("Welcome") {
                     self.welcome_send(&json!({ "type": "customized", "ok": f.ok, "summary": f.summary }));
                 }
                 self.offer_to_share();
@@ -12167,6 +12179,58 @@ static MENU_WINDOW: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIs
 static MENU_KEYS: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 /// Commands that only mean something on one system.
+/// The agent run that draws the user's own app icon.
+const ICON_RUN: &str = "Welcome: draw my icon";
+
+/// An icon the user's AI drew is usable: a square PNG at least 256 pixels wide, and (when `keeps_v`) an SVG with
+/// its V marked.
+fn check_icon(svg: &Path, png: &Path, keeps_v: bool) -> Result<(), String> {
+    let bytes = std::fs::read(png).map_err(|_| "The AI didn't save a PNG of the icon.".to_string())?;
+    // A PNG's size sits in its header: the signature, then the IHDR chunk's width and height.
+    if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
+        return Err("The icon's file isn't a PNG.".into());
+    }
+    let (w, h) = (u32::from_be_bytes(bytes[16..20].try_into().unwrap()), u32::from_be_bytes(bytes[20..24].try_into().unwrap()));
+    if w != h || w < 256 {
+        return Err(format!("The icon is {w}×{h} pixels; it needs to be square and at least 256 wide."));
+    }
+    if keeps_v {
+        let text = std::fs::read_to_string(svg).unwrap_or_default();
+        let id = crate::ai::ICON_V_ID;
+        if !text.contains(&format!("id=\"{id}\"")) && !text.contains(&format!("id='{id}'")) {
+            return Err("The AI's icon had no V for Valerie marked in it, so it wasn't used. Try drawing it again.".into());
+        }
+    }
+    Ok(())
+}
+
+/// A picture as a data: address for the welcome guide (Valerie's own icon when there's none, or it can't be shown).
+fn icon_data_url(path: Option<&Path>) -> String {
+    let file = path.and_then(|p| {
+        let mime = match p.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            _ => return None,
+        };
+        Some((mime, std::fs::read(p).ok()?))
+    });
+    let (mime, bytes) = file.unwrap_or_else(|| ("image/png", include_bytes!("../assets/icon-1024.png").to_vec()));
+    format!("data:{mime};base64,{}", crate::mcp::base64(&bytes))
+}
+
+/// The last non-empty line of an agent's output.
+fn last_line(text: &str) -> String {
+    text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().chars().take(240).collect()
+}
+
+/// A window icon from a PNG (Windows and Linux; the Mac's Dock icon is set by `platform::set_app_icon`).
+#[cfg(not(target_os = "macos"))]
+fn window_icon(p: &Path) -> Option<tao::window::Icon> {
+    let img = image::load_from_memory(&std::fs::read(p).ok()?).ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    tao::window::Icon::from_rgba(img.into_raw(), w, h).ok()
+}
+
 fn on_this_system(name: &str) -> bool {
     cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "share_page" | "copy_image")
 }
@@ -12184,7 +12248,7 @@ const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("Tabs", &["duplicate_tab", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
     ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "delete_space", "rename_space"]),
     ("Window", &["downloads", "show_downloads", "extensions", "task_manager"]),
-    ("Help", &["welcome", "report_problem", "check_for_updates", "toggle_test_builds"]),
+    ("Help", &["welcome", "make_icon", "report_problem", "check_for_updates", "toggle_test_builds"]),
 ];
 
 fn browser_menu(name: &str) -> Option<&'static str> {
@@ -14349,6 +14413,35 @@ impl App {
         self.focus_active();
     }
 
+    /// The picture `app.icon` names, if it names one that's there.
+    fn app_icon_file(&self) -> Option<PathBuf> {
+        crate::config::start_background_file(&self.config.app.icon).filter(|p| p.exists())
+    }
+
+    /// `app.icon` in the user's config ("" = Valerie's own), then tell the guide what it shows now.
+    fn set_icon_setting(&mut self, value: &str) {
+        self.icon_before.get_or_insert_with(|| self.config.app.icon.clone());
+        if let Err(e) = crate::config::set_setting(&["app", "icon"], &serde_json::to_string(value).unwrap_or_default()) {
+            crate::log::line("icon", format!("couldn't save app.icon: {e}"));
+            return self.toast(&format!("Couldn't save the icon setting: {e}"));
+        }
+        self.reload_config();
+        self.welcome_send(&json!({ "type": "icon_set", "icon": icon_data_url(self.app_icon_file().as_deref()), "custom": self.app_icon_file().is_some() }));
+    }
+
+    /// The AI finished drawing an icon: check it, then show it in the guide for the user to take or leave.
+    fn icon_drawn(&mut self, f: &agents::Finished) {
+        let Some((svg, png)) = self.icon_try.clone() else { return };
+        let checked = if f.ok { check_icon(&svg, &png, self.config.app.icon_keeps_v) } else { Err(last_line(&f.summary)) };
+        match checked {
+            Ok(()) => self.welcome_send(&json!({ "type": "icon", "ok": true, "icon": icon_data_url(Some(&png)), "about": last_line(&f.summary) })),
+            Err(why) => {
+                crate::log::line("icon", format!("drawn icon not used: {why}"));
+                self.welcome_send(&json!({ "type": "icon", "ok": false, "why": why }));
+            }
+        }
+    }
+
     fn welcome_send(&self, ev: &Value) {
         if let Some(v) = &self.welcome_view {
             let _ = v.evaluate_script(&format!("window.welcome && welcome.event({ev})"));
@@ -14382,6 +14475,8 @@ impl App {
             "access_drag": crate::permission_tile::can_drag_in(),
             "resume": self.state.welcome_resume,
             "agent_setup": self.config.welcome_agent_setup && self.config.chats.enabled,
+            "icon_step": self.config.app.icon_step, "icon_keeps_v": self.config.app.icon_keeps_v,
+            "icon_default": icon_data_url(None), "icon": self.app_icon_file().map(|p| icon_data_url(Some(&p))),
             // Unknown until the first sync has looked at the repo.
             "sync_key": if self.sync_checked { json!(self.passphrase_state()) } else { Value::Null },
             "suggestion": crate::crypt::suggest_passphrase(),
@@ -14585,6 +14680,37 @@ impl App {
                     return self.welcome_send(&json!({ "type": "sync", "step": "done", "repo": self.config.sync.repo }));
                 }
                 self.dispatch(Command::SetUpSync, elwt);
+            }
+            "make_icon" => {
+                let request: String = m["request"].as_str().unwrap_or("").chars().take(2000).collect();
+                if request.trim().is_empty() || self.agents_running.iter().any(|n| n == ICON_RUN) {
+                    return;
+                }
+                let dir = crate::config::config_dir().join("icons");
+                if let Err(e) = std::fs::create_dir_all(&dir) {
+                    return self.welcome_send(&json!({ "type": "icon", "ok": false, "why": format!("Couldn't make {}: {e}", dir.display()) }));
+                }
+                // A new name each time, so the Dock picks up the new picture.
+                let stem = format!("icon-{}", now());
+                let (svg, png) = (dir.join(format!("{stem}.svg")), dir.join(format!("{stem}.png")));
+                let prompt = crate::ai::icon_brief(&request, &svg, &png, self.config.app.icon_keeps_v);
+                self.icon_try = Some((svg, png));
+                self.start_agent_with(ICON_RUN.into(), prompt, None, None, true);
+            }
+            "use_icon" => {
+                let Some((_, png)) = self.icon_try.clone().filter(|(_, p)| p.exists()) else { return };
+                let home = dirs::home_dir().unwrap_or_default();
+                let value = match png.strip_prefix(&home) {
+                    Ok(rest) => format!("~/{}", rest.display()),
+                    Err(_) => png.display().to_string(),
+                };
+                self.set_icon_setting(&value);
+            }
+            "default_icon" => self.set_icon_setting(""),
+            "restore_icon" => {
+                if let Some(v) = self.icon_before.clone() {
+                    self.set_icon_setting(&v);
+                }
             }
             "customize" => {
                 let request: String = m["request"].as_str().unwrap_or("").chars().take(6000).collect();
@@ -16721,6 +16847,26 @@ mod custom_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn drawn_icons_are_checked() {
+        use super::check_icon;
+        let dir = std::env::temp_dir().join(format!("valerie-icon-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (svg, png) = (dir.join("i.svg"), dir.join("i.png"));
+        let png_of = |w: u32, h: u32| [&b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"[..], &w.to_be_bytes(), &h.to_be_bytes(), &[8, 6, 0, 0, 0]].concat();
+        std::fs::write(&png, png_of(1024, 1024)).unwrap();
+        std::fs::write(&svg, r#"<svg><path id="valerie-v" d="M0 0"/></svg>"#).unwrap();
+        assert_eq!(check_icon(&svg, &png, true), Ok(()));
+        std::fs::write(&svg, "<svg><path d=\"M0 0\"/></svg>").unwrap();
+        assert!(check_icon(&svg, &png, true).is_err(), "no marked V");
+        assert_eq!(check_icon(&svg, &png, false), Ok(()), "the V is only required when icon_keeps_v is on");
+        std::fs::write(&png, png_of(1024, 512)).unwrap();
+        assert!(check_icon(&svg, &png, false).is_err(), "not square");
+        std::fs::write(&png, b"not a png").unwrap();
+        assert!(check_icon(&svg, &png, false).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn snooze_lengths() {

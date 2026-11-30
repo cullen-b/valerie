@@ -623,6 +623,8 @@ pub enum Command {
     CheckForUpdates,
     /// The welcome guide: AI, sync, describing your browser in your own words, and a tour of what Valerie does.
     Welcome,
+    /// The welcome guide's icon step on its own: your AI draws your own app icon, or go back to Valerie's.
+    MakeIcon,
     /// The plugin marketplace: browse, install and remove plugins and extensions people shared, and share yours.
     PluginMarketplace,
     /// Share one of your plugins or extensions in the marketplace (opens a pull request from your GitHub account).
@@ -878,6 +880,7 @@ impl Command {
                 | Command::SetUpAgent { .. }
                 | Command::CheckForUpdates
                 | Command::Welcome
+                | Command::MakeIcon
                 | Command::PluginMarketplace
                 | Command::SharePlugin { .. }
                 // Only the person at the computer lets in what another machine sent, or handles the passphrase.
@@ -1018,6 +1021,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("restart", "Restart Valerie (use a newly installed version)"),
     ("check_for_updates", "Check for Updates"),
     ("welcome", "Welcome Tour (set up AI and sync, make Valerie yours, see what it does)"),
+    ("make_icon", "Make My Own App Icon (your AI draws it, or go back to Valerie's)"),
     ("plugin_marketplace", "Plugins (marketplace: browse, install and share plugins and extensions)"),
     ("share_plugin", "Share Plugin (put one of your plugins or extensions in the marketplace)"),
     ("toggle_site_notifications", "Notifications from This Site: Allow / Block"),

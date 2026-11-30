@@ -759,6 +759,38 @@ pub fn welcome_setup_brief(browsers: &[&str], exe: &Path) -> String {
     )
 }
 
+/// The element id that marks the V in an icon the user's AI draws (checked when `app.icon_keeps_v` is on).
+pub const ICON_V_ID: &str = "valerie-v";
+
+/// What the agent is told to draw the user's own app icon: an SVG and a PNG of it, and nothing else.
+pub fn icon_brief(request: &str, svg: &Path, png: &Path, keeps_v: bool) -> String {
+    let frame = if cfg!(target_os = "macos") {
+        "Like other Mac app icons, draw it on a rounded square 824 pixels wide (corner radius 185) centred on the canvas, \
+         with the space around it left transparent."
+    } else {
+        "Fill the canvas; a rounded square or any shape is fine."
+    };
+    let v = if keeps_v {
+        format!(
+            " The icon must contain a clear, readable letter V (for Valerie) as a main part of the design: draw it in an \
+             element (a path or a group) with id=\"{ICON_V_ID}\". Valerie rejects an icon without one."
+        )
+    } else {
+        String::new()
+    };
+    let tools = if cfg!(target_os = "macos") { "rsvg-convert, magick, inkscape, qlmanage -t -s 1024, or a headless browser" } else { "rsvg-convert, magick, inkscape, or a headless browser" };
+    format!(
+        "Draw a new app icon for Valerie, the user's web browser, from their description: \"{request}\"\n\n\
+         Write it as an SVG at {svg} with viewBox=\"0 0 1024 1024\". {frame}{v} Keep it simple and bold so it still reads \
+         at 32 pixels: few shapes, strong contrast, no fine text.\n\n\
+         Then turn it into a 1024 by 1024 PNG at {png} with whatever you have ({tools}), and look at the PNG to check it. \
+         Write only those two files. Don't edit config.yaml: Valerie shows the icon to the user, and they decide whether to \
+         use it. Finish with one sentence describing the icon.",
+        svg = svg.display(),
+        png = png.display(),
+    )
+}
+
 /// The prompt preamble for a chat working in a project folder: a coding agent that can also use the browser.
 pub fn coding_preamble(def: &AgentDef, folder: &Path, access: &str) -> String {
     let how = control_note(def);

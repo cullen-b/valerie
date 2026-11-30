@@ -32,6 +32,9 @@ body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sa
 .layout small { opacity: .62; font-size: 12.5px; line-height: 1.35; }
 .wire { display: flex; height: 104px; margin-bottom: 6px; padding: 4px; border-radius: 9px; background: rgba(0,0,0,.28); overflow: hidden; }
 .wire > * { flex: 1 1 0 !important; }
+.icon-pic { display: grid; place-items: center; height: 150px; margin-bottom: 6px; border-radius: 9px; background: rgba(0,0,0,.28); }
+.icon-pic img { width: 128px; height: 128px; }
+.icon-pic .mark-new { font-size: 44px; color: var(--accent); }
 .wb { display: flex; gap: 3px; min-width: 0; min-height: 0; } .wrow { flex-direction: row; } .wcol { flex-direction: column; }
 .wleaf { min-width: 0; min-height: 0; padding: 2px 5px; border-radius: 4px; background: rgba(255,255,255,.09); font-size: 10px; line-height: 1.2; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: .9; }
 .wpages { background: color-mix(in srgb, var(--accent) 24%, transparent); }
@@ -175,7 +178,7 @@ function btn(text, cls, on) { const b = el("button", cls, text); b.onclick = on;
 
 let W = null;                      // data from Valerie
 const S = { step: 0, dir: 1, agents: {}, setup: {}, chosen: "", free: null, sync: null, key: null, only: "", imported: {}, qi: 0, answers: {}, request: "", custom: null, model: {}, effort: "" };
-const STEPS = ["hello", "permissions", "import", "ai", "sync", "yours", "window", "tour"];
+const STEPS = ["hello", "permissions", "import", "ai", "sync", "yours", "window", "tour", "icon"];
 const IS_MAC = /Mac/.test(navigator.platform);
 
 // ---------- shortcut labels from the user's keybindings ----------
@@ -217,7 +220,7 @@ function hello(root) {
   h.append(el("div", "mark", "✦"), el("h1", null, "Welcome to Valerie"),
     el("p", "lead", "A fast browser where everything is yours to change. Let's set up the few things that make it yours. It takes about two minutes, and you can skip anything."));
   const ag = el("div", "agenda");
-  [["1", "Bring your bookmarks"], ["2", "Pick your AI"], ["3", "Sync your computers"], ["4", W.agent_setup ? "Your AI sets up the rest" : "Describe your browser"], ["5", "A quick tour"]]
+  [["1", "Bring your bookmarks"], ["2", "Pick your AI"], ["3", "Sync your computers"], ["4", W.agent_setup ? "Your AI sets up the rest" : "Describe your browser"], ["5", "A quick tour"], ...(W.icon_step ? [["6", "Your own icon"]] : [])]
     .forEach(([n, t]) => { const s = el("span"); s.append(el("b", null, n), t); ag.append(s); });
   h.append(ag);
   root.append(h);
@@ -637,8 +640,49 @@ function tourStep(root) {
   root.append(g);
 }
 
+// ---------- the icon: keep Valerie's, or have your AI draw one ----------
+function iconStep(root) {
+  const ic = S.icon || (S.icon = { pick: W.icon ? "mine" : "keep", had: W.icon, text: "" });
+  if (!S.only) root.append(el("div", "kicker", "Step 7 · Your icon"));
+  root.append(el("h1", null, "Keep Valerie's icon, or make your own?"),
+    el("p", "lead", "Describe an icon and your AI draws it" + (W.icon_keeps_v ? ", always with a V for Valerie" : "") + ". Change it again any time: Make My Own App Icon in the command bar."));
+  const grid = el("div", "layouts");
+  const choice = (key, pic, title, sub, on) => {
+    const b = el("button", "layout" + (ic.pick === key ? " on" : ""));
+    b.setAttribute("aria-pressed", String(ic.pick === key));
+    const f = el("div", "icon-pic"); f.append(pic); b.append(f, el("b", null, title), el("small", null, sub));
+    b.onclick = () => { ic.pick = key; on(); draw(); };
+    grid.append(b);
+  };
+  const img = (src, alt) => { const i = el("img"); i.src = src; i.alt = alt; return i; };
+  choice("keep", img(W.icon_default, "Valerie's icon"), "Keep Valerie's icon", "The one Valerie comes with.", () => { if (W.icon) send({ t: "default_icon" }); });
+  if (ic.had) choice("mine", img(ic.had, "Your icon"), "Your icon", "The one you had before.", () => send({ t: "restore_icon" }));
+  if (ic.drawn) choice("new", img(ic.drawn, "The new icon"), ic.pick === "new" ? "In use" : "Use this one", ic.about || "Just drawn by your AI.", () => send({ t: "use_icon" }));
+  else choice("make", el("div", "mark-new", "✦"), "Make my own", "Your AI draws one from your description.", () => {});
+  root.append(grid);
+  if (ic.pick === "keep" || ic.pick === "mine") return;
+  if (ic.pick === "new" && ic.state !== "working") { root.append(el("p", "note", "In use now. Not quite it? Describe a change and draw another.")); }
+  if (!chosenWorks()) {
+    root.append(el("p", "note", "Drawing an icon needs an AI that's ready: set one up in the AI step."));
+    return;
+  }
+  if (ic.state === "working") {
+    const w = el("div", "working"); w.style.marginTop = "18px"; w.append(el("div", "spinner"), el("span", "elapsed", "")); root.append(w);
+    tickElapsed(() => S.icon && S.icon.state === "working" && S.icon.at); return;
+  }
+  const t = el("input"); t.placeholder = "e.g. a V inside a loop, in sunset orange"; t.value = ic.text; t.autocomplete = "off";
+  t.setAttribute("aria-label", "Describe your icon"); t.style.marginTop = "18px";
+  t.oninput = () => (ic.text = t.value);
+  const start = () => { if (!t.value.trim()) return t.focus(); ic.state = "working"; ic.at = Date.now(); ic.why = ""; send({ t: "make_icon", request: t.value }); draw(); };
+  t.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); start(); } };
+  const row = el("div", "qnav"); row.append(el("span", "grow"), btn(ic.drawn ? "Draw another ✦" : "Draw it ✦", "primary", start));
+  root.append(t, row);
+  if (ic.why) root.append(el("div", "err", ic.why));
+  setTimeout(() => !ic.drawn && t.focus(), 50);
+}
+
 // ---------- frame ----------
-function visibleSteps() { return S.only ? [S.only] : STEPS.filter((s) => (s !== "import" || (W && W.imports && W.imports.length)) && (s !== "permissions" || S.askAccess)); }
+function visibleSteps() { return S.only ? [S.only] : STEPS.filter((s) => (s !== "import" || (W && W.imports && W.imports.length)) && (s !== "permissions" || S.askAccess) && (s !== "icon" || W.icon_step)); }
 function go(i) {
   const vs = visibleSteps();
   if (vs[S.step] === "ai" && i > S.step && !chosenWorks() && !S.skippedAi) return confirmSkipAi();
@@ -654,7 +698,7 @@ function draw() {
   const stage = $("#stage"), keep = stage.scrollTop, same = stage.dataset.step === name;
   const root = el("section", "step" + (S.dir < 0 ? " back" : ""));
   if (same) root.style.animation = "none";
-  ({ hello, permissions: permissionsStep, import: importStep, ai: aiStep, sync: syncStep, yours: yoursStep, window: windowStep, tour: tourStep, connect: (r) => connectSection(r, true) })[name](root);
+  ({ hello, permissions: permissionsStep, import: importStep, ai: aiStep, sync: syncStep, yours: yoursStep, window: windowStep, tour: tourStep, icon: iconStep, connect: (r) => connectSection(r, true) })[name](root);
   stage.replaceChildren(root); stage.dataset.step = name; if (same) stage.scrollTop = keep;
   const foot = $("#foot"); foot.replaceChildren();
   const last = S.step === vs.length - 1;
@@ -723,6 +767,8 @@ window.welcome = {
     else if (ev.type === "only") { S.only = ev.step; S.step = 0; }
     else if (ev.type === "ai_apps") { W.ai_apps = ev.apps; S.connectError = ev.failed && ev.failed.length ? ev.failed.join("; ") : ""; }
     else if (ev.type === "customized") S.custom = { state: "done", ok: ev.ok, summary: ev.summary };
+    else if (ev.type === "icon") { const ic = S.icon || (S.icon = { pick: "make", text: "" }); ic.state = ""; if (ev.ok) { ic.drawn = ev.icon; ic.about = ev.about; if (ic.pick === "new") ic.pick = "make"; } else ic.why = ev.why || "That didn't work."; }
+    else if (ev.type === "icon_set") { W.icon = ev.custom ? ev.icon : null; }
     draw();
   },
 };
