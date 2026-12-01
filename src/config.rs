@@ -1206,6 +1206,8 @@ pub struct VimConfig {
     pub hint_mode: String,
     #[serde(default = "hint_timeout_default")]
     pub hint_timeout: u64,
+    #[serde(default = "yes")]
+    pub ff_keeps_hints: bool,
     pub copy_zones: f64,
     pub excluded_hosts: Vec<String>,
     pub pass_at_edge: Vec<String>,

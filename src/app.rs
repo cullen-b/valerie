@@ -10204,10 +10204,18 @@ impl App {
                         self.dirty = true;
                         let stop = if self.config.escape_hints { " until you press Esc" } else { "" };
                         let idle = match self.config.vim.hint_timeout { 0 => String::new(), s => format!(", or until {s} seconds pass without a click") };
-                        self.toast(&format!("Link hints now stay on from page to page{stop}{idle}. For one click at a time, set vim.hint_mode: once"));
+                        let once = if self.config.vim.hint_mode == "stay" { "set vim.hint_mode: once" } else { "press f just once" };
+                        self.toast(&format!("Link hints now stay on from page to page{stop}{idle}. For one click at a time, {once}"));
                     }
                 } else {
                     self.hint_stay.remove(&target);
+                }
+            }
+            // The first time f hints show, say that ff keeps them on (vim.ff_keeps_hints).
+            (Source::Page(_), "hint_ff_tip") => {
+                if self.config.vim.ff_keeps_hints && self.state.tips_shown.insert("hint_ff".into()) {
+                    self.dirty = true;
+                    self.toast("Tip: press f twice (ff) to keep link hints on after every click");
                 }
             }
             (Source::Page(target), "hint_stay_ask") => {

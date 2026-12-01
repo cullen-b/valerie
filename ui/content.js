@@ -813,7 +813,15 @@ function collectHintables() {
   }
   return out;
 }
-const hintChars = () => [...new Set((cfg.vim.hint_characters || "sadfjklewcmpgh").toLowerCase())].join("");
+// vim.ff_keeps_hints: the letters that start hints (f, F) press twice to keep them on, so they aren't label letters.
+const ffKeeps = () => cfg.vim.ff_keeps_hints !== false && cfg.vim.hint_mode !== "stay";
+const hintStarters = () => new Set(Object.entries(cfg.vim.bindings || {}).filter(([k, v]) => k.length === 1 && (v === "hints" || v === "hints_new_tab")).map(([k]) => k.toLowerCase()));
+const hintChars = () => {
+  const all = [...new Set((cfg.vim.hint_characters || "sadfjklewcmpgh").toLowerCase())].join("");
+  if (!ffKeeps()) return all;
+  const starters = hintStarters(), rest = [...all].filter((c) => !starters.has(c)).join("");
+  return rest.length >= 2 ? rest : all;
+};
 function labels(n, chars = hintChars()) {
   let out = [""];
   while (out.length < n || (out.length === 1 && out[0] === "")) {
@@ -934,10 +942,16 @@ function startHints(newTab, quiet) {
   }), ms: performance.now() - t0 };
   root.appendChild(frag);
   mode = "hints";
+  if (!quiet && !hintStay && ffKeeps() && !ffTipAsked) { ffTipAsked = true; post({ t: "hint_ff_tip" }); }
 }
 function stopHints() { if (hints) for (const h of hints.items) h.d.remove(); hints = null; mode = "normal"; }
+let ffTipAsked = false;
 function hintKey(k) {
   if (k === "Escape") { stayOff(); return stopHints(); }
+  // f again before any label letter: hints stay on after each click (vim.ff_keeps_hints).
+  if (!hints.typed && !hintStay && ffKeeps() && k.length === 1 && hintStarters().has(k.toLowerCase()) && !hintChars().includes(k.toLowerCase())) {
+    hintStay = { newTab: hints.newTab }; stayUsed(); return;
+  }
   if (k === "Backspace") hints.typed = hints.typed.slice(0, -1);
   else if (k.length === 1) hints.typed += k.toLowerCase();
   else return;

@@ -953,6 +953,7 @@ vim:
   hint_characters: "sadfjklewcmpgh"   # letters used for `f` link hints, most comfortable first
   hint_mode: once          # once: f is one click, then hints go; stay: after f, hints come back after each click, on each new page and after scrolling, until Escape. one of: stay | once
   hint_timeout: 30        # with hint_mode: stay, hints go after this many seconds without a click; 0 keeps them until Escape. seconds
+  ff_keeps_hints: true     # with hint_mode: once, pressing f twice (ff) keeps hints coming back after each click, like stay, until Escape; f and F then aren't used as hint letters. true | false
   remember_hints: true     # a label you click with f stays with that button on that site from then on, and no other button there gets it. true | false
   hint_labels: stable      # stable: a button gets the same letters every time (from its text and link), so "Merge" is the same keys on every visit; reading_order: shortest labels, numbered top to bottom. one of: stable | reading_order
   copy_zones: 20           # copy mode (c) splits the page into at most this many parts at first; more gives smaller parts
