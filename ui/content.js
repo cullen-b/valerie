@@ -942,16 +942,21 @@ function startHints(newTab, quiet) {
   }), ms: performance.now() - t0 };
   root.appendChild(frag);
   mode = "hints";
+  if (!quiet && hintStay && ffKeeps()) hints.f = true; // f pressed while hints stay counts as the first f of ff
   if (!quiet && !hintStay && ffKeeps() && !ffTipAsked) { ffTipAsked = true; post({ t: "hint_ff_tip" }); }
 }
 function stopHints() { if (hints) for (const h of hints.items) h.d.remove(); hints = null; mode = "normal"; }
 let ffTipAsked = false;
 function hintKey(k) {
   if (k === "Escape") { stayOff(); return stopHints(); }
-  // f again before any label letter: hints stay on after each click (vim.ff_keeps_hints).
-  if (!hints.typed && !hintStay && ffKeeps() && k.length === 1 && hintStarters().has(k.toLowerCase()) && !hintChars().includes(k.toLowerCase())) {
-    hintStay = { newTab: hints.newTab }; stayUsed(); return;
+  // f again before any label letter: hints stay on after each click (vim.ff_keeps_hints); ff while they stay ends them, like Escape.
+  if (!hints.typed && ffKeeps() && k.length === 1 && hintStarters().has(k.toLowerCase()) && !hintChars().includes(k.toLowerCase())) {
+    if (!hintStay) { hintStay = { newTab: hints.newTab }; stayUsed(); }
+    else if (hints.f) { stayOff(); stopHints(); }
+    else hints.f = true;
+    return;
   }
+  hints.f = false;
   if (k === "Backspace") hints.typed = hints.typed.slice(0, -1);
   else if (k.length === 1) hints.typed += k.toLowerCase();
   else return;
