@@ -1986,7 +1986,7 @@ function springBack() {
 // The command bar covers the sidebar while it's open, so it passes its swipes here with their time in `at`.
 function swipeWheel(e) {
   if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || !S || (S.spaces.length < 2 && !(S.chats && S.chats.enabled)) || S.sidebar.swipe_between_spaces === false) return;
-  const dist = Math.max(20, +S.sidebar.swipe_distance || 90);
+  const dist = Math.max(20, +S.sidebar.swipe_distance || 55);
   const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerWidth : 1, dx = e.deltaX * k, a = Math.abs(dx);
   const now = e.at ? e.at - performance.timeOrigin : e.timeStamp || performance.now(), gap = now - swipe.at; swipe.at = now;
   if (swipe.touch !== null) {
