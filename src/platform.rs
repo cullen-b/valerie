@@ -344,6 +344,33 @@ mod mac {
         }
     }
 
+    /// Tells the sidebar (`swipePhase(1 | 8 | 16)`) when fingers start a trackpad scroll and when they lift, so it can
+    /// tell a new swipe from the last one's momentum without guessing. Runs before WebKit sees the event, so the
+    /// sidebar hears the start before that scroll's first wheel event.
+    pub fn watch_scroll_phases(wv: &WebView) {
+        use objc2::class;
+        use objc2_foundation::NSString;
+        let v = ptr(wv);
+        let watch = block2::RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
+            unsafe {
+                // NSEventPhaseBegan, Ended, Cancelled; momentum events have phase 0.
+                let phase: usize = msg_send![event, phase];
+                if matches!(phase, 1 | 8 | 16) {
+                    let window: *mut AnyObject = msg_send![event, window];
+                    let mine: *mut AnyObject = msg_send![v, window];
+                    if !window.is_null() && window == mine {
+                        let js = NSString::from_str(&format!("window.swipePhase && swipePhase({phase})"));
+                        let _: () = msg_send![v, evaluateJavaScript: &*js, completionHandler: std::ptr::null_mut::<AnyObject>()];
+                    }
+                }
+            }
+            event
+        });
+        unsafe {
+            let _: *mut AnyObject = msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: 1u64 << 22, handler: &*watch];
+        }
+    }
+
     /// Re-adding a subview moves it to the top of its siblings.
     pub fn bring_to_front(wv: &WebView) {
         let v = ptr(wv);
@@ -2986,6 +3013,14 @@ pub fn watch_window_covered(window: &tao::window::Window, f: impl Fn(bool) + 'st
     mac::watch_window_covered(window, f);
     #[cfg(not(target_os = "macos"))]
     let _ = (window, f);
+}
+
+/// macOS: the sidebar hears when trackpad fingers touch and lift (see mac::watch_scroll_phases).
+pub fn watch_scroll_phases(wv: &WebView) {
+    #[cfg(target_os = "macos")]
+    mac::watch_scroll_phases(wv);
+    #[cfg(not(target_os = "macos"))]
+    let _ = wv;
 }
 
 /// Unless pages.pause_when_covered is on, a page keeps drawing while its window is covered or on another desktop.

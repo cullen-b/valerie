@@ -1747,6 +1747,7 @@ impl App {
         }
         trace("  command bar view");
         platform::install_page_dialogs(&chrome);
+        platform::watch_scroll_phases(&chrome);
         {
             let p = proxy.clone();
             platform::on_video_return(&chrome, move |id| send(&p, UserEvent::VideoReturn(id)));

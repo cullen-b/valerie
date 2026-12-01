@@ -1971,7 +1971,14 @@ $("#empty").onclick = (e) => { if (!$("#empty").classList.contains("plugin-start
 // (fast ones included, while the last one's momentum is still coming) shows as a turn, a long pause, or two events in
 // a row well above the smallest momentum seen. Events that arrive late are several merged ones (the sidebar was busy),
 // so they're scaled back rather than read as a push.
-const swipe = { acc: 0, timer: 0, lock: 0, low: 0, armed: false, strong: false, prev: 0, last: 0, at: 0, done: 0 };
+const swipe = { acc: 0, timer: 0, lock: 0, low: 0, armed: false, strong: false, prev: 0, last: 0, at: 0, done: 0, touch: null };
+// macOS says when fingers touch (1) and lift (8, 16): each touch is one swipe that switches at most once, and
+// everything after the lift is momentum. Without it (other systems) `touch` stays null and the guesses above apply.
+function swipePhase(p) {
+  swipe.touch = p === 1;
+  if (swipe.touch) { swipe.acc = 0; swipe.lock = 0; return; }
+  if (!swipe.lock && swipe.acc) { clearTimeout(swipe.timer); swipe.acc = 0; springBack(); }
+}
 function springBack() {
   const sc = $("#lists");
   sc.style.transition = "transform .2s var(--ease), opacity .16s"; sc.style.transform = "translateX(0)"; sc.style.opacity = "1";
@@ -1982,7 +1989,9 @@ function swipeWheel(e) {
   const dist = Math.max(20, +S.sidebar.swipe_distance || 90);
   const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerWidth : 1, dx = e.deltaX * k, a = Math.abs(dx);
   const now = e.at ? e.at - performance.timeOrigin : e.timeStamp || performance.now(), gap = now - swipe.at; swipe.at = now;
-  if (swipe.lock) {
+  if (swipe.touch !== null) {
+    if (!swipe.touch || swipe.lock) return;
+  } else if (swipe.lock) {
     const each = gap > 24 ? a * 16 / Math.min(gap, 160) : a;
     // The fingers may still be speeding up when a swipe commits: wait for the first slowdown before judging.
     if (!swipe.armed && each < swipe.last) { swipe.armed = true; swipe.low = a; }

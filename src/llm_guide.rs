@@ -179,7 +179,7 @@ changed in plain words. Some translations:
 | "Dark sites in my Work space only" / "different search engine at school" | that space's `settings:` under `spaces`, e.g. `settings: {{ pages: {{ dark_mode: always }} }}` |
 | "Ask me where to save downloads" / "PDFs into Documents" | `downloads.ask: true`, `downloads.rules: [{{ match: "*.pdf", folder: "~/Documents" }}]` |
 | "Mouse back button" / "middle-click shouldn't close tabs" | `mouse.back_button: back`, `mouse.middle_click_tab: null` |
-| "Swiping skips two spaces" / "swipes feel too touchy" | `sidebar.swipe_settle_ms: 900` (longer wait before a hard swipe can switch again), `sidebar.swipe_distance: 140` |
+| "Swiping skips two spaces" / "swipes feel too touchy" | `sidebar.swipe_distance: 140`; on Windows and Linux also `sidebar.swipe_settle_ms: 900` (longer wait before a hard swipe can switch again) |
 | "Pinch to zoom" / "no swiping back" | `gestures.pinch_to_zoom: true`, `gestures.swipe_to_go_back: false` |
 | "Stop cmd+D taking over other apps" / "give cmd+D back" | `global_keybindings: {{ "CmdOrCtrl+D": null }}` (cmd+D still opens the command bar inside Valerie) |
 | "cmd+D from another app should bring Valerie's window forward too" | `command_bar: {{ over_other_apps: false }}` |
