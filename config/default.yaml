@@ -118,7 +118,8 @@ animations:
   page_messages: true      # messages and prompts on a page ("Copied URL", save this password) rise in and ease out
   link_address: true       # the address shown while you hover a link fades in and out
   keyboard_click: true     # a ring ripples where a link hint (f) clicked, so you see what was pressed
-  plugins_window: true     # the Plugins window: cards arrive in turn, and install turns into a tick
+  plugins_window: true     # the Plugins and Extensions pages: install turns into a tick
+  plugins_window_arrival: false # those pages' cards arrive one after another when they open (off: they're just there, like a tab)
   built_in_pages: true     # Downloads and History: new rows slide in, removed ones fold away
   tab_preview: true        # the card beside a tab you rest the pointer on rises in, and its picture fades in
 

@@ -2752,7 +2752,7 @@ impl App {
     }
 
     fn panes(&self) -> Vec<TabId> {
-        if self.chats_open {
+        if self.chats_open || self.market_open {
             return vec![];
         }
         let Some(a) = self.state.active_tab() else { return vec![] };
@@ -3003,10 +3003,11 @@ impl App {
         }
         if let Some(mv) = &self.market_view {
             if self.market_open {
-                let _ = mv.set_bounds(full);
+                // Where the tab's page would be, so the sidebar stays and picking a tab leaves it.
+                platform::round_corners(mv, self.config.layout.corner_radius, self.pane_corners(0, 1));
+                let _ = mv.set_bounds(rect(x, y, w, h));
                 platform::follow_window(mv, platform::Follow::Fill);
                 let _ = mv.set_visible(true);
-                platform::bring_to_front(mv);
             } else {
                 let _ = mv.set_visible(false);
             }
@@ -4393,6 +4394,7 @@ impl App {
         }
         self.hide_tab_preview();
         self.chats_open = false;
+        self.market_open = false;
         // A tab preloaded on hover becomes a normal one now (and its visit counts from here).
         let was_preloaded = self.preloaded.remove(&tab).is_some();
         if let Some(prev) = self.state.active_tab() {
@@ -4554,8 +4556,9 @@ impl App {
             return;
         }
         self.touch_panes();
-        let changed = i != self.state.active_space || self.chats_open;
+        let changed = i != self.state.active_space || self.chats_open || self.market_open;
         self.chats_open = false;
+        self.market_open = false;
         self.state.active_space = i;
         if changed {
             self.queue_event("space_switched", self.state.active_tab(), None);
@@ -12746,6 +12749,7 @@ impl App {
         self.touch_panes();
         let was = self.chats_open;
         self.chats_open = true;
+        self.market_open = false;
         self.chat_float = false;
         self.refresh_other_chats(false);
         let secs = self.anim_secs();
@@ -14226,6 +14230,7 @@ impl App {
             self.fetch_market();
         }
         self.market_open = true;
+        self.chats_open = false;
         self.layout();
         self.focus_active();
     }

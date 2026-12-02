@@ -808,13 +808,14 @@ pub struct Animations {
     pub link_address: bool,
     pub keyboard_click: bool,
     pub plugins_window: bool,
+    pub plugins_window_arrival: bool,
     pub built_in_pages: bool,
     pub tab_preview: bool,
 }
 
 impl Default for Animations {
     fn default() -> Self {
-        Animations { tabs: true, press: true, nav_buttons: true, sound_bars: true, mini_player: true, space_highlight: true, pinned_popup: true, start_logo: true, command_bar: true, command_bar_selection: true, command_bar_height: true, chat_messages: true, chat_steps: true, chat_controls: true, find_bar: true, page_messages: true, link_address: true, keyboard_click: true, plugins_window: true, built_in_pages: true, tab_preview: true }
+        Animations { tabs: true, press: true, nav_buttons: true, sound_bars: true, mini_player: true, space_highlight: true, pinned_popup: true, start_logo: true, command_bar: true, command_bar_selection: true, command_bar_height: true, chat_messages: true, chat_steps: true, chat_controls: true, find_bar: true, page_messages: true, link_address: true, keyboard_click: true, plugins_window: true, plugins_window_arrival: false, built_in_pages: true, tab_preview: true }
     }
 }
 
