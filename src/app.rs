@@ -80,6 +80,8 @@ pub enum UserEvent {
     LittleBarSlid(WindowId),
     /// Time to look where the mouse is over little windows whose page is still loading (`watch_little_tops`).
     LittleTopWatch,
+    /// Time to check the pointer is still on the tab whose preview card shows.
+    TabCardWatch,
     Menu(MenuId),
     Mcp(McpRequest),
     Tick,
@@ -572,6 +574,9 @@ pub struct App {
     tab_card: Option<WebView>,
     tab_card_shown: Option<Value>,
     tab_card_at: (f64, f64, bool),
+    /// The tab the card belongs to, in window points (x, y, w, h), and whether a `TabCardWatch` is on its way.
+    tab_card_tab: (f64, f64, f64, f64),
+    tab_card_watching: bool,
     /// Small pictures of tabs for that card as data: URLs, oldest first (at most TAB_PICTURES).
     tab_pictures: Vec<(TabId, String)>,
     /// Saved logins offered to a page, keyed by the nonce the page must echo back to fill one.
@@ -1915,6 +1920,8 @@ impl App {
             tab_card: None,
             tab_card_shown: None,
             tab_card_at: (0.0, 0.0, false),
+            tab_card_tab: (0.0, 0.0, 0.0, 0.0),
+            tab_card_watching: false,
             tab_pictures: Vec::new(),
             fill_offers: HashMap::new(),
             code_offers: HashMap::new(),
@@ -5237,6 +5244,7 @@ impl App {
         let origin = self.chrome.bounds().ok().map(|b| b.position.to_logical::<f64>(k)).map(|p| (p.x, p.y)).unwrap_or((0.0, 0.0));
         let n = |key: &str| rect[key].as_f64().unwrap_or(0.0);
         let (rx, ry, rw, rh) = (origin.0 + n("x"), origin.1 + n("y"), n("w"), n("h"));
+        self.tab_card_tab = (rx, ry, rw, rh);
         // The view has 10 points around the card for its shadow; the card itself keeps 4 points clear of the tab.
         self.tab_card_at = if top {
             (rx + rw / 2.0 - TAB_CARD_W / 2.0, ry + rh - 6.0, true)
@@ -5262,6 +5270,37 @@ impl App {
         let _ = card.evaluate_script(&format!("window.tabCard && tabCard.show({data})"));
         self.tab_card_shown = Some(data);
         self.place_tab_card(if picture { 290.0 } else { 100.0 });
+        self.watch_tab_card();
+    }
+
+    /// The sidebar misses the pointer leaving a tab now and then (onto the page, another view, out of the window, or the
+    /// tab redrawn under it), so while the card shows Valerie looks where the pointer is itself and hides the card once
+    /// it's off the tab.
+    fn watch_tab_card(&mut self) {
+        if self.tab_card_shown.is_none() || self.tab_card_watching {
+            return;
+        }
+        let w = &self.window;
+        let k = w.scale_factor();
+        let on_tab = match (w.cursor_position(), w.inner_position()) {
+            (Ok(m), Ok(at)) => {
+                let (x, y) = ((m.x - at.x as f64) / k, (m.y - at.y as f64) / k);
+                let (tx, ty, tw, th) = self.tab_card_tab;
+                (tx - 1.0..=tx + tw + 1.0).contains(&x) && (ty - 1.0..=ty + th + 1.0).contains(&y)
+            }
+            _ => false,
+        };
+        if !on_tab {
+            self.hide_tab_preview();
+            let _ = self.chrome.evaluate_script("window.valerie && valerie.hidePreview && valerie.hidePreview()");
+            return;
+        }
+        self.tab_card_watching = true;
+        let p = self.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            send(&p, UserEvent::TabCardWatch);
+        });
     }
 
     /// Put the card's view where it hangs, `h` points tall, inside the window.
@@ -11271,6 +11310,10 @@ impl App {
             UserEvent::DrawTimeout(id) => self.drawn(id),
             UserEvent::PrepareLittle => self.prepare_little(elwt),
             UserEvent::LittleBarSlid(id) => self.little_bar_slid(id),
+            UserEvent::TabCardWatch => {
+                self.tab_card_watching = false;
+                self.watch_tab_card();
+            }
             UserEvent::LittleTopWatch => {
                 self.little_top_watching = false;
                 self.watch_little_tops();
