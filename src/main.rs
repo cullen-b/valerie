@@ -458,6 +458,9 @@ fn check_new_settings(c: &Config) -> Vec<String> {
         if let Some(v) = &s.cookie_banners {
             one_of(&mut p, format!("sites.{site}: cookie_banners"), v, &["reject", "hide", "off"]);
         }
+        if let Some(v) = &s.strict_sites {
+            one_of(&mut p, format!("sites.{site}: strict_sites"), v, &["adapt", "off"]);
+        }
         if s.zoom.is_some_and(|z| !(25.0..=500.0).contains(&z)) {
             p.push(format!("sites.{site}: zoom is a percent from 25 to 500"));
         }

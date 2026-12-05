@@ -234,6 +234,9 @@ pub struct SiteSettings {
     pub cookie_banners: Option<String>,
     /// f-hint letters for buttons on this site, by what the button says ("Merge": "m").
     pub hints: Option<BTreeMap<String, String>>,
+    pub pdf_viewer: Option<bool>,
+    pub strict_sites: Option<String>,
+    pub slow_in_background: Option<bool>,
 }
 
 impl SiteSettings {
@@ -242,7 +245,7 @@ impl SiteSettings {
         macro_rules! take {
             ($($f:ident),*) => { $( if more.$f.is_some() { self.$f = more.$f.clone(); } )* };
         }
-        take!(camera, microphone, location, notifications, user_agent, zoom, autoplay, dark_mode, vim, links, unload, ad_blocking, popups, block_popups, cookie_banners, hints);
+        take!(camera, microphone, location, notifications, user_agent, zoom, autoplay, dark_mode, vim, links, unload, ad_blocking, popups, block_popups, cookie_banners, hints, pdf_viewer, strict_sites, slow_in_background);
     }
 }
 

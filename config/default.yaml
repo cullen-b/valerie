@@ -742,11 +742,16 @@ little_window:
 #     meet.google.com: { camera: allow, microphone: allow }
 #     youtube.com: { autoplay: false, zoom: 110, unload: false }
 #     news.ycombinator.com: { dark_mode: always }
-# Each site can set: camera, microphone, location, notifications (ask | allow | deny) · user_agent (text) · zoom (percent) ·
+#     trading.example.com: { slow_in_background: false, user_agent: chrome }
+# Each site can set: camera, microphone, location, notifications (ask | allow | deny) · user_agent (chrome | safari | your own
+# text; a site that says "browser not supported" or whose video won't play often needs the other one) · zoom (percent) ·
 # autoplay (true | false: video in tabs opened in the background) · dark_mode (off | always) · vim (true | false) ·
 # links ({ cmd_click: new_tab, … } like `links`) · unload (false keeps its tabs in memory) · ad_blocking (true | false)
 # · popups (window | tab) · block_popups (true | false: false lets the site open pop-ups without a click) · cookie_banners (reject | hide | off) · hints (your own f-hint letters for buttons, by what
-# they say, numbers ignored: { Merge: m, Approve: ap }; 1-4 letters or digits, and none may start another)
+# they say, numbers ignored: { Merge: m, Approve: ap }; 1-4 letters or digits, and none may start another) · pdf_viewer (false
+# = this site's PDFs open in the system's own view, e.g. forms that Valerie's viewer can't fill in) · strict_sites (adapt | off,
+# like pages.strict_sites, when a site breaks with Valerie's styles) · slow_in_background (false = its tabs keep full speed
+# while out of sight, for live dashboards, trading, chat or a stream; applies to tabs opened on it)
 sites: {}
 
 # Profiles keep cookies, logins and site data separate. Each space uses one profile.

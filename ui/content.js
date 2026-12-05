@@ -505,6 +505,11 @@ function withSite(c) {
   if (s.dark_mode) out.site_dark = s.dark_mode;
   if (s.location) out.location_here = s.location;
   if (s.hints) out.hint_pins = s.hints;
+  if (s.pdf_viewer != null || s.strict_sites) {
+    out.pages = { ...c.pages };
+    if (s.pdf_viewer != null) out.pages.pdf_viewer = s.pdf_viewer;
+    if (s.strict_sites) out.pages.strict_sites = s.strict_sites;
+  }
   return out;
 }
 

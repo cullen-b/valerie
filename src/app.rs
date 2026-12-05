@@ -2273,7 +2273,7 @@ impl App {
     /// Run `f` with a builder bound to the profile's isolated storage: a WKWebsiteDataStore on macOS,
     /// a WebContext data directory elsewhere.
     /// `mate`: a page whose web process this one shares (macOS; pages.share_process_by_site).
-    fn with_profile<R>(&mut self, profile: &str, mate: Option<TabId>, f: impl FnOnce(&Self, WebViewBuilder<'_>) -> R) -> R {
+    fn with_profile<R>(&mut self, profile: &str, mate: Option<TabId>, slow: bool, f: impl FnOnce(&Self, WebViewBuilder<'_>) -> R) -> R {
         #[cfg(target_os = "macos")]
         {
             use wry::{WebViewBuilderExtDarwin, WebViewBuilderExtMacos};
@@ -2281,14 +2281,14 @@ impl App {
             let mut base = WebViewBuilder::new().with_data_store_identifier(id);
             // With extensions loaded, pages get a configuration that has them (and the profile's storage).
             let mate = mate.and_then(|t| self.views.get(&t));
-            if let Some(c) = platform::page_configuration(id, crate::extensions::page_configuration(id), mate, self.config.pages.slow_background_tabs) {
+            if let Some(c) = platform::page_configuration(id, crate::extensions::page_configuration(id), mate, slow) {
                 base = base.with_webview_configuration(unsafe { objc2::rc::Retained::cast_unchecked(c) });
             }
             f(self, base)
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = mate;
+            let _ = (mate, slow);
             let dir = config::data_dir().join("profiles").join(profile);
             let mut ctx = self.contexts.remove(profile).unwrap_or_else(|| wry::WebContext::new(Some(dir)));
             self.protocol_taken.set(ctx.is_custom_protocol_registered("valerie"));
@@ -2540,6 +2540,7 @@ impl App {
         let profile = self.site_profile(&url).unwrap_or_else(|| self.profile_for(space));
         self.view_profiles.insert(tab, profile.clone());
         self.view_agents.insert(tab, self.agent_for_url(&url));
+        let slow = self.site_settings(&url).slow_in_background.unwrap_or(self.config.pages.slow_background_tabs);
         let site = site_of(&url).filter(|_| self.config.pages.share_process_by_site);
         let mate = site.and_then(|site| {
             self.views.keys().copied().find(|t| {
@@ -2558,12 +2559,12 @@ impl App {
                 let base = WebViewBuilder::new().with_webview_configuration(unsafe { objc2::rc::Retained::cast_unchecked(c) });
                 self.page_builder(base, Target::Tab(tab), &url).child_of(&self.window)
             }
-            _ => self.with_profile(&profile, mate, |app, base| app.page_builder(base, Target::Tab(tab), &url).child_of(&app.window)),
+            _ => self.with_profile(&profile, mate, slow, |app, base| app.page_builder(base, Target::Tab(tab), &url).child_of(&app.window)),
         };
         // Some WebKit versions refuse to share a page's process; the page then gets one of its own.
         if let (Err(e), Some(_)) = (&built, mate) {
             crate::log::line("page", format!("couldn't share a web process with the site's other tab ({e}); using its own"));
-            built = self.with_profile(&profile, None, |app, base| app.page_builder(base, Target::Tab(tab), &url).child_of(&app.window));
+            built = self.with_profile(&profile, None, slow, |app, base| app.page_builder(base, Target::Tab(tab), &url).child_of(&app.window));
         }
         match built {
             Ok(v) => {
@@ -4065,8 +4066,11 @@ impl App {
     /// The user agent for an address: its site's own (`sites:`), else Chrome's on YouTube (pages.youtube_downloads), else
     /// user_agent, else Safari's.
     fn agent_for_url(&self, url: &str) -> String {
-        if let Some(a) = self.site_settings(url).user_agent.filter(|a| !a.trim().is_empty()) {
-            return a;
+        match self.site_settings(url).user_agent.as_deref().map(str::trim) {
+            Some("chrome") => return platform::chrome_user_agent(),
+            Some("safari") => return platform::safari_user_agent(),
+            Some(a) if !a.is_empty() => return a.to_string(),
+            _ => {}
         }
         let p = &self.config.pages;
         if p.youtube_downloads && crate::plugins::matches(&["youtube.com".into()], url) && !p.youtube_downloads_except.iter().any(|e| crate::plugins::matches(std::slice::from_ref(e), url)) {
@@ -5722,7 +5726,8 @@ impl App {
             self.protocol_taken.set(false);
             place(self.page_builder(WebViewBuilder::new().with_incognito(true), Target::Little(id, 0), url))
         } else {
-            self.with_profile(&profile, None, |app, base| place(app.page_builder(base, Target::Little(id, 0), url)))
+            let slow = self.config.pages.slow_background_tabs;
+            self.with_profile(&profile, None, slow, |app, base| place(app.page_builder(base, Target::Little(id, 0), url)))
         };
         let p = self.proxy.clone();
         let bar = platform::ui_builder(&self.chrome)
@@ -5761,7 +5766,8 @@ impl App {
             self.protocol_taken.set(false);
             place(self, WebViewBuilder::new().with_incognito(true))
         } else {
-            self.with_profile(&profile, None, place)
+            let slow = self.config.pages.slow_background_tabs;
+            self.with_profile(&profile, None, slow, place)
         };
         let view = match view {
             Ok(v) => v,
@@ -7148,7 +7154,8 @@ impl App {
         self.close_peek();
         let (x, y, w, h) = self.peek_rect();
         let profile = self.site_profile(url).unwrap_or_else(|| self.profile_for(self.state.active_space));
-        let built = self.with_profile(&profile, None, |app, base| {
+        let slow = self.config.pages.slow_background_tabs;
+        let built = self.with_profile(&profile, None, slow, |app, base| {
             app.page_builder(base, Target::Peek, url).with_visible(true).with_bounds(rect(x, y, w, h)).child_of(&app.window)
         });
         let view = match built {
@@ -10121,8 +10128,11 @@ impl App {
                 });
             }
             (Source::Page(target), "pdf_viewer") => {
-                let Some(v) = self.view_for(target).filter(|_| self.config.pages.pdf_viewer) else { return };
+                let Some(v) = self.view_for(target) else { return };
                 let url = platform::page_url(v).unwrap_or_default();
+                if !self.site_settings(&url).pdf_viewer.unwrap_or(self.config.pages.pdf_viewer) {
+                    return;
+                }
                 // A file:// page can't read itself, so a PDF on this computer comes with its bytes.
                 let data = if url.starts_with("file:") {
                     let file = url::Url::parse(&url).ok().and_then(|u| u.to_file_path().ok());
