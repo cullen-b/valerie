@@ -10,6 +10,17 @@
     if (Symbol[name] === undefined) Object.defineProperty(Symbol, name, { value: Symbol.for("Symbol." + name) });
   }
 
+  // Older WebKit lacks scripting.ExecutionWorld; Bitwarden reads it on every autofill injection and gives up without it.
+  // WebKit makes a fresh scripting object once nothing holds the old one, so the patched one is kept alive here.
+  const kept = [];
+  for (const api of [root.chrome, root.browser]) {
+    const s = api && api.scripting;
+    if (s && !s.ExecutionWorld) {
+      try { Object.defineProperty(s, "ExecutionWorld", { value: Object.freeze({ ISOLATED: "ISOLATED", MAIN: "MAIN" }) }); kept.push(api, s); } catch (_) {}
+    }
+  }
+  if (kept.length) Object.defineProperty(root, "__valerieKept", { value: kept });
+
   // WebKit gives the background worker the user agent of the last web page, Safari's. A Chrome build that sees it
   // takes its Safari path: Bitwarden's then asks a Safari app for an answer thousands of times a second and never starts.
   const nav = root.navigator;
