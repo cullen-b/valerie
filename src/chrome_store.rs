@@ -14,6 +14,8 @@ const SHIM_FILE: &str = "valerie-shim.js";
 const STAMP: &str = ".valerie-shim";
 const START: &str = "/* Valerie: Chrome behaviour WebKit lacks (ui/extension-shim.js) */";
 const END: &str = "/* Valerie: end of shim */";
+/// Mirrors `ext_more::SIGN_IN_PAGE` (that module is Mac-only).
+const SIGN_IN_PAGE: &str = "valerie-sign-in.html";
 const TAG: &str = "<script src=\"/valerie-shim.js\"></script>";
 
 /// The extension's ID from a store link or a bare ID.
@@ -181,6 +183,8 @@ pub fn prepare(dir: &Path, log_pages: bool) -> Result<()> {
         let out = if module && bg["service_worker"].is_string() { format!("import \"/{SHIM_FILE}\";\n{rest}") } else { format!("{START}\n{script}\n{END}\n{rest}") };
         std::fs::write(&path, out)?;
     }
+    // A page of its own for Valerie to reach the background through (src/ext_more.rs, `sign_in`).
+    std::fs::write(dir.join(SIGN_IN_PAGE), "<!doctype html><html><head><meta charset=\"utf-8\"></head></html>\n")?;
     let mut pages = vec![];
     html_files(dir, &mut pages);
     for p in pages {

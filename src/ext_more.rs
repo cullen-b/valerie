@@ -1,0 +1,390 @@
+//! What Chrome gives extensions and WebKit's engine leaves to the browser (macOS): answers to the extension shim
+//! (ui/extension-shim.js) for idle, clipboard, notifications, offscreen documents and side panels; extensions' items in
+//! a page's right-click menu; and their keyboard shortcuts.
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::{class, msg_send, sel};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+/// The shim asks with `chrome.tabs.create` for an address under this one; the answer comes back in the error it gets.
+pub const ADDRESS: &str = "https://valerie.invalid/";
+const REPLY: &str = "VALERIE_REPLY:";
+const REPLY_END: &str = ":VALERIE_END";
+
+thread_local! {
+    /// Offscreen documents (chrome.offscreen), one per extension: pages that run out of sight.
+    static OFFSCREEN: RefCell<HashMap<String, Retained<AnyObject>>> = RefCell::new(HashMap::new());
+    /// The side panel showing for each extension.
+    static PANELS: RefCell<HashMap<String, Retained<AnyObject>>> = RefCell::new(HashMap::new());
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventSourceSecondsSinceLastEventType(state: i32, kind: u32) -> f64;
+    fn CGSessionCopyCurrentDictionary() -> *mut AnyObject;
+}
+
+/// The error WebKit hands back to the shim, carrying the answer.
+pub fn reply(answer: &Value) -> Retained<AnyObject> {
+    // WebKit adds a full stop to the message, so the answer ends with a marker.
+    let text = NSString::from_str(&format!("{REPLY}{answer}{REPLY_END}"));
+    let key = NSString::from_str("NSLocalizedDescription");
+    let domain = NSString::from_str("Valerie");
+    unsafe {
+        let info: *mut AnyObject = msg_send![class!(NSDictionary), dictionaryWithObject: &*text, forKey: &*key];
+        let e: *mut AnyObject = msg_send![class!(NSError), errorWithDomain: &*domain, code: 1isize, userInfo: info];
+        Retained::retain(e).expect("NSError")
+    }
+}
+
+/// Whether the extension's manifest asks for `permission` (read from the manifest: WebKit drops ones it doesn't know).
+fn asks_for(ctx: *mut AnyObject, permission: &str) -> bool {
+    unsafe {
+        let ext: *mut AnyObject = msg_send![ctx, webExtension];
+        if ext.is_null() {
+            return false;
+        }
+        let manifest: *mut AnyObject = msg_send![ext, manifest];
+        let perms: *mut AnyObject = if manifest.is_null() { manifest } else { msg_send![manifest, objectForKey: &*NSString::from_str("permissions")] };
+        let is_list: bool = !perms.is_null() && msg_send![perms, isKindOfClass: class!(NSArray)];
+        is_list && msg_send![perms, containsObject: &*NSString::from_str(permission)]
+    }
+}
+
+/// Whether `url` is one of this extension's own pages.
+fn own_page(ctx: *mut AnyObject, url: &str) -> bool {
+    unsafe {
+        let base: *mut AnyObject = msg_send![ctx, baseURL];
+        let s: *mut NSString = if base.is_null() { std::ptr::null_mut() } else { msg_send![base, absoluteString] };
+        !s.is_null() && url.starts_with(&(*s).to_string())
+    }
+}
+
+/// "active", "idle" (no input for `threshold` seconds) or "locked", as chrome.idle reports it.
+fn idle_state(threshold: f64) -> &'static str {
+    unsafe {
+        let session = CGSessionCopyCurrentDictionary();
+        if !session.is_null() {
+            let locked: *mut AnyObject = msg_send![session, objectForKey: &*NSString::from_str("CGSSessionScreenIsLocked")];
+            let locked = !locked.is_null() && msg_send![locked, boolValue];
+            let _: () = msg_send![session, release];
+            if locked {
+                return "locked";
+            }
+        }
+        if CGEventSourceSecondsSinceLastEventType(0, u32::MAX) >= threshold.max(15.0) { "idle" } else { "active" }
+    }
+}
+
+fn pasteboard() -> *mut AnyObject {
+    unsafe { msg_send![class!(NSPasteboard), generalPasteboard] }
+}
+
+/// Answer one request from the shim of the extension `name` (`url` is the address it asked to open).
+pub fn answer(name: &str, ctx: *mut AnyObject, url: &str, ask: &dyn Fn(crate::extensions::Ask)) -> Value {
+    let Ok(u) = url::Url::parse(url) else { return json!({ "error": "bad request" }) };
+    let what = u.path().trim_start_matches('/').to_string();
+    let args: Value = u.query_pairs().find(|(k, _)| k == "q").and_then(|(_, v)| serde_json::from_str(&v).ok()).unwrap_or_default();
+    let text = |k: &str| args[k].as_str().unwrap_or("").to_string();
+    match what.as_str() {
+        "idle" => json!({ "state": idle_state(args["threshold"].as_f64().unwrap_or(60.0)) }),
+        "clipboard_read" if asks_for(ctx, "clipboardRead") => unsafe {
+            let s: *mut NSString = msg_send![pasteboard(), stringForType: &*NSString::from_str("public.utf8-plain-text")];
+            json!({ "text": if s.is_null() { String::new() } else { (*s).to_string() } })
+        },
+        "clipboard_write" if asks_for(ctx, "clipboardWrite") => unsafe {
+            let pb = pasteboard();
+            let _: isize = msg_send![pb, clearContents];
+            let ok: bool = msg_send![pb, setString: &*NSString::from_str(&text("text")), forType: &*NSString::from_str("public.utf8-plain-text")];
+            json!({ "ok": ok })
+        },
+        "notify" if asks_for(ctx, "notifications") => {
+            ask(crate::extensions::Ask::Notify { name: name.to_string(), title: text("title"), message: text("message") });
+            json!({ "ok": true })
+        }
+        "offscreen_open" if asks_for(ctx, "offscreen") => {
+            let page = text("url");
+            if !own_page(ctx, &page) {
+                return json!({ "error": "an offscreen document must be one of the extension's own pages" });
+            }
+            if OFFSCREEN.with_borrow(|o| o.contains_key(name)) {
+                return json!({ "error": "Only a single offscreen document may be created." });
+            }
+            match hidden_page(ctx, &page) {
+                Some(v) => {
+                    OFFSCREEN.with_borrow_mut(|o| o.insert(name.to_string(), v));
+                    json!({ "ok": true })
+                }
+                None => json!({ "error": "the offscreen document couldn't be made" }),
+            }
+        }
+        "offscreen_close" => {
+            let gone = OFFSCREEN.with_borrow_mut(|o| o.remove(name));
+            if let Some(v) = &gone {
+                unsafe { close_page(v) };
+            }
+            json!({ "ok": gone.is_some() })
+        }
+        "offscreen_has" => json!({ "open": OFFSCREEN.with_borrow(|o| o.contains_key(name)) }),
+        "side_panel_open" if asks_for(ctx, "sidePanel") => {
+            let page = text("url");
+            if !own_page(ctx, &page) {
+                return json!({ "error": "a side panel must be one of the extension's own pages" });
+            }
+            ask(crate::extensions::Ask::Panel { name: name.to_string(), url: page });
+            json!({ "ok": true })
+        }
+        "side_panel_close" => {
+            if let Some(p) = PANELS.with_borrow_mut(|p| p.remove(name)) {
+                unsafe {
+                    let _: () = msg_send![&*p, close];
+                }
+            }
+            json!({ "ok": true })
+        }
+        _ => json!({ "error": format!("Valerie can't do “{what}” for this extension") }),
+    }
+}
+
+/// A page of the extension, loaded in a web view that isn't shown anywhere.
+fn hidden_page(ctx: *mut AnyObject, url: &str) -> Option<Retained<AnyObject>> {
+    unsafe {
+        let config: *mut AnyObject = msg_send![ctx, webViewConfiguration];
+        if config.is_null() {
+            return None;
+        }
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 600.0));
+        let this: *mut AnyObject = msg_send![class!(WKWebView), alloc];
+        let view: Option<Retained<AnyObject>> = Retained::from_raw(msg_send![this, initWithFrame: frame, configuration: config]);
+        let view = view?;
+        let u: *mut AnyObject = msg_send![class!(NSURL), URLWithString: &*NSString::from_str(url)];
+        if u.is_null() {
+            return None;
+        }
+        let req: *mut AnyObject = msg_send![class!(NSURLRequest), requestWithURL: u];
+        let _: *mut AnyObject = msg_send![&*view, loadRequest: req];
+        Some(view)
+    }
+}
+
+unsafe fn close_page(view: &AnyObject) {
+    let blank: *mut AnyObject = msg_send![class!(NSURL), URLWithString: &*NSString::from_str("about:blank")];
+    let req: *mut AnyObject = msg_send![class!(NSURLRequest), requestWithURL: blank];
+    let _: *mut AnyObject = msg_send![view, loadRequest: req];
+}
+
+/// Show the extension's side panel page in a panel next to `x, y` of `view`, `height` points tall.
+pub fn show_panel(name: &str, ctx: *mut AnyObject, url: &str, view: *mut AnyObject, x: f64, y: f64, height: f64) {
+    if let Some(p) = PANELS.with_borrow_mut(|p| p.remove(name)) {
+        unsafe {
+            let _: () = msg_send![&*p, close];
+        }
+    }
+    let Some(page) = hidden_page(ctx, url) else { return };
+    unsafe {
+        let size = NSSize::new(380.0, height.max(300.0));
+        let _: () = msg_send![&*page, setFrame: NSRect::new(NSPoint::new(0.0, 0.0), size)];
+        let vc: *mut AnyObject = msg_send![class!(NSViewController), new];
+        let _: () = msg_send![vc, setView: &*page];
+        let pop: *mut AnyObject = msg_send![class!(NSPopover), new];
+        let _: () = msg_send![pop, setContentViewController: vc];
+        let _: () = msg_send![vc, release];
+        let _: () = msg_send![pop, setContentSize: size];
+        // NSPopoverBehaviorTransient: a click elsewhere closes it.
+        let _: () = msg_send![pop, setBehavior: 1isize];
+        let rect = NSRect::new(NSPoint::new(x, y), NSSize::new(1.0, 1.0));
+        let _: () = msg_send![pop, showRelativeToRect: rect, ofView: view, preferredEdge: 1usize];
+        if let Some(p) = Retained::from_raw(pop) {
+            PANELS.with_borrow_mut(|m| m.insert(name.to_string(), p));
+        }
+    }
+}
+
+/// Forget an extension's out-of-sight pages (it was turned off).
+pub fn forget(name: &str) {
+    SIGN_IN_PAGES.with_borrow_mut(|p| p.retain(|(n, _)| n != name));
+    if let Some(v) = OFFSCREEN.with_borrow_mut(|o| o.remove(name)) {
+        unsafe { close_page(&v) };
+    }
+    if let Some(p) = PANELS.with_borrow_mut(|p| p.remove(name)) {
+        unsafe {
+            let _: () = msg_send![&*p, close];
+        }
+    }
+}
+
+static mut MENU_BEFORE: Option<Imp> = None;
+
+/// Extensions' items (`contextMenus`) at the end of every page's right-click menu.
+pub fn add_to_page_menus() {
+    type WillOpen = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject);
+    unsafe extern "C-unwind" fn will_open(this: *mut AnyObject, s: Sel, menu: *mut AnyObject, event: *mut AnyObject) {
+        if let Some(before) = unsafe { MENU_BEFORE } {
+            let f: WillOpen = unsafe { std::mem::transmute(before) };
+            unsafe { f(this, s, menu, event) };
+        }
+        let items = crate::extensions::menu_items_for_view(this);
+        if items.is_empty() || menu.is_null() {
+            return;
+        }
+        unsafe {
+            let sep: *mut AnyObject = msg_send![class!(NSMenuItem), separatorItem];
+            let _: () = msg_send![menu, addItem: sep];
+            for item in items {
+                let _: () = msg_send![menu, addItem: item];
+            }
+        }
+    }
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        let Some(cls) = AnyClass::get(c"WryWebView").or_else(|| AnyClass::get(c"WKWebView")) else { return };
+        let s = sel!(willOpenMenu:withEvent:);
+        let new: Imp = std::mem::transmute::<WillOpen, Imp>(will_open);
+        let cls_ptr = cls as *const AnyClass as *mut AnyClass;
+        let existing = objc2::ffi::class_getInstanceMethod(cls_ptr, s);
+        if objc2::ffi::class_addMethod(cls_ptr, s, new, c"v@:@@".as_ptr()).as_bool() {
+            // Added on this class: the inherited one (WKWebView's) runs first.
+            MENU_BEFORE = if existing.is_null() { None } else { objc2::ffi::method_getImplementation(existing) };
+        } else {
+            let own = objc2::ffi::class_getInstanceMethod(cls_ptr, s);
+            MENU_BEFORE = objc2::ffi::method_setImplementation(own as *mut _, new);
+        }
+    });
+}
+
+/// Whether the app's menus already use this key (Valerie's own shortcuts win over extensions').
+fn menus_use(menu: *mut AnyObject, key: &str, mods: usize) -> bool {
+    if menu.is_null() {
+        return false;
+    }
+    unsafe {
+        let n: isize = msg_send![menu, numberOfItems];
+        for i in 0..n {
+            let item: *mut AnyObject = msg_send![menu, itemAtIndex: i];
+            let k: *mut NSString = msg_send![item, keyEquivalent];
+            let m: usize = msg_send![item, keyEquivalentModifierMask];
+            if !k.is_null() && (*k).to_string().to_lowercase() == key && (m & 0x1E0000) == mods {
+                return true;
+            }
+            let sub: *mut AnyObject = msg_send![item, submenu];
+            if menus_use(sub, key, mods) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Extensions' keyboard shortcuts (`commands`): a key press that matches one runs it, unless Valerie's menus use it.
+pub fn watch_shortcuts() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let watch = block2::RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
+            let contexts = crate::extensions::contexts();
+            if contexts.is_empty() {
+                return event;
+            }
+            unsafe {
+                let mods: usize = msg_send![event, modifierFlags];
+                let mods = mods & 0x1E0000;
+                if mods & 0x1C0000 == 0 {
+                    // Without ⌘, ⌥ or ⌃ it's typing, not a shortcut.
+                    return event;
+                }
+                for (_, ctx) in &contexts {
+                    let cmd: *mut AnyObject = msg_send![&**ctx, commandForEvent: event];
+                    if cmd.is_null() {
+                        continue;
+                    }
+                    let k: *mut NSString = msg_send![event, charactersIgnoringModifiers];
+                    let key = if k.is_null() { String::new() } else { (*k).to_string().to_lowercase() };
+                    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                    let main: *mut AnyObject = msg_send![app, mainMenu];
+                    if menus_use(main, &key, mods) {
+                        return event;
+                    }
+                    let _: () = msg_send![&**ctx, performCommand: cmd];
+                    return std::ptr::null_mut();
+                }
+            }
+            event
+        });
+        unsafe {
+            // NSEventMaskKeyDown
+            let _: *mut AnyObject = msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: 1u64 << 10, handler: &*watch];
+        }
+        std::mem::forget(watch);
+    });
+}
+
+thread_local! {
+    /// A hidden page per extension that fills in HTTP sign-in (webRequestAuthProvider): how Valerie reaches its background.
+    static SIGN_IN_PAGES: RefCell<Vec<(String, Retained<AnyObject>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The page that ui/extension-shim.js runs in for `sign_in` (written by `chrome_store::prepare`).
+pub const SIGN_IN_PAGE: &str = "valerie-sign-in.html";
+
+/// A loaded extension that answers HTTP sign-in gets its hidden page now, so it's ready when a site asks.
+pub fn loaded(name: &str, ctx: *mut AnyObject, shimmed: bool) {
+    if !shimmed || !asks_for(ctx, "webRequestAuthProvider") {
+        return;
+    }
+    let base = unsafe {
+        let b: *mut AnyObject = msg_send![ctx, baseURL];
+        let s: *mut NSString = if b.is_null() { std::ptr::null_mut() } else { msg_send![b, absoluteString] };
+        if s.is_null() { return } else { (*s).to_string() }
+    };
+    if let Some(page) = hidden_page(ctx, &format!("{base}{SIGN_IN_PAGE}")) {
+        SIGN_IN_PAGES.with_borrow_mut(|p| p.push((name.to_string(), page)));
+    }
+}
+
+/// What a site asking for a name and password told WebKit (becomes webRequest.onAuthRequired's details).
+pub struct SignIn {
+    pub url: String,
+    pub host: String,
+    pub port: isize,
+    pub scheme: String,
+    pub realm: String,
+}
+
+/// Ask each extension that fills in HTTP sign-in for a name and password, one after another; `answer` gets the first.
+pub fn sign_in(ask: SignIn, answer: Box<dyn FnOnce(Option<(String, String)>)>) {
+    let pages: Vec<Retained<AnyObject>> = SIGN_IN_PAGES.with_borrow(|p| p.iter().map(|(_, v)| v.clone()).collect());
+    let details = json!({ "url": ask.url, "scheme": ask.scheme, "realm": ask.realm, "challenger": { "host": ask.host, "port": ask.port } });
+    next(pages, details.to_string(), answer);
+}
+
+fn next(mut pages: Vec<Retained<AnyObject>>, details: String, answer: Box<dyn FnOnce(Option<(String, String)>)>) {
+    let Some(page) = pages.pop() else { return answer(None) };
+    let once = RefCell::new(Some((pages, details.clone(), answer)));
+    let block = block2::RcBlock::new(move |result: *mut AnyObject, err: *mut AnyObject| {
+        let Some((pages, details, answer)) = once.borrow_mut().take() else { return };
+        if !err.is_null() {
+            let why: *mut NSString = unsafe { msg_send![err, localizedDescription] };
+            crate::log::line("extensions", format!("an extension couldn't be asked for a sign-in: {}", unsafe { why.as_ref() }.map(|w| w.to_string()).unwrap_or_default()));
+        }
+        let text = unsafe {
+            let is_text: bool = !result.is_null() && msg_send![result, isKindOfClass: class!(NSString)];
+            if is_text { (*(result as *mut NSString)).to_string() } else { String::new() }
+        };
+        let v: Value = serde_json::from_str(&text).unwrap_or_default();
+        let c = &v["authCredentials"];
+        match (c["username"].as_str(), c["password"].as_str()) {
+            (Some(u), Some(p)) => answer(Some((u.to_string(), p.to_string()))),
+            _ => next(pages, details, answer),
+        }
+    });
+    unsafe {
+        let body = NSString::from_str("return JSON.stringify(await window.__valerieSignIn(JSON.parse(d)) || {});");
+        let key = NSString::from_str("d");
+        let value = NSString::from_str(&details);
+        let args: *mut AnyObject = msg_send![class!(NSDictionary), dictionaryWithObject: &*value, forKey: &*key];
+        let world: *mut AnyObject = msg_send![class!(WKContentWorld), pageWorld];
+        let _: () = msg_send![&*page, callAsyncJavaScript: &*body, arguments: args, inFrame: std::ptr::null_mut::<AnyObject>(), inContentWorld: world, completionHandler: &*block];
+    }
+}

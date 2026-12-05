@@ -16081,6 +16081,16 @@ impl App {
             }
             Ask::FocusWindow => self.show_main(),
             Ask::Popup(name) => self.show_extension_popup(&name, false),
+            Ask::Notify { name, title, message } => {
+                let who = if title.is_empty() { self.extension_title(&name) } else { title };
+                self.toast(&if message.is_empty() { who } else { format!("{who}: {message}") });
+            }
+            Ask::Panel { name, url } => self.show_extension_panel(&name, &url),
+            Ask::Permissions { name, what, reply } => {
+                let title = format!("Let “{}” have more access?", self.extension_title(&name));
+                let body = format!("It asks for: {what}.");
+                platform::ask(&self.chrome, &title, &body, "Allow", "Don't Allow", move |ok| crate::extensions::permission_answer(reply, ok));
+            }
         }
     }
 
@@ -16122,6 +16132,26 @@ impl App {
             return;
         }
         self.show_extension_popup(name, true);
+    }
+
+    /// An extension's name as it calls itself (its folder name when it can't be read).
+    fn extension_title(&self, name: &str) -> String {
+        crate::extensions::find(&crate::extensions::dir(&self.config.extensions)).into_iter().find(|e| e.name == name).map(|e| e.title).unwrap_or_else(|| name.to_string())
+    }
+
+    /// chrome.sidePanel: the extension's page in a panel at the right of the page area.
+    fn show_extension_panel(&mut self, name: &str, url: &str) {
+        #[cfg(target_os = "macos")]
+        {
+            use wry::WebViewExtMacOS;
+            let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+            let (x, y, w, h) = self.content_area(size.width, size.height);
+            let v = self.chrome.webview();
+            let ptr = objc2::rc::Retained::as_ptr(&v) as *mut objc2::runtime::AnyObject;
+            crate::extensions::show_panel(name, url, ptr, x + w - 24.0, y + 8.0, h - 40.0);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (name, url);
     }
 
     /// `toggle`: the button was pressed, so a popup that's showing closes.

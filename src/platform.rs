@@ -1019,6 +1019,32 @@ mod mac {
             let host = text(msg_send![space, host]);
             let secure: bool = msg_send![space, receivesCredentialSecurely];
             let done = done.copy();
+            if failures > 0 {
+                return show(wv, host, secure, failures, done);
+            }
+            // A password manager extension (webRequestAuthProvider) may have the name and password: it's asked first.
+            let response: *mut AnyObject = msg_send![ch, failureResponse];
+            let at: *mut AnyObject = if response.is_null() { response } else { msg_send![response, URL] };
+            let url = if at.is_null() { String::new() } else { text(msg_send![at, absoluteString]) };
+            let scheme = if method.ends_with("Digest") { "digest" } else if method.ends_with("NTLM") { "ntlm" } else { "basic" };
+            let realm: *mut NSString = msg_send![space, realm];
+            let ask_ext = crate::ext_more::SignIn { url, host: host.clone(), port: msg_send![space, port], scheme: scheme.into(), realm: if realm.is_null() { String::new() } else { (*realm).to_string() } };
+            let _: *mut AnyObject = msg_send![wv, retain];
+            crate::ext_more::sign_in(ask_ext, Box::new(move |found| unsafe {
+                match found {
+                    Some((n, p)) => {
+                        crate::log::line("page", format!("{host} asked for a name and password: an extension filled it in"));
+                        let (n, p) = (NSString::from_str(&n), NSString::from_str(&p));
+                        let cred: *mut AnyObject = msg_send![class!(NSURLCredential), credentialWithUser: &*n, password: &*p, persistence: 1usize];
+                        done.call((0, cred));
+                    }
+                    None => show(wv, host, secure, failures, done),
+                }
+                let _: () = msg_send![wv, release];
+            }));
+        }
+        /// Valerie's own sign-in box, once the page can be seen.
+        unsafe fn show(wv: *mut AnyObject, host: String, secure: bool, failures: isize, done: block2::RcBlock<dyn Fn(isize, *mut AnyObject)>) {
             let hidden: bool = msg_send![wv, isHiddenOrHasHiddenAncestor];
             if !hidden {
                 return ask(wv, host, secure, failures, done);

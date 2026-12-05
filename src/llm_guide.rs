@@ -719,10 +719,15 @@ Valerie asks the user once before loading each one. `"{exe}" extensions` lists t
 **What works:** page scripts and styles, the background script, `tabs` and `windows` (which tab you're on, opening,
 switching and closing tabs), `scripting`, `storage` (kept across restarts), `alarms`, `cookies`, `webRequest`,
 `webNavigation`, `declarativeNetRequest` (content blocking), `clipboardWrite`, native messaging for Safari extensions
-from an app, popups and options pages (type the extension's name in the command bar, or "Extensions" there; `extensions.in_command_bar`).
-**What doesn't:** Chrome-only APIs such as `offscreen`, `sidePanel`, `notifications`, `idle`, `identity`, `downloads`,
-`bookmarks`, `history` and `debugger`; extensions' right-click menu items and keyboard shortcuts (not shown in Valerie
-yet); permissions an extension asks for after it's loaded; badges on a toolbar button (Valerie has no per-extension
+from an app, popups and options pages (type the extension's name in the command bar, or "Extensions" there; `extensions.in_command_bar`),
+extensions' right-click menu items (at the end of a page's right-click menu), their keyboard shortcuts (Valerie's own
+shortcuts win a clash), and permissions they ask for later (Valerie asks the user). Chrome Web Store extensions also get
+Chrome's `idle`, `notifications` (shown as Valerie notices), `offscreen`, `sidePanel` (a panel at the right of the page),
+`clipboardRead` and `webRequestAuthProvider` (a site's name-and-password prompt asks the extension first), done by Valerie
+(`ui/extension-shim.js`, `src/ext_more.rs`). With `extensions.log_page_problems`, an extension page that can't load a
+file or stays on its loading screen says why in Valerie's log (area `extensions`).
+**What doesn't:** other Chrome-only APIs such as `identity`, `downloads`, `bookmarks`, `history`, `privacy` and
+`debugger`; clicks on an extension's notification; badges on a toolbar button (Valerie has no per-extension
 toolbar buttons: popups open from the command bar or "Manage Extensions"); private windows (they run without extensions). Valerie names what won't work in
 each extension when it asks to load it.
 

@@ -32,28 +32,26 @@ const ENGINE_PERMISSIONS: &[&str] = &[
     "webNavigation", "webRequest",
 ];
 
+/// Chrome permissions Valerie fills in for Chrome Web Store extensions (ui/extension-shim.js, src/ext_more.rs).
+const SHIM_PERMISSIONS: &[&str] = &["clipboardRead", "idle", "notifications", "offscreen", "sidePanel", "webRequestAuthProvider"];
+
 /// What an extension's manifest asks for that won't work in Valerie: permissions the engine lacks, and parts Valerie
-/// doesn't show yet. Empty when everything it declares is covered.
-pub fn limits(m: &Value) -> Vec<String> {
+/// doesn't show yet. Empty when everything it declares is covered. `shimmed`: it gets Valerie's Chrome fill-ins.
+pub fn limits(m: &Value, shimmed: bool) -> Vec<String> {
     let chrome_only: Vec<&str> = m["permissions"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .filter(|p| !p.contains("://") && *p != "<all_urls>" && !ENGINE_PERMISSIONS.contains(p))
+        .filter(|p| !(shimmed && SHIM_PERMISSIONS.contains(p)))
         .collect();
     let mut out = Vec::new();
     if !chrome_only.is_empty() {
         out.push(format!("Chrome-only features ({})", chrome_only.join(", ")));
     }
     let perms = |name: &str| m["permissions"].as_array().is_some_and(|a| a.iter().any(|p| p == name));
-    if perms("contextMenus") || perms("menus") {
-        out.push("right-click menu items".into());
-    }
-    if m["commands"].as_object().is_some_and(|c| !c.is_empty()) {
-        out.push("keyboard shortcuts".into());
-    }
-    if (m.get("side_panel").is_some() || m.get("sidebar_action").is_some()) && !perms("sidePanel") {
+    if (m.get("side_panel").is_some() && !(shimmed && perms("sidePanel"))) || m.get("sidebar_action").is_some() {
         out.push("a side panel".into());
     }
     if m.get("devtools_page").is_some() {
@@ -61,9 +59,6 @@ pub fn limits(m: &Value) -> Vec<String> {
     }
     if m.get("chrome_url_overrides").is_some() {
         out.push("replacing Chrome pages (new tab, history)".into());
-    }
-    if m["optional_permissions"].as_array().is_some_and(|a| !a.is_empty()) {
-        out.push("permissions it asks for later".into());
     }
     out
 }
@@ -189,7 +184,7 @@ pub fn find(root: &Path) -> Vec<Found> {
             let button = ["action", "browser_action", "page_action"].iter().any(|k| m.get(*k).is_some());
             let options = m.get("options_page").is_some() || m.get("options_ui").is_some();
             let description = manifest_text(&m, "description", &base);
-            let limits = limits(&m);
+            let limits = limits(&m, !appex && dir.join(".chrome-web-store-id").is_file());
             Some(Found { name, dir, title, description, version: m["version"].as_str().unwrap_or("").to_string(), wants, print: crate::blocking::hash(&text), button, options, appex, limits })
         })
         .collect();
@@ -208,6 +203,12 @@ pub enum Ask {
     FocusWindow,
     /// Show this extension's popup (by folder name).
     Popup(String),
+    /// chrome.notifications: show this as a notice.
+    Notify { name: String, title: String, message: String },
+    /// chrome.sidePanel: show this page of the extension in a panel.
+    Panel { name: String, url: String },
+    /// permissions.request: ask whether it may have these; answer with `permission_answer(reply, allowed)`.
+    Permissions { name: String, what: String, reply: u64 },
 }
 
 /// The extension an address belongs to (its host), for `webkit-extension://` addresses.
@@ -273,6 +274,8 @@ mod mac {
                     msg_send![this, initWithConfiguration: config]
                 };
                 if let Some(ctrl) = &made {
+                    crate::ext_more::add_to_page_menus();
+                    crate::ext_more::watch_shortcuts();
                     let d = bridge::delegate();
                     unsafe {
                         let _: () = msg_send![&**ctrl, setDelegate: &*d];
@@ -316,12 +319,17 @@ mod mac {
         }
     }
 
+    /// Loaded extensions: (folder name, context).
+    pub fn contexts() -> Vec<(String, Retained<AnyObject>)> {
+        LOADED.with(|l| l.borrow().clone())
+    }
+
     /// The folder name of a loaded extension's context.
     fn name_of(ctx: *mut AnyObject) -> Option<String> {
         LOADED.with(|l| l.borrow().iter().find(|(_, c)| std::ptr::eq(Retained::as_ptr(c), ctx)).map(|(n, _)| n.clone()))
     }
 
-    pub use bridge::{connect, opened, sync};
+    pub use bridge::{connect, menu_items_for_view, opened, permission_answer, sync};
 
     /// Valerie's one window and its tabs, as WebKit's extension engine asks about them: without this, extensions can't
     /// tell which page you're on (`tabs.query`), message it, or open and close tabs.
@@ -356,6 +364,42 @@ mod mac {
             /// New-tab requests waiting for the tab (`Ask::Open`'s `reply`).
             static WAITING: RefCell<HashMap<u64, block2::RcBlock<dyn Fn(*mut AnyObject, *mut AnyObject)>>> = RefCell::new(HashMap::new());
             static NEXT: Cell<u64> = const { Cell::new(1) };
+            /// Permission questions waiting for an answer: what was asked, and where the answer goes.
+            static PROMPTS: RefCell<HashMap<u64, (Retained<AnyObject>, block2::RcBlock<dyn Fn(*mut AnyObject, *mut AnyObject)>)>> = RefCell::new(HashMap::new());
+        }
+
+        fn prompt(ctx: *mut AnyObject, asked: *mut AnyObject, what: Vec<String>, done: &DoneWith) {
+            let (Some(name), Some(asked)) = (name_of(ctx), unsafe { Retained::retain(asked) }) else {
+                let none: Retained<AnyObject> = unsafe { msg_send![objc2::class!(NSSet), set] };
+                return done.call((Retained::as_ptr(&none) as *mut AnyObject, std::ptr::null_mut()));
+            };
+            let reply = NEXT.get();
+            NEXT.set(reply + 1);
+            PROMPTS.with_borrow_mut(|p| p.insert(reply, (asked, done.copy())));
+            ask(Ask::Permissions { name, what: what.join(", "), reply });
+        }
+
+        /// The answer to an `Ask::Permissions`.
+        pub fn permission_answer(reply: u64, allowed: bool) {
+            let Some((asked, done)) = PROMPTS.with_borrow_mut(|p| p.remove(&reply)) else { return };
+            let none: Retained<AnyObject> = unsafe { msg_send![objc2::class!(NSSet), set] };
+            let set = if allowed { Retained::as_ptr(&asked) } else { Retained::as_ptr(&none) };
+            done.call((set as *mut AnyObject, std::ptr::null_mut()));
+        }
+
+        /// Every extension's right-click items for the page in `view` (a WKWebView).
+        pub fn menu_items_for_view(view: *mut AnyObject) -> Vec<*mut AnyObject> {
+            let tab = TABS.with_borrow(|t| t.iter().find(|x| x.ivars().view.borrow().load().is_some_and(|v| std::ptr::eq(Retained::as_ptr(&v), view))).cloned());
+            let Some(tab) = tab else { return vec![] };
+            let mut out = Vec::new();
+            for (_, ctx) in super::contexts() {
+                unsafe {
+                    let items: *mut AnyObject = msg_send![&*ctx, menuItemsForTab: &*tab];
+                    let n: usize = if items.is_null() { 0 } else { msg_send![items, count] };
+                    out.extend((0..n).map(|i| -> *mut AnyObject { msg_send![items, objectAtIndex: i] }));
+                }
+            }
+            out
         }
 
         fn ask(a: Ask) {
@@ -365,9 +409,10 @@ mod mac {
             });
         }
 
+        /// The tab extensions are told you're on. WebKit (before 2026) shows extensions no tabs at all unless the active
+        /// one is among them, so when yours isn't a loaded page, the first loaded one stands in.
         fn active_tab() -> Option<Retained<ExtTab>> {
-            let id = ACTIVE.get()?;
-            TABS.with_borrow(|t| t.iter().find(|x| x.ivars().id == id).cloned())
+            TABS.with_borrow(|t| ACTIVE.get().and_then(|id| t.iter().find(|x| x.ivars().id == id)).or_else(|| t.first()).cloned())
         }
 
         fn window() -> Retained<ExtWindow> {
@@ -547,7 +592,7 @@ mod mac {
 
                 #[unsafe(method(isSelectedForWebExtensionContext:))]
                 fn selected(&self, _ctx: *mut AnyObject) -> bool {
-                    ACTIVE.get() == Some(self.ivars().id)
+                    active_tab().is_some_and(|a| a.ivars().id == self.ivars().id)
                 }
 
                 #[unsafe(method(activateForWebExtensionContext:completionHandler:))]
@@ -626,8 +671,15 @@ mod mac {
                 }
 
                 #[unsafe(method(webExtensionController:openNewTabUsingConfiguration:forExtensionContext:completionHandler:))]
-                fn new_tab(&self, _c: *mut AnyObject, config: *mut AnyObject, _ctx: *mut AnyObject, done: &DoneWith) {
+                fn new_tab(&self, _c: *mut AnyObject, config: *mut AnyObject, ctx: *mut AnyObject, done: &DoneWith) {
                     let url: *mut AnyObject = unsafe { msg_send![config, url] };
+                    // The shim asking Valerie for something Chrome has and WebKit doesn't (src/ext_more.rs).
+                    if let (Some(u), Some(name)) = (url_string(url).filter(|u| u.starts_with(crate::ext_more::ADDRESS)), name_of(ctx)) {
+                        let answer = crate::ext_more::answer(&name, ctx, &u, &ask);
+                        let e = crate::ext_more::reply(&answer);
+                        done.call((std::ptr::null_mut(), Retained::as_ptr(&e) as *mut AnyObject));
+                        return;
+                    }
                     let active: bool = unsafe { msg_send![config, shouldBeActive] };
                     let reply = NEXT.get();
                     NEXT.set(reply + 1);
@@ -658,6 +710,31 @@ mod mac {
                     }
                     done.call((std::ptr::null_mut(),));
                 }
+
+                // permissions.request and optional host access: Valerie asks you.
+                #[unsafe(method(webExtensionController:promptForPermissions:inTab:forExtensionContext:completionHandler:))]
+                fn prompt_permissions(&self, _c: *mut AnyObject, perms: *mut AnyObject, _tab: *mut AnyObject, ctx: *mut AnyObject, done: &DoneWith) {
+                    let what = unsafe { super::set_items(perms) }.into_iter().filter_map(|p| unsafe { (p as *mut NSString).as_ref() }.map(|s| s.to_string())).collect();
+                    prompt(ctx, perms, what, done);
+                }
+
+                #[unsafe(method(webExtensionController:promptForPermissionToAccessURLs:inTab:forExtensionContext:completionHandler:))]
+                fn prompt_urls(&self, _c: *mut AnyObject, urls: *mut AnyObject, _tab: *mut AnyObject, ctx: *mut AnyObject, done: &DoneWith) {
+                    let what = unsafe { super::set_items(urls) }.into_iter().filter_map(url_string).collect();
+                    prompt(ctx, urls, what, done);
+                }
+
+                #[unsafe(method(webExtensionController:promptForPermissionMatchPatterns:inTab:forExtensionContext:completionHandler:))]
+                fn prompt_patterns(&self, _c: *mut AnyObject, patterns: *mut AnyObject, _tab: *mut AnyObject, ctx: *mut AnyObject, done: &DoneWith) {
+                    let what = unsafe { super::set_items(patterns) }
+                        .into_iter()
+                        .filter_map(|p| unsafe {
+                            let s: *mut NSString = msg_send![p, string];
+                            s.as_ref().map(|s| s.to_string())
+                        })
+                        .collect();
+                    prompt(ctx, patterns, what, done);
+                }
             }
 
             unsafe impl NSObjectProtocol for Delegate {}
@@ -682,6 +759,8 @@ mod mac {
         if appex && bundle.is_none() {
             return done(Err("couldn't open the extension's app bundle".into()));
         }
+        // Chrome Web Store folders carry ui/extension-shim.js (chrome_store::prepare).
+        let shimmed = !appex && dir.join(".chrome-web-store-id").is_file();
         let once = RefCell::new(Some((done, name, ctrl)));
         let block = block2::RcBlock::new(move |ext: *mut AnyObject, err: *mut AnyObject| {
             let Some((done, name, ctrl)) = once.borrow_mut().take() else { return };
@@ -719,6 +798,7 @@ mod mac {
                 if !ok {
                     return done(Err(describe(error)));
                 }
+                crate::ext_more::loaded(&name, Retained::as_ptr(&ctx) as *mut AnyObject, shimmed);
                 LOADED.with(|l| l.borrow_mut().push((name, ctx)));
                 done(Ok(()))
             }
@@ -747,6 +827,7 @@ mod mac {
             }
         }
         LOADED.with(|l| l.borrow_mut().remove(i));
+        crate::ext_more::forget(name);
         Ok(())
     }
 
@@ -818,6 +899,13 @@ mod mac {
         }
     }
 
+    /// Show the extension's side panel page `url` next to `x, y` in the view, `height` points tall.
+    pub fn show_panel(name: &str, url: &str, view: *mut AnyObject, x: f64, y: f64, height: f64) {
+        if let Some(ctx) = context(name) {
+            crate::ext_more::show_panel(name, Retained::as_ptr(&ctx) as *mut AnyObject, url, view, x, y, height);
+        }
+    }
+
     /// Show the extension's popup for the `active` tab next to `x, y` in the view (or click its button if it has no
     /// popup). `toggle`: close it when it's already showing.
     pub fn show_action(name: &str, active: Option<u64>, view: *mut AnyObject, x: f64, y: f64, toggle: bool) -> Result<(), String> {
@@ -873,6 +961,7 @@ mod other {
     pub fn opened(_reply: u64, _tab: u64) {}
     pub fn sync(_seen: &[super::Seen], _active: Option<u64>) {}
     pub fn log_errors() {}
+    pub fn permission_answer(_reply: u64, _allowed: bool) {}
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -886,9 +975,13 @@ mod tests {
     fn limits_name_what_valerie_cant_do() {
         let m: Value = serde_json::from_str(r#"{"permissions":["tabs","storage","offscreen","sidePanel","contextMenus","https://*/*"],
             "commands":{"autofill":{}},"optional_permissions":["privacy"]}"#).unwrap();
-        assert_eq!(limits(&m), ["Chrome-only features (offscreen, sidePanel)", "right-click menu items", "keyboard shortcuts", "permissions it asks for later"]);
+        assert_eq!(limits(&m, false), ["Chrome-only features (offscreen, sidePanel)"]);
+        assert!(limits(&m, true).is_empty(), "store extensions get offscreen and sidePanel from the shim");
+        let auth: Value = serde_json::from_str(r#"{"permissions":["idle","webRequestAuthProvider","privacy","sidePanel"],"side_panel":{"default_path":"p.html"}}"#).unwrap();
+        assert_eq!(limits(&auth, true), ["Chrome-only features (privacy)"]);
+        assert_eq!(limits(&auth, false), ["Chrome-only features (idle, webRequestAuthProvider, privacy, sidePanel)", "a side panel"]);
         let ok: Value = serde_json::from_str(r#"{"permissions":["tabs","scripting","storage","webRequest"],"host_permissions":["<all_urls>"]}"#).unwrap();
-        assert!(limits(&ok).is_empty());
+        assert!(limits(&ok, false).is_empty());
     }
 
     #[test]

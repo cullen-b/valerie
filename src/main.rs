@@ -11,6 +11,8 @@ mod config;
 mod connect;
 mod crypt;
 mod extensions;
+#[cfg(target_os = "macos")]
+mod ext_more;
 mod chrome_store;
 mod import;
 mod llm_guide;
