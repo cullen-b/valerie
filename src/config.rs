@@ -1377,6 +1377,10 @@ pub struct PasswordsConfig {
     pub webcrypto_key: String,
     /// One-time codes (TOTP) for saved logins: add, show, copy and offer to fill them.
     pub one_time_codes: bool,
+    /// Offer logins saved in other spaces' vaults below this space's own, behind an "Other spaces" row.
+    pub other_spaces: bool,
+    /// Remember the login picked on a site and fill it there by itself next time (and on the next step).
+    pub remember_choice: bool,
     pub shared: Vec<SharedVault>,
 }
 

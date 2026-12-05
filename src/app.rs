@@ -6882,13 +6882,22 @@ impl App {
         }
     }
 
-    fn vaults_for_target(&self, target: Target) -> Vec<String> {
+    fn profile_for_target(&self, target: Target) -> String {
         let space = match target {
             Target::Tab(id) => self.state.space_of(id).unwrap_or(self.state.active_space),
             Target::Little(id, _) => self.littles.get(&id).map(|l| l.space).unwrap_or(self.state.active_space),
             Target::Peek | Target::Panel(_) => self.state.active_space,
         };
-        self.config.vaults_for(&self.profile_for(space))
+        self.profile_for(space)
+    }
+
+    fn vaults_for_target(&self, target: Target) -> Vec<String> {
+        self.config.vaults_for(&self.profile_for_target(target))
+    }
+
+    /// Where the login picked on a site is remembered: per profile, so each space keeps its own pick.
+    fn password_choice_key(&self, target: Target, origin: &str) -> String {
+        format!("{}\n{origin}", self.profile_for_target(target))
     }
 
     /// Download a Chrome Web Store extension (link or ID) off the main thread, then offer to load it.
@@ -6938,17 +6947,41 @@ impl App {
         };
         match kind {
             "login_form" => {
-                let entries: Vec<passwords::Entry> =
-                    passwords::list(&self.vaults_for_target(target)).into_iter().filter(|e| e.origin == origin).collect();
+                let own = self.vaults_for_target(target);
+                let mut entries: Vec<passwords::Entry> = passwords::list(&own).into_iter().filter(|e| e.origin == origin).collect();
+                let mine = entries.len();
+                if self.config.passwords.other_spaces {
+                    let mut others: Vec<String> = self.config.profiles.iter().map(|p| p.name.clone()).collect();
+                    others.extend(self.config.passwords.shared.iter().map(|v| v.name.clone()));
+                    others.retain(|v| !own.contains(v));
+                    others.dedup();
+                    entries.extend(passwords::list(&others).into_iter().filter(|e| e.origin == origin));
+                }
                 if entries.is_empty() {
                     return;
                 }
+                let chosen = self.state.password_choice.get(&self.password_choice_key(target, &origin));
+                let auto = chosen
+                    .filter(|_| self.config.passwords.remember_choice)
+                    .and_then(|c| entries.iter().position(|e| e.vault == c.vault && e.username == c.username));
                 let nonce = crate::mcp::random_hex();
-                let list = json!(entries.iter().map(|e| json!({ "username": e.username, "vault": e.vault })).collect::<Vec<_>>());
+                let list = json!(entries
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| json!({ "username": e.username, "vault": e.vault, "other": i >= mine }))
+                    .collect::<Vec<_>>());
                 if let Some(v) = self.view_for(target) {
-                    let _ = v.evaluate_script(&format!("window.__valerie && __valerie.accounts({list}, {})", json!(nonce)));
+                    let _ = v.evaluate_script(&format!("window.__valerie && __valerie.accounts({list}, {}, {}, {})", json!(nonce), json!(auto), self.config.passwords.remember_choice && !self.is_private(target)));
                 }
                 self.fill_offers.insert(target, (nonce, entries));
+            }
+            "forget_password_choice" => {
+                if self.fill_offers.get(&target).is_some_and(|(nonce, _)| m["nonce"].as_str() == Some(nonce.as_str()))
+                    && self.state.password_choice.remove(&self.password_choice_key(target, &origin)).is_some()
+                {
+                    self.dirty = true;
+                    self.toast("Valerie won't fill a login here by itself");
+                }
             }
             "fill" => {
                 let Some((nonce, entries)) = self.fill_offers.get(&target) else {
@@ -6961,9 +6994,24 @@ impl App {
                     return crate::log::line("passwords", "not filling: that login isn't for this site");
                 };
                 let e = e.clone();
+                // Filling by itself (a remembered pick) never makes the system ask; a pick the user made is remembered.
+                let auto = m["auto"].as_bool() == Some(true);
+                if !auto && self.config.passwords.remember_choice && !self.is_private(target) {
+                    let pick = crate::state::PasswordChoice { vault: e.vault.clone(), username: e.username.clone() };
+                    if self.state.password_choice.insert(self.password_choice_key(target, &origin), pick.clone()) != Some(pick) {
+                        self.dirty = true;
+                    }
+                }
                 let proxy = self.proxy.clone();
                 std::thread::spawn(move || {
-                    let read = watching_password_store(&proxy, || passwords::password(&e)).map_err(|err| err.to_string());
+                    let read = if auto {
+                        match passwords::password_quiet(&e) {
+                            Some(pw) => Ok(Some(pw)),
+                            None => return crate::log::line("passwords", "not filling by itself: reading that password would make the system ask"),
+                        }
+                    } else {
+                        watching_password_store(&proxy, || passwords::password(&e)).map_err(|err| err.to_string())
+                    };
                     send(&proxy, UserEvent::PasswordToFill { target, origin: e.origin, username: e.username, read });
                 });
             }
@@ -10112,7 +10160,7 @@ impl App {
                     self.after_load(target, &u, true);
                 }
             }
-            (Source::Page(target), k @ ("page_ready" | "login_form" | "fill" | "credential" | "save_password" | "never_password" | "dismiss_password" | "otp_field" | "fill_code")) => {
+            (Source::Page(target), k @ ("page_ready" | "login_form" | "fill" | "credential" | "save_password" | "never_password" | "dismiss_password" | "otp_field" | "fill_code" | "forget_password_choice")) => {
                 let k = k.to_string();
                 self.handle_password_ipc(target, &k, &m);
             }

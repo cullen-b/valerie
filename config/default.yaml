@@ -1044,6 +1044,11 @@ passwords:
   one_time_codes: false    # one-time codes (the 6 to 8 digits sites ask for after the password): add a site's key to a
                            # saved login ("Add One-Time Code…"), see and copy the code in the command bar, and have it
                            # offered in the site's code box. true turns it on; false turns all of it off. true | false
+  other_spaces: true       # at the bottom of a site's saved logins, an "Other spaces" row that opens the logins saved
+                           # for that site in your other spaces' vaults, so you can use one here. true | false
+  remember_choice: true    # remember the saved login you pick on a site and fill it in by itself the next time (and
+                           # on the next step of a two-page sign-in). Pick another to change it, or "Don't fill
+                           # automatically" in the list to stop. true | false
   shared: []               # vaults several profiles can use, e.g.:
   # shared:
   #   - name: Shared

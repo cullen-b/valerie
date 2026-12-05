@@ -73,6 +73,13 @@ pub enum Node {
     },
 }
 
+/// One saved login, named by its vault and username (the password stays in the system's store).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PasswordChoice {
+    pub vault: String,
+    pub username: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Space {
     pub name: String,
@@ -190,6 +197,9 @@ pub struct State {
     /// Origins where the user chose "Never" save passwords.
     #[serde(default)]
     pub password_never: Vec<String>,
+    /// The saved login the user last picked on each site, keyed "<profile>\n<origin>" (passwords.remember_choice).
+    #[serde(default)]
+    pub password_choice: BTreeMap<String, PasswordChoice>,
     /// Sidebar width the user dragged to (overrides layout.sidebar_size until they pick a size again).
     #[serde(default)]
     pub sidebar_width: Option<f64>,

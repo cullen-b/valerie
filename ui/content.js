@@ -606,6 +606,7 @@ function ui() {
             box-shadow: 0 10px 28px rgba(0,0,0,.35); }
     .menu div { padding: 8px 10px; border-radius: 7px; color: #fff; font-weight: 500; font-size: 12.5px; cursor: default; }
     .menu div:hover { background: ${cfg.accent || "#9d8cff"}; }
+    .menu div.more { color: rgba(255,255,255,.8); font-weight: 400; }
     .menu small { display: block; color: rgba(255,255,255,.55); font-weight: 400; margin-top: 2px; }
     .save { position: fixed; top: 12px; right: 16px; width: 300px; padding: 14px; border-radius: 12px; background: rgba(24,24,32,.97);
             box-shadow: 0 12px 32px rgba(0,0,0,.35); pointer-events: auto; color: #fff; }
@@ -2563,6 +2564,8 @@ document.addEventListener("keydown", (e) => { if (readerHost && e.key === "Escap
 
 // ---------- passwords: offer saved logins on focus, offer to save after submit ----------
 let accounts = [], fillNonce = null, lastField = null, reportedForm = false, menu = null;
+// The login picked here before (passwords.remember_choice): Valerie fills it by itself, once per field kind per page.
+let autoIndex = -1, autoUser = false, autoPw = false, autoFilling = false, remembers = false;
 const visible = (e) => e && e.getClientRects().length > 0;
 // Sign-ins built from web components (Reddit) keep their inputs in shadow roots; look there once one gets focus.
 let shadowLogin = false;
@@ -2596,18 +2599,51 @@ const loginField = (f) => f instanceof HTMLInputElement && (strongLogin(f) || f 
   || (/^(text|tel|)$/i.test(f.type) && /user|email|login|account|identifier/i.test(f.name + " " + f.id)));
 function showAccounts(field) {
   if (!accounts.length) return hideMenu();
-  showMenu(field, accounts.map((a, i) => ({ text: a.username || "(no username)", sub: "Valerie · " + a.vault, msg: { t: "fill", index: i, nonce: fillNonce } })));
+  const row = (a, i) => ({ text: a.username || "(no username)", sub: "Valerie · " + a.vault + (i === autoIndex ? " · " + tr("fills by itself") : ""),
+    msg: { t: "fill", index: i, nonce: fillNonce }, after: () => { if (remembers) autoIndex = i; } });
+  // Other spaces' logins wait behind one row; a remembered one from there sits with this space's own.
+  const rows = [], others = [];
+  accounts.forEach((a, i) => (a.other && i !== autoIndex ? others : rows).push(row(a, i)));
+  if (others.length) rows.push({ text: tr("Other spaces") + " (" + others.length + ")", sub: [...new Set(others.map((r) => accounts[r.msg.index].vault))].join(" · ") + " ▾", more: others, cls: "more" });
+  if (autoIndex >= 0) rows.push({ text: tr("Don't fill automatically"), sub: tr("Forget the login picked on this site"), cls: "more",
+    msg: { t: "forget_password_choice", nonce: fillNonce }, after: () => { autoIndex = -1; } });
+  showMenu(field, rows);
+}
+// Fill the remembered login: the username straight away, the password once a password box shows up (two-page sign-ins).
+function autoFill() {
+  const a = accounts[autoIndex];
+  if (!a || document.hidden) return;
+  const pw = pwFields()[0];
+  if (pw) {
+    const uf = userFieldFor(pw);
+    // Someone typed another username: their login, not the remembered one.
+    if (autoPw || pw.value || (uf && uf.value && uf.value !== a.username)) return;
+    autoPw = true; lastField = pw;
+    return post({ t: "fill", index: autoIndex, nonce: fillNonce, auto: true });
+  }
+  const u = allInputs().find((i) => i.type !== "password" && visible(i) && loginField(i));
+  if (autoUser || !u || u.value || !a.username) return;
+  autoUser = true; autoFilling = true;
+  try { setVal(u, a.username); } finally { autoFilling = false; }
 }
 // A list under the field; picking a row (a real click) sends its message to Valerie.
 function showMenu(field, rows) {
   hideMenu();
   menu = document.createElement("div"); menu.className = "menu"; menuFor = field;
-  rows.forEach((r) => {
+  const addRow = (r, before) => {
     const d = document.createElement("div"); d.textContent = r.text;
+    if (r.cls) d.className = r.cls;
     const sm = document.createElement("small"); sm.textContent = r.sub; d.append(sm);
-    d.addEventListener("mousedown", (e) => { if (!e.isTrusted) return; e.preventDefault(); hideMenu(); post(r.msg); });
-    menu.append(d);
-  });
+    d.addEventListener("mousedown", (e) => {
+      if (!e.isTrusted) return;
+      e.preventDefault();
+      // A row holding more rows opens them in its place; the list stays up.
+      if (r.more) { const at = d.nextSibling; d.remove(); r.more.forEach((x) => addRow(x, at)); return; }
+      hideMenu(); if (r.after) r.after(); post(r.msg);
+    });
+    menu.insertBefore(d, before || null);
+  };
+  rows.forEach((r) => addRow(r));
   ui().appendChild(menu);
   enter(menu, "page_messages", [{ opacity: 0, transform: "scale(.98)", transformOrigin: "0 0" }, { opacity: 1, transform: "none", transformOrigin: "0 0" }], 110);
   // Follow the field while the page slides it into place (Google's password step) or scrolls.
@@ -2635,7 +2671,8 @@ document.addEventListener("focusin", (e) => {
   if (codeField(f)) { if (!askedCodes) { askedCodes = true; post({ t: "otp_field" }); } else if (codeLogins.length) showCodes(f); return; }
   // A login the page-wide check can't see (inside a web component): ask for its accounts now.
   if (!reportedForm && strongLogin(f)) { reportedForm = true; loginWatch.disconnect(); post({ t: "login_form" }); }
-  if (accounts.length && loginField(f)) showAccounts(f);
+  if (autoIndex >= 0 && loginField(f)) autoFill();
+  if (accounts.length && loginField(f) && !autoFilling) showAccounts(f);
 }, true);
 // ---------- one-time codes: offer a saved login's code in the site's code box; only the digits ever arrive ----------
 let codeLogins = [], codeNonce = null, askedCodes = false;
@@ -2894,7 +2931,11 @@ Object.defineProperty(window, "__valerie", {
     notificationPermission: (s) => notifyHooks.permission(s), notificationClicked: (id) => notifyHooks.clicked(id), locationFix: (r) => locationHooks.fix(r), keyed: () => kbArm(true), ask: (q) => { openFind(q); askPage(q); },
     configure: (c) => { if (c.edge && !cfg.edge) edgeArmedAt = performance.now() + 700; cfg = withSite(c); applyBoostCss(); applyDark(); applyUserCss(); mdTheme(); }, splitPill: (on) => { splitPill = !!on; }, shown: () => { if (releaseHeld) releaseHeld(true); }, covered: (on) => leftView(!!on), toast, find: openFind, findStep, hints: startHints, keepHints,
     nextKey,
-    accounts: (list, nonce) => { accounts = list; fillNonce = nonce; const f = deepActive(); if (loginField(f)) showAccounts(f); },
+    accounts: (list, nonce, auto, remember) => {
+      accounts = list; fillNonce = nonce; autoIndex = Number.isInteger(auto) ? auto : -1; remembers = !!remember;
+      if (autoIndex >= 0) autoFill();
+      const f = deepActive(); if (loginField(f) && !(autoIndex >= 0 && f.value)) showAccounts(f);
+    },
     codes: (list, nonce) => { codeLogins = list; codeNonce = nonce; const f = deepActive(); if (codeField(f)) showCodes(f); },
     fillCode,
     fill, offerSave, cookieOffer, popupOffer,
