@@ -148,6 +148,8 @@ sidebar:
                            # sidebar (× on a pinned tab does the same). false = × everywhere
   remove_closed_saved_tabs: true # a closed (unloaded) pinned or kept row shows × on hover: it removes the tab from the
                            # sidebar. So − then × (pointer still on the row) closes it for good. false = no button once closed
+  folder_minus: true        # a folder with open tabs shows − on hover: it closes every open tab in it and keeps them
+                           # in the folder. true | false
   close_folder_with_last_tab: true # closing (−) the last open tab in a folder also folds the folder up. false = it stays open
   open_folder_of_active_tab: true # going to a tab inside a folded-up folder (command bar, switcher, a link) opens the folder
                            # so you can see where the tab lives. false = folders stay as they are

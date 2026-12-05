@@ -1044,6 +1044,14 @@ function folderEl(n, section = "pinned", list = section, index = 0, around = { s
       r.append(pk);
     }
   }
+  // sidebar.folder_minus: − closes every open tab in the folder; they stay in it.
+  const open = flat(n.children).filter((t) => t.loaded);
+  if (open.length && S.sidebar.folder_minus !== false) {
+    const x = el("div", "x minus", "−"); x.title = "Close its open tabs (keeps them in the folder)";
+    x.onclick = (e) => { e.stopPropagation(); closeHere(open.map((t) => t.id)); };
+    x.onmousedown = (e) => e.stopPropagation();
+    r.append(x);
+  }
   r.title = n.name;
   r.onclick = click((e) => { if (!pickClick(e, "f" + n.id)) cmd({ cmd: "toggle_folder", folder: n.id }); });
   r.oncontextmenu = (e) => { e.preventDefault(); if (!pickMenu(e, "f" + n.id)) folderMenu(e, n); };

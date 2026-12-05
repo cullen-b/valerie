@@ -330,6 +330,7 @@ pub struct SidebarConfig {
     pub name_new_folders: bool,
     pub minus_for_saved_tabs: bool,
     pub remove_closed_saved_tabs: bool,
+    pub folder_minus: bool,
     pub close_folder_with_last_tab: bool,
     pub open_folder_of_active_tab: bool,
     pub closed_tab_goes_home: bool,
