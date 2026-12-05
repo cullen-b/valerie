@@ -22,7 +22,7 @@ env:
   PUBLISH_TO: stable   # stable | edge (see above)
   # Which key signs the Mac app: valerie-release (Valerie's own key) | developer-id (Apple's Developer ID, notarized,
   # so downloads open without "Open Anyway"). Switch only after a release that accepts both keys has reached people.
-  MACOS_SIGNER: valerie-release
+  MACOS_SIGNER: developer-id
 
 jobs:
   version:
