@@ -103,7 +103,7 @@ pub fn add(link_or_id: &str, dir: &Path) -> Result<String> {
             std::fs::remove_dir_all(&dest).with_context(|| format!("couldn't replace {}", dest.display()))?;
         }
         std::fs::write(files.join(MARKER), &id)?;
-        prepare(&files)?;
+        prepare(&files, true)?;
         std::fs::rename(&files, &dest).with_context(|| format!("couldn't move it into {}", dest.display()))?;
         Ok(name)
     })();
@@ -160,12 +160,12 @@ fn html_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 
 /// Put the shim first in a store extension's background and in every page it ships, so it runs before the extension's
 /// own code. manifest.json is never changed (Valerie's "Load this extension?" answer is tied to it). Folders that didn't
-/// come from the store, and ones already carrying this shim, are left alone.
-pub fn prepare(dir: &Path) -> Result<()> {
+/// come from the store, and ones already carrying this shim, are left alone. `log_pages`: extensions.log_page_problems.
+pub fn prepare(dir: &Path, log_pages: bool) -> Result<()> {
     if !dir.join(MARKER).is_file() {
         return Ok(());
     }
-    let script = SHIM.replace("__VALERIE_CHROME__", CHROME);
+    let script = SHIM.replace("__VALERIE_CHROME__", CHROME).replace("__VALERIE_LOG_PAGES__", if log_pages { "true" } else { "false" });
     let version = crate::blocking::hash(&script);
     if std::fs::read_to_string(dir.join(STAMP)).ok().as_deref() == Some(version.as_str()) {
         return Ok(());
@@ -251,25 +251,25 @@ mod tests {
         std::fs::write(dir.join("manifest.json"), manifest).unwrap();
         std::fs::write(dir.join("bg.js"), "start();\n").unwrap();
         std::fs::write(dir.join("popup/index.html"), "<!doctype html><html><HEAD><title>x</title></head></html>").unwrap();
-        prepare(&dir).unwrap();
+        prepare(&dir, true).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("bg.js")).unwrap(), "start();\n", "not from the store: untouched");
         std::fs::write(dir.join(MARKER), ID).unwrap();
-        prepare(&dir).unwrap();
+        prepare(&dir, true).unwrap();
         std::fs::remove_file(dir.join(STAMP)).unwrap();
-        prepare(&dir).unwrap();
+        prepare(&dir, true).unwrap();
         let bg = std::fs::read_to_string(dir.join("bg.js")).unwrap();
         assert!(bg.starts_with(START) && bg.ends_with(&format!("{END}\nstart();\n")) && bg.matches(START).count() == 1, "{bg}");
-        assert!(bg.contains(CHROME) && !bg.contains("__VALERIE_CHROME__"));
+        assert!(bg.contains(CHROME) && !bg.contains("__VALERIE_"));
         let page = std::fs::read_to_string(dir.join("popup/index.html")).unwrap();
         assert_eq!(page, format!("<!doctype html><html><HEAD>{TAG}<title>x</title></head></html>"));
         assert_eq!(std::fs::read_to_string(dir.join("manifest.json")).unwrap(), manifest);
         std::fs::write(dir.join("manifest.json"), r#"{"background":{"service_worker":"bg.js","type":"module"}}"#).unwrap();
         std::fs::remove_file(dir.join(STAMP)).unwrap();
-        prepare(&dir).unwrap();
+        prepare(&dir, true).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("bg.js")).unwrap(), format!("import \"/{SHIM_FILE}\";\nstart();\n"));
         std::fs::write(dir.join("manifest.json"), r#"{"background":{"service_worker":"../outside.js"}}"#).unwrap();
         std::fs::remove_file(dir.join(STAMP)).unwrap();
-        prepare(&dir).unwrap();
+        prepare(&dir, true).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

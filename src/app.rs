@@ -15958,7 +15958,7 @@ impl App {
             if loaded.contains(&e.name) || !self.extension_on(&e.name) {
                 continue;
             }
-            if let Err(err) = if e.appex { Ok(()) } else { crate::chrome_store::prepare(&e.dir) } {
+            if let Err(err) = if e.appex { Ok(()) } else { crate::chrome_store::prepare(&e.dir, self.config.extensions.log_page_problems) } {
                 crate::log::line("extensions", format!("{}: couldn't put Valerie's Chrome fixes in front of it: {err:#}", e.name));
             }
             if self.state.extension_grants.get(&e.name) == Some(&e.print) {

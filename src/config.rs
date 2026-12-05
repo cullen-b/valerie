@@ -279,6 +279,8 @@ pub struct ExtensionsConfig {
     pub switches_in_command_bar: bool,
     #[serde(default = "yes")]
     pub web_inspector: bool,
+    #[serde(default = "yes")]
+    pub log_page_problems: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

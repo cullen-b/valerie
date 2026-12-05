@@ -1377,3 +1377,5 @@ extensions:
                            # those in "Manage Extensions". true | false
   web_inspector: true      # Safari's Develop menu (Develop > this Mac > Valerie) can inspect extensions' popups, pages and
                            # background, to see why one misbehaves. Takes effect when an extension next loads. true | false
+  log_page_problems: true  # Chrome Web Store extensions write to Valerie's log when one of their pages (a popup) can't load
+                           # a file, a promise fails, or it's still on its loading screen after 15 seconds. true | false

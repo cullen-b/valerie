@@ -10,6 +10,25 @@
     if (Symbol[name] === undefined) Object.defineProperty(Symbol, name, { value: Symbol.for("Symbol." + name) });
   }
 
+  // extensions.log_page_problems: say in Valerie's log why a popup or page doesn't come up. Uncaught errors already reach
+  // the log through WebKit's list of extension errors, so these are thrown from a timer to get there too.
+  if ("__VALERIE_LOG_PAGES__" === "true" && typeof document !== "undefined") {
+    let left = 20;
+    const report = (what) => left-- > 0 && setTimeout(() => { throw new Error("Valerie: " + location.pathname + location.hash + ": " + what); });
+    addEventListener("error", (e) => {
+      const t = e.target;
+      if (t && t !== root && (t.src || t.href)) report("couldn't load " + (t.src || t.href));
+    }, true);
+    addEventListener("unhandledrejection", (e) => {
+      const r = e.reason;
+      report("a promise failed: " + (r && r.stack ? r + " at " + r.stack.split("\n")[0] : String(r)));
+    });
+    setTimeout(() => {
+      const b = document.body;
+      if (!b || (!b.innerText.trim() && b.querySelector("#loading, [class*=spin], [class*=loading]"))) report("still on its loading screen after 15 seconds");
+    }, 15000);
+  }
+
   // Older WebKit lacks scripting.ExecutionWorld; Bitwarden reads it on every autofill injection and gives up without it.
   // WebKit makes a fresh scripting object once nothing holds the old one, so the patched one is kept alive here.
   const kept = [];
