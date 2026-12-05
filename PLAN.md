@@ -181,7 +181,9 @@ Chats good enough to replace a separate coding-agent app (T3 Code, Conductor…)
 - [ ] Slash commands and @file mentions in the composer
 
 ### Next up
-- Developer ID signing + notarisation (needs an Apple Developer account; also unlocks the passkey entitlement)
+- Developer ID signing + notarisation: account bought 2026-12-05 (Individual, team 69JL3L3WVB); certificate made and
+  accepted by the updater; flip `MACOS_SIGNER: developer-id` in release.yml once that release has spread and the
+  notary secrets are set. Passkeys still blocked: Apple grants their entitlement only to organization accounts.
 - Updates: done. Every push to main is a release (website, Homebrew tap `cullen-b/homebrew-valerie`, GitHub
   Releases, `site/install.sh`) and installed copies update themselves. Still to do: a Developer ID ($99/year,
   individual account is enough) to notarize releases, so downloads and Homebrew open without "Open Anyway"; switching

@@ -20,6 +20,9 @@ permissions:
 
 env:
   PUBLISH_TO: stable   # stable | edge (see above)
+  # Which key signs the Mac app: valerie-release (Valerie's own key) | developer-id (Apple's Developer ID, notarized,
+  # so downloads open without "Open Anyway"). Switch only after a release that accepts both keys has reached people.
+  MACOS_SIGNER: valerie-release
 
 jobs:
   version:
@@ -38,6 +41,12 @@ jobs:
     runs-on: macos-latest
     env:
       VALERIE_VERSION: ${{ needs.version.outputs.version }}
+      # Notarization (developer-id only): an App Store Connect API key, or an Apple ID with an app-specific password.
+      VALERIE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      VALERIE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+      VALERIE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+      VALERIE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+      VALERIE_NOTARY_TEAM: 69JL3L3WVB
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -47,10 +56,14 @@ jobs:
       - run: cargo test --locked
       - name: Signing key
         env:
-          P12: ${{ secrets.MACOS_SIGNING_P12 }}
-          P12_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+          P12: ${{ env.MACOS_SIGNER == 'developer-id' && secrets.MACOS_DEVELOPER_ID_P12 || secrets.MACOS_SIGNING_P12 }}
+          P12_PASSWORD: ${{ env.MACOS_SIGNER == 'developer-id' && secrets.MACOS_DEVELOPER_ID_PASSWORD || secrets.MACOS_SIGNING_PASSWORD }}
+          NOTARY_P8: ${{ secrets.APPLE_NOTARY_KEY }}
         run: |
-          if [ -z "$P12" ]; then echo "No MACOS_SIGNING_P12 secret: this build is signed ad-hoc and installed copies won't take it as an update."; exit 0; fi
+          if [ -z "$P12" ]; then
+            if [ "$MACOS_SIGNER" = developer-id ]; then echo "::error::MACOS_SIGNER is developer-id but the MACOS_DEVELOPER_ID_P12 secret is missing"; exit 1; fi
+            echo "No MACOS_SIGNING_P12 secret: this build is signed ad-hoc and installed copies won't take it as an update."; exit 0
+          fi
           KC="$RUNNER_TEMP/signing.keychain-db"; KP=$(openssl rand -hex 16)
           security create-keychain -p "$KP" "$KC"
           security set-keychain-settings -lut 21600 "$KC"
@@ -59,19 +72,31 @@ jobs:
           security import "$RUNNER_TEMP/release.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KP" "$KC" >/dev/null
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
-          # The key is Valerie's own (not Apple's), so this machine is told to trust it for code signing.
-          security find-certificate -c "Valerie Release" -p "$KC" > "$RUNNER_TEMP/release.pem"
-          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/release.pem"
           rm -f "$RUNNER_TEMP/release.p12"
-          echo "VALERIE_SIGN_IDENTITY=Valerie Release" >> "$GITHUB_ENV"
+          if [ "$MACOS_SIGNER" = developer-id ]; then
+            echo "VALERIE_SIGN_IDENTITY=Developer ID Application: Andrew Baker (69JL3L3WVB)" >> "$GITHUB_ENV"
+            if [ -n "$NOTARY_P8" ]; then
+              umask 077; printf '%s\n' "$NOTARY_P8" > "$RUNNER_TEMP/notary.p8"
+              echo "VALERIE_NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+            elif [ -z "$VALERIE_NOTARY_APPLE_ID" ]; then
+              echo "::error::developer-id builds are notarized: set APPLE_NOTARY_KEY (+ _KEY_ID, _ISSUER) or APPLE_NOTARY_APPLE_ID (+ _PASSWORD)"; exit 1
+            fi
+          else
+            # The key is Valerie's own (not Apple's), so this machine is told to trust it for code signing.
+            security find-certificate -c "Valerie Release" -p "$KC" > "$RUNNER_TEMP/release.pem"
+            sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/release.pem"
+            echo "VALERIE_SIGN_IDENTITY=Valerie Release" >> "$GITHUB_ENV"
+          fi
       - name: Build Valerie.app (Apple silicon + Intel)
         run: VALERIE_UNIVERSAL=1 ./scripts/bundle-macos.sh
       - name: Check the signature updates are checked against
         run: |
           codesign -d -r- target/Valerie.app 2>&1 | grep designated
           if [ -n "${VALERIE_SIGN_IDENTITY:-}" ]; then
-            REQ=$(grep -o 'identifier "dev.valerie.browser" and certificate leaf = H"[0-9A-F]*"' src/update.rs | head -1)
-            codesign --verify --test-requirement="=$REQ" target/Valerie.app
+            ok=
+            while IFS= read -r REQ; do codesign --verify --test-requirement="=$REQ" target/Valerie.app 2>/dev/null && ok=1; done \
+              < <(grep -o 'r#"[^#]*"#' src/update.rs | sed 's/^r#"//; s/"#$//')
+            [ -n "$ok" ] || { echo "::error::the app meets none of RELEASE_REQUIREMENTS in src/update.rs"; exit 1; }
           fi
       - name: Package
         run: |
@@ -79,6 +104,13 @@ jobs:
           ditto -c -k --keepParent Valerie.app Valerie-macos.zip
           mkdir -p dmg && cp -R Valerie.app dmg/ && ln -s /Applications dmg/Applications
           hdiutil create -volname Valerie -srcfolder dmg -ov -format UDZO Valerie.dmg
+          if [[ "${VALERIE_SIGN_IDENTITY:-}" == Developer\ ID* ]]; then
+            codesign --sign "$VALERIE_SIGN_IDENTITY" --timestamp Valerie.dmg
+            if [ -n "${VALERIE_NOTARY_KEY:-}" ]; then NOTARY=(--key "$VALERIE_NOTARY_KEY" --key-id "$VALERIE_NOTARY_KEY_ID" --issuer "$VALERIE_NOTARY_ISSUER")
+            else NOTARY=(--apple-id "$VALERIE_NOTARY_APPLE_ID" --password "$VALERIE_NOTARY_PASSWORD" --team-id "$VALERIE_NOTARY_TEAM"); fi
+            xcrun notarytool submit Valerie.dmg "${NOTARY[@]}" --wait --timeout 30m
+            xcrun stapler staple Valerie.dmg
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: macos

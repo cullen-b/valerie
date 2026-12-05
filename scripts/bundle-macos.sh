@@ -131,12 +131,20 @@ fi
 codesign --verify --deep --strict "$APP" && echo "Signature verified"
 
 # ---- Notarization (Developer ID only) ----------------------------------------------------------------------------
-# Store credentials once with: xcrun notarytool store-credentials valerie --apple-id you@example.com --team-id TEAMID
-if [ -n "${VALERIE_NOTARY_PROFILE:-}" ] && [[ "$IDENTITY" == Developer\ ID* ]]; then
+# One of: VALERIE_NOTARY_PROFILE (saved once with `xcrun notarytool store-credentials valerie ...`); an App Store
+# Connect API key (VALERIE_NOTARY_KEY = the .p8 file, VALERIE_NOTARY_KEY_ID, VALERIE_NOTARY_ISSUER); or an Apple ID
+# with an app-specific password (VALERIE_NOTARY_APPLE_ID, VALERIE_NOTARY_PASSWORD, VALERIE_NOTARY_TEAM).
+NOTARY=()
+if [ -n "${VALERIE_NOTARY_PROFILE:-}" ]; then NOTARY=(--keychain-profile "$VALERIE_NOTARY_PROFILE")
+elif [ -n "${VALERIE_NOTARY_KEY:-}" ]; then NOTARY=(--key "$VALERIE_NOTARY_KEY" --key-id "$VALERIE_NOTARY_KEY_ID" --issuer "$VALERIE_NOTARY_ISSUER")
+elif [ -n "${VALERIE_NOTARY_APPLE_ID:-}" ]; then NOTARY=(--apple-id "$VALERIE_NOTARY_APPLE_ID" --password "$VALERIE_NOTARY_PASSWORD" --team-id "$VALERIE_NOTARY_TEAM")
+fi
+if [ ${#NOTARY[@]} -gt 0 ] && [[ "$IDENTITY" == Developer\ ID* ]]; then
   ZIP=target/Valerie-notarize.zip
   ditto -c -k --keepParent "$APP" "$ZIP"
-  xcrun notarytool submit "$ZIP" --keychain-profile "$VALERIE_NOTARY_PROFILE" --wait
+  xcrun notarytool submit "$ZIP" "${NOTARY[@]}" --wait --timeout 30m
   xcrun stapler staple "$APP"
   rm -f "$ZIP"
+  spctl --assess --type execute --verbose "$APP"
 fi
 echo "Built $APP. Move it to /Applications, then pick Valerie in System Settings > Desktop & Dock > Default web browser."

@@ -7,10 +7,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Releases are signed with this key (assets/release-signing.pem; the private half lives in CI's secrets and the
-/// owner's keychain). An update is installed only if its signature meets this, or the running app's own requirement.
-/// Moving to a new key (a Developer ID, say) means shipping one release that lists both, signed with the old key.
-pub const RELEASE_REQUIREMENTS: &[&str] = &[r#"identifier "dev.valerie.browser" and certificate leaf = H"C69D28F44851570281196E2FC1C24BDCB9B9B6D1""#];
+/// The keys releases are signed with. An update is installed only if its signature meets one of these, or the running
+/// app's own requirement. First, Valerie's own key (assets/release-signing.pem; private half in CI's secrets and the
+/// owner's keychain); then Apple's Developer ID for team 69JL3L3WVB, which holds across certificate renewals.
+pub const RELEASE_REQUIREMENTS: &[&str] = &[
+    r#"identifier "dev.valerie.browser" and certificate leaf = H"C69D28F44851570281196E2FC1C24BDCB9B9B6D1""#,
+    r#"anchor apple generic and identifier "dev.valerie.browser" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "69JL3L3WVB""#,
+];
 
 /// Stable releases: GitHub's "latest release", which only ever points at a build the maintainer promoted.
 pub const STABLE_FEED: &str = "https://github.com/cullen-b/valerie/releases/latest/download/latest.json";

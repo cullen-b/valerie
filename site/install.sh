@@ -5,8 +5,8 @@
 # /Applications (or ~/Applications). After that Valerie keeps itself up to date.
 set -euo pipefail
 REPO="cullen-b/valerie"
-# Must match RELEASE_REQUIREMENTS in src/update.rs.
-REQUIREMENT='identifier "dev.valerie.browser" and certificate leaf = H"C69D28F44851570281196E2FC1C24BDCB9B9B6D1"'
+# Must match RELEASE_REQUIREMENTS in src/update.rs: Valerie's own key, or Apple's Developer ID for team 69JL3L3WVB.
+REQUIREMENT='(identifier "dev.valerie.browser" and certificate leaf = H"C69D28F44851570281196E2FC1C24BDCB9B9B6D1") or (anchor apple generic and identifier "dev.valerie.browser" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "69JL3L3WVB")'
 
 if [ "$(uname)" != "Darwin" ]; then
   echo "This installs the Mac app. For Linux and Windows, download Valerie from https://github.com/${REPO}/releases/latest"

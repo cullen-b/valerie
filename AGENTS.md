@@ -89,10 +89,12 @@ the owner reports a failure. When you add code where something can fail without 
   someone's Mac, Valerie goes back to the version it replaced and skips the bad one (`roll_back_if_crashing` in
   `src/update.rs`, setting `updates.roll_back_on_crash`), so the version it replaced is kept until the new one has run
   for 2 minutes.
-- The release key (`assets/release-signing.pem`; private half in the repo's `MACOS_SIGNING_P12` secret and the owner's
-  keychain) must not change: macOS ties camera, microphone and keychain permissions to it, and the updater only
-  accepts builds signed with it (`RELEASE_REQUIREMENTS`, also `site/install.sh`). Changing keys takes one release that
-  lists both.
+- Release keys: Valerie's own key (`assets/release-signing.pem`; private half in the `MACOS_SIGNING_P12` secret and the
+  owner's keychain) and Apple's Developer ID for team 69JL3L3WVB (`MACOS_DEVELOPER_ID_P12`; notarized with the
+  `APPLE_NOTARY_*` secrets). `MACOS_SIGNER` in `release.yml` picks which one signs. The updater and `site/install.sh`
+  accept only what `RELEASE_REQUIREMENTS` lists: macOS ties camera, microphone and keychain permissions to the signer,
+  so changing keys takes one release that lists both, and the Developer ID requirement (team ID, not a certificate
+  hash) survives certificate renewals.
 - Test instances never update themselves (unless `VALERIE_UPDATE_TEST=1`, which updates that instance's own copy of
   the app); "Restart Valerie" keeps the instance's `VALERIE_*` folders.
 - Run the app as the `.app`, not the bare `target/*/valerie` binary: WebKit keeps the bare binary's logins in a
