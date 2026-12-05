@@ -182,6 +182,9 @@ function timerObservers() {
 }
 if (CFG.unseen_tab) timerObservers();
 
+// A strict CSP (Slack's checkout) blocks our page <style>s with an "error" event, which some pages treat as a crash.
+addEventListener("error", (e) => { const t = e.target; if (t && t.nodeName === "STYLE" && /^__valerie_/.test(t.id || "")) e.stopImmediatePropagation(); }, true);
+
 // ---------- the console, kept for an agent checking a page it built (read_console) ----------
 const consoleKept = [];
 (() => {
