@@ -2,6 +2,61 @@
 // browser through a whitelist of harmless messages.
 if (window.__valerie || window.top !== window) return;
 
+// ---------- WebMCP: tools a page offers agents (navigator.modelContext), for page_tools and use_page_tool ----------
+// Runs before the page's own scripts. Where the browser has its own navigator.modelContext, tools still reach it too.
+if (CFG.page_tools) (function webMcp() {
+  const tools = new Map(), native = navigator.modelContext;
+  const add = (t) => { if (t && typeof t.name === "string" && typeof t.execute === "function") tools.set(t.name, t); };
+  const pass = (fn, args) => { try { return native && typeof native[fn] === "function" ? native[fn].apply(native, args) : undefined; } catch (e) { return undefined; } };
+  // An EventTarget, with the reading methods some WebMCP libraries expect, so a page's own copy that finds this one works.
+  const api = Object.assign(new EventTarget(), {
+    listTools() { return window.__valerieWebMcp ? window.__valerieWebMcp.list() : []; },
+    callTool(name, input) { return window.__valerieWebMcp.call(name, input); },
+    provideContext(ctx) { tools.clear(); for (const t of (ctx && ctx.tools) || []) add(t); return pass("provideContext", [ctx]); },
+    registerTool(t) { add(t); const r = pass("registerTool", [t]); return r || { unregister: () => tools.delete(t && t.name) }; },
+    unregisterTool(name) { tools.delete(name); return pass("unregisterTool", [name]); },
+    clearContext() { tools.clear(); return pass("clearContext", []); },
+  });
+  try { Object.defineProperty(navigator, "modelContext", { value: api, configurable: true, enumerable: true }); } catch (e) { return; }
+  // Forms that name themselves as tools (toolname, tooldescription, toolparamdescription on their fields).
+  const forms = () => [...document.querySelectorAll("form[toolname]")];
+  const fieldsOf = (f) => [...f.elements].filter((e) => e.name && !/^(submit|button|reset|image|hidden)$/.test(e.type || ""));
+  const schemaOf = (f) => {
+    const props = {}, required = [];
+    for (const e of fieldsOf(f)) {
+      const label = e.getAttribute("toolparamdescription") || (e.labels && e.labels[0] && e.labels[0].innerText.trim()) || e.placeholder || "";
+      props[e.name] = { type: e.type === "checkbox" ? "boolean" : e.type === "number" || e.type === "range" ? "number" : "string", ...(label ? { description: label } : {}) };
+      if (e.tagName === "SELECT") props[e.name].enum = [...e.options].map((o) => o.value);
+      if (e.required && !required.includes(e.name)) required.push(e.name);
+    }
+    return { type: "object", properties: props, required };
+  };
+  window.__valerieWebMcp = {
+    list() {
+      const out = [...tools.values()].map((t) => ({ name: t.name, description: String(t.description || ""), inputSchema: t.inputSchema || { type: "object" }, ...(t.annotations ? { annotations: t.annotations } : {}) }));
+      for (const f of forms()) out.push({ name: f.getAttribute("toolname"), description: f.getAttribute("tooldescription") || "", inputSchema: schemaOf(f), form: true });
+      return out;
+    },
+    async call(name, input) {
+      const t = tools.get(name);
+      if (t) return await t.execute(input || {}, { requestUserInteraction: async (cb) => cb() });
+      const f = forms().find((x) => x.getAttribute("toolname") === name);
+      if (!f) throw new Error("this page has no tool called " + name + " (page_tools lists them)");
+      for (const e of fieldsOf(f)) {
+        if (!(e.name in (input || {}))) continue;
+        const v = input[e.name];
+        if (e.type === "checkbox") e.checked = v === true || v === "true";
+        else if (e.type === "radio") e.checked = String(v) === e.value;
+        else e.value = String(v);
+        e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      if (!f.hasAttribute("toolautosubmit")) return "Filled in the form “" + name + "”. It asks to be sent by a person or a click: press its submit button with click to send it.";
+      f.requestSubmit ? f.requestSubmit() : f.submit();
+      return "Filled in and sent the form “" + name + "”.";
+    },
+  };
+})();
+
 // ---------- tabs nobody sees (an agent's): animation frames from a timer while hidden ----------
 // Hidden pages get no animation frames, so editors, lists and charts that draw in one (Monaco) show nothing to an
 // agent's screenshot or read_page. Here frames come from a timer, about 20 a second, only while the page is hidden.
@@ -2760,8 +2815,51 @@ function pluginReply(n, ok, value) {
   pluginWaits.delete(n); if (ok) w[0](value); else w[1](new Error(String(value)));
 }
 
+// ---------- recording what the user does, for an agent to repeat (record_steps) ----------
+// Only the person's own clicks and typing (isTrusted), named the way agents' click and type find controls. Passwords and
+// card numbers are never kept: their steps say so instead.
+let recording = null;
+function recLabel(e) {
+  const t = (s) => String(s || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  return t(e.getAttribute("aria-label")) || (e.labels && e.labels[0] && t(e.labels[0].innerText)) || t(e.placeholder)
+    || (/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) ? "" : t(e.innerText)) || t(e.title) || t(e.getAttribute("name")) || t(e.value);
+}
+function recSelector(e) {
+  const parts = [];
+  for (let n = e; n && n.nodeType === 1 && parts.length < 4; n = n.parentElement) {
+    if (n.id && !/\d/.test(n.id)) { parts.unshift("#" + CSS.escape(n.id)); break; }
+    const tid = n.getAttribute("data-testid"), name = n.getAttribute("name");
+    if (tid) { parts.unshift(n.tagName.toLowerCase() + '[data-testid="' + CSS.escape(tid) + '"]'); break; }
+    let s = n.tagName.toLowerCase() + (name ? '[name="' + CSS.escape(name) + '"]' : "");
+    const same = n.parentElement ? [...n.parentElement.children].filter((c) => c.tagName === n.tagName) : [];
+    if (!name && same.length > 1) s += ":nth-of-type(" + (same.indexOf(n) + 1) + ")";
+    parts.unshift(s);
+  }
+  return parts.join(" > ");
+}
+function recStep(step) { if (recording) post({ t: "rec_step", step: { ...step, url: location.href } }); }
+function recClick(ev) {
+  if (!ev.isTrusted) return;
+  const e = ev.target && ev.target.closest && ev.target.closest('a[href],button,input,select,textarea,summary,label,[role],[onclick],[tabindex]');
+  if (!e || /^(text|email|search|url|tel|password|number)$/.test(e.type || "") || e.tagName === "TEXTAREA" || e.tagName === "SELECT") return;
+  recStep({ kind: "click", text: recLabel(e), selector: recSelector(e), tag: e.tagName.toLowerCase() });
+}
+function recChange(ev) {
+  const e = ev.target;
+  if (!ev.isTrusted || !e || !/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) || /^(checkbox|radio|submit|button)$/.test(e.type || "")) return;
+  const secret = e.type === "password" || /cc-|one-time-code/.test(e.getAttribute("autocomplete") || "");
+  recStep({ kind: "type", field: recLabel(e), selector: recSelector(e), text: secret ? null : e.tagName === "SELECT" ? (e.selectedOptions[0] ? e.selectedOptions[0].text.trim() : e.value) : e.value, secret });
+}
+function recKey(ev) { if (ev.isTrusted && ev.key === "Enter" && ev.target && /^(INPUT|TEXTAREA)$/.test(ev.target.tagName) && ev.target.tagName !== "TEXTAREA") recStep({ kind: "key", key: "Enter", field: recLabel(ev.target) }); }
+function record(on) {
+  if (!!on === !!recording) return;
+  if (on) { recording = true; addEventListener("click", recClick, true); addEventListener("change", recChange, true); addEventListener("keydown", recKey, true); }
+  else { recording = null; removeEventListener("click", recClick, true); removeEventListener("change", recChange, true); removeEventListener("keydown", recKey, true); }
+}
+
 Object.defineProperty(window, "__valerie", {
   value: Object.freeze({
+    record,
     api: pluginApi, pluginReply, once,
     closeFind, media, reader, request, askAction,
     notificationPermission: (s) => notifyHooks.permission(s), notificationClicked: (id) => notifyHooks.clicked(id), locationFix: (r) => locationHooks.fix(r), keyed: () => kbArm(true), ask: (q) => { openFind(q); askPage(q); },

@@ -1094,6 +1094,8 @@ mcp:
   snapshot_format: outline # what agents get when they list a page's controls (snapshot). One of: outline (one short
                            # line per control, grouped by the part of the page it's in; easy on their context) | json
                            # (the full details of each, as before). Scripts and `valerie call` always get json
+  snapshot_max: 200        # most controls one list of a page's controls (snapshot) holds; past this it lists what's on
+                           # screen and counts the rest, and agents ask for those by words or part of the page. 0 = no limit
   stable_refs: true        # the names agents use for a page's controls are short letters that stay the same while the
                            # control is on the page, so they can keep using them as the page changes. false = numbered
                            # 1, 2, 3… afresh on every snapshot. true | false
@@ -1101,6 +1103,22 @@ mcp:
                            # the page, so it needn't list the page again. true | false
   scripts: true            # let agents run a script that calls Valerie's tools (run_script, "code mode"): many steps in
                            # one go, and only the answer goes back to them. Each step is checked as if made by hand. true | false
+  tool_sets: [dev]         # tools described to outside agents besides the core ones (reading the web, using a page),
+                           # to keep what they load small. Any of: dev (check_page, console, network, made-up API answers,
+                           # terminal, logs) | browser (spaces, history, archived and closed tabs, downloads, site data,
+                           # saving a page as PDF) | valerie (settings,
+                           # pages, layouts, panels, chats, Valerie's own look) | all. Valerie's own chats always get all.
+                           # One app can ask for others with ?tools=dev,valerie on the address or mcp-stdio --tools
+  page_tools: true         # let pages offer agents tools of their own (WebMCP: navigator.modelContext, or forms marked
+                           # toolname), which agents list with page_tools and run with use_page_tool. Pages opened before
+                           # a change pick it up when they reload. true | false
+  blocked_sites: []        # sites agents may not use at all, e.g. [mybank.com, paypal.com] (a site covers its subdomains):
+                           # their tools are refused for these addresses and for tabs showing them
+  allowed_sites: []        # if any are listed, the only sites agents may use (web_search can still search, but only reads
+                           # these). [] = every site not in blocked_sites
+  mark_page_text: true     # put what agents read from web pages (read_page, fetch_page, web_search, snapshot, console,
+                           # network, and page words quoted after a click) between lines saying it's the site's words, not
+                           # instructions, so a page can't pass itself off as you. true | false
   paying_words: [          # words that make a button or request ask (mcp.ask_before_paying); whole words, any capitals.
                            # Setting this replaces the whole list. Generous on purpose: an extra question beats a surprise bill.
     # buying

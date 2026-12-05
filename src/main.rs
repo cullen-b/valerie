@@ -194,6 +194,10 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["ask", "always", "never"].contains(&c.mcp.connect_ai_apps.as_str()) {
                 problems.push(format!("mcp: connect_ai_apps is {:?}; use ask, always or never", c.mcp.connect_ai_apps));
             }
+            let sets: Vec<&str> = mcp::TOOL_SETS.iter().map(|(s, _)| *s).chain(["all"]).collect();
+            for bad in c.mcp.tool_sets.iter().filter(|s| !sets.contains(&s.as_str())) {
+                problems.push(format!("mcp: tool_sets has {bad:?}; use any of {}", sets.join(", ")));
+            }
             if !["block", "bar", "underline"].contains(&c.terminal_panel.cursor.as_str()) {
                 problems.push(format!("terminal_panel: cursor is {:?}; use block, bar or underline", c.terminal_panel.cursor));
             }
@@ -658,7 +662,7 @@ fn main() -> anyhow::Result<()> {
         }
         Some("mcp-stdio") => {
             let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
-            return mcp::stdio_bridge(&config.mcp, flag("--access"), flag("--chat"));
+            return mcp::stdio_bridge(&config.mcp, flag("--access"), flag("--chat"), flag("--tools"));
         }
         Some("sync-setup") => return sync::setup(),
         Some("allow-from-sync") => {

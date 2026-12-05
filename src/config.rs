@@ -1241,10 +1241,35 @@ pub struct McpConfig {
     pub snapshot_format: String,
     #[serde(default = "yes")]
     pub stable_refs: bool,
+    /// Most controls one snapshot lists before it keeps to what's on screen (0 = no limit).
+    #[serde(default = "snapshot_max")]
+    pub snapshot_max: usize,
     #[serde(default = "yes")]
     pub report_changes: bool,
     #[serde(default = "yes")]
     pub scripts: bool,
+    /// Pages can offer agents tools of their own (WebMCP, `navigator.modelContext`), which page_tools and use_page_tool reach.
+    #[serde(default = "yes")]
+    pub page_tools: bool,
+    /// Wrap what agents read from pages in a fence saying it's the site's words, not instructions.
+    #[serde(default = "yes")]
+    pub mark_page_text: bool,
+    /// Sites agents may not use (they're refused before anything loads), and, if any are listed, the only ones they may.
+    #[serde(default)]
+    pub blocked_sites: Vec<String>,
+    #[serde(default)]
+    pub allowed_sites: Vec<String>,
+    /// Tool sets agents see besides the core ones (mcp::TOOL_SETS): dev, browser, valerie, or all.
+    #[serde(default = "default_tool_sets")]
+    pub tool_sets: Vec<String>,
+}
+
+fn snapshot_max() -> usize {
+    200
+}
+
+fn default_tool_sets() -> Vec<String> {
+    vec!["dev".into()]
 }
 
 fn title_scroll_mode<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {

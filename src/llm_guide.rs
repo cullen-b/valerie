@@ -324,8 +324,9 @@ A layout with `sidebar` shows Valerie's sidebar, `top_bar` its tab bar. With nei
   loading, playing, muted }}`, plus `split`, `agents`, `chats`, `now_playing`, `theme` and `layout`.
   `valerie.on("state", draw)` runs whenever it changes.
 - `await valerie.call("<tool>", {{ …arguments }})`: the browser tools below. `valerie.call("run_command", {{ command: {{
-  cmd: "activate_tab", tab: 3 }} }})` does anything a shortcut can. Tools that only look work at once; list others in
-  the plugin's `permissions:` and the user is asked once.
+  cmd: "activate_tab", tab: 3 }} }})` does anything a shortcut can. Tools that show nothing private (list_tabs,
+  list_spaces, site_state, get_settings, wait_for…) work at once; list others (read_page, fetch_page, search_history,
+  ask_user, anything that changes something) in the plugin's `permissions:` and the user is asked once.
 - `valerie.props`, `valerie.dragWindow()` (call it on mousedown in a bar you draw, so it moves the window),
   `valerie.log("…", data)` (read it back with `read_logs`, area `panel:<plugin>`; the panel's errors go there too).
 - `await valerie.store.get(key)`, `.set(key, value)`, `.delete(key)`: what it keeps between runs (up to 2 MB, JSON; `get()` is
@@ -614,8 +615,9 @@ other built-in pages that `list_pages` names. Agents in chats make pages with th
 `show_page` tool; here, write the file and open it with `"{exe}" call run_command '{{"command": {{"cmd": "open_page", "name": "<name>"}}}}'`.
 
 - Inside a page, `await valerie.call("<tool>", {{ …arguments }})` uses the same browser tools as `valerie call`. Tools
-  that only look (list_tabs, read_page, search_history, list_downloads, get_settings, read_logs…) work at once; list any
-  other in `<meta name="valerie-tools" content="open_tab close_tab">` and the user is asked once.
+  that show nothing private (list_tabs, list_spaces, site_state, get_settings, wait_for…) work at once; list any other
+  (read_page, search_history, fetch_page, read_logs, open_tab…) in `<meta name="valerie-tools" content="read_page open_tab">`
+  and the user is asked once.
 - `valerie.log("…", data)` writes to Valerie's log as `[page:<name>]`, with the page's own errors; read it back with
   `read_logs` (`"area": "page:<name>"`) to check the page works. `valerie.on("downloads", fn)` runs when downloads change.
 - Valerie's colours are CSS variables: `var(--v-bg)`, `--v-fg`, `--v-dim`, `--v-line`, `--v-card`, `--v-accent`.
@@ -657,6 +659,21 @@ afresh). `click` takes `text` and `type` takes `field` instead of a ref (the wor
 region like `dialog`); `click`, `type` and `press_key` say what changed on the page afterwards (`mcp.report_changes`);
 `screenshot` with `marks: true` draws each ref on its control. `run_script` ("code mode", off with `mcp.scripts: false`)
 runs an agent's JavaScript that calls `await tools.<name>({{…}})` for many steps and returns only its answer.
+`snapshot` takes `query` (words or a /regex/) and `within` (a part of the page) to list only some controls; past
+`mcp.snapshot_max` controls (200; 0 = no limit) it lists what's on screen and counts the rest. `click` and `hover` also
+take `x` and `y` in page pixels (a tab's `screenshot` says how its pixels map), which reach canvases and frames from other
+sites. Pages can offer agents tools of their own (WebMCP: `navigator.modelContext`, or forms marked `toolname`):
+`page_tools` lists them and `use_page_tool` runs one (`mcp.page_tools: false` turns this off). `extract` pulls records
+(`items` and `fields` as CSS selectors) or a page's tables out as JSON. `record_steps` records the user's own clicks and
+typing in a tab while they show an agent how to do something, and hands back a `run_script` that repeats them (passwords
+are never kept). `save_pdf` saves a page as a PDF (macOS and Windows), and `mock_network` answers a page's API calls with
+made-up responses until it reloads. What agents read from pages comes between `<web-content …>` lines that say it's the
+site's words, not the user's (`mcp.mark_page_text: false` leaves them out). `mcp.blocked_sites` lists sites agents may not
+use at all, and `mcp.allowed_sites`, if set, the only ones they may (subdomains included).
+Outside AI apps see the core tools plus the sets in `mcp.tool_sets` (`dev`, `browser`, `valerie`, or `all`; default
+`[dev]`), so they load less; one app can ask for others with `?tools=valerie` on the address or `mcp-stdio
+--tools all`. Valerie's own chats always see every tool, and a tool that isn't listed can still be called by name from
+`run_script`. `run_command` with `{{"cmd": "list"}}` lists every command an agent may run on this computer.
 
 Tools:
 "#,
@@ -718,8 +735,9 @@ platform and can use Valerie's commands and settings. Both can be shared in the 
   (`add_one_time_code`, `copy_one_time_code` and `remove_one_time_code` are the person's commands only).
 - Page-side `script.js` only reaches the browser through `valerie.call`, with the tools in its plugin's `permissions`
   (which the user approves); pages themselves can't use a plugin's key.
-- Clearing a site's data (`clear_site_data`) or every site's cookies (`clear_cache_and_cookies`) always asks the user.
-  `clear_cache` (keeps logins) and `hard_reload` (reload skipping the cache) don't.
+- Clearing a site's data (`clear_site_data`) or every site's cookies (`clear_cache_and_cookies`) always asks the user,
+  and so do `delete_space`, `close_other_tabs`, `restart` and `quit` when an agent runs them. `clear_cache` (keeps
+  logins) and `hard_reload` (reload skipping the cache) don't. Agents can't start other agents (`run_agent`, `customize`).
 - Data (tabs, history) lives in `{data}`; don't edit it by hand while Valerie is running.
 - When something fails (sync, updates, plugins, hooks, a page), read Valerie's log: the `read_logs` tool (filter by
   `area`, `contains`, `since_minutes`) or the newest `valerie-<date>.log` in `{logs}`. It has errors, messages shown to

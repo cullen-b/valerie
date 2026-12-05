@@ -879,6 +879,8 @@ impl Command {
                 | Command::WatchPage { .. }
                 | Command::NewTask { .. }
                 | Command::RunTask { .. }
+                | Command::RunAgent { .. }
+                | Command::Customize { .. }
                 | Command::SetUpAgent { .. }
                 | Command::CheckForUpdates
                 | Command::Welcome
@@ -943,6 +945,19 @@ impl Command {
                 | Print
         )
     }
+}
+
+/// Whether a command works on this computer: some use parts only macOS has (Safari, its share sheet, its location service).
+pub fn on_this_system(name: &str) -> bool {
+    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "share_page" | "copy_image")
+}
+
+/// Whether agents are refused the command called `name` (`Command::agent_forbidden`), tried with and without options.
+pub fn forbidden_name(name: &str) -> bool {
+    let bare = serde_json::json!({ "cmd": name });
+    let filled = serde_json::json!({ "cmd": name, "request": "", "name": "", "url": "", "prompt": "", "chat": "", "text": "", "id": "",
+        "vault": "", "origin": "", "username": "", "path": "", "folder": "", "answer": "", "code": "", "key": "", "index": 0, "tab": 0 });
+    [bare, filled].into_iter().any(|v| serde_json::from_value::<Command>(v).is_ok_and(|c| c.agent_forbidden()))
 }
 
 /// Human titles for no-argument commands, used by the command bar and the native menu.

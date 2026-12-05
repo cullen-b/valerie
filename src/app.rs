@@ -341,6 +341,8 @@ pub struct App {
     zoom_applied: HashMap<TabId, f64>,
     /// Pages whose f hints stay on from page to page until Escape (vim.hint_mode: stay): whether they open new tabs, and when a hint was last used (ms).
     hint_stay: HashMap<Target, (bool, u64)>,
+    /// Tabs whose user's steps are being recorded for an agent (record_steps), with the steps so far.
+    recording: HashMap<TabId, Vec<Value>>,
     /// Most recently used tabs first (last_tab).
     recent_tabs: Vec<TabId>,
     /// The last URL each tab finished loading, restored if a navigation turns out to be a download.
@@ -1772,6 +1774,7 @@ impl App {
             zoom: HashMap::new(),
             zoom_applied: HashMap::new(),
             hint_stay: HashMap::new(),
+            recording: HashMap::new(),
             recent_tabs: Vec::new(),
             committed_url: HashMap::new(),
             page_request: None,
@@ -2043,6 +2046,7 @@ impl App {
         json!({ "vim": self.config.vim, "accent": self.theme_for(self.state.active_space).accent, "boost_css": css, "plugin_css": plugin_css, "edge": edge, "peek": self.sidebar_peek, "split_grab": self.split_grab.is_some(), "links": self.config.links, "escape_hints": self.config.escape_hints, "find": self.config.find, "tab_numbers": self.config.sidebar.tab_numbers, "tab_numbers_delay_ms": self.config.sidebar.tab_numbers_delay_ms, "tabs": { "autoplay_in_background": self.config.tabs.autoplay_in_background, "picture_in_picture_on_leave": self.config.tabs.picture_in_picture_on_leave, "play_when_shown": self.config.tabs.play_when_shown, "live_icons": self.config.tabs.live_icons, "undo_close": self.config.tabs.undo_close }, "reader": self.config.reader_view,
             "privacy": self.config.privacy, "toast_seconds": self.config.toast_seconds, "toast_seconds_long": self.config.toast_seconds_long, "animations": animations_on(&self.config),
             "network_log": if self.config.mcp.enabled { self.config.mcp.network_log.as_str() } else { "never" },
+            "page_tools": self.config.mcp.enabled && self.config.mcp.page_tools,
             "ui_css": user_css("page.css", &self.config), "strings": self.strings, "hide_menu": self.config.context_menu.hide,
             "sites": self.config.sites, "mouse": self.config.mouse, "plugin_contexts": self.plugin_contexts(),
             "redirects": self.config.rules.iter().filter(|r| !r.redirect.is_empty() && !r.to.is_empty()).map(|r| json!({ "from": r.redirect, "to": r.to, "site": r.site })).collect::<Vec<_>>(),
@@ -2202,10 +2206,22 @@ impl App {
     /// can't block it). `again`: the page changed its address without reloading, so only plugins that asked to run
     /// again do.
     fn after_load(&mut self, target: Target, url: &str, again: bool) {
+        // A tab being recorded notes each page it goes to.
+        if let (Target::Tab(id), false) = (target, again) {
+            if let Some(steps) = self.recording.get_mut(&id) {
+                if steps.last().is_none_or(|s| s["url"] != url) {
+                    steps.push(json!({ "kind": "page", "url": url }));
+                }
+            }
+        }
         let Some(view) = self.view_for(target) else { return };
         let space = self.space_name(self.space_of_target(target));
         if !again {
             let _ = view.evaluate_script(&format!("window.__valerie && __valerie.configure({})", self.page_config_for(target, &self.page_config())));
+            // A tab being recorded keeps recording on each page it goes to.
+            if matches!(target, Target::Tab(id) if self.recording.contains_key(&id)) {
+                let _ = view.evaluate_script("window.__valerie && __valerie.record(true)");
+            }
             // Hints were on when this page was left: they come back once it has loaded (late content included).
             if let Some((new_tab, at)) = self.hint_stay.get(&target) {
                 let idle = now_ms().saturating_sub(*at);
@@ -3397,8 +3413,8 @@ impl App {
             "page_call" => {
                 let (id, tool, args) = (m["id"].as_str().unwrap_or("").to_string(), m["tool"].as_str().unwrap_or("").to_string(), m["args"].clone());
                 let Some(p) = self.plugins.iter().find(|p| p.name == plugin && p.manifest.enabled) else { return };
-                let looking = crate::mcp::LOOKING.contains(&tool.as_str()) && tool != "screenshot_ui";
-                if !looking && !p.manifest.permissions.contains(&tool) {
+                let looking = crate::mcp::PAGE_SAFE.contains(&tool.as_str());
+                if !looking && !shipped && !p.manifest.permissions.contains(&tool) {
                     crate::log::line(&who, format!("called {tool}, which isn't in its permissions"));
                     return self.plugin_reply(target, &id, Err(format!("{tool} isn't in this plugin's permissions (add it to `permissions` in plugin.yaml)")));
                 }
@@ -4489,6 +4505,7 @@ impl App {
 
     fn close(&mut self, tab: TabId) {
         self.parked_peeks.retain(|p| p.tab != Some(tab));
+        self.recording.remove(&tab);
         if let Some(h) = self.helping.remove(&tab) {
             self.answer_help(tab, h.reply, Err("The user closed the tab instead of finishing. Ask them what they'd like, or try another way.".into()));
         }
@@ -4621,6 +4638,7 @@ impl App {
         if !self.state.web_tabs.contains(&t) {
             return;
         }
+        self.recording.remove(&t);
         if let Some(h) = self.helping.remove(&t) {
             self.answer_help(t, h.reply, Err("The tab was closed before the user finished.".into()));
             if self.state.active_tab() == Some(t) {
@@ -10222,6 +10240,16 @@ impl App {
                     self.toast("Tip: press f twice (ff) to keep link hints on after every click");
                 }
             }
+            (Source::Page(Target::Tab(id)), "rec_step") => {
+                if let Some(steps) = self.recording.get_mut(&id).filter(|s| s.len() < 500) {
+                    // Typing into one field again replaces its last step, so only what it ended up holding is kept.
+                    let step = m["step"].clone();
+                    match steps.last_mut() {
+                        Some(last) if step["kind"] == "type" && last["kind"] == "type" && last["selector"] == step["selector"] => *last = step,
+                        _ => steps.push(step),
+                    }
+                }
+            }
             (Source::Page(target), "hint_stay_ask") => {
                 if let (Some((new_tab, at)), Some(view)) = (self.hint_stay.get(&target), self.view_for(target)) {
                     let idle = now_ms().saturating_sub(*at);
@@ -11615,6 +11643,23 @@ impl App {
                 }
                 None => Err("no tab (open one first)".into()),
             },
+            "tab_url" => Ok(json!(self.target_tab(tab_arg).and_then(|t| self.state.tabs.get(&t)).map(|t| t.url.clone()))),
+            "record_steps" => match self.target_tab(tab_arg).filter(|t| self.state.tabs.contains_key(t)) {
+                Some(t) => {
+                    let on = args["action"].as_str() != Some("stop");
+                    if let Some(v) = self.views.get(&t) {
+                        let _ = v.evaluate_script(&format!("window.__valerie && __valerie.record({on})"));
+                    }
+                    if on {
+                        let url = self.state.tabs.get(&t).map(|x| x.url.clone()).unwrap_or_default();
+                        self.recording.insert(t, vec![json!({ "kind": "page", "url": url })]);
+                        Ok(json!({ "tab": t, "recording": true }))
+                    } else {
+                        Ok(json!({ "tab": t, "steps": self.recording.remove(&t).unwrap_or_default() }))
+                    }
+                }
+                None => Err("no tab".into()),
+            },
             "real_click" => {
                 let Some(v) = self.target_tab(tab_arg).and_then(|t| self.views.get(&t)) else {
                     let _ = reply.send(Err("tab has no page".into()));
@@ -11643,6 +11688,21 @@ impl App {
                 } else {
                     platform::snapshot(v, args["width"].as_f64().unwrap_or(1024.0).clamp(200.0, 2400.0), send_png);
                 }
+                return;
+            }
+            "page_pdf" => {
+                let Some(t) = self.target_tab(tab_arg).filter(|t| self.state.tabs.contains_key(t)) else {
+                    let _ = reply.send(Err("no tab".into()));
+                    return;
+                };
+                self.load_view(t);
+                let Some(v) = self.views.get(&t) else {
+                    let _ = reply.send(Err("tab has no page".into()));
+                    return;
+                };
+                platform::page_pdf(v, move |r| {
+                    let _ = reply.send(r.map(|pdf| json!({ "__pdf": crate::mcp::base64(&pdf) })));
+                });
                 return;
             }
             "eval" => {
@@ -12326,7 +12386,7 @@ fn window_icon(p: &Path) -> Option<tao::window::Icon> {
 }
 
 fn on_this_system(name: &str) -> bool {
-    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "share_page" | "copy_image")
+    crate::command::on_this_system(name)
 }
 
 /// The page's HTML without what Valerie put in it (its find bar, toasts and styles).
@@ -16180,8 +16240,9 @@ impl App {
         let (id, tool, args) = (m["id"].as_str().unwrap_or("").to_string(), m["tool"].as_str().unwrap_or("").to_string(), m["args"].clone());
         let Some((html, built_in)) = page_source(&name) else { return };
         let wanted = page_tools(&html);
-        let looking = crate::mcp::LOOKING.contains(&tool.as_str()) && tool != "screenshot_ui";
-        if !looking && !wanted.contains(&tool) {
+        let looking = crate::mcp::PAGE_SAFE.contains(&tool.as_str());
+        // Valerie's own pages (History, Downloads…) may call what they need.
+        if !looking && !built_in && !wanted.contains(&tool) {
             crate::log::line(&who, format!("called {tool}, which isn't in its valerie-tools tag"));
             return self.plugin_reply(target, &id, Err(format!("{tool} isn't in this page's <meta name=\"valerie-tools\" content=\"…\"> tag")));
         }

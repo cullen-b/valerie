@@ -429,7 +429,7 @@ pub fn build(def: &AgentDef, mode: Mode, prompt: &str, session: Option<&str>, st
     // Some CLIs take their folder from PWD (inherited from whoever started Valerie) rather than the real one.
     c.current_dir(work).env("PWD", work);
     // Valerie's MCP server, told this run's access level (some CLIs start MCP servers with a scrubbed environment).
-    let mcp_args = json!(["mcp-stdio", "--access", access, "--chat", o.chat]);
+    let mcp_args = json!(["mcp-stdio", "--access", access, "--chat", o.chat, "--tools", "all"]);
     let mcp_json = || json!({ "mcpServers": { "valerie": { "command": exe, "args": mcp_args } } });
     let format = match k.id {
         "claude" => {
@@ -549,7 +549,7 @@ pub fn build(def: &AgentDef, mode: Mode, prompt: &str, session: Option<&str>, st
                 Mode::PageOnly => json!({ "mcp": {}, "permission": { "*": "ask" } }),
                 // Changing Valerie means editing its settings file; the only command it may run is the settings check.
                 Mode::Customize => json!({
-                    "mcp": { "valerie": { "type": "local", "command": [exe, "mcp-stdio", "--access", "full"], "enabled": true } },
+                    "mcp": { "valerie": { "type": "local", "command": [exe, "mcp-stdio", "--access", "full", "--tools", "all"], "enabled": true } },
                     "permission": { "edit": "allow", "external_directory": "deny",
                                     "bash": { "*": "deny", format!("{exe} check-config*"): "allow", "valerie check-config*": "allow",
                                               // OpenCode matches arguments word by word: "x *" covers "x anything".
@@ -560,7 +560,7 @@ pub fn build(def: &AgentDef, mode: Mode, prompt: &str, session: Option<&str>, st
                     // `opencode run` can't stop to ask, so "ask" and "read" both mean its own edits and commands are off.
                     let own = if access == "full" { "allow" } else { "deny" };
                     json!({
-                        "mcp": { "valerie": { "type": "local", "command": [exe, "mcp-stdio", "--access", access, "--chat", o.chat], "enabled": true } },
+                        "mcp": { "valerie": { "type": "local", "command": [exe, "mcp-stdio", "--access", access, "--chat", o.chat, "--tools", "all"], "enabled": true } },
                         "permission": { "edit": own, "bash": own },
                     })
                 }

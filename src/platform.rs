@@ -217,7 +217,8 @@ mod mac {
             };
             let moved = event(5, 0);
             let _: () = msg_send![v, mouseMoved: moved];
-            for n in 1..=clicks.max(1) {
+            // clicks 0: only the move (a hover).
+            for n in 1..=clicks {
                 let (down, up) = if right { (event(3, n), event(4, n)) } else { (event(1, n), event(2, n)) };
                 if down.is_null() || up.is_null() {
                     return Err("couldn't make the mouse event".into());
@@ -602,6 +603,32 @@ mod mac {
                 }
                 let _: () = msg_send![image, release];
                 done(out)
+            }
+        });
+        unsafe {
+            let cfg: *mut AnyObject = msg_send![class!(WKPDFConfiguration), new];
+            let _: () = msg_send![v, createPDFWithConfiguration: cfg, completionHandler: &*block];
+            let _: () = msg_send![cfg, release];
+        }
+    }
+
+    /// The whole page as one long PDF page.
+    pub fn page_pdf(wv: &WebView, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+        use objc2::class;
+        let v = ptr(wv);
+        let done = std::cell::RefCell::new(Some(done));
+        let block = block2::RcBlock::new(move |pdf: *mut AnyObject, _error: *mut AnyObject| {
+            let Some(done) = done.borrow_mut().take() else { return };
+            if pdf.is_null() {
+                return done(Err("the page could not be made into a PDF (is the tab loaded?)".into()));
+            }
+            unsafe {
+                let len: usize = msg_send![pdf, length];
+                let bytes: *const u8 = msg_send![pdf, bytes];
+                if len == 0 || bytes.is_null() {
+                    return done(Err("the page made an empty PDF".into()));
+                }
+                done(Ok(std::slice::from_raw_parts(bytes, len).to_vec()));
             }
         });
         unsafe {
@@ -3318,6 +3345,13 @@ mod win {
         }
     }
 
+    /// The page printed to a PDF, backgrounds included.
+    pub fn page_pdf(wv: &WebView, done: Done) {
+        cdp(&wv.webview(), "Page.printToPDF", json!({ "printBackground": true }), move |r| {
+            done(r.and_then(|v| v["data"].as_str().and_then(crate::mcp::unbase64).ok_or_else(|| "no PDF came back".to_string())))
+        });
+    }
+
     /// Measure the page, then capture the region `clip` picks from the layout metrics.
     fn capture(wv: &WebView, done: Done, clip: impl FnOnce(&Value) -> Value + 'static) {
         let w = wv.webview();
@@ -3350,7 +3384,7 @@ mod win {
     pub fn real_click(wv: &WebView, x: f64, y: f64, right: bool, clicks: isize, done: Box<dyn FnOnce(Result<(), String>)>) {
         let button = if right { "right" } else { "left" };
         let mut steps = vec![json!({ "type": "mouseMoved", "x": x, "y": y })];
-        for n in 1..=clicks.max(1) {
+        for n in 1..=clicks {
             for kind in ["mousePressed", "mouseReleased"] {
                 steps.push(json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": if kind == "mousePressed" { if right { 2 } else { 1 } } else { 0 }, "clickCount": n }));
             }
@@ -3467,6 +3501,19 @@ pub fn snapshot_full(wv: &WebView, done: impl FnOnce(Result<Vec<u8>, String>) + 
     {
         let _ = wv;
         done(Err("full-page screenshots aren't supported on this system".into()));
+    }
+}
+
+/// The page as a PDF: one long page on macOS, printed pages on Windows. Calls `done` later on the main thread.
+pub fn page_pdf(wv: &WebView, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+    #[cfg(target_os = "macos")]
+    mac::page_pdf(wv, done);
+    #[cfg(target_os = "windows")]
+    win::page_pdf(wv, Box::new(done));
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = wv;
+        done(Err("saving a page as a PDF isn't available on this system yet (macOS and Windows only)".into()));
     }
 }
 
@@ -3928,7 +3975,7 @@ pub fn error_page_html(address: &str, code: isize, why: &str, game: bool) -> Str
     // Not focused when there's a game: Space deals a hand instead of reloading.
     let focus = if game.is_empty() { " autofocus" } else { "" };
     format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>{host}</title><style>
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><meta name="valerie-load-error" content="{code}"><title>{host}</title><style>
 html{{height:100%}}body{{margin:0;min-height:100%;display:grid;place-items:center;font:15px/1.5 -apple-system,system-ui,sans-serif;background:Canvas;color:CanvasText;-webkit-font-smoothing:antialiased}}
 main{{max-width:420px;padding:32px;margin-top:-8vh}}
 h1{{font-size:22px;line-height:1.25;font-weight:600;letter-spacing:-.01em;margin:0 0 8px;text-wrap:balance;overflow-wrap:anywhere}}
