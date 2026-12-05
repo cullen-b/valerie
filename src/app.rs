@@ -4068,8 +4068,8 @@ impl App {
         if let Some(a) = self.site_settings(url).user_agent.filter(|a| !a.trim().is_empty()) {
             return a;
         }
-        // Not YouTube TV: told it's Chrome, it asks for Chrome's DRM (Widevine), which WebKit lacks, and every channel fails.
-        if self.config.pages.youtube_downloads && crate::plugins::matches(&["youtube.com".into()], url) && !crate::plugins::matches(&["tv.youtube.com".into()], url) {
+        let p = &self.config.pages;
+        if p.youtube_downloads && crate::plugins::matches(&["youtube.com".into()], url) && !p.youtube_downloads_except.iter().any(|e| crate::plugins::matches(std::slice::from_ref(e), url)) {
             return platform::chrome_user_agent();
         }
         self.user_agent.clone()

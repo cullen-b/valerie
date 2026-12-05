@@ -1034,6 +1034,7 @@ pub struct PagesConfig {
     pub pause_when_covered: bool,
     pub youtube_sharp_start: bool,
     pub youtube_downloads: bool,
+    pub youtube_downloads_except: Vec<String>,
     /// Older switch for `remember_account` (false turns it off).
     #[serde(default = "yes")]
     pub remember_google_account: bool,
