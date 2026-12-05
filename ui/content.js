@@ -182,8 +182,40 @@ function timerObservers() {
 }
 if (CFG.unseen_tab) timerObservers();
 
-// A strict CSP (Slack's checkout) blocks our page <style>s with an "error" event, which some pages treat as a crash.
-addEventListener("error", (e) => { const t = e.target; if (t && t.nodeName === "STYLE" && /^__valerie_/.test(t.id || "")) e.stopImmediatePropagation(); }, true);
+// ---------- our styles in the page (dark mode, hidden cookie banners, find highlights, site CSS) ----------
+// A site whose CSP only lets its own styles in (Slack's checkout, banks) blocks a <style> we add and fires "error" at it,
+// which some pages treat as a crash. We hide that event and, with pages.strict_sites: adapt, move our styles into
+// constructed sheets, which CSP doesn't block; with off, such sites just go without them.
+const pageSheets = new Map(), PageSheet = window.CSSStyleSheet;
+let strictSite = false;
+function adoptPageStyle(id, css) {
+  if (((cfg.pages || {}).strict_sites || "adapt") !== "adapt" || !PageSheet) return;
+  try {
+    let s = pageSheets.get(id);
+    if (!s) { s = new PageSheet(); pageSheets.set(id, s); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }
+    s.replaceSync(css);
+  } catch (_) {}
+}
+function setPageStyle(id, css, inHead) {
+  const st = document.getElementById(id), sheet = pageSheets.get(id);
+  if (!css) {
+    if (st) st.remove();
+    if (sheet) { pageSheets.delete(id); try { document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== sheet); } catch (_) {} }
+    return;
+  }
+  if (strictSite) return adoptPageStyle(id, css);
+  if (st) { if (st.textContent !== css) st.textContent = css; return; }
+  const el = document.createElement("style"); el.id = id; el.textContent = css;
+  ((inHead && document.head) || document.documentElement).appendChild(el);
+}
+function hasPageStyle(id) { return !!document.getElementById(id) || pageSheets.has(id); }
+addEventListener("error", (e) => {
+  const t = e.target;
+  if (!t || t.nodeName !== "STYLE" || !/^__valerie_/.test(t.id || "")) return;
+  e.stopImmediatePropagation();
+  strictSite = true;
+  for (const st of document.querySelectorAll("style[id^='__valerie_']")) { const css = st.textContent; st.remove(); adoptPageStyle(st.id, css); }
+}, true);
 
 // ---------- the console, kept for an agent checking a page it built (read_console) ----------
 const consoleKept = [];
@@ -1534,11 +1566,9 @@ const canHighlight = typeof Highlight !== "undefined" && typeof CSS !== "undefin
 function findScroller() { const s = scroller(); return s === document.body ? document.scrollingElement : s; }
 function docY(rect, s) { return s === document.scrollingElement ? rect.top + s.scrollTop : rect.top - s.getBoundingClientRect().top + s.scrollTop; }
 function ensureFindStyle() {
-  if (document.getElementById("__valerie_find_style")) return;
-  const st = document.createElement("style"); st.id = "__valerie_find_style";
+  if (hasPageStyle("__valerie_find_style")) return;
   const f = cfg.find || {};
-  st.textContent = `::highlight(valerie-find){background-color:${f.highlight_color || "rgba(255,206,64,.55)"};color:inherit}::highlight(valerie-find-current){background-color:${f.current_color || "#ff9632"};color:#000}`;
-  (document.head || document.documentElement).appendChild(st);
+  setPageStyle("__valerie_find_style", `::highlight(valerie-find){background-color:${f.highlight_color || "rgba(255,206,64,.55)"};color:inherit}::highlight(valerie-find-current){background-color:${f.current_color || "#ff9632"};color:#000}`, true);
 }
 // find.match_case / find.whole_words: the bar's Aa and W, also Alt+C and Alt+W while typing.
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
@@ -1887,10 +1917,7 @@ function applyBoostCss() {
   const css = Object.keys(b).filter((k) => h === k || h.endsWith("." + k)).map((k) => b[k])
     .concat((cfg.plugin_css || []).filter((p) => pluginMatches(p.matches) && (!(p.spaces || []).length || p.spaces.includes(cfg.space))).map((p) => p.css))
     .concat((cfg.hide_rules || []).filter((r) => !r.site || pluginMatches([r.site])).map((r) => r.selector + " { display: none !important; }")).join("\n");
-  let st = document.getElementById("__valerie_boost");
-  if (!css) { if (st) st.remove(); return; }
-  if (!st) { st = document.createElement("style"); st.id = "__valerie_boost"; (document.head || document.documentElement).appendChild(st); }
-  if (st.textContent !== css) st.textContent = css;
+  setPageStyle("__valerie_boost", css, true);
 }
 if (document.documentElement) applyBoostCss(); else document.addEventListener("DOMContentLoaded", applyBoostCss);
 
@@ -2250,16 +2277,14 @@ function pageLooksDark() {
 let darkSkipped = false;
 function applyDark() {
   const want = !isMarkdownDoc() && darkWanted();   // the Markdown viewer has its own dark look
-  let st = document.getElementById("__valerie_dark");
   // "auto" leaves sites that are already dark alone (the filter doesn't change the colours this reads).
   if (want === "auto" && !darkSkipped && document.body && pageLooksDark()) darkSkipped = true;
-  if (!want || (want === "auto" && darkSkipped)) { if (st) st.remove(); return; }
+  if (!want || (want === "auto" && darkSkipped)) return setPageStyle("__valerie_dark", "");
   if (!document.documentElement) return;
-  if (!st) { st = document.createElement("style"); st.id = "__valerie_dark"; document.documentElement.appendChild(st); }
-  st.textContent = `html { filter: invert(1) hue-rotate(180deg) contrast(.92) !important; background: #fff !important; }
-    img, video, picture, canvas, iframe, embed, object, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }`;
+  setPageStyle("__valerie_dark", `html { filter: invert(1) hue-rotate(180deg) contrast(.92) !important; background: #fff !important; }
+    img, video, picture, canvas, iframe, embed, object, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }`);
 }
-function darkOn() { return !!document.getElementById("__valerie_dark"); }
+function darkOn() { return hasPageStyle("__valerie_dark"); }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", applyDark); else applyDark();
 // A PDF: Valerie puts its own viewer in (pages.pdf_viewer), which can mark it up.
 if (document.contentType === "application/pdf" && cfg.pages && cfg.pages.pdf_viewer !== false) {
@@ -2317,11 +2342,7 @@ function cookieBanners() {
   if (!mode || mode === "off" || !document.documentElement) return;
   const rule = cookieRule();
   if (rule) { const b = document.body && learnedButton(rule); if (b) b.click(); return !!b; }
-  if (!document.getElementById("__valerie_cmp")) {
-    const st = document.createElement("style"); st.id = "__valerie_cmp";
-    st.textContent = CMPS.map((c) => c[0]).join(",\n") + " { display: none !important; }";
-    document.documentElement.appendChild(st);
-  }
+  if (!hasPageStyle("__valerie_cmp")) setPageStyle("__valerie_cmp", CMPS.map((c) => c[0]).join(",\n") + " { display: none !important; }");
   if (!document.body) return;
   // A hidden banner can leave the page unable to scroll.
   if (CMPS.some((c) => document.querySelector(c[0])))

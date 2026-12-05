@@ -696,6 +696,10 @@ fn allowed(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEv
         if who.chat.is_empty() {
             return Err("report_issue only works in a Valerie chat, where the user sees the report first. Show them the text instead.".into());
         }
+        // A report the user already sent from the "Submit a Ticket / Issue" form, for their AI to look into first.
+        if args["issue"].is_null() && crate::triage::handed_over(&who.chat).is_some() {
+            return Ok(());
+        }
         return confirm_report(args, &who.chat, proxy);
     }
     if who.access == "full" {
@@ -872,6 +876,21 @@ fn dispatch(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserE
             call(proxy, name, a)
         }
         "run_script" => code_mode(args, who, proxy),
+        // The AI's findings go out with the form the user filled in (once; later reports are asked about as usual).
+        "report_issue" if args["issue"].is_null() && crate::triage::handed_over(&who.chat).is_some() => {
+            let (title, form) = crate::triage::handed_over(&who.chat).unwrap_or_default();
+            let mut a = args.clone();
+            let found = args["body"].as_str().unwrap_or("").trim();
+            a["body"] = json!(format!("## What the user's AI found\n\n{found}\n\n## The user's report\n\n{form}"));
+            if !title.trim().is_empty() {
+                a["title"] = json!(title);
+            }
+            let sent = call_tool(name, a, proxy);
+            if sent.is_ok() {
+                crate::triage::sent(&who.chat);
+            }
+            sent
+        }
         // mcp.snapshot_format: agents get the controls as an outline of lines; JSON for scripts and `valerie call`.
         "snapshot" if !json_out && crate::config::Config::load().map(|c| c.mcp.snapshot_format != "json").unwrap_or(true) => {
             let mut a = args.clone();
@@ -1536,6 +1555,29 @@ pub fn tools() -> Vec<Value> {
 /// Every tool's name (what plugin `permissions` can list).
 pub fn tool_names() -> Vec<String> {
     tools().iter().filter_map(|t| t["name"].as_str().map(str::to_string)).filter(|n| n != "approve").collect()
+}
+
+/// Send a bug report to triage.repo from the user's GitHub account (signing them in first if needed): its address.
+pub fn send_report(proxy: &EventLoopProxy<UserEvent>, config: &crate::config::Config, title: &str, body: &str, issue: Option<u64>) -> Result<String, String> {
+    let notify = |s: crate::github::Step| {
+        if let crate::github::Step::Code { code, url } = s {
+            let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(code.clone()));
+            let _ = proxy.send_event(UserEvent::Toast(format!("Paste the code {code} on GitHub (it's on your clipboard) to sign in")));
+            let _ = call(proxy, "open_tab", json!({ "url": url }));
+        }
+    };
+    let sent = crate::github::sign_in(&config.sync.github_client_id, &notify)
+        .and_then(|token| crate::triage::file_issue(&token, &config.triage.repo, title, body, issue));
+    match sent {
+        Ok(url) => {
+            crate::log::event("triage", format!("bug report sent: {url}"));
+            Ok(url)
+        }
+        Err(e) => {
+            crate::log::line("triage", format!("couldn't send the bug report: {e:#}"));
+            Err(format!("Couldn't send it: {e:#}"))
+        }
+    }
 }
 
 /// Run a tool for a plugin's page script (off the main thread: tools wait for the browser).
@@ -4453,26 +4495,9 @@ fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEvent>) -> Res
             if !config.triage.file_issues {
                 return Err("Sending reports is off (the triage.file_issues setting). Show the user the text to post themselves.".into());
             }
-            let notify = |s: crate::github::Step| {
-                if let crate::github::Step::Code { code, url } = s {
-                    let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(code.clone()));
-                    let _ = proxy.send_event(UserEvent::Toast(format!("Paste the code {code} on GitHub (it's on your clipboard) to sign in")));
-                    let _ = call(proxy, "open_tab", json!({ "url": url }));
-                }
-            };
-            let sent = crate::github::sign_in(&config.sync.github_client_id, &notify).and_then(|token| {
-                crate::triage::file_issue(&token, &config.triage.repo, a["title"].as_str().unwrap_or(""), a["body"].as_str().unwrap_or(""), a["issue"].as_u64())
-            });
-            match sent {
-                Ok(url) => {
-                    crate::log::event("triage", format!("bug report sent: {url}"));
-                    Ok(json!({ "url": url }))
-                }
-                Err(e) => {
-                    crate::log::line("triage", format!("couldn't send the bug report: {e:#}"));
-                    Err(format!("Couldn't send it: {e:#}. Show the user the text to post themselves."))
-                }
-            }
+            send_report(proxy, &config, a["title"].as_str().unwrap_or(""), a["body"].as_str().unwrap_or(""), a["issue"].as_u64())
+                .map(|url| json!({ "url": url }))
+                .map_err(|e| format!("{e}. Show the user the text to post themselves."))
         }
         "screenshot_ui" | "get_settings" | "list_pages" | "list_layouts" | "check_panel" => call(proxy, name, a),
         "show_page" => {

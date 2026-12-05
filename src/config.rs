@@ -1023,6 +1023,9 @@ pub struct PagesConfig {
     pub dark_mode: String,
     pub dark_fallback: String,
     pub loading_bar: bool,
+    /// adapt | off: Valerie's page styles on sites whose CSP blocks them (content.js setPageStyle).
+    #[serde(default = "adapt")]
+    pub strict_sites: String,
     pub markdown: bool,
     pub markdown_theme: String,
     pub markdown_outline: bool,
@@ -1306,6 +1309,16 @@ pub struct MarketplaceConfig {
 pub struct TriageConfig {
     pub file_issues: bool,
     pub repo: String,
+    /// "Submit a Ticket / Issue": hours of Valerie's log the form attaches.
+    #[serde(default = "log_hours")]
+    pub log_hours: u64,
+    /// That form's "have my AI look into it first" box starts ticked (when an AI is set up).
+    #[serde(default = "yes")]
+    pub ai_diagnosis: bool,
+}
+
+fn log_hours() -> u64 {
+    24
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1422,6 +1435,10 @@ pub struct AgentJob {
 
 fn above() -> String {
     "above".into()
+}
+
+fn adapt() -> String {
+    "adapt".into()
 }
 
 fn reveal_zone() -> f64 {

@@ -45,6 +45,40 @@ pub fn chat_brief(c: &Config) -> String {
     )
 }
 
+/// Reports sent from the "Submit a Ticket / Issue" form for the user's AI to look into first: (chat, title, the form's
+/// text). The AI's report_issue goes out with that text without asking again, once.
+static HANDED_OVER: std::sync::Mutex<Vec<(String, String, String)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn hand_over(chat: &str, title: &str, form: &str) {
+    HANDED_OVER.lock().unwrap_or_else(|e| e.into_inner()).push((chat.to_string(), title.to_string(), form.to_string()));
+}
+
+/// The title and form text handed to this chat's AI, while it hasn't sent them yet.
+pub fn handed_over(chat: &str) -> Option<(String, String)> {
+    HANDED_OVER.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|h| h.0 == chat).map(|h| (h.1.clone(), h.2.clone()))
+}
+
+pub fn sent(chat: &str) {
+    HANDED_OVER.lock().unwrap_or_else(|e| e.into_inner()).retain(|h| h.0 != chat);
+}
+
+/// The hidden instructions for the AI that looks into a report from the "Submit a Ticket / Issue" form.
+pub fn diagnose_brief(c: &Config) -> String {
+    format!(
+        "{PLAYBOOK}\nThis chat is different from the steps above: the user filled in a bug report form (their message) \
+         and chose to have you look into it before it goes to GitHub as an issue on {repo}. They already said yes to \
+         sending it, so don't ask them questions or wait for them. Use Valerie's tools (read_logs, get_settings, \
+         site_state, read_page, screenshot, read_ui) to find the likely cause, then call report_issue once with a short \
+         title and, as the body, only your findings in Markdown: what goes wrong, the likely cause (code or setting), \
+         and how to reproduce it. Valerie adds their report, log and page addresses below your findings, so don't \
+         repeat them. The issue is public: leave out passwords, tokens, personal details and addresses they didn't \
+         include. If it turns out to be only their own setup and you fix it, tell them and don't send anything. Finish \
+         by telling them in a sentence or two what you found and giving them the issue's link.\n\n{}",
+        facts(c),
+        repo = c.triage.repo,
+    )
+}
+
 /// Send a bug report to `repo` ("owner/name") from the user's GitHub account: a new issue, or a comment on issue
 /// `number` when one already covers it. Returns its address.
 pub fn file_issue(token: &str, repo: &str, title: &str, body: &str, number: Option<u64>) -> anyhow::Result<String> {

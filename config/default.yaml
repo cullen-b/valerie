@@ -583,6 +583,10 @@ pages:
   dark_fallback: none      # sites with no dark look of their own, when dark_mode is on. one of: none (left as they are)
                            # | invert (flip their colours: rough on busy pages). toggle_dark_page inverts one site
   loading_bar: true        # a thin line across the top of a page while it loads
+  strict_sites: adapt      # sites whose security policy only lets their own styles in (Slack's checkout, banks) block
+                           # what Valerie adds to pages: dark mode, hidden cookie banners, find highlights, site CSS.
+                           # Valerie notices and keeps the site from seeing it as an error either way. one of: adapt
+                           # (switch to styles such sites allow, so those features keep working) | off (leave such sites unstyled)
   wait_for_first_draw: true # a tab that's loading from scratch (new, or asleep) stays hidden until it has drawn, up to a
                            # second, then fades in, so it never flashes white. false = show it straight away
   share_process_by_site: true # tabs of the same site (and profile) share one web process, like Chrome does: far less
@@ -1294,6 +1298,10 @@ plugin_marketplace:
 triage:
   file_issues: true        # the AI can send the bug report as a GitHub issue from your GitHub account (you see the text and say yes first); false = it only shows you the text to post. true | false
   repo: cullen-b/valerie   # where bug reports go: a GitHub repo, owner/name
+  log_hours: 24            # "Submit a Ticket / Issue" (type "ticket" or "issue" in the command bar) offers to attach this many
+                           # hours of Valerie's log. A number of hours (0 = no log box)
+  ai_diagnosis: true       # that form's "Have my AI look into it first" box starts ticked when you have an AI set up: your AI
+                           # works out what went wrong and sends the issue with its findings. false = it starts unticked
 
 # Your own themes, used by name in `spaces` (same shape as the inline theme above).
 themes: {}

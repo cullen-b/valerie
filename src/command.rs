@@ -812,6 +812,8 @@ pub enum Command {
     PlayBridge,
     /// A chat where the user's AI helps find out what went wrong (the triage playbook).
     ReportProblem,
+    /// A form that sends a bug report straight to GitHub: this page's address, open tabs if wanted, the recent log.
+    SubmitIssue,
     /// The browser extensions Valerie loaded (and their buttons).
     Extensions,
     /// The Extensions window: turn extensions on and off, open their popups and options, add and remove them.
@@ -1072,6 +1074,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("new_window", "New Window"),
     ("new_private_window", "New Private Window"),
     ("report_problem", "Triage: Report a Problem… (your AI finds what went wrong, fixes your setup or files the bug for review)"),
+    ("submit_issue", "Submit a Ticket / Issue… (send a bug report to GitHub with this page's address and Valerie's recent log)"),
     ("undo_customization", "Undo Last Customization (put settings back as they were before the AI changed them)"),
     ("change_history", "Change History (every change to your settings and looks; go back to any of them)"),
     ("save_settings", "Save Settings As… (keep these settings under a name to switch back to)"),

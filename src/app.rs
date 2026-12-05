@@ -802,7 +802,7 @@ fn brief_page(uri: &wry::http::Uri, proxy: &std::sync::Mutex<EventLoopProxy<User
 }
 
 /// Built-in pages: what Valerie shows at valerie://page/<name> unless the config folder's pages/ has one by that name.
-const BUILT_IN_PAGES: &[&str] = &["downloads", "history", "changes", "saved-settings", "task-manager", "casino"];
+const BUILT_IN_PAGES: &[&str] = &["downloads", "history", "changes", "saved-settings", "task-manager", "casino", "report-issue"];
 
 /// Tools only built-in pages (and pages that list them) can use: they act on files Valerie downloaded.
 const PAGE_OPS: &[&str] = &["open_download", "reveal_download", "forget_download", "list_changes", "go_back_to_change", "list_saved_settings", "save_settings", "switch_settings", "delete_saved_settings", "list_tasks", "end_tab_process", "host_game", "stop_hosting", "game_frames", "hosting_status"];
@@ -1485,6 +1485,7 @@ pub fn ui(name: &str) -> String {
         "pages/history.html" => include_str!("../ui/pages/history.html"),
         "pages/changes.html" => include_str!("../ui/pages/changes.html"),
         "pages/saved-settings.html" => include_str!("../ui/pages/saved-settings.html"),
+        "pages/report-issue.html" => include_str!("../ui/pages/report-issue.html"),
         "pages/task-manager.html" => include_str!("../ui/pages/task-manager.html"),
         "pages/casino.html" => concat!(include_str!("../ui/pages/casino.html"), "<script>", include_str!("../ui/casino.js"), "</script>"),
         _ => "",
@@ -8968,6 +8969,12 @@ impl App {
                 self.chats.insert(0, c);
                 self.show_chat_here();
             }
+            Command::SubmitIssue => {
+                // The form reads the tab it was opened from (its address goes in the report).
+                let from = self.state.active_tab().map_or(String::new(), |t| format!("?from={t}"));
+                self.close_bar();
+                self.open_tab(&format!("valerie://page/report-issue{from}"), None, true);
+            }
             Command::NewChat { prompt, agent, folder, in_project, background, go_to_tab } => {
                 let from_bar = self.bar_open;
                 // Shift+Enter in the command bar: off to Chats while the user keeps browsing (moot when Chats is on screen).
@@ -12457,7 +12464,7 @@ const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("Tabs", &["duplicate_tab", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
     ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "delete_space", "rename_space"]),
     ("Window", &["downloads", "show_downloads", "extensions", "task_manager"]),
-    ("Help", &["welcome", "make_icon", "report_problem", "check_for_updates", "toggle_test_builds"]),
+    ("Help", &["welcome", "make_icon", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
 ];
 
 fn browser_menu(name: &str) -> Option<&'static str> {
@@ -16301,6 +16308,10 @@ impl App {
             crate::log::line(&who, format!("called {tool}, which isn't in its valerie-tools tag"));
             return self.plugin_reply(target, &id, Err(format!("{tool} isn't in this page's <meta name=\"valerie-tools\" content=\"…\"> tag")));
         }
+        // "Submit a Ticket / Issue": only Valerie's own form, which shows the user everything it sends.
+        if built_in && name == "report-issue" && matches!(tool.as_str(), "report_context" | "send_report" | "diagnose_report") {
+            return self.report_op(target, id, &tool, &args);
+        }
         if PAGE_OPS.contains(&tool.as_str()) && (built_in || self.state.plugin_grants.get(&who) == Some(&wanted)) {
             let r = self.page_op(&tool, &args);
             return self.plugin_reply(target, &id, r);
@@ -16380,6 +16391,58 @@ impl App {
                 Ok(json!({ "removed": before - self.state.downloads.len() }))
             }
             _ => Err(format!("unknown {op}")),
+        }
+    }
+
+    /// The "Submit a Ticket / Issue" form's tools: what it can attach, sending it to GitHub, or handing it to the user's AI.
+    fn report_op(&mut self, target: Target, id: String, tool: &str, args: &Value) {
+        let web = |u: &str| u.starts_with("http://") || u.starts_with("https://");
+        let (title, body) = (args["title"].as_str().unwrap_or("").trim().to_string(), args["body"].as_str().unwrap_or("").trim().to_string());
+        match tool {
+            "report_context" => {
+                let here = args["from"].as_str().and_then(|t| t.parse::<TabId>().ok()).and_then(|t| self.state.tabs.get(&t))
+                    .filter(|t| web(&t.url)).map(|t| json!({ "url": t.url, "title": t.title }));
+                let mut open: Vec<&crate::state::Tab> = self.state.tabs.values().filter(|t| web(&t.url)).collect();
+                open.sort_by_key(|t| t.id);
+                let tabs: Vec<Value> = open.iter().map(|t| json!({ "url": t.url, "title": t.title })).collect();
+                let hours = self.config.triage.log_hours;
+                let log = if hours == 0 { String::new() } else { crate::log::read("", "", Some(hours * 60), 5000).join("\n") };
+                // An issue holds up to 65,536 characters: the newest part of the log.
+                let skip = log.chars().count().saturating_sub(40_000);
+                let log: String = log.chars().skip(skip).collect();
+                let (agent, def) = self.config.agent_for("chat");
+                let cli = if def.cli.is_empty() { agent.clone() } else { def.cli.clone() };
+                let ai = config::installed(&cli).then(|| crate::ai::kind(&cli).map_or(agent.clone(), |k| k.title.to_string()));
+                self.plugin_reply(target, &id, Ok(json!({
+                    "here": here, "tabs": tabs, "log": log, "log_cut": skip > 0, "log_hours": hours, "facts": crate::triage::facts(&self.config),
+                    "ai": ai, "ai_diagnosis": self.config.triage.ai_diagnosis, "repo": self.config.triage.repo, "file_issues": self.config.triage.file_issues,
+                })));
+            }
+            _ if !self.config.triage.file_issues => self.plugin_reply(target, &id, Err("Sending reports is off (triage.file_issues)".into())),
+            _ if title.is_empty() || body.is_empty() => self.plugin_reply(target, &id, Err("Give it a title and say what happened".into())),
+            "send_report" => {
+                let (p, config) = (self.proxy.clone(), self.config.clone());
+                std::thread::spawn(move || {
+                    let result = crate::mcp::send_report(&p, &config, &title, &body, None).map(|url| json!({ "url": url }));
+                    send(&p, UserEvent::PluginReply { target, id, result });
+                });
+            }
+            "diagnose_report" => {
+                let (name, _) = self.config.agent_for("chat");
+                let mut c = crate::ai::Chat::new(&name);
+                c.title = format!("Issue: {}", title.chars().take(70).collect::<String>());
+                c.brief = crate::triage::diagnose_brief(&self.config);
+                let chat = c.id.clone();
+                crate::ai::save_chat(&chats_dir(&self.config), &c);
+                self.chats.insert(0, c);
+                crate::triage::hand_over(&chat, &title, &body);
+                crate::log::event("triage", format!("bug report handed to {name} to look into first"));
+                // The AI gets the report without the log, which it reads itself with read_logs.
+                let message = args["message"].as_str().filter(|m| !m.trim().is_empty()).unwrap_or(&body).to_string();
+                self.send_chat(Some(chat.clone()), format!("{title}\n\n{message}"), None, vec![]);
+                self.plugin_reply(target, &id, Ok(json!({ "chat": chat, "agent": name })));
+            }
+            _ => self.plugin_reply(target, &id, Err(format!("unknown {tool}"))),
         }
     }
 

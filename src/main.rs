@@ -216,6 +216,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["off", "system", "always"].contains(&c.pages.dark_mode.as_str()) {
                 problems.push(format!("pages: dark_mode is {:?}; use off, system or always", c.pages.dark_mode));
             }
+            if !["adapt", "off"].contains(&c.pages.strict_sites.as_str()) {
+                problems.push(format!("pages: strict_sites is {:?}; use adapt or off", c.pages.strict_sites));
+            }
             const GAMES: [&str; 9] = ["random", "blackjack", "poker", "baccarat", "roulette", "slots", "hearts", "spades", "bridge"];
             if !GAMES.contains(&c.pages.offline_game_pick.as_str()) {
                 problems.push(format!("pages: offline_game_pick is {:?}; use one of {}", c.pages.offline_game_pick, GAMES.join(", ")));
