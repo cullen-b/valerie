@@ -629,7 +629,7 @@ pages:
                            # WebKit ignores it there. false = such buttons do nothing. true | false
   youtube_sharp_start: true # YouTube videos start at full quality even if a past hiccup left YouTube expecting a bad connection.
                            # Your real connection speed still counts. false = leave YouTube's saved estimate alone
-  youtube_downloads: true  # YouTube is told Valerie is Chrome, so YouTube Premium's Download button shows (YouTube only
+  youtube_downloads: true  # YouTube (not YouTube TV) is told Valerie is Chrome, so YouTube Premium's Download button shows (YouTube only
                            # offers it to Chrome, Edge, Firefox and Opera). A site's own user_agent in `sites:` still wins.
                            # false = YouTube sees the same browser as every other site
   markdown: true           # show Markdown files (.md, on this computer or the web) as formatted documents: headings,
