@@ -466,6 +466,10 @@ pub struct App {
     crashed: std::collections::HashSet<TabId>,
     /// When each page's process last ended, for stopping reloads of a page that keeps crashing.
     page_crashes: HashMap<Target, Vec<std::time::Instant>>,
+    /// Valerie offered to send a ticket about a problem it noticed (once a run), and the one-time key that lets the
+    /// ticket form send by itself after the user said yes.
+    ticket_offered: bool,
+    ticket_auto: Option<String>,
     /// Tabs whose process the user ended in the Task Manager, and when: they sleep instead of reloading.
     ended_by_user: HashMap<TabId, std::time::Instant>,
     /// The settings files as Valerie last read them, so only someone else's change says "Config reloaded".
@@ -1856,6 +1860,8 @@ impl App {
             preload_seq: 0,
             crashed: Default::default(),
             page_crashes: HashMap::new(),
+            ticket_offered: false,
+            ticket_auto: None,
             ended_by_user: HashMap::new(),
             settings_seen: settings_text(),
             announce_reload: false,
@@ -10012,6 +10018,12 @@ impl App {
                     platform::title_bar_double_click(&l.window);
                 }
             }
+            // The user said yes to offer_ticket: the ticket form, filled in with what Valerie noticed.
+            (Source::Chrome, "open_ticket_form") => {
+                if let Some(url) = m["url"].as_str().filter(|u| u.starts_with("valerie://page/report-issue?")) {
+                    self.open_tab(url, None, true);
+                }
+            }
             (_, "cmd") => {
                 let Ok(cmd) = serde_json::from_value::<Command>(m["cmd"].clone()) else { return };
                 match from {
@@ -11148,6 +11160,10 @@ impl App {
                     crate::log::line("page", format!("not reloading {target:?}: it crashed {count} times in a minute (pages.crash_reloads_per_minute: {limit})"));
                     if count == limit + 1 && limit > 0 && !hidden {
                         self.toast("This page keeps crashing, so Valerie stopped reloading it. Reload it to try again");
+                        let site = site_of(&url).unwrap_or_else(|| "a page".into());
+                        let from = match target { Target::Tab(id) => Some(id), _ => None };
+                        self.offer_ticket(&format!("A page on {site} crashed {count} times in a minute."),
+                            &format!("Page on {site} keeps crashing"), &format!("Valerie noticed that a page on {site} crashed {count} times in a minute, so it stopped reloading it."), from);
                     }
                 }
                 match target {
@@ -12277,6 +12293,10 @@ impl App {
         let test_instance = std::env::var_os("VALERIE_CONFIG_DIR").is_some() && std::env::var_os("VALERIE_WELCOME_TEST").is_none();
         if self.config.welcome && !self.state.welcome_done && !test_instance {
             self.open_welcome();
+        } else if let Some((version, why)) = crate::log::take_last_crash() {
+            let cause = if why.is_empty() { String::new() } else { format!("\n\nCrash report:\n\n~~~~\n{why}\n~~~~") };
+            self.offer_ticket("Valerie quit unexpectedly the last time it ran.", &format!("Valerie {version} crashed"),
+                &format!("Valerie noticed that the last run ({version}) crashed.{cause}"), None);
         }
         self.prepare_little_later();
         // Asking each CLI for its models starts node processes: let the first page have the machine first.
@@ -16394,6 +16414,28 @@ impl App {
         }
     }
 
+    /// Valerie noticed a problem: ask once a run whether to send a ticket about it (triage.offer_ticket). Yes opens the
+    /// ticket form filled in, and it sends by itself with the form's usual choices, so the user sees what went.
+    fn offer_ticket(&mut self, noticed: &str, title: &str, what: &str, from: Option<TabId>) {
+        if self.ticket_offered || !self.config.triage.offer_ticket || !self.config.triage.file_issues {
+            return;
+        }
+        self.ticket_offered = true;
+        crate::log::event("triage", format!("offered to send a ticket: {title}"));
+        let token = crate::mcp::random_hex()[..24].to_string();
+        self.ticket_auto = Some(token.clone());
+        let q = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+        let url = format!("valerie://page/report-issue?auto={token}&title={}&what={}{}", q(title), q(what), from.map_or(String::new(), |t| format!("&from={t}")));
+        let p = self.proxy.clone();
+        let body = format!("{noticed} Send a ticket about it to Valerie's GitHub issues, with Valerie's recent log, so it can be fixed? It opens in a tab so you can see what's sent.");
+        let msg = json!({ "t": "open_ticket_form", "url": url }).to_string();
+        platform::ask(&self.chrome, "Something went wrong", &body, "Send a Ticket", "Not Now", move |yes| {
+            if yes {
+                send(&p, UserEvent::Ipc { from: Source::Chrome, msg });
+            }
+        });
+    }
+
     /// The "Submit a Ticket / Issue" form's tools: what it can attach, sending it to GitHub, or handing it to the user's AI.
     fn report_op(&mut self, target: Target, id: String, tool: &str, args: &Value) {
         let web = |u: &str| u.starts_with("http://") || u.starts_with("https://");
@@ -16413,9 +16455,14 @@ impl App {
                 let (agent, def) = self.config.agent_for("chat");
                 let cli = if def.cli.is_empty() { agent.clone() } else { def.cli.clone() };
                 let ai = config::installed(&cli).then(|| crate::ai::kind(&cli).map_or(agent.clone(), |k| k.title.to_string()));
+                // Sent by itself only with the one-time key from offer_ticket (the user said yes there), never from a link.
+                let auto = args["auto"].as_str().is_some_and(|k| self.ticket_auto.as_deref().is_some_and(|t| crate::mcp::same_secret(k, t)));
+                if auto {
+                    self.ticket_auto = None;
+                }
                 self.plugin_reply(target, &id, Ok(json!({
                     "here": here, "tabs": tabs, "log": log, "log_cut": skip > 0, "log_hours": hours, "facts": crate::triage::facts(&self.config),
-                    "ai": ai, "ai_diagnosis": self.config.triage.ai_diagnosis, "repo": self.config.triage.repo, "file_issues": self.config.triage.file_issues,
+                    "ai": ai, "ai_diagnosis": self.config.triage.ai_diagnosis, "repo": self.config.triage.repo, "file_issues": self.config.triage.file_issues, "auto": auto,
                 })));
             }
             _ if !self.config.triage.file_issues => self.plugin_reply(target, &id, Err("Sending reports is off (triage.file_issues)".into())),

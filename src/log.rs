@@ -74,6 +74,14 @@ pub struct Crash {
     pub early: bool,
 }
 
+/// The last run's crash, kept for the offer to send a ticket once the window is up.
+static LAST_CRASH: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+/// The version and what crashed it (the crash report's summary, or ""), once.
+pub fn take_last_crash() -> Option<(String, String)> {
+    LAST_CRASH.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 /// A run that lasts this long without crashing counts as healthy (see `update::roll_back_if_crashing`).
 pub const HEALTHY_SECS: u64 = 120;
 
@@ -86,9 +94,16 @@ pub fn note_start(version: &str, shown: &str) -> Option<Crash> {
         let what = f.get(2).or(f.get(1)).copied().unwrap_or("an earlier version");
         let when = if early { format!("within {HEALTHY_SECS} seconds of starting") } else { "while running".into() };
         line("crash", format!("the last run ({what}) ended without quitting {when}: it crashed or was force quit"));
+        #[allow(unused_mut)]
+        let mut report = String::new();
         #[cfg(target_os = "macos")]
-        if let Some(report) = f.first().and_then(|p| p.parse().ok()).and_then(crash_report) {
-            line("crash", report);
+        if let Some(r) = f.first().and_then(|p| p.parse().ok()).and_then(crash_report) {
+            line("crash", &r);
+            report = r;
+        }
+        // A crash at launch, or one the system reported: not just the user force quitting it.
+        if !report.is_empty() || early {
+            *LAST_CRASH.lock().unwrap_or_else(|e| e.into_inner()) = Some((what.to_string(), report));
         }
         Crash { version: f.get(1).copied().unwrap_or_default().to_string(), early }
     });

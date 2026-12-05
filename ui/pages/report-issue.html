@@ -75,7 +75,7 @@ button:disabled { opacity: .55; }
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
-const from = new URLSearchParams(location.search).get("from") || "";
+const params = new URLSearchParams(location.search), from = params.get("from") || "";
 let ctx = null;
 
 // Markdown for the issue; `forAi` leaves out the log, which the AI reads itself.
@@ -110,7 +110,7 @@ function show(text, bad, link) {
 
 async function load() {
   try {
-    ctx = await valerie.call("report_context", { from });
+    ctx = await valerie.call("report_context", { from, auto: params.get("auto") || "" });
   } catch (e) {
     return show("Couldn't gather the report's details: " + e.message, true);
   }
@@ -122,7 +122,11 @@ async function load() {
     $("ai").checked = !!ctx.ai_diagnosis;
     $("ai-label").firstChild.textContent = "Have " + ctx.ai + " look into it first";
   }
+  // Valerie noticed a problem and offered this ticket: what it saw, and (after the user's yes there) it sends itself.
+  if (params.get("title")) $("title").value = params.get("title");
+  if (params.get("what")) $("what").value = params.get("what");
   refresh();
+  if (ctx.auto && $("title").value && $("what").value) return $("form").requestSubmit();
   $("title").focus();
 }
 

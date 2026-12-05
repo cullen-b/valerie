@@ -1302,6 +1302,8 @@ triage:
                            # hours of Valerie's log. A number of hours (0 = no log box)
   ai_diagnosis: true       # that form's "Have my AI look into it first" box starts ticked when you have an AI set up: your AI
                            # works out what went wrong and sends the issue with its findings. false = it starts unticked
+  offer_ticket: true       # when Valerie notices a problem (it crashed last time, or a page keeps crashing) it asks once
+                           # whether to send a ticket about it; yes opens the form filled in and sends it. false = never asks
 
 # Your own themes, used by name in `spaces` (same shape as the inline theme above).
 themes: {}

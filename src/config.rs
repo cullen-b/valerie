@@ -1315,6 +1315,9 @@ pub struct TriageConfig {
     /// That form's "have my AI look into it first" box starts ticked (when an AI is set up).
     #[serde(default = "yes")]
     pub ai_diagnosis: bool,
+    /// When Valerie notices a problem (it crashed, a page keeps crashing), it asks once whether to send a ticket.
+    #[serde(default = "yes")]
+    pub offer_ticket: bool,
 }
 
 fn log_hours() -> u64 {
