@@ -1604,6 +1604,7 @@ function paintHighlights() {
 }
 function goToMatch(i) {
   const n = fnd.items.length;
+  fnd.bar.classList.toggle("question", wantsAsk(fnd.input.value));
   if (!n) { fnd.cur = -1; fnd.count.textContent = fnd.input.value ? "No results" : ""; paintHighlights(); drawMinimap(); return; }
   fnd.cur = ((i % n) + n) % n;
   const m = fnd.items[fnd.cur], s = findScroller();
@@ -1704,9 +1705,12 @@ function openFind(initial) {
       if (e.altKey && !e.metaKey && !e.ctrlKey && (e.code === "KeyC" || e.code === "KeyW")) { e.preventDefault(); return toggleFindOption(e.code === "KeyC" ? "matchCase" : "wholeWords"); }
       if (e.key === "Enter") {
         e.preventDefault(); clearTimeout(fnd.timer);
-        if (!e.shiftKey && isQuestion(fnd.input.value)) askPage(fnd.input.value.trim());
+        const stale = fnd.query !== fnd.input.value, a = cfg.ai || {};
+        if (stale) runSearch();
+        const forced = a.ask_in_find && a.find_ask_shortcut !== false && (isMac ? e.metaKey : e.ctrlKey) && fnd.input.value.trim();
+        if (!e.shiftKey && (forced || wantsAsk(fnd.input.value))) askPage(fnd.input.value.trim());
         else {
-          if (fnd.query !== fnd.input.value) runSearch(); else goToMatch(fnd.cur + (e.shiftKey ? -1 : 1));
+          if (!stale) goToMatch(fnd.cur + (e.shiftKey ? -1 : 1));
           // Nothing to go to: the bar shakes its head.
           if (!fnd.items.length && fnd.input.value && anim("find_bar")) fnd.bar.animate([0, -5, 5, -3, 2, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 250, easing: "ease-out" });
         }
@@ -2471,6 +2475,11 @@ function isQuestion(q) {
   if (!a.ask_in_find || !t) return false;
   const words = t.split(/\s+/).length;
   return (t.endsWith("?") && words >= 2) || (words >= (a.find_question_words || 4) && QUESTION_START.test(t)) || words >= 9;
+}
+// A query of a few words that matches nothing on the page is asked instead.
+function wantsAsk(q) {
+  const a = cfg.ai || {}, n = a.ask_when_no_results ?? 3;
+  return isQuestion(q) || (!!a.ask_in_find && n > 0 && fnd.query === q && !fnd.items.length && q.trim().split(/\s+/).length >= n);
 }
 // The answer appears in Valerie's own panel under the find bar: the page never sees it.
 function closeAnswer() { post({ t: "answer_close" }); }

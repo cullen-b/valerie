@@ -2057,6 +2057,10 @@ impl App {
             .filter(|p| p.manifest.enabled && !p.css.is_empty())
             .map(|p| json!({ "matches": p.manifest.matches, "css": p.css, "spaces": p.manifest.spaces }))
             .collect();
+        let c = &self.config.chats;
+        let ai = json!({ "ask_in_find": c.ask_in_find, "find_question_words": c.find_question_words,
+            "ask_when_no_results": c.ask_when_no_results, "find_ask_shortcut": c.find_ask_shortcut,
+            "page_text_limit": c.page_text_limit, "find_agent": self.config.agent_for("find").0 });
         json!({ "vim": self.config.vim, "accent": self.theme_for(self.state.active_space).accent, "boost_css": css, "plugin_css": plugin_css, "edge": edge, "peek": self.sidebar_peek, "split_grab": self.split_grab.is_some(), "links": self.config.links, "escape_hints": self.config.escape_hints, "find": self.config.find, "tab_numbers": self.config.sidebar.tab_numbers, "tab_numbers_delay_ms": self.config.sidebar.tab_numbers_delay_ms, "tabs": { "autoplay_in_background": self.config.tabs.autoplay_in_background, "picture_in_picture_on_leave": self.config.tabs.picture_in_picture_on_leave, "play_when_shown": self.config.tabs.play_when_shown, "live_icons": self.config.tabs.live_icons, "undo_close": self.config.tabs.undo_close }, "reader": self.config.reader_view,
             "privacy": self.config.privacy, "toast_seconds": self.config.toast_seconds, "toast_seconds_long": self.config.toast_seconds_long, "animations": animations_on(&self.config),
             "network_log": if self.config.mcp.enabled { self.config.mcp.network_log.as_str() } else { "never" },
@@ -2069,8 +2073,7 @@ impl App {
             "chrome_web_store": self.config.extensions.enabled && self.config.extensions.chrome_web_store && crate::extensions::supported(),
             "notifications": { "policy": self.config.notifications.websites, "sites": self.notify_states() },
             "site_location": cfg!(target_os = "macos").then(|| json!({ "policy": self.config.permissions.location, "sites": self.state.location_sites.iter().map(|(s, a)| (s.clone(), json!(if *a { "granted" } else { "denied" }))).collect::<serde_json::Map<_, _>>() })),
-            "ai": { "ask_in_find": self.config.chats.ask_in_find, "find_question_words": self.config.chats.find_question_words,
-                    "page_text_limit": self.config.chats.page_text_limit, "find_agent": self.config.agent_for("find").0 } })
+            "ai": ai })
     }
 
     /// Whether sites are told they can use passkeys (`passwords.offer_passkeys`).
