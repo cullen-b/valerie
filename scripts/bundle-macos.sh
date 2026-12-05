@@ -100,20 +100,33 @@ fi
 # Apple's certificates get a secure timestamp; Valerie's own release key pins its requirement to that one certificate
 # (the updater checks updates against it, see src/update.rs).
 SIGN_ARGS=(--timestamp)
+# VALERIE_SIGN_KEYCHAIN: look for the certificate only in this keychain (for test builds from a throwaway keychain).
+[ -n "${VALERIE_SIGN_KEYCHAIN:-}" ] && SIGN_ARGS+=(--keychain "$VALERIE_SIGN_KEYCHAIN")
 if [ -n "$IDENTITY" ] && [[ "$IDENTITY" != Developer\ ID* ]] && [[ "$IDENTITY" != Apple\ Development* ]]; then
   HASH=$(security find-certificate -c "$IDENTITY" -Z 2>/dev/null | awk '/SHA-1 hash:/ {print $3; exit}')
   SIGN_ARGS=(--timestamp=none --requirements="=designated => identifier \"dev.valerie.browser\" and certificate leaf = H\"$HASH\"")
 fi
 
-# Passkeys need Apple's web-browser public-key-credential entitlement, granted to paid accounts on request, plus the
-# provisioning profile that carries it. Without both, macOS refuses to launch an app claiming the entitlement, so it
-# is only added when VALERIE_PROVISIONING_PROFILE points at that profile.
+# Developer ID builds carry Apple's provisioning profile (assets/Valerie.provisionprofile, team 69JL3L3WVB, valid to
+# 2044), which lets Valerie use the modern keychain: no password prompts, and iCloud Keychain sync. macOS refuses to
+# launch an app claiming these entitlements without a matching profile, so other signers never get them. The passkey
+# entitlement is added only when the profile grants it (VALERIE_PROVISIONING_PROFILE picks another profile).
 ENTITLEMENTS=$(mktemp -t valerie-entitlements).plist
 cp assets/Valerie.entitlements "$ENTITLEMENTS"
-if [ -n "${VALERIE_PROVISIONING_PROFILE:-}" ]; then
-  cp "$VALERIE_PROVISIONING_PROFILE" "$APP/Contents/embedded.provisionprofile"
-  /usr/libexec/PlistBuddy -c "Add :com.apple.developer.web-browser.public-key-credential bool true" "$ENTITLEMENTS"
-  echo "Passkeys: entitlement added (profile $VALERIE_PROVISIONING_PROFILE)"
+PROFILE="${VALERIE_PROVISIONING_PROFILE:-assets/Valerie.provisionprofile}"
+if [[ "$IDENTITY" == Developer\ ID* ]] && [ -f "$PROFILE" ] && [ -z "${VALERIE_NO_PROFILE:-}" ]; then
+  cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
+  GRANTED=$(mktemp -t valerie-profile).plist
+  security cms -D -i "$PROFILE" | plutil -extract Entitlements xml1 -o "$GRANTED" -
+  APP_ID=$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" "$GRANTED")
+  /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $APP_ID" \
+    -c "Add :com.apple.developer.team-identifier string ${APP_ID%%.*}" \
+    -c "Add :keychain-access-groups array" -c "Add :keychain-access-groups:0 string $APP_ID" "$ENTITLEMENTS"
+  if /usr/libexec/PlistBuddy -c "Print :com.apple.developer.web-browser.public-key-credential" "$GRANTED" >/dev/null 2>&1; then
+    /usr/libexec/PlistBuddy -c "Add :com.apple.developer.web-browser.public-key-credential bool true" "$ENTITLEMENTS"
+    echo "Passkeys: entitlement added"
+  fi
+  echo "Provisioning profile: $PROFILE ($APP_ID)"
 fi
 
 if [ -n "$IDENTITY" ]; then

@@ -6828,6 +6828,8 @@ impl App {
         platform::QUICK_FULLSCREEN.store(self.config.pages.quick_full_screen, std::sync::atomic::Ordering::Relaxed);
         platform::ERROR_PAGE.store(self.config.pages.error_page, std::sync::atomic::Ordering::Relaxed);
         platform::WEBCRYPTO_IN_KEYCHAIN.store(self.config.passwords.webcrypto_key == "keychain", std::sync::atomic::Ordering::Relaxed);
+        #[cfg(target_os = "macos")]
+        crate::passwords::keychain::configure(self.config.passwords.mac_keychain != "classic", self.config.passwords.icloud_keychain);
         platform::HTTP_SIGN_IN.store(self.config.pages.http_sign_in, std::sync::atomic::Ordering::Relaxed);
         platform::OFFLINE_GAME.store(self.config.pages.offline_game, std::sync::atomic::Ordering::Relaxed);
         if let Ok(mut pick) = platform::OFFLINE_GAME_PICK.write() {

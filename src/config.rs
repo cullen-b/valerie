@@ -1369,6 +1369,10 @@ pub struct PasswordsConfig {
     pub passkeys_through_safari: bool,
     pub explain_keychain_prompt: bool,
     pub fewer_keychain_prompts: bool,
+    /// Mac store for saved items: "modern" (data protection keychain, Developer ID builds only) or "classic".
+    pub mac_keychain: String,
+    /// With the modern store, sync saved items through iCloud Keychain.
+    pub icloud_keychain: bool,
     /// Where the key sealing sites' saved keys lives on Mac: "valerie" (a file, never asks) or "keychain".
     pub webcrypto_key: String,
     /// One-time codes (TOTP) for saved logins: add, show, copy and offer to fill them.

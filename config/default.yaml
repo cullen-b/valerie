@@ -1029,6 +1029,14 @@ passwords:
   fewer_keychain_prompts: true  # on Mac, after an update the system asks again before Valerie reads each saved
                            # password. With sync on, use this Mac's own encrypted synced copy instead of asking
                            # (false: every password comes straight from the Keychain, which asks). true | false
+  mac_keychain: modern     # on Mac, where saved passwords, one-time-code keys and the sync key are kept. modern: the
+                           # keychain iPhone apps use, which never asks for your Mac's password (only Valerie builds
+                           # signed with its Apple Developer ID can use it; others use the login keychain). Items in the
+                           # login keychain move over the first time they're read. classic: the login keychain, which
+                           # asks again after updates. one of: modern | classic
+  icloud_keychain: true    # with mac_keychain: modern, sync saved passwords, one-time-code keys and the sync key to your
+                           # other Macs through iCloud Keychain (needs iCloud Keychain on in System Settings > Apple
+                           # Account > iCloud > Passwords; end-to-end encrypted by Apple). false = this Mac only. true | false
   webcrypto_key: valerie   # on Mac, where the key that locks the keys websites save (WebCrypto, used by chat and
                            # banking sites) is kept. valerie: a file in Valerie's data folder only you can read, so the
                            # Mac never asks about the "Valerie WebCrypto Master Key". keychain: WebKit's own Keychain

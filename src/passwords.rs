@@ -69,10 +69,15 @@ pub fn import_csv(path: &std::path::Path, vault: &str) -> Result<usize> {
 
 #[cfg(target_os = "macos")]
 pub(crate) mod keychain {
+    //! Two stores. The modern one (the "data protection" keychain iPhone apps use) never asks for the Mac's password and
+    //! can sync through iCloud Keychain, but only Developer ID builds carrying Apple's provisioning profile may use it.
+    //! The classic login keychain asks again after every update of a build whose signer changed. Items are read from the
+    //! modern store first; one found only in the classic store is moved over the first time it's read.
     use anyhow::{bail, Result};
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
     use objc2_foundation::NSString;
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
     #[link(name = "Security", kind = "framework")]
     extern "C" {
@@ -87,6 +92,11 @@ pub(crate) mod keychain {
         static kSecMatchLimit: *const AnyObject;
         static kSecMatchLimitAll: *const AnyObject;
         static kSecMatchLimitOne: *const AnyObject;
+        static kSecUseDataProtectionKeychain: *const AnyObject;
+        static kSecAttrSynchronizable: *const AnyObject;
+        static kSecAttrSynchronizableAny: *const AnyObject;
+        static kSecAttrAccessible: *const AnyObject;
+        static kSecAttrAccessibleAfterFirstUnlock: *const AnyObject;
         fn SecItemAdd(attributes: *const AnyObject, result: *mut *const AnyObject) -> i32;
         fn SecItemCopyMatching(query: *const AnyObject, result: *mut *const AnyObject) -> i32;
         fn SecItemUpdate(query: *const AnyObject, attributes: *const AnyObject) -> i32;
@@ -103,6 +113,56 @@ pub(crate) mod keychain {
 
     const NOT_FOUND: i32 = -25300;
     const DUPLICATE: i32 = -25299;
+    const MISSING_ENTITLEMENT: i32 = -34018;
+
+    /// Settings `passwords.mac_keychain` (modern unless "classic") and `passwords.icloud_keychain`.
+    static WANT_MODERN: AtomicBool = AtomicBool::new(true);
+    static ICLOUD: AtomicBool = AtomicBool::new(true);
+    /// Whether this build may use the modern store: 0 not checked yet, 1 yes, 2 no.
+    static ENTITLED: AtomicU8 = AtomicU8::new(0);
+    /// Stays on this Mac even with iCloud Keychain on: each machine signs in to GitHub with its own key.
+    const THIS_MAC_ONLY: &[&str] = &["Valerie GitHub"];
+
+    pub fn configure(modern: bool, icloud: bool) {
+        WANT_MODERN.store(modern, Ordering::Relaxed);
+        ICLOUD.store(icloud, Ordering::Relaxed);
+    }
+
+    fn modern() -> bool {
+        if !WANT_MODERN.load(Ordering::Relaxed) {
+            return false;
+        }
+        match ENTITLED.load(Ordering::Relaxed) {
+            1 => true,
+            2 => false,
+            _ => {
+                let probe = ns("Valerie keychain check");
+                // Reads say "not found" without the entitlement; only a write says it's missing.
+                let status = unsafe {
+                    let query = dict(&[
+                        (kSecClass, kSecClassGenericPassword),
+                        (kSecAttrService, &*probe as *const NSString as *const AnyObject),
+                        (kSecUseDataProtectionKeychain, yes()),
+                    ]);
+                    SecItemUpdate(query, dict(&[(kSecAttrLabel, &*probe as *const NSString as *const AnyObject)]))
+                };
+                let ok = status != MISSING_ENTITLEMENT;
+                crate::log::line("passwords", if !ok {
+                    "this build can't use the modern keychain (not a Developer ID build with Apple's profile); using the login keychain"
+                } else if ICLOUD.load(Ordering::Relaxed) {
+                    "saved passwords are kept in the modern keychain and synced with iCloud Keychain"
+                } else {
+                    "saved passwords are kept in the modern keychain, on this Mac only"
+                });
+                ENTITLED.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
+                ok
+            }
+        }
+    }
+
+    fn syncs(service: &str) -> bool {
+        ICLOUD.load(Ordering::Relaxed) && !THIS_MAC_ONLY.contains(&service)
+    }
 
     /// An autoreleased NSMutableDictionary built from (key, value) object pairs.
     unsafe fn dict(pairs: &[(*const AnyObject, *const AnyObject)]) -> *mut AnyObject {
@@ -121,6 +181,10 @@ pub(crate) mod keychain {
         msg_send![class!(NSNumber), numberWithBool: true]
     }
 
+    unsafe fn boolean(b: bool) -> *const AnyObject {
+        msg_send![class!(NSNumber), numberWithBool: b]
+    }
+
     unsafe fn data(bytes: &[u8]) -> *const AnyObject {
         msg_send![class!(NSData), dataWithBytes: bytes.as_ptr() as *const std::ffi::c_void, length: bytes.len()]
     }
@@ -132,7 +196,37 @@ pub(crate) mod keychain {
         Some((*(obj as *const NSString)).to_string())
     }
 
+    unsafe fn data_string(obj: *const AnyObject) -> String {
+        let len: usize = msg_send![obj, length];
+        let bytes: *const u8 = msg_send![obj, bytes];
+        String::from_utf8_lossy(std::slice::from_raw_parts(bytes, len)).into_owned()
+    }
+
+    /// Pairs that pick an item in the login keychain only (without the flag, recent macOS looks in both stores).
+    unsafe fn classic_item(s: &NSString, a: &NSString) -> Vec<(*const AnyObject, *const AnyObject)> {
+        vec![
+            (kSecClass, kSecClassGenericPassword),
+            (kSecAttrService, s as *const NSString as *const AnyObject),
+            (kSecAttrAccount, a as *const NSString as *const AnyObject),
+            (kSecUseDataProtectionKeychain, boolean(false)),
+        ]
+    }
+
+    /// Pairs that pick an item in the modern store, synced or not.
+    unsafe fn modern_item(s: &NSString, a: &NSString) -> Vec<(*const AnyObject, *const AnyObject)> {
+        vec![
+            (kSecClass, kSecClassGenericPassword),
+            (kSecAttrService, s as *const NSString as *const AnyObject),
+            (kSecAttrAccount, a as *const NSString as *const AnyObject),
+            (kSecUseDataProtectionKeychain, yes()),
+            (kSecAttrSynchronizable, kSecAttrSynchronizableAny),
+        ]
+    }
+
     pub fn save(service: &str, account: &str, label: &str, password: &str) -> Result<()> {
+        if modern() {
+            return save_modern(service, account, label, password);
+        }
         let (s, a, l) = (ns(service), ns(account), ns(label));
         let _asking = may_ask();
         unsafe {
@@ -140,10 +234,11 @@ pub(crate) mod keychain {
             let ap = &*a as *const NSString as *const AnyObject;
             let lp = &*l as *const NSString as *const AnyObject;
             let pw = data(password.as_bytes());
-            let attrs = dict(&[(kSecClass, kSecClassGenericPassword), (kSecAttrService, sp), (kSecAttrAccount, ap), (kSecAttrLabel, lp), (kSecValueData, pw)]);
+            let no = boolean(false);
+            let attrs = dict(&[(kSecClass, kSecClassGenericPassword), (kSecAttrService, sp), (kSecAttrAccount, ap), (kSecAttrLabel, lp), (kSecValueData, pw), (kSecUseDataProtectionKeychain, no)]);
             let status = SecItemAdd(attrs, std::ptr::null_mut());
             if status == DUPLICATE {
-                let query = dict(&[(kSecClass, kSecClassGenericPassword), (kSecAttrService, sp), (kSecAttrAccount, ap)]);
+                let query = dict(&[(kSecClass, kSecClassGenericPassword), (kSecAttrService, sp), (kSecAttrAccount, ap), (kSecUseDataProtectionKeychain, no)]);
                 let update = dict(&[(kSecValueData, pw), (kSecAttrLabel, lp)]);
                 let status = SecItemUpdate(query, update);
                 if status != 0 {
@@ -156,9 +251,82 @@ pub(crate) mod keychain {
         Ok(())
     }
 
+    fn save_modern(service: &str, account: &str, label: &str, password: &str) -> Result<()> {
+        let (s, a, l) = (ns(service), ns(account), ns(label));
+        let sync = syncs(service);
+        unsafe {
+            let lp = &*l as *const NSString as *const AnyObject;
+            let pw = data(password.as_bytes());
+            // Update whichever copy exists (and move it into or out of iCloud Keychain), else add one.
+            let query = dict(&modern_item(&s, &a));
+            let update = dict(&[(kSecValueData, pw), (kSecAttrLabel, lp), (kSecAttrSynchronizable, boolean(sync))]);
+            match SecItemUpdate(query, update) {
+                0 => return Ok(()),
+                NOT_FOUND => {}
+                status => bail!("keychain update failed ({status})"),
+            }
+            let mut attrs = modern_item(&s, &a);
+            attrs.pop();
+            attrs.extend([(kSecAttrSynchronizable, boolean(sync)), (kSecAttrLabel, lp), (kSecValueData, pw), (kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlock)]);
+            match SecItemAdd(dict(&attrs), std::ptr::null_mut()) {
+                0 => Ok(()),
+                status => bail!("keychain add failed ({status})"),
+            }
+        }
+    }
+
+    fn read_modern(service: &str, account: &str) -> Result<Option<String>> {
+        if !modern() {
+            return Ok(None);
+        }
+        let (s, a) = (ns(service), ns(account));
+        unsafe {
+            let mut pairs = modern_item(&s, &a);
+            pairs.extend([(kSecReturnData, yes()), (kSecMatchLimit, kSecMatchLimitOne)]);
+            let mut out: *const AnyObject = std::ptr::null();
+            match SecItemCopyMatching(dict(&pairs), &mut out) {
+                0 => {}
+                NOT_FOUND => return Ok(None),
+                status => bail!("keychain read failed ({status})"),
+            }
+            let pw = data_string(out);
+            let _: () = msg_send![out, release]; // CopyMatching returns +1
+            Ok(Some(pw))
+        }
+    }
+
+    /// Moves an item just read from the login keychain into the modern store, and removes the old copy if the
+    /// system lets that happen without asking.
+    fn move_to_modern(service: &str, account: &str, found: &Option<(String, String)>) {
+        let Some((password, label)) = found else { return };
+        if !modern() {
+            return;
+        }
+        if let Err(e) = save_modern(service, account, label, password) {
+            crate::log::line("passwords", &format!("couldn't move a saved item to the modern keychain: {e:#}"));
+            return;
+        }
+        let Ok(_alone) = ASKING.try_write() else { return };
+        unsafe {
+            if SecKeychainSetUserInteractionAllowed(0) != 0 {
+                return;
+            }
+            let (s, a) = (ns(service), ns(account));
+            SecItemDelete(dict(&classic_item(&s, &a)));
+            SecKeychainSetUserInteractionAllowed(1);
+        }
+    }
+
     pub fn get(service: &str, account: &str) -> Result<Option<String>> {
-        let _asking = may_ask();
-        read(Some(service), account)
+        if let Some(pw) = read_modern(service, account)? {
+            return Ok(Some(pw));
+        }
+        let found = {
+            let _asking = may_ask();
+            read(Some(service), account)?
+        };
+        move_to_modern(service, account, &found);
+        Ok(found.map(|(pw, _)| pw))
     }
 
     /// Like `get`, but fails where the Keychain would put up its window (after an update it asks again for every item).
@@ -169,28 +337,38 @@ pub(crate) mod keychain {
                 unsafe { SecKeychainSetUserInteractionAllowed(1) };
             }
         }
-        // Something else is using the Keychain (its window may be up): that counts as "would have to ask".
-        let Ok(_alone) = ASKING.try_write() else { bail!("the Keychain is busy") };
-        if unsafe { SecKeychainSetUserInteractionAllowed(0) } != 0 {
-            bail!("couldn't keep the Keychain from asking");
+        if let Some(pw) = read_modern(service, account)? {
+            return Ok(Some(pw));
         }
-        let _again = AskAgain;
-        read(Some(service), account)
+        let found = {
+            // Something else is using the Keychain (its window may be up): that counts as "would have to ask".
+            let Ok(_alone) = ASKING.try_write() else { bail!("the Keychain is busy") };
+            if unsafe { SecKeychainSetUserInteractionAllowed(0) } != 0 {
+                bail!("couldn't keep the Keychain from asking");
+            }
+            let _again = AskAgain;
+            read(Some(service), account)?
+        };
+        move_to_modern(service, account, &found);
+        Ok(found.map(|(pw, _)| pw))
     }
 
-    /// An item stored by account alone (WebKit's own items have no service). Asks, like `get`.
+    /// An item stored by account alone in the login keychain (WebKit's own items have no service). Asks, like `get`.
     pub fn get_by_account(account: &str) -> Result<Option<String>> {
         let _asking = may_ask();
-        read(None, account)
+        Ok(read(None, account)?.map(|(pw, _)| pw))
     }
 
-    fn read(service: Option<&str>, account: &str) -> Result<Option<String>> {
+    /// The login keychain's copy: (password, label).
+    fn read(service: Option<&str>, account: &str) -> Result<Option<(String, String)>> {
         let (s, a) = (ns(service.unwrap_or_default()), ns(account));
         unsafe {
             let mut pairs = vec![
                 (kSecClass, kSecClassGenericPassword),
                 (kSecAttrAccount, &*a as *const NSString as *const AnyObject),
+                (kSecUseDataProtectionKeychain, boolean(false)),
                 (kSecReturnData, yes()),
+                (kSecReturnAttributes, yes()),
                 (kSecMatchLimit, kSecMatchLimitOne),
             ];
             if service.is_some() {
@@ -203,55 +381,123 @@ pub(crate) mod keychain {
                 NOT_FOUND => return Ok(None),
                 status => bail!("keychain read failed ({status})"),
             }
-            let len: usize = msg_send![out, length];
-            let bytes: *const u8 = msg_send![out, bytes];
-            let pw = String::from_utf8_lossy(std::slice::from_raw_parts(bytes, len)).into_owned();
+            let value: *const AnyObject = msg_send![out, objectForKey: kSecValueData];
+            let label: *const AnyObject = msg_send![out, objectForKey: kSecAttrLabel];
+            let found = (if value.is_null() { String::new() } else { data_string(value) }, to_string(label).unwrap_or_default());
             let _: () = msg_send![out, release]; // CopyMatching returns +1
-            Ok(Some(pw))
+            Ok(Some(found))
         }
     }
 
-    /// Account names stored under a service.
+    unsafe fn list(service: &NSString, modern: bool) -> Result<Vec<String>> {
+        let mut pairs = vec![
+            (kSecClass, kSecClassGenericPassword),
+            (kSecAttrService, service as *const NSString as *const AnyObject),
+            (kSecReturnAttributes, yes()),
+            (kSecMatchLimit, kSecMatchLimitAll),
+        ];
+        pairs.push((kSecUseDataProtectionKeychain, boolean(modern)));
+        if modern {
+            pairs.push((kSecAttrSynchronizable, kSecAttrSynchronizableAny));
+        }
+        let mut out: *const AnyObject = std::ptr::null();
+        match SecItemCopyMatching(dict(&pairs), &mut out) {
+            0 => {}
+            NOT_FOUND => return Ok(vec![]),
+            status => bail!("keychain list failed ({status})"),
+        }
+        let n: usize = msg_send![out, count];
+        let mut v = Vec::with_capacity(n);
+        for i in 0..n {
+            let item: *const AnyObject = msg_send![out, objectAtIndex: i];
+            let acct: *const AnyObject = msg_send![item, objectForKey: kSecAttrAccount];
+            v.extend(to_string(acct));
+        }
+        let _: () = msg_send![out, release];
+        Ok(v)
+    }
+
+    /// Account names stored under a service, in either store.
     pub fn accounts(service: &str) -> Result<Vec<String>> {
         let s = ns(service);
-        unsafe {
-            let query = dict(&[
-                (kSecClass, kSecClassGenericPassword),
-                (kSecAttrService, &*s as *const NSString as *const AnyObject),
-                (kSecReturnAttributes, yes()),
-                (kSecMatchLimit, kSecMatchLimitAll),
-            ]);
-            let mut out: *const AnyObject = std::ptr::null();
-            match SecItemCopyMatching(query, &mut out) {
-                0 => {}
-                NOT_FOUND => return Ok(vec![]),
-                status => bail!("keychain list failed ({status})"),
+        let mut v = if modern() { unsafe { list(&s, true)? } } else { vec![] };
+        for a in unsafe { list(&s, false)? } {
+            if !v.contains(&a) {
+                v.push(a);
             }
-            let n: usize = msg_send![out, count];
-            let mut v = Vec::with_capacity(n);
-            for i in 0..n {
-                let item: *const AnyObject = msg_send![out, objectAtIndex: i];
-                let acct: *const AnyObject = msg_send![item, objectForKey: kSecAttrAccount];
-                v.extend(to_string(acct));
-            }
-            let _: () = msg_send![out, release];
-            Ok(v)
         }
+        Ok(v)
     }
 
     pub fn delete(service: &str, account: &str) -> Result<()> {
         let (s, a) = (ns(service), ns(account));
+        if modern() {
+            match unsafe { SecItemDelete(dict(&modern_item(&s, &a))) } {
+                0 | NOT_FOUND => {}
+                status => bail!("keychain delete failed ({status})"),
+            }
+        }
         let _asking = may_ask();
         unsafe {
-            let query = dict(&[
-                (kSecClass, kSecClassGenericPassword),
-                (kSecAttrService, &*s as *const NSString as *const AnyObject),
-                (kSecAttrAccount, &*a as *const NSString as *const AnyObject),
-            ]);
-            match SecItemDelete(query) {
+            match SecItemDelete(dict(&classic_item(&s, &a))) {
                 0 | NOT_FOUND => Ok(()),
                 status => bail!("keychain delete failed ({status})"),
             }
+        }
+    }
+
+    /// The modern store, end to end: needs a Developer ID build with Apple's profile, so it runs only on request
+    /// inside a signed test app (`cargo test -- --ignored modern_keychain`); elsewhere it says so and passes.
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        unsafe fn synced(service: &str, account: &str) -> Option<bool> {
+            let (s, a) = (ns(service), ns(account));
+            let mut pairs = modern_item(&s, &a);
+            pairs.extend([(kSecReturnAttributes, yes()), (kSecMatchLimit, kSecMatchLimitOne)]);
+            let mut out: *const AnyObject = std::ptr::null();
+            if SecItemCopyMatching(dict(&pairs), &mut out) != 0 {
+                return None;
+            }
+            let v: *const AnyObject = msg_send![out, objectForKey: kSecAttrSynchronizable];
+            let b: bool = !v.is_null() && msg_send![v, boolValue];
+            let _: () = msg_send![out, release];
+            Some(b)
+        }
+
+        #[test]
+        #[ignore]
+        fn modern_keychain_moves_and_syncs() {
+            let service = format!("Valerie test {}", crate::mcp::random_hex());
+            configure(true, false);
+            configure(false, false);
+            save(&service, "me", "Valerie test", "old").unwrap();
+            configure(true, false);
+            if !modern() {
+                eprintln!("not a Developer ID build with Apple's profile: modern keychain not tested");
+                configure(false, false);
+                delete(&service, "me").unwrap();
+                return;
+            }
+            assert_eq!(unsafe { synced(&service, "me") }, None, "starts in the login keychain only");
+            assert_eq!(get(&service, "me").unwrap().as_deref(), Some("old"));
+            assert_eq!(unsafe { synced(&service, "me") }, Some(false), "moved to the modern store on first read");
+            assert_eq!(unsafe { list(&ns(&service), false) }.unwrap(), Vec::<String>::new(), "login keychain copy removed");
+            configure(true, true);
+            save(&service, "me", "Valerie test", "new").unwrap();
+            assert_eq!(unsafe { synced(&service, "me") }, Some(true), "iCloud Keychain on");
+            assert_eq!(get_quiet(&service, "me").unwrap().as_deref(), Some("new"));
+            assert_eq!(accounts(&service).unwrap(), vec!["me".to_string()]);
+            configure(true, false);
+            save(&service, "me", "Valerie test", "newer").unwrap();
+            assert_eq!(unsafe { synced(&service, "me") }, Some(false), "back to this Mac only, one item");
+            assert_eq!(accounts(&service).unwrap(), vec!["me".to_string()]);
+            configure(true, true);
+            assert!(!syncs("Valerie GitHub"), "the GitHub sign-in stays on this Mac");
+            delete(&service, "me").unwrap();
+            assert_eq!(get(&service, "me").unwrap(), None);
+            assert!(accounts(&service).unwrap().is_empty());
         }
     }
 }

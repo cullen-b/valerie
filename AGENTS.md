@@ -76,7 +76,10 @@ the owner reports a failure. When you add code where something can fail without 
 
 ## Building and checking
 
-- `cargo build`, `cargo test` (one Keychain test is opt-in: `cargo test -- --ignored keychain`).
+- `cargo build`, `cargo test` (one Keychain test is opt-in: `cargo test -- --ignored keychain`). The modern-keychain
+  path (`passwords.mac_keychain`) only works in a Developer ID build carrying `assets/Valerie.provisionprofile`; to test
+  it, copy the test binary into an `.app` with that profile, sign it with the Developer ID and the entitlements
+  `bundle-macos.sh` gives `Valerie.app`, and run it with `--ignored keychain`. Unsigned, the test says it was skipped.
 - Every push to `main` is tested, built for macOS, Linux and Windows, signed with Valerie's release key and published
   with `latest.json` (`.github/workflows/release.yml`). **The owner's rule (2026-11-05): push everything to stable unless
   they explicitly say not to**, so every build goes straight to stable (`PUBLISH_TO: stable` in that file): everyone gets each merge within hours, so a merge is a public release.

@@ -314,6 +314,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !c.updates.feed.starts_with("https://") && !c.updates.feed.starts_with("file://") {
                 problems.push(format!("updates: feed is {:?}; it has to be an https:// address", c.updates.feed));
             }
+            if !["modern", "classic"].contains(&c.passwords.mac_keychain.as_str()) {
+                problems.push(format!("passwords: mac_keychain is {:?}; use modern or classic", c.passwords.mac_keychain));
+            }
             if !["valerie", "keychain"].contains(&c.passwords.webcrypto_key.as_str()) {
                 problems.push(format!("passwords: webcrypto_key is {:?}; use valerie or keychain", c.passwords.webcrypto_key));
             }
@@ -657,6 +660,8 @@ fn main() -> anyhow::Result<()> {
         }
         defaults
     });
+    #[cfg(target_os = "macos")]
+    passwords::keychain::configure(config.passwords.mac_keychain != "classic", config.passwords.icloud_keychain);
     match args.first().map(String::as_str) {
         Some("-h" | "--help" | "help") => {
             println!("{HELP}");
