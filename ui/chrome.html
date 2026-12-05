@@ -788,6 +788,8 @@ function previewOnHover(node, t) {
   node.addEventListener("mouseenter", () => {
     if (drag || resizing || document.body.classList.contains("dragging")) return;
     clearTimeout(previewTimer);
+    // sidebar.tab_preview_current: the tab you're on gets no card unless that's on.
+    if (!S.sidebar.tab_preview_current && node.classList.contains("active")) { hidePreview(); return; }
     const r = node.getBoundingClientRect(), top = !!node.closest("#topbar");
     // Moving from one tab to the next while a card shows (or just showed) swaps it almost at once.
     const quick = previewTab != null || performance.now() - previewGone < 300;

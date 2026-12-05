@@ -189,6 +189,7 @@ sidebar:
   preload_at_most: 3       # tabs kept loaded ahead like that at once; the oldest is let go when another starts
   tab_preview: true        # resting the pointer on a tab (sidebar or top tab bar) shows a small card beside it with the
                            # page's full title, its site and a small picture of the page. true | false
+  tab_preview_current: false # that card also shows for the tab you're on now. true | false
   tab_preview_delay_ms: 600 # how long the pointer rests on a tab before that card shows, milliseconds (moving on to the
                            # next tab while one shows swaps it almost at once)
   tab_preview_picture: true # the card shows a small picture of the page (taken when the card shows; a tab that's

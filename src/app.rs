@@ -5238,7 +5238,8 @@ impl App {
 
     /// The card beside tab `tab`, whose place `rect` the sidebar gave in its own points (`top`: a top-bar tab).
     fn show_tab_preview(&mut self, tab: TabId, rect: &Value, top: bool) {
-        let Some(t) = self.state.tabs.get(&tab).filter(|_| self.config.sidebar.tab_preview) else { return };
+        let current = !self.config.sidebar.tab_preview_current && self.state.active_tab() == Some(tab);
+        let Some(t) = self.state.tabs.get(&tab).filter(|_| self.config.sidebar.tab_preview && !current) else { return };
         let (title, url, favicon) = (t.display_title().to_string(), t.url.clone(), t.favicon.clone());
         let k = self.window.scale_factor();
         let origin = self.chrome.bounds().ok().map(|b| b.position.to_logical::<f64>(k)).map(|p| (p.x, p.y)).unwrap_or((0.0, 0.0));
