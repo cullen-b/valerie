@@ -2377,6 +2377,28 @@ mod mac {
         }
     }
 
+    /// Move the window down so `need` points of its screen's usable area are free above it, shorter if it must be.
+    pub fn make_room_above(window: &tao::window::Window, need: f64) {
+        use objc2_foundation::NSRect;
+        use tao::platform::macos::WindowExtMacOS;
+        let w = window.ns_window() as *mut AnyObject;
+        unsafe {
+            let mut frame: NSRect = msg_send![w, frame];
+            let screen: *mut AnyObject = msg_send![w, screen];
+            if screen.is_null() {
+                return;
+            }
+            let usable: NSRect = msg_send![screen, visibleFrame];
+            let top = usable.origin.y + usable.size.height - need;
+            if frame.origin.y + frame.size.height <= top + 0.5 {
+                return;
+            }
+            frame.size.height = frame.size.height.min(usable.size.height - need);
+            frame.origin.y = (top - frame.size.height).max(usable.origin.y);
+            let _: () = msg_send![w, setFrame: frame, display: true];
+        }
+    }
+
     /// Do what System Settings says a title-bar double-click does: zoom (also for "Fill"), minimize or nothing.
     pub fn title_bar_double_click(window: &tao::window::Window) {
         use tao::platform::macos::WindowExtMacOS;
@@ -3221,8 +3243,6 @@ pub fn follow_window(wv: &WebView, follow: Follow) {
     let _ = (wv, follow);
 }
 
-/// Move a window's top edge up by `dy` logical pixels (down when negative), its bottom staying put; false when there's no
-/// room on the screen above it. On macOS it glides there over `secs`; elsewhere it moves in one step.
 /// Points between the window's top and the top of its screen (below the menu bar on a Mac).
 pub fn room_above(window: &tao::window::Window) -> f64 {
     #[cfg(target_os = "macos")]
@@ -3236,6 +3256,32 @@ pub fn room_above(window: &tao::window::Window) -> f64 {
     }
 }
 
+/// Move a window down so `need` logical pixels of its screen are free above it, shorter if it must be.
+pub fn make_room_above(window: &tao::window::Window, need: f64) {
+    #[cfg(target_os = "macos")]
+    mac::make_room_above(window, need);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let short = need - room_above(window);
+        let (Ok(pos), Some(m)) = (window.outer_position(), window.current_monitor()) else { return };
+        if short <= 0.5 {
+            return;
+        }
+        let scale = window.scale_factor();
+        let pos = pos.to_logical::<f64>(scale);
+        let screen = m.size().to_logical::<f64>(m.scale_factor()).height + m.position().to_logical::<f64>(m.scale_factor()).y;
+        let size = window.outer_size().to_logical::<f64>(scale);
+        let y = pos.y + short;
+        if y + size.height > screen {
+            let inner = window.inner_size().to_logical::<f64>(scale);
+            window.set_inner_size(tao::dpi::LogicalSize::new(inner.width, (inner.height - (y + size.height - screen)).max(240.0)));
+        }
+        window.set_outer_position(tao::dpi::LogicalPosition::new(pos.x, y));
+    }
+}
+
+/// Move a window's top edge up by `dy` logical pixels (down when negative), its bottom staying put; false when there's no
+/// room on the screen above it. On macOS it glides there over `secs`; elsewhere it moves in one step.
 pub fn grow_window_top(window: &tao::window::Window, dy: f64, secs: f64) -> bool {
     #[cfg(target_os = "macos")]
     return mac::grow_window_top(window, dy, secs);

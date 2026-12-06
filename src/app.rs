@@ -5677,12 +5677,20 @@ impl App {
         trace("little window asked for");
         let url = &self.rewrite(url);
         let ready = if private { None } else { self.take_ready_little(url, space, size) };
+        // Opened right under the screen's top, the bar would have no room and stay out for good (little_fills_screen).
+        let hides = self.little_bar_hides();
+        let make_room = |w: &Window| {
+            if hides && w.fullscreen().is_none() && !w.is_maximized() {
+                platform::make_room_above(w, LITTLE_BAR);
+            }
+        };
         let l = match ready {
             Some(l) => {
                 let _ = l.view.load_url(url);
                 // Made a while ago: the usual size may have changed since.
                 let (w, h) = self.little_size();
                 l.window.set_inner_size(LogicalSize::new(w, h));
+                make_room(&l.window);
                 l.window.set_visible(true);
                 l
             }
@@ -5702,6 +5710,7 @@ impl App {
         let id = l.window.id();
         // An empty one opens with its bar out, so its address box shows; it hides like any other once a page loads.
         let bar_out = url == LITTLE_BLANK;
+        make_room(&l.window);
         self.littles.insert(id, Little { url: url.to_string(), title: String::new(), space, zoom, bar_out, bar_over: false, sliding: false, bar_wanted: None, loading: url != LITTLE_BLANK, last_mouse_y: None, ..l });
         self.layout_little(id);
         self.focused_little = Some(id);
