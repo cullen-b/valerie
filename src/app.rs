@@ -8820,7 +8820,7 @@ impl App {
                     self.toast(&e);
                 }
             }
-            Command::PlayBlackjack | Command::PlayPoker | Command::PlayBaccarat | Command::PlayRoulette | Command::PlaySlots | Command::PlayHearts | Command::PlaySpades | Command::PlayBridge => {
+            Command::PlayBlackjack | Command::PlayPoker | Command::PlayBaccarat | Command::PlayRoulette | Command::PlaySlots | Command::PlayHearts | Command::PlaySpades | Command::PlayBridge | Command::PlayGermanWhist => {
                 let game = match cmd {
                     Command::PlayPoker => "poker",
                     Command::PlayBaccarat => "baccarat",
@@ -8829,6 +8829,7 @@ impl App {
                     Command::PlayHearts => "hearts",
                     Command::PlaySpades => "spades",
                     Command::PlayBridge => "bridge",
+                    Command::PlayGermanWhist => "german_whist",
                     _ => "blackjack",
                 };
                 self.open_casino(game);

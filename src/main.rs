@@ -226,7 +226,7 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["adapt", "off"].contains(&c.pages.strict_sites.as_str()) {
                 problems.push(format!("pages: strict_sites is {:?}; use adapt or off", c.pages.strict_sites));
             }
-            const GAMES: [&str; 9] = ["random", "blackjack", "poker", "baccarat", "roulette", "slots", "hearts", "spades", "bridge"];
+            const GAMES: [&str; 10] = ["random", "blackjack", "poker", "baccarat", "roulette", "slots", "hearts", "spades", "bridge", "german_whist"];
             if !GAMES.contains(&c.pages.offline_game_pick.as_str()) {
                 problems.push(format!("pages: offline_game_pick is {:?}; use one of {}", c.pages.offline_game_pick, GAMES.join(", ")));
             }

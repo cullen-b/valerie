@@ -810,6 +810,7 @@ pub enum Command {
     PlayHearts,
     PlaySpades,
     PlayBridge,
+    PlayGermanWhist,
     /// A chat where the user's AI helps find out what went wrong (the triage playbook).
     ReportProblem,
     /// A form that sends a bug report straight to GitHub: this page's address, open tabs if wanted, the recent log.
@@ -1089,6 +1090,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("play_hearts", "Play Hearts"),
     ("play_spades", "Play Spades"),
     ("play_bridge", "Play Bridge"),
+    ("play_german_whist", "Play German Whist"),
     ("extensions", "Extensions"),
     ("manage_extensions", "Manage Extensions (turn them on and off, add and remove them)"),
     ("quit", "Quit Valerie"),

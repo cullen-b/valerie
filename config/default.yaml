@@ -614,16 +614,17 @@ pages:
                            # why, with Try Again; it loads by itself when you're back online. false = the tab stays as it was.
                            # (Windows and Linux show their system's own error page either way.) true | false
   offline_game: true       # Mac: the "You're offline" page has pixel-art games to play while you wait: blackjack, video
-                           # poker, baccarat, roulette, slots, hearts, spades and bridge (left and right arrows switch games or
-                           # pick a card, Space plays). The same games are always at valerie://page/casino (commands
-                           # play_blackjack, play_poker, play_baccarat, play_roulette, play_slots, play_hearts, play_spades,
-                           # play_bridge; hide them with command_bar.hide_commands). false = just the message. true | false
+                           # poker, baccarat, roulette, slots, hearts, spades, bridge and German Whist (left and right arrows
+                           # switch games or pick a card, Space plays). The same games are always at valerie://page/casino
+                           # (commands play_blackjack, play_poker, play_baccarat, play_roulette, play_slots, play_hearts,
+                           # play_spades, play_bridge, play_german_whist; hide them with command_bar.hide_commands).
+                           # false = just the message. true | false
   offline_game_pick: random # which game the "You're offline" page opens on. One of: random (a different one each time) |
-                           # blackjack | poker | baccarat | roulette | slots | hearts | spades | bridge
+                           # blackjack | poker | baccarat | roulette | slots | hearts | spades | bridge | german_whist
   game_help: true          # those games have a ? in the corner that shows how to play the one you're on (also the ? key).
                            # false = no ? and no rules. true | false
   game_invites: true       # valerie://page/casino has INVITE in its top-left corner: it copies a link friends open in any
-                           # browser to play the same table (hearts, spades, bridge up to 4; poker up to 6; blackjack,
+                           # browser to play the same table (hearts, spades, bridge up to 4; German Whist 2; poker up to 6; blackjack,
                            # baccarat and roulette share the table, each with their own chips; slots is one player). Your
                            # Valerie runs the games; the link goes through a Cloudflare quick tunnel (cloudflared: Valerie asks
                            # before downloading it) and stops when you close the casino tab. false = no INVITE. true | false

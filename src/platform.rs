@@ -4011,7 +4011,7 @@ pub static GAME_HELP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// The games under "You're offline" (pages.offline_game); the same games as valerie://page/casino.
 const OFFLINE_CASINO: &str = concat!(
     r#"<section style="margin-top:36px"><style>#casino{display:block;width:100%;max-width:420px;aspect-ratio:210/148;image-rendering:pixelated;cursor:pointer;touch-action:manipulation}#casino:focus-visible{outline:2px solid Highlight;outline-offset:4px}#casino-msg{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}</style>"#,
-    r#"<canvas id="casino" tabindex="0" role="img" aria-label="Games: blackjack, poker, baccarat, roulette, slots, hearts, spades and bridge. Left and right arrows switch games, or pick a card during a card game; Space plays; the question mark in the corner shows how to play."></canvas><p id="casino-msg" role="status"></p><script>"#,
+    r#"<canvas id="casino" tabindex="0" role="img" aria-label="Games: blackjack, poker, baccarat, roulette, slots, hearts, spades, bridge and German Whist. Left and right arrows switch games, or pick a card during a card game; Space plays; the question mark in the corner shows how to play."></canvas><p id="casino-msg" role="status"></p><script>"#,
     include_str!("../ui/casino.js"),
     "</script></section>"
 );
@@ -4038,7 +4038,7 @@ pub fn error_page_html(address: &str, code: isize, why: &str, game: bool) -> Str
     };
     let game = if game && code == -1009 {
         let pick = OFFLINE_GAME_PICK.read().map(|p| p.to_lowercase()).unwrap_or_default();
-        let pick = if pick.is_empty() || !pick.bytes().all(|b| b.is_ascii_lowercase()) { "random".to_string() } else { pick };
+        let pick = if pick.is_empty() || !pick.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') { "random".to_string() } else { pick };
         let help = GAME_HELP.load(std::sync::atomic::Ordering::Relaxed);
         format!(r#"<script>window.casinoStart="{pick}";window.casinoHelp={help}</script>{OFFLINE_CASINO}"#)
     } else {

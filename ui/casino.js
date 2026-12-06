@@ -1,4 +1,4 @@
-// Games drawn as pixel art on <canvas id="casino">: blackjack, video poker, baccarat, roulette, slots, hearts, spades and bridge.
+// Games drawn as pixel art on <canvas id="casino">: blackjack, video poker, baccarat, roulette, slots, hearts, spades, bridge and German Whist.
 // Used by the "You're offline" page (pages.offline_game) and valerie://page/casino (the play_* commands), where friends
 // can join through an invite link (pages.game_invites, src/game_host.rs): this tab runs every game and draws each friend's
 // seat for them, so a friend's browser only ever sees what that seat may see.
@@ -1159,6 +1159,126 @@
     return g;
   })();
 
+  // German Whist: two players with 13 cards each; the rest wait face down with the top one turned up, and the first card
+  // turned up sets trump. The winner of each early trick takes the card showing, the loser the hidden one under it. Once
+  // the stack is gone, the last 13 tricks are the ones that score.
+  const whist = (() => {
+    const g = { name: "GERMAN WHIST", cards: true, room: 2, live: false, busy: false, msg: "WIN THE LAST 13 TRICKS. SPACE DEALS" };
+    const WORD = { "♠": "SPADES", "♥": "HEARTS", "♦": "DIAMONDS", "♣": "CLUBS" };
+    const named = c => c.r + " OF " + WORD[c.s], they = p => (p === me ? "YOU" : "THEY");
+    // drew: the card each seat just took, raised in its hand until it plays again; last: what the last trick did.
+    let hands = [[], []], stock = [], trick = [], trump = "♠", turn = 0, dealer = 0, tricks = [0, 0], score = [0, 0], gone = new Set();
+    let sel = [0, 0], wait = false, phase = "idle", finished = false, played = 0, drew = [null, null], last = () => "";
+    const leading = () => trick.length % 2 === 0;
+    const legal = p => { const h = hands[p]; if (leading()) return h; const f = suited(h, trick[0].c.s); return f.length ? f : h; };
+    const ok = i => wait && turn === me && legal(me).includes(hands[me][i]);
+    // Plays for the card showing when it's a trump or a picture card, cheaply; otherwise ducks with its lowest card.
+    const bot = (p, l) => {
+      const h = hands[p], cost = c => c.v + (c.s === trump ? 20 : 0), low = cs => cs.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+      const boss = c => { for (let v = c.v + 1; v <= 14; v++) if (!gone.has(RANKS[v === 14 ? 0 : v - 1] + c.s) && !h.some(x => x.v === v && x.s === c.s)) return false; return true; };
+      const want = !stock.length || stock[0].s === trump || stock[0].v >= 11;
+      if (leading()) {
+        const sure = l.filter(boss), side = l.filter(c => c.s !== trump);
+        return want && sure.length ? low(sure) : low(side.length ? side : l);
+      }
+      const lead = trick[trick.length - 1].c, wins = l.filter(c => (c.s === lead.s ? c.v > lead.v : c.s === trump));
+      return want && wins.length ? low(wins) : low(l);
+    };
+    const step = () => {
+      if (human(g, turn)) {
+        wait = true; g.busy = false;
+        const l = legal(turn), h = hands[turn];
+        if (!l.includes(h[sel[turn]])) sel[turn] = h.indexOf(l[0]);
+        g.msg = () => (me === turn ? last() + ". " + (leading() ? "YOUR LEAD" : "YOUR TURN") : "THEIR TURN");
+        return draw();
+      }
+      wait = false; g.busy = true; draw();
+      later(() => put(turn, bot(turn, legal(turn))), 450);
+    };
+    const put = (p, c) => {
+      if (trick.length === 2) trick = [];
+      const h = hands[p];
+      h.splice(h.indexOf(c), 1);
+      trick.push({ p, c }); gone.add(c.r + c.s); drew[p] = null;
+      if (trick.length < 2) { turn = 1 - p; return step(); }
+      const w = top(trick, trump).p;
+      turn = w;
+      if (stock.length) {
+        const up = stock.shift(), down = stock.shift();
+        hands[w].push(up); hands[1 - w].push(down); order(hands[0]); order(hands[1]);
+        drew[w] = up; drew[1 - w] = down;
+        last = () => they(w) + " TAKE IT AND THE " + named(up);
+      } else { tricks[w]++; last = () => they(w) + " TAKE IT"; }
+      g.msg = last;
+      if (!h.length) return done();
+      draw(); later(step, 900);
+    };
+    const done = () => {
+      score = score.map((x, i) => x + tricks[i]);
+      g.live = g.busy = wait = false; phase = "idle"; played++;
+      finished = Math.max(...score) >= 50 && score[0] !== score[1];
+      const end = finished, t = [...tricks], sc = [...score];
+      const lead = (xs, what) => (xs[me] > xs[1 - me] ? "YOU WIN THE " : "THEY WIN THE ") + what + " " + Math.max(...xs) + " TO " + Math.min(...xs);
+      g.msg = () => (end ? lead(sc, "GAME") : lead(t, "HAND"));
+      over();
+    };
+    const deal = () => {
+      if (g.live) return;
+      if (finished) { score = [0, 0]; played = 0; finished = false; }
+      dealer = 1 - dealer;
+      const d = deck().map(c => ({ ...c, v: rank(c.r) }));
+      hands = [order(d.slice(0, 13)), order(d.slice(13, 26))]; stock = d.slice(26); trump = stock[0].s;
+      trick = []; tricks = [0, 0]; gone = new Set(); sel = [0, 0]; drew = [null, null];
+      last = () => "TRUMP IS " + WORD[trump];
+      g.msg = last; g.live = true; phase = "play"; turn = 1 - dealer;
+      step();
+    };
+    const play = i => { if (!ok(i)) return false; wait = false; put(me, hands[me][i]); return true; };
+    // The cursor skips cards you can't play.
+    const move = d => {
+      const h = hands[me], l = wait && turn === me ? legal(me) : h;
+      if (!l.length) return;
+      let i = sel[me];
+      for (let k = 0; k < h.length; k++) { i = (i + d + h.length) % h.length; if (l.includes(h[i])) break; }
+      sel[me] = i;
+    };
+    // Someone joined or left: a turn a person was waiting on goes to whoever plays that seat now.
+    g.changed = () => { if (wait && !human(g, turn)) step(); };
+    g.waiting = () => (wait ? [{ seat: turn, key: "play" + gone.size }] : []);
+    g.auto = p => { if (wait && turn === p) { wait = false; put(p, bot(p, legal(p))); } };
+    g.buttons = () => (phase === "play"
+      ? [{ label: "PLAY", key: "enter", act: () => play(sel[me]), on: ok(sel[me]), lit: true }]
+      : [{ label: finished || !played ? "NEW GAME" : "DEAL", key: "enter", act: deal, on: true, lit: true }]);
+    g.key = k => { if (!g.live || !k.startsWith("arrow")) return false; move(k === "arrowleft" ? -1 : 1); return true; };
+    g.click = (x, y) => {
+      const h = hands[me], x0 = handX(h.length), i = Math.min(Math.floor((x - x0) / 15), h.length - 1);
+      if (phase !== "play" || y < HY - 5 || y > HY + 26 || i < 0 || x - x0 - i * 15 >= 22) return false;
+      if (!play(i)) sel[me] = i;
+      return true;
+    };
+    g.score = () => "YOU " + score[me] + "   THEM " + score[1 - me] + ". FIRST TO 50";
+    g.render = () => {
+      const tag = (str, y, on) => {
+        const w = wide(str), x = Math.round((W - w) / 2);
+        if (on) { px(x - 1, y - 1, w + 2, 7); text(str, x, y, null); } else text(str, x, y);
+      };
+      const shown = (g.live || played) && !stock.length, hot = wait ? turn : -1;
+      const lab = p => (p === me ? "YOU" : "THEM") + (shown ? " TOOK " + tricks[p] : "");
+      tag(lab(1 - me), 10, hot === 1 - me);
+      tag(lab(me), 62, hot === me);
+      if (g.live || played) { text("TRUMP", 170, 24, dim); sprite(SUIT[trump], 172, 31); }
+      if (stock.length) {
+        mini(22, 24, null, true); pip(26, 20, stock[0]);
+        text(stock.length + " LEFT", 20, 42, dim);
+      }
+      trick.forEach(({ p, c }) => pip(98, p === me ? 43 : 17, c));
+      const h = hands[me], x0 = handX(h.length), l = wait && turn === me ? legal(me) : null;
+      h.forEach((c, i) => held(x0 + i * 15, HY - (c === drew[me] ? 4 : 0), c, l && !l.includes(c) ? dim : ink));
+      if (l && h[sel[me]]) px(x0 + sel[me] * 15 + 2, HY + 27, 11, 1);
+    };
+    return g;
+  })();
+
   // The rules, shown in place of the table by the ? in the corner (pages.game_help; window.casinoHelp is false when it's off).
   const HELP = {
     BLACKJACK: ["GET CLOSER TO 21 THAN THE DEALER WITHOUT GOING OVER. NUMBER CARDS COUNT AS THEY SHOW, J Q K COUNT 10, AN ACE 1 OR 11.",
@@ -1183,6 +1303,9 @@
     BRIDGE: ["YOU AND NORTH PLAY AGAINST WEST AND EAST. BID HOW MANY TRICKS OVER 6 YOUR SIDE WILL TAKE, AND WHAT'S TRUMP: C D H S, OR NT FOR NONE.",
       "THE HIGHEST BID PLAYS. THE BIDDER'S PARTNER IS DUMMY: CARDS FACE UP. WIN THE BID AND YOU PLAY BOTH HANDS.",
       "FOLLOW SUIT IF YOU CAN. A J Q K COUNT 4 3 2 1 POINTS. ABOUT 13 OF THEM ARE WORTH AN OPENING BID."],
+    "GERMAN WHIST": ["TWO PLAYERS, 13 CARDS EACH. THE REST ARE STACKED FACE DOWN WITH THE TOP ONE TURNED UP. THE FIRST ONE TURNED UP SETS TRUMP.",
+      "FOLLOW SUIT IF YOU CAN. WHOEVER WINS A TRICK TAKES THE CARD SHOWING, AND THE LOSER THE HIDDEN ONE UNDER IT. THESE TRICKS DON'T SCORE.",
+      "ONCE THE STACK IS GONE, PLAY OUT YOUR 13 CARDS. EACH OF THOSE TRICKS SCORES 1. FIRST TO 50 WINS."],
   };
   const helpOn = window.casinoHelp !== false;
   let help = false;
@@ -1197,13 +1320,15 @@
     return out;
   };
 
-  const games = [blackjack, poker, baccarat, roulette, slots, hearts, spades, bridge];
+  const games = [blackjack, poker, baccarat, roulette, slots, hearts, spades, bridge, whist];
   let game = blackjack, tabs = [], buttons = [];
+  // A game by its name, as a tab shows it or written german_whist / german-whist.
+  const byName = name => { let n = String(name || ""); try { n = decodeURIComponent(n); } catch {} return games.find(g => g.name === n.toUpperCase().replace(/[-_]/g, " ")); };
   const choose = name => {
-    const g = games.find(g => g.name === String(name || "").toUpperCase());
+    const g = byName(name);
     if (!g) return;
     game = g; draw();
-    if (OWN) { save(); try { history.replaceState(null, "", "#" + g.name.toLowerCase()); } catch {} }
+    if (OWN) { save(); try { history.replaceState(null, "", "#" + g.name.toLowerCase().replace(/ /g, "_")); } catch {} }
   };
 
   const colours = night => { ink = night ? "#acacac" : "#535353"; dim = night ? "#5e5e5e" : "#c4c4c4"; };
@@ -1465,6 +1590,6 @@
   let start = OWN ? location.hash.slice(1) : window.casinoStart || "random";
   try { if (!start && OWN) start = JSON.parse(localStorage.getItem("casino") || "{}").game; } catch {}
   if (start === "random") start = games[Math.floor(Math.random() * games.length)].name;
-  game = games.find(g => g.name === String(start || "").toUpperCase()) || blackjack;
+  game = byName(start) || blackjack;
   draw();
 })();
