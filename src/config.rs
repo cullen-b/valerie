@@ -1291,6 +1291,21 @@ pub struct McpConfig {
     /// Long tool calls can run as MCP tasks: the agent gets a handle and collects the answer later.
     #[serde(default = "yes")]
     pub tasks: bool,
+    /// crawl (and the Firecrawl API): pages fetched from a site at once, whether they're fetched with the user's logins,
+    /// and whether robots.txt is followed.
+    #[serde(default = "crawl_pages_at_once")]
+    pub crawl_pages_at_once: usize,
+    #[serde(default = "yes")]
+    pub crawl_with_logins: bool,
+    #[serde(default = "yes")]
+    pub crawl_follows_robots: bool,
+    /// Answer the Firecrawl v2 API (scrape, crawl, batch scrape, map, search) on this port, with the MCP token as the key.
+    #[serde(default = "yes")]
+    pub firecrawl_api: bool,
+}
+
+fn crawl_pages_at_once() -> usize {
+    8
 }
 
 fn snapshot_max() -> usize {

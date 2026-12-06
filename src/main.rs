@@ -4,6 +4,7 @@
 mod agents;
 mod app;
 mod blocking;
+mod bulk;
 mod command;
 mod history;
 mod other_chats;
@@ -200,6 +201,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             let sets: Vec<&str> = mcp::TOOL_SETS.iter().map(|(s, _)| *s).chain(["all"]).collect();
             for bad in c.mcp.tool_sets.iter().filter(|s| !sets.contains(&s.as_str())) {
                 problems.push(format!("mcp: tool_sets has {bad:?}; use any of {}", sets.join(", ")));
+            }
+            if !(1..=32).contains(&c.mcp.crawl_pages_at_once) {
+                problems.push(format!("mcp: crawl_pages_at_once is {}; use 1 to 32", c.mcp.crawl_pages_at_once));
             }
             if !["block", "bar", "underline"].contains(&c.terminal_panel.cursor.as_str()) {
                 problems.push(format!("terminal_panel: cursor is {:?}; use block, bar or underline", c.terminal_panel.cursor));

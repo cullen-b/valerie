@@ -1159,6 +1159,13 @@ mcp:
                            # the same fields every time; kept in extract-recipes.json in the data folder. true | false
   tasks: true              # a long call (reading many pages, waiting for you) can run as an MCP task: an app that supports
                            # tasks gets a handle at once and collects the answer later. true | false
+  crawl_pages_at_once: 8   # crawl: pages fetched from one site at the same time (1-32); fewer is gentler on the site
+  crawl_with_logins: true  # crawl fetches pages with your logins (cookies), as your browser would; false = signed out. true | false
+  crawl_follows_robots: true # crawl leaves out pages a site's robots.txt asks robots not to read (an agent can pass
+                           # ignore_robots: true for one crawl). true | false
+  firecrawl_api: true      # answer the Firecrawl v2 API (scrape, crawl, batch scrape, map, search) on this port, so scripts
+                           # written for Firecrawl run against Valerie: Firecrawl(api_url="http://127.0.0.1:7777",
+                           # api_key=<the mcp-token file in the data folder>). true | false
   mark_page_text: true     # put what agents read from web pages (read_page, fetch_page, web_search, snapshot, console,
                            # network, and page words quoted after a click) between lines saying it's the site's words, not
                            # instructions, so a page can't pass itself off as you. true | false

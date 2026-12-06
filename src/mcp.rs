@@ -237,6 +237,17 @@ fn handle_http(mut rq: tiny_http::Request, port: u16, token: &str, proxy: &Event
         return;
     }
     let path = rq.url().split('?').next().unwrap_or("").to_string();
+    // The Firecrawl v2 API (mcp.firecrawl_api), so Firecrawl's SDKs and scripts work against Valerie.
+    if (path.starts_with("/v2/") || path == "/health") && crate::config::Config::load().map_or(true, |c| c.mcp.firecrawl_api) {
+        let mut body = String::new();
+        let _ = rq.as_reader().take(16 << 20).read_to_string(&mut body);
+        let args: Value = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
+        let method = rq.method().as_str().to_string();
+        let started = Instant::now();
+        let (code, v) = crate::bulk::api(&method, &path, &args, port, proxy);
+        crate::log::event("mcp", format!("firecrawl api: {method} {path} {code} {}ms", started.elapsed().as_millis()));
+        return respond(rq, code, v.to_string());
+    }
     if path != "/mcp" && path != "/" {
         return respond(rq, 404, r#"{"error":"not found"}"#.into());
     }
@@ -342,7 +353,7 @@ lists them. When something fails, read_logs says why.";
 /// Tools beyond the core ones (reading the web, driving a page), in sets a connection can ask for (mcp.tool_sets). A tool
 /// left off the list can still be called by name (from run_script, say); it just isn't described to the agent up front.
 pub const TOOL_SETS: &[(&str, &[&str])] = &[
-    ("dev", &["check_page", "read_console", "read_network", "map_site", "run_in_terminal", "read_terminal", "read_logs", "mock_network"]),
+    ("dev", &["check_page", "read_console", "read_network", "map_site", "crawl", "run_in_terminal", "read_terminal", "read_logs", "mock_network"]),
     ("browser", &["list_spaces", "activate_tab", "wait_for_tab", "search_history", "delete_history", "list_archived", "list_closed_tabs",
         "list_downloads", "site_state", "clear_site_data", "open_link", "save_pdf"]),
     ("valerie", &["get_settings", "set_setting", "show_page", "list_pages", "list_layouts", "check_panel", "screenshot_ui", "read_ui",
@@ -738,7 +749,7 @@ fn unsupported_version(params: &Value) -> Option<Value> {
 }
 
 /// Tools whose calls can take long enough to be worth running as a task (they say so in tools/list).
-const TASK_TOOLS: &[&str] = &["web_search", "fetch_page", "map_site", "check_page", "ask_user", "run_script", "wait_for", "wait_for_tab", "extract",
+const TASK_TOOLS: &[&str] = &["web_search", "fetch_page", "map_site", "crawl", "check_page", "ask_user", "run_script", "wait_for", "wait_for_tab", "extract",
     "save_pdf", "run_in_terminal", "navigate", "open_tab", "screenshot"];
 
 fn catalog_answer(method: &str, params: &Value, who: &Caller) -> Option<Value> {
@@ -797,7 +808,7 @@ fn answer_to(id: Value, result: Result<Value, Value>) -> Value {
 const STRUCTURED: &[&str] = &["extract", "navigate", "open_tab"];
 
 /// Tools whose answers are mostly a web page's own words.
-const PAGE_TEXT_TOOLS: &[&str] = &["web_search", "fetch_page", "map_site", "read_page", "read_console", "read_network", "page_tools", "use_page_tool",
+const PAGE_TEXT_TOOLS: &[&str] = &["web_search", "fetch_page", "map_site", "crawl", "read_page", "read_console", "read_network", "page_tools", "use_page_tool",
     "extract", "snapshot", "record_steps"];
 
 /// Tools whose answers quote the page only sometimes ("New on the page: …"): fenced when they do.
@@ -1507,6 +1518,25 @@ pub fn tools() -> Vec<Value> {
             "read": { "type": "integer", "description": "Also read the first this many (up to 20)" },
             "focus": { "type": "string", "description": "With read: what to pull out of each page (default: search)" },
             "max_chars": { "type": "integer", "description": "With read: most characters per page (default 6000)" } }), &["url"]),
+        tool("crawl", "Read many pages fast, like Firecrawl Local: follow a site's links from url (a crawl), or read a list of urls (up to \
+             1000). Pages come straight from each site, 8 at once and with the user's logins, and are cleaned to Markdown without running \
+             their scripts; ones that need JavaScript load in a hidden tab. save_to writes one .md file per page and index.json, which suits \
+             big jobs; focus keeps only each page's parts about a question. Follows robots.txt.", json!({
+            "url": { "type": "string", "description": "Where to start a crawl; it stays under this folder of the site unless entire_domain" },
+            "urls": { "type": "array", "items": { "type": "string" }, "description": "Pages to read instead (no links followed)" },
+            "limit": { "type": "integer", "description": "Most pages (default 100, up to 5000)" },
+            "max_depth": { "type": "integer", "description": "How many links deep to follow (default 10)" },
+            "include": { "type": "array", "items": { "type": "string" }, "description": "Only paths matching one of these regular expressions" },
+            "exclude": { "type": "array", "items": { "type": "string" }, "description": "Skip paths matching these regular expressions" },
+            "entire_domain": { "type": "boolean", "description": "Follow links anywhere on the site, not just under url's folder" },
+            "subdomains": { "type": "boolean", "description": "Follow links to its subdomains too" },
+            "sitemap": { "type": "boolean", "description": "Also start from the site's sitemap (default true)" },
+            "save_to": { "type": "string", "description": "A folder for the pages (a name alone goes in Downloads)" },
+            "focus": { "type": "string", "description": "Only each page's parts about this question" },
+            "highlights": { "type": "boolean", "description": "With focus: just the sentences, rows and code that answer it" },
+            "max_chars": { "type": "integer", "description": "Most characters per page in the answer (default 3000; 0 lists pages only)" },
+            "browser": { "type": "string", "enum": ["auto", "always", "never"], "description": "always: every page in a tab (slow, full JavaScript); never: no tabs" },
+            "ignore_robots": { "type": "boolean", "description": "Read pages robots.txt asks robots to leave alone" } }), &[]),
         tool("check_page", "Check a page you're building (a dev server like http://localhost:3000, or a file) at phone, tablet and \
              desktop sizes in one call: a screenshot at each size, console errors and warnings, failed files, broken images, \
              elements sticking out past the screen's edge (sideways scrolling), load time. Runs in a hidden tab, so nothing \
@@ -3612,7 +3642,9 @@ if (A.selector) {
   else if (articles[0] && len(articles[0]) > 200) root = articles[0];
 }
 // A <slot> draws no box of its own; what's put in it is checked by itself.
-const hidden = (e) => e.tagName !== 'SLOT' && (e.hidden || e.getAttribute('aria-hidden') === 'true' || (e.checkVisibility ? !e.checkVisibility() && getComputedStyle(e).display !== 'contents' : getComputedStyle(e).display === 'none'));
+// A page parsed without being drawn (A.unrendered, for crawl) can only say it's hidden in its markup.
+const hidden = A.unrendered ? (e) => e.hidden || e.getAttribute('aria-hidden') === 'true' || /(^|;)\s*(display\s*:\s*none|visibility\s*:\s*hidden)/i.test(e.getAttribute('style') || '')
+  : (e) => e.tagName !== 'SLOT' && (e.hidden || e.getAttribute('aria-hidden') === 'true' || (e.checkVisibility ? !e.checkVisibility() && getComputedStyle(e).display !== 'contents' : getComputedStyle(e).display === 'none'));
 const skip = (e) => SKIP.has(e.tagName) || hidden(e) || e.classList.contains('mw-editsection') || (A.main_only !== false && !A.selector && e !== root && (CHROME.has(e.tagName) && !e.closest('article') || CHROME_ROLES.test(e.getAttribute('role') || '')));
 const inline = (s) => s.replace(/\s*\n\s*/g, ' ').trim();
 // An element with an open shadow root shows that instead of its children (they appear where its <slot>s are).
@@ -3838,6 +3870,15 @@ impl WebSlot {
         }
         *busy += 1;
         WebSlot
+    }
+
+    /// A slot only if one is free with `leave` more still free for others (so helpers never starve the calls they serve).
+    pub(crate) fn spare(leave: usize) -> Option<WebSlot> {
+        let mut busy = WEB_BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        (*busy + leave < WEB_SLOTS).then(|| {
+            *busy += 1;
+            WebSlot
+        })
     }
 }
 
@@ -5611,6 +5652,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
             call(proxy, "watch", a)
         }
         "mock_network" => eval(proxy, wait_ready(proxy, tab)?, &with_args(&a, MOCK_JS)),
+        "crawl" => crate::bulk::tool(proxy, &a),
         "save_pdf" => {
             let make = |t: Option<i64>| -> Result<(Vec<u8>, String), String> {
                 let title = eval(proxy, t, "return document.title || location.hostname;").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();

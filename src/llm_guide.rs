@@ -678,7 +678,14 @@ sentences, table rows and code that answer it, and `fetch_page` reads Word, Exce
 `mcp.redact_personal: true` for all of them, hides email addresses, phone, card and bank numbers and keys. `watch` lets an
 agent watch a page (or just some records on it) or a web search and tell the user when a condition is met; checks reread
 it in a hidden tab and ask an agent only when the watched part changed (`watch.only_when_changed`; `watch.agents: false`
-stops agents adding watches). Long calls can run as MCP tasks for apps that support them (`mcp.tasks`). `record_steps` records the user's own clicks and
+stops agents adding watches). Long calls can run as MCP tasks for apps that support them (`mcp.tasks`). `crawl` reads many
+pages fast, like Firecrawl Local: it follows a site's links from `url` (with `limit`, `max_depth`, `include`/`exclude` path
+regexes, `entire_domain`) or reads `urls`, fetching each site's pages several at a time with the user's logins and cleaning
+them to Markdown without running their scripts (pages that need JavaScript load in a hidden tab); `save_to` writes one `.md`
+file per page plus `index.json`. Settings: `mcp.crawl_pages_at_once` (8), `mcp.crawl_with_logins`, `mcp.crawl_follows_robots`.
+Valerie also answers the Firecrawl v2 API on its MCP port (`mcp.firecrawl_api`): `/v2/scrape`, `/v2/crawl`,
+`/v2/batch/scrape`, `/v2/map` and `/v2/search`, so `Firecrawl(api_url="http://127.0.0.1:<mcp.port>", api_key=<the mcp-token
+file>)` scripts run against it. `record_steps` records the user's own clicks and
 typing in a tab while they show an agent how to do something, and hands back a `run_script` that repeats them (passwords
 are never kept). `save_pdf` saves a page as a PDF (macOS and Windows), and `mock_network` answers a page's API calls with
 made-up responses until it reloads. What agents read from pages comes between `<web-content …>` lines that say it's the
