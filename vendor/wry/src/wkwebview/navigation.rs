@@ -91,8 +91,16 @@ pub(crate) fn navigation_policy_response(
 ) {
   unsafe {
     let can_show_mime_type = response.canShowMIMEType();
+    // Safari saves a "Content-Disposition: attachment" response even when it could show it (a PDF, a picture);
+    // without this a hidden iframe's file (Google Sheets' File → Download) loads where no one sees it.
+    let attachment = response
+      .response()
+      .downcast::<objc2_foundation::NSHTTPURLResponse>()
+      .ok()
+      .and_then(|r| r.valueForHTTPHeaderField(&NSString::from_str("Content-Disposition")))
+      .is_some_and(|v| v.to_string().trim_start().to_ascii_lowercase().starts_with("attachment"));
 
-    if !can_show_mime_type {
+    if !can_show_mime_type || attachment {
       let has_download_handler = this.ivars().has_download_handler;
       if has_download_handler {
         (*handler).call((WKNavigationResponsePolicy::Download,));
