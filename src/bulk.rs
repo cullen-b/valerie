@@ -44,7 +44,8 @@ impl Opts {
             entire_domain: pick(&["entire_domain", "crawlEntireDomain"]) == true,
             subdomains: pick(&["subdomains", "allowSubdomains"]) == true,
             sitemap: !matches!(pick(&["sitemap"]), Value::Bool(false)) && pick(&["sitemap"]) != "skip",
-            robots: c.crawl_follows_robots && pick(&["ignore_robots", "ignoreRobotsTxt"]) != true,
+            // robots.txt is for crawls; a list of pages someone asked for is read like a browser would.
+            robots: c.crawl_follows_robots && pick(&["ignore_robots", "ignoreRobotsTxt"]) != true && pick(&["urls"]).is_null(),
             logins: c.crawl_with_logins,
             at_once: pick(&["pages_at_once", "maxConcurrency"]).as_u64().map_or(c.crawl_pages_at_once, |n| n as usize).clamp(1, 32),
             main_only: pick(&["main_only", "onlyMainContent"]) != false && scrape["onlyMainContent"] != false,
@@ -422,7 +423,13 @@ pub fn run(proxy: &EventLoopProxy<UserEvent>, start: Option<&str>, urls: &[Strin
                         out.in_tabs += 1;
                         read.push((p, *d));
                     }
-                    Ok(p) => out.failed.push(json!({ "url": u, "error": format!("the page wanted a person ({})", p["blocked"].as_str().unwrap_or("")) })),
+                    Ok(p) => {
+                        // Nobody will hand this tab to a person here, so it doesn't wait for ask_user.
+                        if p["tab"].is_i64() {
+                            let _ = mcp::call(proxy, "web_close", json!({ "tab": p["tab"] }));
+                        }
+                        out.failed.push(json!({ "url": u, "error": format!("the page wanted a person ({})", p["blocked"].as_str().unwrap_or("")) }))
+                    }
                     Err(e) => out.failed.push(json!({ "url": u, "error": e })),
                 }
             }
@@ -634,6 +641,9 @@ pub fn api(method: &str, path: &str, a: &Value, port: u16, proxy: &EventLoopProx
                 Err(e) => return fail(500, e),
             };
             p["requested"] = json!(url);
+            if p["tab"].is_i64() {
+                let _ = mcp::call(proxy, "web_close", json!({ "tab": p["tab"] }));
+            }
             if wants(a, "html") || wants(a, "rawHtml") {
                 p["rawHtml"] = mcp::fetch_one(proxy, url, &json!({ "format": "html", "main_only": false, "max_chars": 20_000_000 })).map(|h| h["content"].clone()).unwrap_or(Value::Null);
             }
