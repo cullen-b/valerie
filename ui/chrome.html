@@ -162,6 +162,7 @@ body.right #resize { left: 0; }
 body.pointer #resize:hover, body.resizing #resize { background: linear-gradient(90deg, transparent 2px, color-mix(in srgb, var(--accent) 55%, transparent) 2px, transparent 5px); }
 body.resizing, body.resizing * { cursor: col-resize !important; user-select: none; }
 body.resizing-down, body.resizing-down * { cursor: row-resize !important; user-select: none; }
+body.space-dragging, body.space-dragging * { cursor: grabbing !important; user-select: none; }
 .block-gap { position: fixed; z-index: 6; cursor: row-resize; border-radius: 3px; transition: background .12s; }
 .block-gap.across { cursor: col-resize; }
 .block-gap:hover { background: color-mix(in srgb, var(--accent) 45%, transparent); }
@@ -2029,6 +2030,39 @@ function swipeWheel(e) {
   swipe.timer = setTimeout(() => { swipe.acc = 0; springBack(); }, 140);
 }
 $("#sidebar").addEventListener("wheel", swipeWheel, { passive: true });
+
+// ---------- sidebar.drag_between_spaces: click and drag sideways on empty list space switches spaces, like a swipe ----------
+// Each switch happens as the drag passes the distance, so one long drag goes through several spaces.
+let spaceDrag = null;
+$("#lists").addEventListener("mousedown", (e) => {
+  const empty = e.target === $("#scroll") || e.target === $("#lists") || e.target === $("#pins");
+  if (e.button !== 0 || !empty || !S || S.sidebar.drag_between_spaces === false || (S.spaces.length < 2 && !(S.chats && S.chats.enabled))) return;
+  e.preventDefault();
+  spaceDrag = { x: e.clientX, y: e.clientY, moved: false };
+});
+addEventListener("mousemove", (e) => {
+  if (!spaceDrag) return;
+  const dx = e.clientX - spaceDrag.x, dist = Math.max(20, +S.sidebar.swipe_distance || 55);
+  if (!spaceDrag.moved && Math.abs(dx) < 6) return;
+  spaceDrag.moved = true; document.body.classList.add("space-dragging");
+  const sc = $("#lists");
+  if (Math.abs(dx) > dist) {
+    // Dragging left brings in the next space, as moving two fingers left does.
+    const dir = dx < 0 ? 1 : -1;
+    spaceDrag.x = e.clientX;
+    pendingDir = dir;
+    cmd({ cmd: dir > 0 ? "next_space" : "prev_space" });
+    return;
+  }
+  const off = Math.max(-1, Math.min(1, -dx / dist));
+  sc.style.transition = "none";
+  sc.style.transform = `translateX(${-off * 40}px)`; sc.style.opacity = String(1 - Math.abs(off) * 0.4);
+});
+addEventListener("mouseup", () => {
+  if (!spaceDrag) return;
+  if (spaceDrag.moved) springBack();
+  spaceDrag = null; document.body.classList.remove("space-dragging");
+});
 
 // ---------- drag the sidebar's edge to resize (narrow enough and it becomes medium, then icons-only) ----------
 let resizing = false, resizeRaf = 0, resizeW = 0;

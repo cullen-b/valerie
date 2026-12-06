@@ -43,7 +43,7 @@ switch there (`sidebar:`, `start_page`, `command_bar:`). `valerie paths` shows w
 | `⌘W` / `⌘⇧T` (or `⌘Z` when you're not typing) | Close tab (unloads pinned tabs) / reopen closed tab |
 | `⌘⌥↓` `⌘⌥↑` | Next / previous tab |
 | `⌃Tab` | Back to the tab you were just on |
-| `⌘⌥→` `⌘⌥←`, `⌃1…5`, two-finger swipe on sidebar | Switch space |
+| `⌘⌥→` `⌘⌥←`, `⌃1…5`, two-finger swipe on sidebar, or drag sideways on empty sidebar space | Switch space |
 | `⌘1…8` | Jump to tab |
 | `⌘⇧D` | Pin / unpin |
 | `⌃⇧=` / `⌃⇧-` / `⌃⇧→` | Split view / close split / focus next pane |

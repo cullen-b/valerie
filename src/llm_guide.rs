@@ -185,6 +185,7 @@ changed in plain words. Some translations:
 | "Mouse back button" / "middle-click shouldn't close tabs" | `mouse.back_button: back`, `mouse.middle_click_tab: null` |
 | "Swiping between spaces takes too much effort" | `sidebar.swipe_distance: 40` (default 55; smaller = a shorter swipe switches) |
 | "Swiping skips two spaces" / "swipes feel too touchy" | `sidebar.swipe_distance: 140`; on Windows and Linux also `sidebar.swipe_settle_ms: 900` (longer wait before a hard swipe can switch again) |
+| "Let me switch spaces with the mouse" / "dragging the sidebar shouldn't switch spaces" | `sidebar.drag_between_spaces: true` (on by default: drag sideways on empty space below the tabs) or `false` |
 | "Pinch to zoom" / "no swiping back" | `gestures.pinch_to_zoom: true`, `gestures.swipe_to_go_back: false` |
 | "Stop cmd+D taking over other apps" / "give cmd+D back" | `global_keybindings: {{ "CmdOrCtrl+D": null }}` (cmd+D still opens the command bar inside Valerie) |
 | "cmd+D from another app should bring Valerie's window forward too" | `command_bar: {{ over_other_apps: false }}` |
