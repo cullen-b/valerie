@@ -17,6 +17,7 @@ mod chrome_store;
 mod import;
 mod llm_guide;
 mod mcp;
+mod office;
 mod game_host;
 mod passwords;
 mod otp;

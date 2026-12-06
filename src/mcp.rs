@@ -130,7 +130,7 @@ thread_local! {
 }
 
 /// Whether the agent has cancelled the call this thread is answering: long waits check it and stop.
-fn cancelled() -> bool {
+pub(crate) fn cancelled() -> bool {
     CANCEL.with(|c| c.borrow().as_ref().is_some_and(|f| f.load(Ordering::Relaxed)))
 }
 
@@ -152,7 +152,10 @@ struct Cancellable(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
 impl Cancellable {
     fn begin(session: &str, id: &Value) -> Self {
-        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        Self::with(session, id, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)))
+    }
+
+    fn with(session: &str, id: &Value, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
         CANCELS.lock().unwrap_or_else(|e| e.into_inner()).push((format!("{session}|{id}"), flag.clone()));
         CANCEL.with(|c| *c.borrow_mut() = Some(flag.clone()));
         Self(flag)
@@ -223,7 +226,15 @@ fn handle_http(mut rq: tiny_http::Request, port: u16, token: &str, proxy: &Event
     }
     let auth = header(&rq, "Authorization").and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("");
     if !eq_const(auth.trim(), token) {
-        return respond(rq, 401, r#"{"error":"missing or bad bearer token"}"#.into());
+        // Says how to sign in, so an app can tell it needs the token (in the data folder's mcp-token file).
+        let mut r = tiny_http::Response::from_string(r#"{"error":"missing or bad bearer token"}"#).with_status_code(401);
+        for (k, v) in [("Content-Type", "application/json"), ("WWW-Authenticate", r#"Bearer realm="valerie""#)] {
+            if let Ok(h) = tiny_http::Header::from_bytes(k, v) {
+                r = r.with_header(h);
+            }
+        }
+        let _ = rq.respond(r);
+        return;
     }
     let path = rq.url().split('?').next().unwrap_or("").to_string();
     if path != "/mcp" && path != "/" {
@@ -359,6 +370,7 @@ fn listed(name: &str, sets: &[String]) -> bool {
 const REF_TOOLS: &[&str] = &["snapshot", "click", "type", "hover", "drag", "scroll", "upload_file", "press_key", "screenshot"];
 
 /// Who's calling: the access level of the chat whose agent this is ("read" | "ask" | "full") and its id.
+#[derive(Clone)]
 struct Caller {
     access: String,
     chat: String,
@@ -626,7 +638,7 @@ const TAB_TOOLS: &[&str] = &["read_page", "snapshot", "click", "type", "hover", 
     "eval_js", "read_console", "read_network", "extract", "page_tools", "use_page_tool", "record_steps", "mock_network", "save_pdf", "history"];
 
 /// mcp.blocked_sites and mcp.allowed_sites: why agents may not use this address, if they may not. Only web addresses count.
-fn site_refused(url: &str, c: &crate::config::McpConfig) -> Option<String> {
+pub(crate) fn site_refused(url: &str, c: &crate::config::McpConfig) -> Option<String> {
     if c.blocked_sites.is_empty() && c.allowed_sites.is_empty() {
         return None;
     }
@@ -725,18 +737,27 @@ fn unsupported_version(params: &Value) -> Option<Value> {
         "data": { "supported": MODERN_VERSIONS.iter().chain(LEGACY_VERSIONS).collect::<Vec<_>>(), "requested": asked } }))
 }
 
+/// Tools whose calls can take long enough to be worth running as a task (they say so in tools/list).
+const TASK_TOOLS: &[&str] = &["web_search", "fetch_page", "map_site", "check_page", "ask_user", "run_script", "wait_for", "wait_for_tab", "extract",
+    "save_pdf", "run_in_terminal", "navigate", "open_tab", "screenshot"];
+
 fn catalog_answer(method: &str, params: &Value, who: &Caller) -> Option<Value> {
+    let tasks = crate::config::Config::load().map_or(true, |c| c.mcp.tasks);
     Some(match method {
         // An app that asks for a version spoken here gets it; any other gets the newest one that starts with initialize.
         "initialize" => json!({
             "protocolVersion": params["protocolVersion"].as_str().filter(|v| LEGACY_VERSIONS.contains(v)).unwrap_or(LEGACY_VERSIONS[0]),
-            "capabilities": { "tools": { "listChanged": false } },
+            "capabilities": if tasks {
+                json!({ "tools": { "listChanged": false }, "tasks": { "list": {}, "cancel": {}, "requests": { "tools": { "call": {} } } } })
+            } else {
+                json!({ "tools": { "listChanged": false } })
+            },
             "serverInfo": { "name": "valerie", "version": env!("CARGO_PKG_VERSION") },
             "instructions": INSTRUCTIONS
         }),
         "server/discover" => json!({
             "supportedVersions": MODERN_VERSIONS.iter().chain(LEGACY_VERSIONS).collect::<Vec<_>>(),
-            "capabilities": { "tools": {} },
+            "capabilities": if tasks { json!({ "tools": {}, "extensions": { "io.modelcontextprotocol/tasks": {} } }) } else { json!({ "tools": {} }) },
             "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "valerie", "version": env!("CARGO_PKG_VERSION") } },
             "instructions": INSTRUCTIONS, "ttlMs": 60_000, "cacheScope": "private"
         }),
@@ -748,7 +769,11 @@ fn catalog_answer(method: &str, params: &Value, who: &Caller) -> Option<Value> {
         // `approve` is only for Valerie's own chats (Claude Code's permission prompts); it'd only confuse other agents.
         "tools/list" => {
             let sets = offered_sets(who);
-            json!({ "tools": tools().into_iter().filter(|t| (!who.chat.is_empty() || t["name"] != "approve") && listed(t["name"].as_str().unwrap_or(""), &sets)).collect::<Vec<_>>(),
+            let mut list: Vec<Value> = tools().into_iter().filter(|t| (!who.chat.is_empty() || t["name"] != "approve") && listed(t["name"].as_str().unwrap_or(""), &sets)).collect();
+            for t in list.iter_mut().filter(|t| tasks && TASK_TOOLS.contains(&t["name"].as_str().unwrap_or(""))) {
+                t["execution"] = json!({ "taskSupport": "optional" });
+            }
+            json!({ "tools": list,
                 "ttlMs": 60_000, "cacheScope": "private" })
         }
         _ => return None,
@@ -760,7 +785,7 @@ fn answer_to(id: Value, result: Result<Value, Value>) -> Value {
     match result {
         Ok(mut r) => {
             if let Some(o) = r.as_object_mut() {
-                o.insert("resultType".into(), json!("complete"));
+                o.entry("resultType").or_insert(json!("complete"));
             }
             json!({ "jsonrpc": "2.0", "id": id, "result": r })
         }
@@ -813,16 +838,84 @@ fn rpc(msg: Value, proxy: &EventLoopProxy<UserEvent>, who: &Caller) -> Option<Va
     if let Some(result) = catalog_answer(method, &params, who) {
         return Some(answer_to(id, Ok(result)));
     }
+    let tasks_on = || crate::config::Config::load().map_or(true, |c| c.mcp.tasks);
     let result = match method {
-        "tools/call" => {
+        // 2025-11-25 tasks: the app asked for one, so it gets the handle at once.
+        "tools/call" if params["task"].is_object() && tasks_on() => Ok(json!({ "task": start_task(params, who, proxy, &id) })),
+        // The tasks extension (2026-07-28): Valerie decides, so a call still running after a few seconds becomes a task.
+        "tools/call" if params["_meta"]["io.modelcontextprotocol/clientCapabilities"]["extensions"]["io.modelcontextprotocol/tasks"].is_object() && tasks_on() => {
+            let task = start_task(params, who, proxy, &id);
+            let tid = task["taskId"].as_str().unwrap_or("").to_string();
+            let until = Instant::now() + TASK_AFTER;
+            while Instant::now() < until && task_state(&tid).is_some_and(|t| t["status"] == "working") {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            match task_state(&tid) {
+                Some(t) if t["status"] == "completed" => {
+                    TASKS.lock().unwrap_or_else(|e| e.into_inner()).retain(|t| t.id != tid);
+                    Ok(t["result"].clone())
+                }
+                Some(mut t) => {
+                    t.as_object_mut().map(|o| o.remove("result"));
+                    t["resultType"] = json!("task");
+                    Ok(t)
+                }
+                None => Err(json!({ "code": -32603, "message": "the task went away" })),
+            }
+        }
+        "tools/call" => Ok(tool_answer(&params, who, proxy, &id, None)),
+        "tasks/get" => task_state(params["taskId"].as_str().unwrap_or("")).ok_or_else(|| json!({ "code": -32602, "message": "no task with that taskId (it may have expired)" })),
+        "tasks/result" => task_result(params["taskId"].as_str().unwrap_or("")),
+        "tasks/list" => {
+            let mut all = TASKS.lock().unwrap_or_else(|e| e.into_inner());
+            forget_old_tasks(&mut all);
+            // Each connection lists its own; a task's id is long and random, so only its starter can name it otherwise.
+            Ok(json!({ "tasks": all.iter().filter(|t| t.session == who.session).map(|t| t.json(false)).collect::<Vec<_>>() }))
+        }
+        "tasks/cancel" => {
+            let mut all = TASKS.lock().unwrap_or_else(|e| e.into_inner());
+            match all.iter_mut().find(|t| Some(t.id.as_str()) == params["taskId"].as_str()) {
+                None => Err(json!({ "code": -32602, "message": "no task with that taskId" })),
+                Some(t) if t.status != "working" => Err(json!({ "code": -32602, "message": format!("the task already {}", t.status) })),
+                Some(t) => {
+                    t.cancel.store(true, Ordering::Relaxed);
+                    t.status = "cancelled";
+                    t.message = "Cancelled by request.".into();
+                    t.updated = crate::state::now();
+                    Ok(t.json(false))
+                }
+            }
+        }
+        // Nothing here asks the app for input mid-task.
+        "tasks/update" => Ok(json!({})),
+        _ => Err(json!({ "code": -32601, "message": format!("unknown method {method}") })),
+    };
+    Some(answer_to(id, result))
+}
+
+/// One tool call answered: run, logged, redacted if asked, and made into a CallToolResult. `cancel` is a task's own flag.
+fn tool_answer(params: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>, id: &Value, cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>) -> Value {
+    {
+        {
             let name = params["name"].as_str().unwrap_or("");
             let args = loosen(name, params.get("arguments").cloned().filter(|a| !a.is_null()).unwrap_or(json!({})));
             let started = Instant::now();
             let _running = CallRunning::begin();
-            let _cancel = Cancellable::begin(&who.session, &id);
+            let _cancel = match cancel {
+                Some(flag) => Cancellable::with(&who.session, id, flag),
+                None => Cancellable::begin(&who.session, id),
+            };
             let json_out = params["_meta"]["valerie/json"] == true;
-            let result = dispatch(name, &args, who, proxy, json_out);
+            let mut result = dispatch(name, &args, who, proxy, json_out);
             log_call(name, &args, who, started.elapsed(), &result);
+            // mcp.redact_personal (or redact: true): personal details in page text are hidden before the agent sees them.
+            let mut hidden = std::collections::BTreeMap::new();
+            if (PAGE_TEXT_TOOLS.contains(&name) || QUOTING_TOOLS.contains(&name) || name == "run_script")
+                && (args["redact"] == true || crate::config::Config::load().is_ok_and(|c| c.mcp.redact_personal)) {
+                if let Ok(v) = result.as_mut() {
+                    redact_value(v, &mut hidden);
+                }
+            }
             // Tools with an outputSchema give their answer as typed JSON too.
             let structured = result.as_ref().ok().filter(|v| v.is_object() && STRUCTURED.contains(&name)).cloned();
             let mut answer = match result {
@@ -841,11 +934,103 @@ fn rpc(msg: Value, proxy: &EventLoopProxy<UserEvent>, who: &Caller) -> Option<Va
             if let Some(v) = structured {
                 answer["structuredContent"] = v;
             }
-            Ok(answer)
+            if let Some(t) = answer["content"][0]["text"].as_str().filter(|_| !hidden.is_empty()) {
+                answer["content"][0]["text"] = json!(format!("{t}\n{}", hidden_note(&hidden)));
+            }
+            answer
         }
-        _ => Err(json!({ "code": -32601, "message": format!("unknown method {method}") })),
-    };
-    Some(answer_to(id, result))
+    }
+}
+
+/// How long a call runs before an app that takes tasks (the 2026 extension) gets a handle instead of waiting.
+const TASK_AFTER: Duration = Duration::from_secs(8);
+
+/// A tool call running as an MCP task: the app polls tasks/get (or waits on tasks/result) for its answer.
+struct TaskRun {
+    id: String,
+    session: String,
+    created: u64,
+    updated: u64,
+    ttl_ms: u64,
+    status: &'static str,
+    message: String,
+    answer: Option<Value>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl TaskRun {
+    /// The task as both task specs spell it (2025-11-25's ttl and pollInterval, the extension's ttlMs and pollIntervalMs).
+    fn json(&self, with_result: bool) -> Value {
+        let iso = |s: u64| { let (d, t) = crate::log::stamp(s); format!("{d}T{t}Z") };
+        let mut v = json!({ "taskId": self.id, "status": self.status, "statusMessage": self.message, "createdAt": iso(self.created),
+            "lastUpdatedAt": iso(self.updated), "ttl": self.ttl_ms, "ttlMs": self.ttl_ms, "pollInterval": 2000, "pollIntervalMs": 2000 });
+        if with_result && self.status == "completed" {
+            v["result"] = self.answer.clone().unwrap_or(Value::Null);
+        }
+        v
+    }
+}
+
+static TASKS: std::sync::Mutex<Vec<TaskRun>> = std::sync::Mutex::new(Vec::new());
+
+/// Finished tasks are dropped their time to live after they finish (so a long call's answer isn't lost); running ones stay.
+fn forget_old_tasks(all: &mut Vec<TaskRun>) {
+    let t = crate::state::now();
+    all.retain(|r| r.status == "working" || t.saturating_sub(r.updated) * 1000 < r.ttl_ms);
+}
+
+/// Start a tool call as a task on its own thread; the task as the app sees it.
+fn start_task(params: Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>, id: &Value) -> Value {
+    let tid = random_hex();
+    let ttl_ms = params["task"]["ttl"].as_u64().unwrap_or(900_000).clamp(60_000, 3_600_000);
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let now = crate::state::now();
+    let run = TaskRun { id: tid.clone(), session: who.session.clone(), created: now, updated: now, ttl_ms, status: "working",
+        message: format!("Running {}.", params["name"].as_str().unwrap_or("the tool")), answer: None, cancel: cancel.clone() };
+    let shown = run.json(false);
+    {
+        let mut all = TASKS.lock().unwrap_or_else(|e| e.into_inner());
+        forget_old_tasks(&mut all);
+        all.push(run);
+    }
+    let (who, proxy, id) = (who.clone(), proxy.clone(), id.clone());
+    std::thread::spawn(move || {
+        // Polled for, the task can wait on the user as long as a script step would.
+        PATIENT.set(true);
+        let mut p = params;
+        p.as_object_mut().map(|o| o.remove("task"));
+        let answer = tool_answer(&p, &who, &proxy, &id, Some(cancel));
+        let mut all = TASKS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = all.iter_mut().find(|t| t.id == tid).filter(|t| t.status == "working") {
+            t.status = "completed";
+            t.message = if answer["isError"] == true { "Finished with an error.".into() } else { "Finished.".into() };
+            t.updated = crate::state::now();
+            t.answer = Some(answer);
+        }
+    });
+    shown
+}
+
+fn task_state(id: &str) -> Option<Value> {
+    let mut all = TASKS.lock().unwrap_or_else(|e| e.into_inner());
+    forget_old_tasks(&mut all);
+    all.iter().find(|t| t.id == id).map(|t| t.json(true))
+}
+
+/// tasks/result: waits for the task to finish, then answers as the call would have.
+fn task_result(id: &str) -> Result<Value, Value> {
+    loop {
+        let t = task_state(id).ok_or_else(|| json!({ "code": -32602, "message": "no task with that taskId (it may have expired)" }))?;
+        match t["status"].as_str() {
+            Some("completed") => {
+                let mut r = t["result"].clone();
+                r["_meta"]["io.modelcontextprotocol/related-task"] = json!({ "taskId": id });
+                return Ok(r);
+            }
+            Some("cancelled") => return Err(json!({ "code": -32603, "message": "the task was cancelled" })),
+            _ => std::thread::sleep(Duration::from_millis(200)),
+        }
+    }
 }
 
 /// One tool call from an agent (or from its run_script): checked against the chat's access, then run. `json_out` is for
@@ -1042,7 +1227,8 @@ fn readable_page(p: &Value) -> String {
         });
     }
     if let Some(f) = p["focus"].as_object() {
-        out.push_str(&format!("focus: {} ({} of {} matching sections shown)\n", f["query"].as_str().unwrap_or(""), f["sections_shown"], f["sections_matched"]));
+        let what = if f.get("highlights") == Some(&json!(true)) { "matching sentences, rows and code blocks" } else { "matching sections" };
+        out.push_str(&format!("focus: {} ({} of {} {what} shown)\n", f["query"].as_str().unwrap_or(""), f["sections_shown"], f["sections_matched"]));
         let outline: Vec<&str> = f["outline"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         if !outline.is_empty() {
             out.push_str(&format!("outline of the whole page:\n{}\n", outline.join("\n")));
@@ -1286,12 +1472,16 @@ pub fn tools() -> Vec<Value> {
             "country": { "type": "string", "description": "Two-letter country code, e.g. us" },
             "read": { "type": "integer", "description": "Also read the top this many results (up to 5)" },
             "focus": { "type": "string", "description": "With read: what to pull out of each page (default: the query)" },
+            "highlights": { "type": "boolean", "description": "With read: just the sentences, table rows and code that answer focus" },
+            "category": { "type": "string", "enum": ["developer", "research", "gov", "pdf"], "description": "Code and docs sites, papers, US government sites, or PDFs" },
+            "redact": { "type": "boolean", "description": "Hide emails, phone and card numbers and keys in what's read" },
             "max_chars": { "type": "integer", "description": "With read: most characters per page (default 6000)" } }), &[]),
         tool("fetch_page", "Use this for a page that needs a login or JavaScript, or that another tool couldn't read. Read web pages, PDFs (marked ## Page N), \
-             YouTube videos (description and timestamped transcript) and local files as clean Markdown, in a real browser with the user's \
+             YouTube videos (description and timestamped transcript), Word, Excel and PowerPoint files and local files as clean Markdown, in a real browser with the user's \
              logins, so JavaScript apps and sign-in pages (x.com, dashboards, docs behind a login) work, with no rate limits. \
              Give focus (a question or keywords; \"quoted phrases\" count most) to get only the sections about it, word for word, \
-             plus the page's outline. urls reads up to 10 at once; a long page gives next_offset to pass as offset. Says when \
+             plus the page's outline; highlights: true narrows that to the sentences, table rows and code that answer it. \
+             urls reads up to 10 at once; a long page gives next_offset to pass as offset. Says when \
              the page was published and by whom. Runs in hidden tabs; the user's tabs and history aren't touched.", json!({
             "url": { "type": "string", "description": "An address, or a file path like /Users/me/report.html" },
             "urls": { "type": "array", "items": { "type": "string" }, "description": "Several pages at once (instead of url)" },
@@ -1304,6 +1494,8 @@ pub fn tools() -> Vec<Value> {
             "scroll": { "type": "integer", "description": "Scroll this many screens first (up to 30), for feeds that load as you go" },
             "wait_for": { "type": "string", "description": "A CSS selector or text to wait for before reading (for slow pages)" },
             "offset": { "type": "integer", "description": "Start this many characters in (the last read's next_offset)" },
+            "highlights": { "type": "boolean", "description": "With focus: only the sentences, table rows and code blocks that answer it" },
+            "redact": { "type": "boolean", "description": "Hide emails, phone and card numbers and keys (mcp.redact_personal does it always)" },
             "max_chars": { "type": "integer", "description": "Longest content to return (default 40000)" } }), &[]),
         tool("map_site", "List a site's pages: from its sitemap and its links, under the address's folder (docs.rs/tokio/latest/ \
              lists just that part; under: \"/\" for the whole site). search keeps the ones about it; read: N reads the top N \
@@ -1364,6 +1556,8 @@ pub fn tools() -> Vec<Value> {
             "tab": tab_prop(), "max_chars": { "type": "integer", "default": 20000 },
             "format": { "type": "string", "enum": ["text", "markdown", "html"], "description": "Default text" },
             "focus": { "type": "string", "description": "A question or keywords (\"quoted phrases\" count most): only the sections about it" },
+            "highlights": { "type": "boolean", "description": "With focus: only the sentences, table rows and code blocks that answer it" },
+            "redact": { "type": "boolean", "description": "Hide emails, phone and card numbers and keys" },
             "selector": { "type": "string", "description": "Read only this part of the page (a CSS selector)" },
             "offset": { "type": "integer", "description": "Start this many characters in: the next_offset of the read before" } }), &[]),
         tool("snapshot", "List the page's controls with refs for click and type, one line each (ref, kind, label, = value, → link, flags like checked, disabled or covered by), grouped by the part of the page they're in (an open dialog first). Shadow DOM and same-origin frames included; only what's shown. A ref stays with its control while it's on the page. click, type and press_key say what changed, so you rarely snapshot again.",
@@ -1374,14 +1568,33 @@ pub fn tools() -> Vec<Value> {
              name, description and the input each takes. When a page has them, use_page_tool is quicker and surer than clicking \
              through it. snapshot mentions them when a page has some.", json!({ "tab": tab_prop() }), &[]),
         output(tool("extract", "Pull records out of a page as JSON: each match of items (a CSS selector, e.g. \".product\") with fields read inside it \
-             ({ \"name\": \"h2\", \"link\": \"a@href\" }). Without items, the page's tables as rows. url reads an address out of sight.", json!({
+             ({ \"name\": \"h2\", \"link\": \"a@href\" }). Without items, the page's tables as rows. kind: product reads price, stock, \
+             variants and ids from the page's own product data (no guessing); videos lists its videos; branding gives colours, fonts and \
+             logo. recipe names the items and fields for this site so later calls need only recipe. url reads an address out of sight.", json!({
             "tab": tab_prop(), "url": { "type": "string", "description": "Read this address instead of a tab" },
+            "kind": { "type": "string", "enum": ["product", "videos", "branding"], "description": "Read this instead of items and fields" },
+            "recipe": { "type": "string", "description": "With items and fields: save them under this name for the site. Alone: use the saved ones" },
+            "redact": { "type": "boolean", "description": "Hide emails, phone and card numbers and keys" },
             "items": { "type": "string", "description": "CSS selector matching each record" },
             "fields": { "type": "object", "description": "Field name → selector inside a record, with @attribute for an attribute" },
             "limit": { "type": "integer", "description": "Most records (default 200)" },
             "wait_for": { "type": "string", "description": "With url: a CSS selector or text to wait for first" } }), &[]),
             json!({ "type": "object", "properties": { "url": { "type": "string" }, "count": { "type": "integer" }, "items": { "type": "array" },
+                "product": { "type": "object" }, "products": { "type": "array" }, "videos": { "type": "array" }, "recipe": { "type": "string" }, "warning": { "type": "string" },
                 "tables": { "type": "array", "items": { "type": "object", "properties": { "caption": { "type": "string" }, "rows": { "type": "array" }, "count": { "type": "integer" } } } } } })),
+        tool("watch", "Watch a page or a web search for the user and tell them (a notification and a chat) when something happens: \
+             \"the price drops below $500\", \"a new paper on X\". Valerie rereads it every few minutes in a hidden tab with their logins \
+             and asks an agent only when the watched part changed. action add: url or query, and condition (items and fields watch \
+             just those records); list: watches and their recent checks; stop or check (now): id.", json!({
+            "action": { "type": "string", "enum": ["add", "list", "stop", "check"] },
+            "url": { "type": "string", "description": "add: the page to watch" },
+            "query": { "type": "string", "description": "add: a web search to watch for new results instead" },
+            "condition": { "type": "string", "description": "add: what to tell the user about, in plain words" },
+            "items": { "type": "string", "description": "add: watch only these records (a CSS selector, as in extract)" },
+            "fields": { "type": "object", "description": "add: with items, the fields to compare" },
+            "every_minutes": { "type": "number", "description": "add: minutes between checks (default the watch.every_minutes setting)" },
+            "keep": { "type": "boolean", "description": "add: keep watching after it happens (searches always do)" },
+            "id": { "type": "string", "description": "stop, check: the watch's id from list" } }), &["action"]),
         tool("mock_network", "Answer a page's own API calls (fetch and XMLHttpRequest) to matching addresses with a response you make up, to \
              test how a page you're building handles errors, empty lists or slow servers, until it reloads. clear: true stops it.", json!({
             "tab": tab_prop(), "url_contains": { "type": "string", "description": "Part of the addresses to answer, e.g. /api/user" },
@@ -1644,12 +1857,12 @@ pub fn full_page(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) -> Result<
 }
 
 /// Evaluate a function body in a tab, awaiting promises.
-fn eval(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, script: &str) -> Result<Value, String> {
+pub(crate) fn eval(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, script: &str) -> Result<Value, String> {
     eval_for(proxy, tab, script, 30)
 }
 
 /// Like `eval`, letting a promise take up to `secs` (reading a long PDF).
-fn eval_for(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, script: &str, secs: u64) -> Result<Value, String> {
+pub(crate) fn eval_for(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, script: &str, secs: u64) -> Result<Value, String> {
     let r = call(proxy, "eval", json!({ "tab": tab, "script": script }))?;
     if let Some(id) = r.get("pending").and_then(|p| p.as_str()) {
         let poll = format!("var r = window.__vres && window.__vres['{id}']; if (r) delete window.__vres['{id}']; return r || {{waiting: true}};");
@@ -1808,7 +2021,7 @@ fn act_with(proxy: &EventLoopProxy<UserEvent>, a: &Value, action: impl FnOnce(Op
     Ok(with_notes(done, notes))
 }
 
-fn wait_ready(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) -> Result<Option<i64>, String> {
+pub(crate) fn wait_ready(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) -> Result<Option<i64>, String> {
     let t = call(proxy, "ensure_loaded", json!({ "tab": tab }))?;
     let tab = t["tab"].as_i64();
     let start = Instant::now();
@@ -1859,7 +2072,7 @@ fn file_type(name: &str) -> &'static str {
 }
 
 /// Prefix page scripts with their arguments as a JS literal.
-fn with_args(args: &Value, body: &str) -> String {
+pub(crate) fn with_args(args: &Value, body: &str) -> String {
     format!("const A = {};\n{}", args, body)
 }
 
@@ -3060,6 +3273,204 @@ if (!tables.length) throw new Error('this page has no tables: give items (a CSS 
 return { url: location.href, tables };
 "#;
 
+/// extract's saved recipes: site → name → { items, fields }.
+fn recipes() -> Value {
+    std::fs::read_to_string(crate::config::data_dir().join("extract-recipes.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))
+}
+
+/// extract's kinds that need no selectors: product (from the page's own structured data, never guessed), videos, branding.
+const KINDS_JS: &str = r#"
+const tidy = (v) => v == null ? undefined : (String(v).replace(/\s+/g, ' ').trim() || undefined);
+const one = (v) => Array.isArray(v) ? v[0] : v;
+const word = (v) => { v = one(v); if (v && typeof v === 'object') v = v.name || v['@id'] || v.url || v['@value']; return tidy(v); };
+const abs = (u) => { try { return u ? new URL(String(u), location.href).href : undefined; } catch (e) { return undefined; } };
+const meta = (...names) => { for (const n of names) { const m = document.querySelector('meta[property="' + n + '"],meta[name="' + n + '"],meta[itemprop="' + n + '"]'); if (m && m.content) return m.content.trim(); } };
+const types = (o) => [].concat((o && o['@type']) || []).map((t) => String(t).replace(/^https?:\/\/schema\.org\//, ''));
+// Every object in the page's JSON-LD, nested ones included.
+const linked = () => {
+  const out = [];
+  const walk = (o, d) => {
+    if (!o || typeof o !== 'object' || d > 8) return;
+    if (Array.isArray(o)) { o.forEach((x) => walk(x, d + 1)); return; }
+    out.push(o);
+    for (const v of Object.values(o)) if (v && typeof v === 'object') walk(v, d + 1);
+  };
+  for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
+    try { walk(JSON.parse(s.textContent.trim().replace(/^<!--|-->$/g, '')), 0); } catch (e) {}
+  }
+  return out;
+};
+// Microdata (itemscope/itemprop) as plain objects.
+const micro = (el) => {
+  const o = { '@type': (el.getAttribute('itemtype') || '').split('/').pop() };
+  const props = [...el.querySelectorAll('[itemprop]')].filter((p) => p.parentElement.closest('[itemscope]') === el);
+  for (const p of props) {
+    const v = p.hasAttribute('itemscope') ? micro(p) : p.getAttribute('content') || p.getAttribute('href') || p.getAttribute('src') || p.getAttribute('datetime') || p.getAttribute('value') || p.textContent;
+    for (const k of p.getAttribute('itemprop').split(/\s+/)) o[k] = o[k] === undefined ? v : [].concat(o[k], v);
+  }
+  return o;
+};
+const price = (v) => {
+  v = one(v);
+  if (v && typeof v === 'object') v = v.price ?? v.amount ?? v.value ?? v.lowPrice;
+  if (v == null || v === '') return undefined;
+  if (typeof v === 'number') return v;
+  let t = String(v).replace(/[^0-9.,-]/g, '');
+  if (/,\d{2}$/.test(t) && !/\.\d{2}$/.test(t)) t = t.replace(/\./g, '').replace(',', '.'); else t = t.replace(/,/g, '');
+  const n = parseFloat(t);
+  return isFinite(n) ? n : undefined;
+};
+const stock = (v) => {
+  const status = (word(v) || '').replace(/^https?:\/\/schema\.org\//, '');
+  const t = status.toLowerCase().replace(/[^a-z]/g, '');
+  if (!t) return { inStock: null };
+  if (/^(instock|limitedavailability|onlineonly|instoreonly|available|true|yes)$/.test(t)) return { inStock: true, status };
+  if (/(outofstock|soldout|discontinued|unavailable|false|no$)/.test(t)) return { inStock: false, status };
+  if (/(preorder|presale|backorder)/.test(t)) return { inStock: false, status };
+  return { inStock: null, status };
+};
+const condition = (v) => { const t = (word(v) || '').toLowerCase(); for (const c of ['new', 'used', 'refurbished', 'damaged']) if (t.includes(c)) return c; return undefined; };
+const gtin = (o) => word(o.gtin13 || o.gtin12 || o.gtin14 || o.gtin8 || o.gtin || o.ean || o.upc || o.isbn);
+const offerOf = (o) => {
+  let off = o.offers;
+  if (Array.isArray(off)) off = off.find((x) => x && (x.price != null || x.lowPrice != null)) || off[0];
+  if (off && Array.isArray(off.offers) && off.lowPrice == null && off.price == null) off = off.offers[0];
+  return off && typeof off === 'object' ? off : {};
+};
+// One product's fields; null and missing mean the page doesn't say.
+const productOf = (o, source) => {
+  const off = offerOf(o), spec = one(off.priceSpecification) || {};
+  const p = {
+    name: word(o.name), brand: word(o.brand || o.manufacturer), description: tidy(word(o.description))?.slice(0, 600),
+    url: abs(word(o.url) || word(off.url)) || location.href,
+    images: [].concat(o.image || []).filter(Boolean).map((i) => abs(typeof i === 'object' ? i.url || i.contentUrl : i)).filter(Boolean).slice(0, 10),
+    sku: word(o.sku), gtin: gtin(o), mpn: word(o.mpn),
+    price: price(off.price ?? off.lowPrice ?? spec.price ?? o.price), currency: word(off.priceCurrency || spec.priceCurrency || o.priceCurrency),
+    highPrice: price(off.highPrice), availability: stock(off.availability || o.availability), condition: condition(off.itemCondition || o.itemCondition),
+    rating: o.aggregateRating ? { value: price(o.aggregateRating.ratingValue), count: price(o.aggregateRating.reviewCount || o.aggregateRating.ratingCount) } : undefined,
+    source,
+  };
+  const variants = [].concat(o.hasVariant || []).filter((v) => v && typeof v === 'object');
+  if (variants.length) p.variants = variants.slice(0, 100).map((v) => {
+    const vo = offerOf(v);
+    const attrs = Object.fromEntries(['color', 'size', 'material', 'pattern', 'model'].map((k) => [k, word(v[k])]).filter((x) => x[1]));
+    return { name: word(v.name), sku: word(v.sku), gtin: gtin(v), mpn: word(v.mpn), price: price(vo.price ?? vo.lowPrice), currency: word(vo.priceCurrency) || p.currency,
+      inStock: stock(vo.availability).inStock, condition: condition(vo.itemCondition), attributes: Object.keys(attrs).length ? attrs : undefined };
+  });
+  // A product sold in variants is in stock when any of them is.
+  if (p.variants && p.availability.inStock === null) {
+    const known = p.variants.map((v) => v.inStock).filter((x) => x !== null);
+    if (known.length) p.availability = { inStock: known.includes(true), status: known.includes(true) ? 'some variants in stock' : 'no variant in stock' };
+  }
+  return p;
+};
+const same = (a, b) => (a.sku && a.sku === b.sku) || (a.gtin && a.gtin === b.gtin) || (a.name && b.name && a.name.toLowerCase() === b.name.toLowerCase());
+const product = () => {
+  let found = [];
+  const ld = linked();
+  const variantsOf = new Set(ld.filter((o) => types(o).includes('ProductGroup')).flatMap((g) => [].concat(g.hasVariant || [])));
+  for (const o of ld) if (types(o).some((t) => ['Product', 'ProductGroup', 'IndividualProduct', 'ProductModel', 'Vehicle', 'Book'].includes(t)) && !variantsOf.has(o)) found.push(productOf(o, 'json-ld'));
+  for (const el of document.querySelectorAll('[itemscope][itemtype*="schema.org/Product"]')) {
+    if (el.parentElement && el.parentElement.closest('[itemscope][itemtype*="schema.org/Product"]')) continue;
+    const p = productOf(micro(el), 'microdata');
+    const twin = found.find((f) => same(f, p));
+    if (twin) { for (const [k, v] of Object.entries(p)) if (twin[k] === undefined || (twin[k] && twin[k].inStock === null && v && v.inStock !== null)) twin[k] = v; }
+    else found.push(p);
+  }
+  // A page's own state (Next.js and the like): only an object that clearly is one product.
+  if (!found.length) {
+    const st = document.getElementById('__NEXT_DATA__') || document.getElementById('__NUXT_DATA__');
+    let data; try { data = st ? JSON.parse(st.textContent) : undefined; } catch (e) {}
+    const seen = []; const walk = (o, d) => {
+      if (!o || typeof o !== 'object' || d > 12 || seen.length > 3) return;
+      if (!Array.isArray(o) && typeof (o.name || o.title) === 'string' && (o.sku || o.gtin || o.gtin13 || o.upc) && (price(o.price) !== undefined || o.offers)) { seen.push(o); return; }
+      for (const v of Object.values(o)) walk(v, d + 1);
+    };
+    if (data) walk(data, 0);
+    const names = new Set(seen.map((o) => String(o.name || o.title).toLowerCase()));
+    if (names.size === 1) found.push(productOf(Object.assign({ name: seen[0].title }, seen[0]), 'page-state'));
+  }
+  // Open Graph only counts when it gives a price.
+  const ogPrice = meta('product:price:amount', 'og:price:amount');
+  if (ogPrice) {
+    const og = { name: tidy(meta('og:title')), price: price(ogPrice), currency: meta('product:price:currency', 'og:price:currency'), images: [abs(meta('og:image'))].filter(Boolean),
+      availability: stock(meta('product:availability', 'og:availability')), brand: tidy(meta('product:brand')), condition: condition(meta('product:condition')), url: location.href, source: 'open-graph' };
+    if (!found.length) found.push(og);
+    else if (found.length === 1) for (const [k, v] of Object.entries(og)) if (k !== 'source' && found[0][k] === undefined) found[0][k] = v;
+  }
+  const clean = (o) => JSON.parse(JSON.stringify(o));
+  if (!found.length) return { url: location.href, warning: 'No product found: the page publishes no product data (JSON-LD, microdata or a priced Open Graph tag). Use items and fields instead.' };
+  if (found.length === 1) return { url: location.href, product: clean(found[0]) };
+  return { url: location.href, count: found.length, products: clean(found.slice(0, A.limit || 50)) };
+};
+const seconds = (d) => {
+  if (typeof d === 'number') return d;
+  const m = /^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?$/i.exec(String(d || ''));
+  return m ? (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0) : undefined;
+};
+const videos = () => {
+  const out = [], seen = new Set();
+  const add = (v) => { if (!v.url || seen.has(v.url)) return; seen.add(v.url); out.push(JSON.parse(JSON.stringify(v))); };
+  const players = [
+    [/youtube(?:-nocookie)?\.com\/embed\/([\w-]{11})/, (id) => ['youtube', 'https://www.youtube.com/watch?v=' + id, 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg']],
+    [/player\.vimeo\.com\/video\/(\d+)/, (id) => ['vimeo', 'https://vimeo.com/' + id]],
+    [/loom\.com\/embed\/(\w+)/, (id) => ['loom', 'https://www.loom.com/share/' + id]],
+    [/(?:fast\.)?wistia\.(?:net|com)\/embed\/(?:iframe|medias)\/(\w+)/, (id) => ['wistia', 'https://fast.wistia.net/embed/iframe/' + id]],
+    [/dailymotion\.com\/embed\/video\/(\w+)/, (id) => ['dailymotion', 'https://www.dailymotion.com/video/' + id]],
+    [/player\.twitch\.tv\/\?(?:.*&)?video=v?(\d+)/, (id) => ['twitch', 'https://www.twitch.tv/videos/' + id]],
+    [/tiktok\.com\/embed(?:\/v2)?\/(\d+)/, (id) => ['tiktok', 'https://www.tiktok.com/video/' + id]],
+  ];
+  for (const o of linked()) if (types(o).includes('VideoObject')) add({ url: abs(word(o.contentUrl) || word(o.embedUrl) || word(o.url)), source: 'json-ld', title: word(o.name), description: tidy(word(o.description))?.slice(0, 300),
+    thumbnail: abs(word(o.thumbnailUrl)), duration: seconds(word(o.duration)), uploaded: word(o.uploadDate) });
+  for (const v of document.querySelectorAll('video')) {
+    const src = v.currentSrc || v.src || (v.querySelector('source[src]') || {}).src;
+    const fig = v.closest('figure');
+    add({ url: src && !src.startsWith('blob:') ? abs(src) : src ? location.href + '#video-' + out.length : undefined, source: src && src.startsWith('blob:') ? 'video (streamed)' : 'video',
+      title: tidy(v.getAttribute('aria-label') || v.title || (fig && fig.querySelector('figcaption') || {}).textContent), thumbnail: abs(v.poster),
+      duration: isFinite(v.duration) ? Math.round(v.duration) : undefined, width: v.videoWidth || v.width || undefined, height: v.videoHeight || v.height || undefined });
+  }
+  for (const f of document.querySelectorAll('iframe[src],iframe[data-src],lite-youtube[videoid],[data-youtube-id]')) {
+    const src = f.getAttribute('src') || f.getAttribute('data-src') || (f.getAttribute('videoid') || f.getAttribute('data-youtube-id') ? 'https://www.youtube.com/embed/' + (f.getAttribute('videoid') || f.getAttribute('data-youtube-id')) : '');
+    for (const [re, make] of players) { const m = re.exec(src); if (m) { const [source, url, thumbnail] = make(m[1]); add({ url, source, title: tidy(f.title || f.getAttribute('playlabel')), thumbnail, width: f.width ? +f.width : undefined, height: f.height ? +f.height : undefined }); break; } }
+  }
+  const og = meta('og:video:secure_url', 'og:video:url', 'og:video');
+  if (og) add({ url: abs(og), source: 'open-graph', title: tidy(meta('og:title')), thumbnail: abs(meta('og:image')), width: +meta('og:video:width') || undefined, height: +meta('og:video:height') || undefined });
+  return { url: location.href, count: out.length, videos: out.slice(0, A.limit || 100) };
+};
+const hex = (c) => {
+  const m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?/.exec(c || '');
+  if (!m || (m[4] !== undefined && parseFloat(m[4]) === 0)) return undefined;
+  return '#' + [m[1], m[2], m[3]].map((x) => (+x).toString(16).padStart(2, '0')).join('');
+};
+const shown = (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 4 && r.height > 4 && s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0; };
+const branding = () => {
+  const bg = (e) => { for (; e; e = e.parentElement) { const c = hex(getComputedStyle(e).backgroundColor); if (c) return c; } return '#ffffff'; };
+  const family = (e) => e ? getComputedStyle(e).fontFamily.split(',')[0].replace(/["']/g, '').trim() : undefined;
+  const grey = (h) => { if (!h) return true; const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); return Math.max(r, g, b) - Math.min(r, g, b) < 24; };
+  const tally = {};
+  for (const b of [...document.querySelectorAll('button,[role=button],a[class*=btn],a[class*=button],input[type=submit]')].filter(shown).slice(0, 200)) {
+    const c = hex(getComputedStyle(b).backgroundColor);
+    if (c && !grey(c)) tally[c] = (tally[c] || 0) + 1;
+  }
+  const primary = Object.entries(tally).sort((a, b) => b[1] - a[1]).map((x) => x[0])[0];
+  const button = [...document.querySelectorAll('button,[role=button],input[type=submit]')].filter(shown).find((b) => hex(getComputedStyle(b).backgroundColor) === primary);
+  const link = ['main a[href],article a[href]', 'p a[href]', 'a[href]'].map((q) => [...document.querySelectorAll(q)].find(shown)).find(Boolean);
+  const h = document.querySelector('h1,h2');
+  const logoImg = [...document.querySelectorAll('header img,nav img,[class*=logo] img,img[class*=logo],img[alt*=logo i],img[src*=logo i],a[href="/"] img')].find(shown);
+  const logoSvg = !logoImg && [...document.querySelectorAll('header svg,[class*=logo] svg,svg[class*=logo],a[href="/"] svg')].find(shown);
+  const icons = [...document.querySelectorAll('link[rel~=icon],link[rel=apple-touch-icon]')].map((l) => ({ href: abs(l.getAttribute('href')), size: parseInt((l.getAttribute('sizes') || '0').split('x')[0]) || 0 }));
+  icons.sort((a, b) => b.size - a.size);
+  const bs = button && getComputedStyle(button);
+  return { url: location.href, name: tidy(meta('og:site_name', 'application-name')) || tidy(document.title.split(/[|·–—-]/).pop()),
+    colors: { background: bg(document.body), text: hex(getComputedStyle(document.body).color), primary, link: link && hex(getComputedStyle(link).color), heading: h && hex(getComputedStyle(h).color), theme: meta('theme-color') },
+    fonts: { body: family(document.body), headings: family(h), monospace: family(document.querySelector('code,pre')) },
+    logo: logoImg ? { url: abs(logoImg.currentSrc || logoImg.src), alt: tidy(logoImg.alt) } : logoSvg ? { inline_svg: true, label: tidy(logoSvg.getAttribute('aria-label') || (logoSvg.querySelector('title') || {}).textContent) } : undefined,
+    icon: (icons[0] || {}).href, image: abs(meta('og:image')), color_scheme: meta('color-scheme'),
+    button: bs ? { background: hex(bs.backgroundColor), text: hex(bs.color), radius: bs.borderRadius, font: family(button) } : undefined };
+};
+return A.kind === 'product' ? product() : A.kind === 'videos' ? videos() : A.kind === 'branding' ? branding() : (() => { throw new Error('kind is one of product, videos or branding'); })();
+"#;
+
 /// Before an action: the page's controls, kept in the page so the after-check can say what changed.
 const CHANGES_BEFORE_JS: &str = r#"
 const items = labelled(scan({ noCover: true }), true);
@@ -3172,7 +3583,7 @@ function __vgStart(fn) {
 "#;
 
 /// The page (or its main content with `A.main_only`) as Markdown, text or HTML; `A.links` adds every link on the page.
-const MARKDOWN_JS: &str = r#"
+pub(crate) const MARKDOWN_JS: &str = r#"
 // A PDF: Valerie's viewer (pages.pdf_viewer) reads its text, page by page.
 if (document.contentType === 'application/pdf') {
   return (async () => {
@@ -3417,10 +3828,10 @@ const WEB_SLOTS: usize = 6;
 static WEB_BUSY: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
 static WEB_FREED: std::sync::Condvar = std::sync::Condvar::new();
 
-struct WebSlot;
+pub(crate) struct WebSlot;
 
 impl WebSlot {
-    fn take() -> WebSlot {
+    pub(crate) fn take() -> WebSlot {
         let mut busy = WEB_BUSY.lock().unwrap_or_else(|e| e.into_inner());
         while *busy >= WEB_SLOTS {
             busy = WEB_FREED.wait(busy).unwrap_or_else(|e| e.into_inner());
@@ -3557,7 +3968,7 @@ fn settle(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, wait_for: Option<
 }
 
 /// A path or address the way a browser wants it: "/Users/me/r.html" and "~/r.html" become file:// addresses.
-fn as_address(u: &str) -> String {
+pub(crate) fn as_address(u: &str) -> String {
     let u = u.trim();
     let home = || dirs::home_dir().unwrap_or_default().to_string_lossy().into_owned();
     match u.strip_prefix("~/") {
@@ -3624,12 +4035,13 @@ fn youtube_video(url: &str) -> bool {
 }
 
 /// One page read in a hidden tab (fetch_page), narrowed to `focus` when it's given.
-fn fetch_one(proxy: &EventLoopProxy<UserEvent>, url: &str, a: &Value) -> Result<Value, String> {
+pub(crate) fn fetch_one(proxy: &EventLoopProxy<UserEvent>, url: &str, a: &Value) -> Result<Value, String> {
     if url.trim().is_empty() {
         return Err("give a url (or urls)".into());
     }
     let focus_on = a["focus"].as_str().unwrap_or("").trim().to_string();
     let max = a["max_chars"].as_u64().unwrap_or(40_000) as usize;
+    let fine = a["highlights"] == true;
     let mut args = a.clone();
     if !focus_on.is_empty() {
         // Read the whole page, then keep what's about the focus.
@@ -3638,10 +4050,20 @@ fn fetch_one(proxy: &EventLoopProxy<UserEvent>, url: &str, a: &Value) -> Result<
         args["offset"] = json!(0);
     }
     let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+    // Word, Excel, PowerPoint and OpenDocument files are read here; a browser would only download them.
+    match office_file(url, offset, if focus_on.is_empty() { max } else { 2_000_000 }) {
+        Some(Ok(mut page)) => {
+            keep_focus(&mut page, &focus_on, max, fine);
+            return Ok(page);
+        }
+        // A web address that didn't give the file (a sign-in, a SharePoint or GitHub page) is read in the browser.
+        Some(Err(e)) if !url.starts_with("http") => return Err(e),
+        _ => {}
+    }
     // Raw files open as downloads, so the browser would only wait for nothing.
     if looks_like_a_file(url) {
         if let Some(mut page) = plain_file(url, offset, if focus_on.is_empty() { max } else { 2_000_000 }) {
-            keep_focus(&mut page, &focus_on, max);
+            keep_focus(&mut page, &focus_on, max, fine);
             return Ok(page);
         }
     }
@@ -3702,7 +4124,7 @@ fn fetch_one(proxy: &EventLoopProxy<UserEvent>, url: &str, a: &Value) -> Result<
         Ok(p) if p["content"].is_string() => p,
         other => plain_file(url, offset, if focus_on.is_empty() { max } else { 2_000_000 }).map_or(other, Ok)?,
     };
-    keep_focus(&mut page, &focus_on, max);
+    keep_focus(&mut page, &focus_on, max, fine);
     Ok(page)
 }
 
@@ -3742,12 +4164,15 @@ fn scrolled(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, args: &Value, s
     Ok(page)
 }
 
-fn keep_focus(page: &mut Value, focus_on: &str, max: usize) {
+/// Only the parts of the page about `focus_on`: its sections, or with `fine` (highlights) just the sentences, rows and
+/// code blocks that answer it.
+pub(crate) fn keep_focus(page: &mut Value, focus_on: &str, max: usize, fine: bool) {
     if !focus_on.is_empty() {
-        let f = focus(page["content"].as_str().unwrap_or(""), focus_on, max.min(40_000));
+        let text = page["content"].as_str().unwrap_or("");
+        let f = if fine { highlights(text, focus_on, max.min(6000)) } else { focus(text, focus_on, max.min(40_000)) };
         page["content"] = f["content"].clone();
         page["truncated"] = f["truncated"].clone();
-        page["focus"] = json!({ "query": focus_on, "sections_matched": f["matched"], "sections_shown": f["kept"], "outline": f["outline"] });
+        page["focus"] = json!({ "query": focus_on, "sections_matched": f["matched"], "sections_shown": f["kept"], "outline": f["outline"], "highlights": fine });
         if let Some(o) = page.as_object_mut() {
             o.remove("total_chars");
             o.remove("next_offset");
@@ -3772,6 +4197,32 @@ fn looks_like_a_file(url: &str) -> bool {
     url.starts_with("https://raw.githubusercontent.com/") || ["ps1", "sh", "bash", "py", "rs", "toml", "yaml", "yml", "json", "txt", "csv"].contains(&ext.as_str())
 }
 
+/// An Office or OpenDocument file at `url` (a web address, fetched without the user's logins, or a file on this computer)
+/// as Markdown; None when `url` isn't one.
+fn office_file(url: &str, offset: usize, max: usize) -> Option<Result<Value, String>> {
+    let path = url.split(['?', '#']).next().unwrap_or("");
+    let name = path.rsplit(['/', '\\']).next().unwrap_or("");
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
+    if !crate::office::KINDS.contains(&ext.as_str()) {
+        return None;
+    }
+    let bytes = if url.starts_with("http://") || url.starts_with("https://") {
+        crate::platform::command("curl")
+            .args(["-fsSL", "--max-time", "60", "--max-filesize", "50000000", "--proto", "=https,http", "--", url])
+            .output()
+            .map_err(|e| format!("couldn't fetch {url}: {e}"))
+            .and_then(|o| if o.status.success() { Ok(o.stdout) } else { Err(format!("couldn't download {url} (it may need a sign-in: open it in a tab and download it, then read the file)")) })
+    } else {
+        let file = url::Url::parse(&as_address(url)).ok().filter(|u| u.scheme() == "file").and_then(|u| u.to_file_path().ok()).unwrap_or_else(|| PathBuf::from(url));
+        std::fs::read(&file).map_err(|e| format!("couldn't read {}: {e}", file.display()))
+    };
+    Some(bytes.and_then(|b| crate::office::to_markdown(&b, &ext)).map(|text| {
+        let mut page = json!({ "url": url, "title": name.replace("%20", " ") });
+        cut(&mut page, &text, offset, max);
+        page
+    }))
+}
+
 /// A text file at `url`, fetched without the browser (so without the user's logins).
 fn plain_file(url: &str, offset: usize, max: usize) -> Option<Value> {
     let out = crate::platform::command("curl")
@@ -3792,18 +4243,34 @@ const STOP: &[&str] = &[
     "text", "page", "tell", "find", "give", "list", "show", "every", "each", "some", "more", "most", "exact", "verbatim",
 ];
 
-/// The parts of a Markdown page about `query`, word for word: sections (under their headings) scored by the query's
-/// words they hold, rarer words counting more and "quoted phrases" most, kept in page order up to `max` characters.
-pub fn focus(md: &str, query: &str, max: usize) -> Value {
+/// A question's "quoted phrases" and its words that say something (lowercase, plurals trimmed).
+fn query_terms(query: &str) -> (Vec<String>, Vec<String>) {
     let q = query.to_lowercase();
-    let phrases: Vec<&str> = q.split('"').skip(1).step_by(2).map(str::trim).filter(|p| !p.is_empty()).collect();
+    let phrases: Vec<String> = q.split('"').skip(1).step_by(2).map(str::trim).filter(|p| !p.is_empty()).map(str::to_string).collect();
     let mut words: Vec<String> = q
         .split(|c: char| !c.is_alphanumeric() && c != '_')
         .filter(|w| w.len() > 2 && !STOP.contains(w))
-        .map(|w| if w.len() > 4 && w.ends_with('s') && !w.ends_with("ss") { w[..w.len() - 1].to_string() } else { w.to_string() })
+        .map(|w| {
+            // Word endings trimmed so "released" finds "release" and "releases" (matching is by substring).
+            for end in ["ing", "ed", "es"] {
+                if w.len() >= end.len() + 5 && w.ends_with(end) {
+                    return w[..w.len() - end.len()].to_string();
+                }
+            }
+            if w.len() > 4 && w.ends_with('s') && !w.ends_with("ss") { w[..w.len() - 1].to_string() } else { w.to_string() }
+        })
         .collect();
+    // Version numbers and decimals ("1.0", "3.12") stay whole.
+    words.extend(q.split_whitespace().map(|t| t.trim_matches(|c: char| !c.is_alphanumeric())).filter(|t| t.contains('.') && t.chars().any(|c| c.is_ascii_digit())).map(str::to_string));
     words.sort();
     words.dedup();
+    (phrases, words)
+}
+
+/// The parts of a Markdown page about `query`, word for word: sections (under their headings) scored by the query's
+/// words they hold, rarer words counting more and "quoted phrases" most, kept in page order up to `max` characters.
+pub fn focus(md: &str, query: &str, max: usize) -> Value {
+    let (phrases, words) = query_terms(query);
     // Sections at headings, long ones cut at paragraphs into ~1500-character pieces that keep their heading path.
     let (mut chunks, mut outline, mut path): (Vec<(String, String)>, Vec<String>, Vec<(usize, String)>) = (vec![], vec![], vec![]);
     let mut body = String::new();
@@ -3849,7 +4316,7 @@ pub fn focus(md: &str, query: &str, max: usize) -> Value {
                 let tf = c.matches(w.as_str()).count() as f64;
                 if tf == 0.0 { 0.0 } else { (1.0 + tf.ln()) * idf * if head.contains(w.as_str()) { 2.0 } else { 1.0 } }
             }).sum();
-            s += phrases.iter().filter(|p| c.contains(*p)).count() as f64 * 5.0;
+            s += phrases.iter().filter(|p| c.contains(p.as_str())).count() as f64 * 5.0;
             (i, s / (1.0 + (c.len() as f64 / 3000.0)))
         })
         .filter(|(_, s)| *s > 0.0)
@@ -3878,6 +4345,419 @@ pub fn focus(md: &str, query: &str, max: usize) -> Value {
     };
     let truncated = content.chars().count() >= max || keep.len() < matched;
     json!({ "content": content.chars().take(max).collect::<String>(), "matched": matched, "kept": keep.len(), "truncated": truncated, "outline": outline })
+}
+
+/// One piece of a page for highlights: a sentence, list item, table row or code block, under its headings.
+struct Piece {
+    path: String,
+    /// Pieces of one paragraph, list or table share a block, so neighbours kept together read as one.
+    block: usize,
+    /// A table row's header and separator lines.
+    head: String,
+    text: String,
+}
+
+/// A paragraph cut into sentences (at ". ", "? " or "! " before a capital, digit or quote).
+fn sentences(p: &str) -> Vec<String> {
+    let (c, mut out, mut start) = (p.chars().collect::<Vec<_>>(), vec![], 0);
+    for i in 2..c.len().saturating_sub(1) {
+        if matches!(c[i - 1], '.' | '?' | '!') && c[i] == ' ' && (c[i + 1].is_uppercase() || c[i + 1].is_ascii_digit() || matches!(c[i + 1], '"' | '“' | '(' | '*' | '[')) {
+            // "e.g. Foo" and "Dr. Smith": a one- or two-letter word before the stop isn't the end of a sentence.
+            let word = c[start..i - 1].iter().rev().take_while(|x| x.is_alphabetic()).count();
+            if word > 2 || c[i - 2].is_ascii_digit() || c[i - 2] == ')' {
+                out.push(c[start..i].iter().collect::<String>().trim().to_string());
+                start = i + 1;
+            }
+        }
+    }
+    out.push(c[start..].iter().collect::<String>().trim().to_string());
+    out.into_iter().filter(|s| !s.is_empty()).collect()
+}
+
+/// The sentences, list items, table rows and code blocks of a Markdown page that answer `query`, word for word and in
+/// page order under their headings: much smaller than whole sections (focus).
+pub fn highlights(md: &str, query: &str, max: usize) -> Value {
+    let (phrases, words) = query_terms(query);
+    let (mut pieces, mut path, mut outline): (Vec<Piece>, Vec<(usize, String)>, Vec<String>) = (vec![], vec![], vec![]);
+    let (mut block, mut para, mut code, mut fence, mut head) = (0usize, String::new(), String::new(), false, String::new());
+    let here = |path: &[(usize, String)]| path.iter().map(|(_, h)| h.as_str()).collect::<Vec<_>>().join(" › ");
+    let lines: Vec<&str> = md.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let t = line.trim_start();
+        if t.starts_with("```") {
+            if fence {
+                code.push_str(line);
+                pieces.push(Piece { path: here(&path), block, head: String::new(), text: std::mem::take(&mut code) });
+                block += 1;
+            } else {
+                code = format!("{line}\n");
+            }
+            fence = !fence;
+            i += 1;
+            continue;
+        }
+        if fence {
+            code.push_str(line);
+            code.push('\n');
+            i += 1;
+            continue;
+        }
+        let level = t.chars().take_while(|c| *c == '#').count();
+        let new_block = t.is_empty() || (1..=6).contains(&level) || t.starts_with('|') || t.starts_with("- ") || t.starts_with("* ")
+            || t.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.len() < 4 && n.chars().all(|c| c.is_ascii_digit()));
+        if new_block && !para.trim().is_empty() {
+            for s in sentences(para.trim()) {
+                pieces.push(Piece { path: here(&path), block, head: String::new(), text: s });
+            }
+            block += 1;
+            para.clear();
+        }
+        if (1..=6).contains(&level) && t[level..].starts_with(' ') {
+            let title = t[level..].trim().to_string();
+            path.retain(|(l, _)| *l < level);
+            path.push((level, title.clone()));
+            if outline.len() < 120 {
+                outline.push(format!("{}{title}", "  ".repeat(level - 1)));
+            }
+        } else if t.starts_with('|') {
+            // A table: its first two lines are the header; each row after is a piece.
+            let separator = |l: &str| { let l = l.trim(); l.starts_with('|') && l.contains('-') && l.chars().all(|c| "|-: ".contains(c)) };
+            if lines.get(i + 1).is_some_and(|l| separator(l)) {
+                head = format!("{line}\n{}", lines[i + 1]);
+                i += 2;
+                block += 1;
+                continue;
+            }
+            pieces.push(Piece { path: here(&path), block, head: head.clone(), text: line.to_string() });
+        } else if new_block && !t.is_empty() {
+            head.clear();
+            para = format!("{line}\n");
+            // A list item is one piece (with its wrapped lines).
+            if !t.starts_with(|c: char| c.is_alphanumeric()) || t.split_once(". ").is_some_and(|(n, _)| n.chars().all(|c| c.is_ascii_digit())) {
+                while i + 1 < lines.len() && lines[i + 1].starts_with("  ") && !lines[i + 1].trim_start().starts_with(['-', '*']) {
+                    i += 1;
+                    para.push_str(lines[i].trim());
+                    para.push(' ');
+                }
+                pieces.push(Piece { path: here(&path), block, head: String::new(), text: std::mem::take(&mut para).trim().to_string() });
+            }
+        } else if !t.is_empty() {
+            para.push_str(line);
+            para.push('\n');
+        } else {
+            head.clear();
+        }
+        i += 1;
+    }
+    if !para.trim().is_empty() {
+        for s in sentences(para.trim()) {
+            pieces.push(Piece { path: here(&path), block, head: String::new(), text: s });
+        }
+    }
+    let lower: Vec<String> = pieces.iter().map(|p| p.text.to_lowercase()).collect();
+    let n = pieces.len().max(1) as f64;
+    let idf: Vec<f64> = words.iter().map(|w| (1.0 + n / (1.0 + lower.iter().filter(|c| c.contains(w.as_str())).count() as f64)).ln()).collect();
+    let mut scored: Vec<(usize, f64)> = lower
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let in_head = pieces[i].path.to_lowercase();
+            let mut s: f64 = words.iter().zip(&idf).map(|(w, idf)| if c.contains(w.as_str()) { idf * (1.0 + (c.matches(w.as_str()).count() as f64).ln()) } else if in_head.contains(w.as_str()) { idf * 0.3 } else { 0.0 }).sum();
+            s += phrases.iter().filter(|p| c.contains(p.as_str())).count() as f64 * 5.0;
+            (i, s / (1.0 + c.len() as f64 / 800.0))
+        })
+        .filter(|(i, s)| *s > 0.0 && lower[*i].chars().any(char::is_alphanumeric))
+        .collect();
+    let matched = scored.len();
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let best = scored.first().map_or(0.0, |s| s.1);
+    let (mut keep, mut used) = (Vec::new(), 0);
+    for (rank, (i, score)) in scored.into_iter().enumerate() {
+        if keep.len() >= 40 || (rank >= 3 && score < best / 3.0) {
+            break;
+        }
+        let len = pieces[i].text.len() + pieces[i].head.len() + 4;
+        if used + len > max && !keep.is_empty() {
+            continue;
+        }
+        used += len;
+        keep.push(i);
+    }
+    keep.sort();
+    let (mut out, mut last_path, mut last): (String, Option<&str>, Option<usize>) = (String::new(), None, None);
+    for &k in &keep {
+        let p = &pieces[k];
+        let joined = last.is_some_and(|l| pieces[l].block == p.block && l + 1 == k);
+        if last_path != Some(p.path.as_str()) {
+            out.push_str(if out.is_empty() { "" } else { "\n\n" });
+            if !p.path.is_empty() {
+                out.push_str(&format!("## {}\n\n", p.path));
+            }
+        } else if !joined {
+            out.push_str("\n\n…\n\n");
+        }
+        if !p.head.is_empty() && !(joined && !pieces[last.unwrap_or(0)].head.is_empty()) {
+            out.push_str(&p.head);
+            out.push('\n');
+        }
+        if joined {
+            out.push(if p.head.is_empty() && !p.text.starts_with("```") { ' ' } else { '\n' });
+        }
+        out.push_str(&p.text);
+        last_path = Some(p.path.as_str());
+        last = Some(k);
+    }
+    let over = out.chars().count() > max;
+    let content: String = if keep.is_empty() { md.chars().take(max.min(4000)).collect() } else { out.chars().take(max).collect() };
+    json!({ "content": content, "matched": matched, "kept": keep.len(), "truncated": over || keep.len() < matched, "outline": outline })
+}
+
+/// What `redact` hides, what it says instead, and its name in the note.
+const HIDDEN: &[(&str, &str, &str)] = &[
+    ("private key", "[private key]", "private key"),
+    ("key", "[key]", "key or token"),
+    ("email", "[email]", "email address"),
+    ("card", "[card]", "card number"),
+    ("iban", "[iban]", "bank account number"),
+    ("ssn", "[ssn]", "social security number"),
+    ("phone", "[phone]", "phone number"),
+];
+
+/// Personal details in `text` swapped for a word saying what was there (mcp.redact_personal), counted by kind.
+pub fn redact(text: &str, counts: &mut std::collections::BTreeMap<&'static str, usize>) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    let mut i = 0;
+    while i < c.len() {
+        let after_word = i > 0 && word(c[i - 1]);
+        let hit = private_key(&c, i)
+            .or_else(|| if after_word { None } else { secret(&c, i) })
+            .or_else(|| if i > 0 && (word(c[i - 1]) || "._%+-".contains(c[i - 1])) { None } else { email(&c, i) })
+            .or_else(|| if after_word || (i > 0 && matches!(c[i - 1], '.' | '-' | '/' | '$' | '€' | '£' | '#')) { None } else { numbers(&c, i) });
+        match hit {
+            Some((len, kind)) => {
+                let (_, shown, _) = HIDDEN.iter().find(|h| h.0 == kind).copied().unwrap_or(("", "[hidden]", ""));
+                out.push_str(shown);
+                *counts.entry(kind).or_default() += 1;
+                i += len;
+            }
+            None => {
+                out.push(c[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// "(Valerie hid 2 email addresses and 1 phone number.)", or nothing.
+fn hidden_note(counts: &std::collections::BTreeMap<&'static str, usize>) -> String {
+    let plural = |name: &str| if name.ends_with("ss") { format!("{name}es") } else if name == "key or token" { "keys or tokens".into() } else { format!("{name}s") };
+    let parts: Vec<String> = HIDDEN.iter().filter_map(|(k, _, name)| counts.get(k).map(|&n| if n == 1 { format!("1 {name}") } else { format!("{n} {}", plural(name)) })).collect();
+    if parts.is_empty() { String::new() } else { format!("(Valerie hid personal details here: {}.)", parts.join(", ")) }
+}
+
+/// Every string in `v`, redacted.
+fn redact_value(v: &mut Value, counts: &mut std::collections::BTreeMap<&'static str, usize>) {
+    match v {
+        Value::String(s) => *s = redact(s, counts),
+        Value::Array(a) => a.iter_mut().for_each(|x| redact_value(x, counts)),
+        Value::Object(o) => o.iter_mut().for_each(|(_, x)| redact_value(x, counts)),
+        _ => {}
+    }
+}
+
+fn starts(c: &[char], i: usize, s: &str) -> bool {
+    s.chars().enumerate().all(|(k, ch)| c.get(i + k) == Some(&ch))
+}
+
+fn private_key(c: &[char], i: usize) -> Option<(usize, &'static str)> {
+    if !starts(c, i, "-----BEGIN ") {
+        return None;
+    }
+    let rest: String = c[i..c.len().min(i + 12_000)].iter().collect();
+    let head = rest.lines().next()?;
+    if !head.contains("PRIVATE KEY") {
+        return None;
+    }
+    let end = rest.find("-----END ")?;
+    let close = rest[end + 9..].find("-----")? + end + 9 + 5;
+    Some((rest[..close].chars().count(), "private key"))
+}
+
+/// API keys and tokens by their well-known starts (sk-, ghp_, xoxb-, AKIA …) and JSON web tokens.
+fn secret(c: &[char], i: usize) -> Option<(usize, &'static str)> {
+    const STARTS: &[(&str, usize)] = &[("sk-ant-", 20), ("sk-proj-", 20), ("sk_live_", 16), ("sk_test_", 16), ("rk_live_", 16), ("pk_live_", 16),
+        ("github_pat_", 20), ("ghp_", 30), ("gho_", 30), ("ghu_", 30), ("ghs_", 30), ("ghr_", 30), ("glpat-", 20), ("xoxb-", 20), ("xoxp-", 20),
+        ("xoxa-", 20), ("xoxs-", 20), ("xapp-", 20), ("shpat_", 20), ("AIza", 35), ("ya29.", 30), ("hf_", 30), ("npm_", 30), ("sk-", 32)];
+    let tail = |from: usize, dots: bool| c[from..].iter().take_while(|ch| ch.is_ascii_alphanumeric() || **ch == '_' || **ch == '-' || (dots && **ch == '.')).count();
+    for (start, min) in STARTS {
+        if starts(c, i, start) {
+            let n = tail(i + start.len(), false);
+            let has_digit = c[i + start.len()..i + start.len() + n].iter().any(char::is_ascii_digit);
+            if n >= *min && has_digit {
+                return Some((start.len() + n, "key"));
+            }
+            return None;
+        }
+    }
+    // Amazon access key ids: AKIA or ASIA and 16 capitals or digits.
+    if (starts(c, i, "AKIA") || starts(c, i, "ASIA")) && c[i + 4..].iter().take_while(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit()).count() == 16 {
+        return Some((20, "key"));
+    }
+    if starts(c, i, "eyJ") {
+        let n = tail(i, true);
+        let parts: Vec<String> = c[i..i + n].iter().collect::<String>().split('.').map(str::to_string).collect();
+        if parts.len() == 3 && parts.iter().all(|p| p.len() >= 10) {
+            return Some((n, "key"));
+        }
+    }
+    None
+}
+
+fn email(c: &[char], i: usize) -> Option<(usize, &'static str)> {
+    let local = c[i..].iter().take_while(|ch| ch.is_alphanumeric() || "._%+-".contains(**ch)).count();
+    if local == 0 || c.get(i + local) != Some(&'@') {
+        return None;
+    }
+    let at = i + local + 1;
+    let host = c[at..].iter().take_while(|ch| ch.is_alphanumeric() || **ch == '.' || **ch == '-').count();
+    let host: String = c[at..at + host].iter().collect::<String>().trim_end_matches(['.', '-']).to_string();
+    let tld = host.rsplit_once('.').map(|(_, t)| t)?;
+    // "logo@2x.png" is a picture's name and "git@github.com:a/b" an address for git, not someone's email.
+    let file = ["png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "ico", "pdf", "js", "css", "html", "json", "zip"].contains(&tld.to_ascii_lowercase().as_str());
+    let end = at + host.chars().count();
+    (tld.len() >= 2 && tld.chars().all(char::is_alphabetic) && !file && c.get(end) != Some(&':')).then(|| (local + 1 + host.chars().count(), "email"))
+}
+
+/// Card numbers (13-19 digits that pass the Luhn check), IBANs, US social security numbers and phone numbers.
+fn numbers(c: &[char], i: usize) -> Option<(usize, &'static str)> {
+    let end_ok = |e: usize| c.get(e).is_none_or(|ch| !ch.is_alphanumeric() && *ch != '_');
+    // IBAN: two capitals, two digits, then letters and digits in groups.
+    if c.len() > i + 4 && c[i].is_ascii_uppercase() && c[i + 1].is_ascii_uppercase() && c[i + 2].is_ascii_digit() && c[i + 3].is_ascii_digit() {
+        let mut e = i;
+        while e < c.len() && (c[e].is_ascii_alphanumeric() || (c[e] == ' ' && c.get(e + 1).is_some_and(char::is_ascii_alphanumeric) && e > i + 3)) {
+            e += 1;
+        }
+        let raw: String = c[i..e].iter().filter(|ch| **ch != ' ').collect();
+        if (15..=34).contains(&raw.len()) && end_ok(e) && raw.chars().all(|ch| ch.is_ascii_digit() || ch.is_ascii_uppercase()) {
+            let moved: String = raw[4..].chars().chain(raw[..4].chars()).map(|ch| if ch.is_ascii_digit() { ch.to_string() } else { (ch as u32 - 55).to_string() }).collect();
+            if moved.chars().fold(0u32, |m, d| (m * 10 + d.to_digit(10).unwrap_or(0)) % 97) == 1 {
+                return Some((e - i, "iban"));
+            }
+        }
+        return None;
+    }
+    if !(c[i].is_ascii_digit() || c[i] == '+' || c[i] == '(') {
+        return None;
+    }
+    // The run of digits and the marks numbers are written with.
+    let mut e = i;
+    while e < c.len() && (c[e].is_ascii_digit() || (" -.()+".contains(c[e]) && e + 1 < c.len() && (c[e + 1].is_ascii_digit() || c[e + 1] == '(' || (c[e] == ')' && c[e + 1] == ' ')))) {
+        if c[e] == '\n' {
+            break;
+        }
+        e += 1;
+    }
+    let run: String = c[i..e].iter().collect();
+    if !end_ok(e) {
+        return None;
+    }
+    let digits: String = run.chars().filter(char::is_ascii_digit).collect();
+    let groups: Vec<&str> = run.split(|ch: char| !ch.is_ascii_digit()).filter(|g| !g.is_empty()).collect();
+    if run.len() == 11 && groups.len() == 3 && groups[0].len() == 3 && groups[1].len() == 2 && groups[2].len() == 4 && run.matches('-').count() == 2 {
+        return Some((11, "ssn"));
+    }
+    // Cards start the way card numbers do (Visa, Mastercard, Amex, Discover, JCB, Diners), so timestamps and order ids stay.
+    let issuer = |d: &str| d.starts_with('4') || ["51", "52", "53", "54", "55", "34", "37", "65", "35", "36", "38", "30", "6011"].iter().any(|p| d.starts_with(p))
+        || d.get(..4).and_then(|p| p.parse::<u32>().ok()).is_some_and(|p| (2221..=2720).contains(&p));
+    if (13..=19).contains(&digits.len()) && issuer(&digits) && !run.contains(['.', '(', '+']) && groups.iter().all(|g| g.len() >= 4 || groups.len() == 1) {
+        let luhn = digits.chars().rev().enumerate().map(|(k, d)| {
+            let d = d.to_digit(10).unwrap_or(0);
+            if k % 2 == 1 { if d * 2 > 9 { d * 2 - 9 } else { d * 2 } } else { d }
+        }).sum::<u32>() % 10 == 0;
+        if luhn {
+            return Some((e - i, "card"));
+        }
+    }
+    let plus = run.starts_with('+');
+    let marks = run.contains(['-', '.', '(']);
+    let shape = if plus { (8..=15).contains(&digits.len()) } else { (10..=11).contains(&digits.len()) && marks };
+    // Dots only in the 555.123.4567 shape, so decimals and version numbers stay.
+    let dots_ok = !run.contains('.') || (groups.len() == 3 && groups.iter().all(|g| (2..=4).contains(&g.len())) && !run.contains([' ', '-']));
+    let date = groups.first().is_some_and(|g| g.len() == 4) && groups.len() == 3 && !plus;
+    // "+14155552671" written without spaces counts too.
+    let bare_plus = plus && groups.len() == 1 && (8..=15).contains(&digits.len());
+    ((shape && dots_ok && !date && groups.len() >= 2 && groups.iter().all(|g| g.len() <= 4 || plus && g.len() <= 6)) || bare_plus).then(|| (run.trim_end().chars().count(), "phone"))
+}
+
+/// What a watch looks at now: the part of the page about its condition (or its records), or a search's results, as
+/// { text, urls }. "5 minutes ago" and the like are evened out so the clock alone isn't a change.
+pub fn watch_read(proxy: &EventLoopProxy<UserEvent>, w: &crate::state::Watch) -> Result<Value, String> {
+    if !w.query.is_empty() {
+        let r = web_search(proxy, &json!({ "query": w.query, "limit": 15 }))?;
+        if !r["tab"].is_null() {
+            let _ = call(proxy, "web_close", json!({ "tab": r["tab"] }));
+        }
+        let results: Vec<&Value> = r["results"].as_array().into_iter().flatten().collect();
+        if results.is_empty() {
+            return Err(r["blocked"].as_str().map_or("the search found nothing".to_string(), |b| format!("the search page wanted a person ({b})")));
+        }
+        let text = results.iter().map(|x| format!("{} — {} — {}", x["title"].as_str().unwrap_or(""), x["url"].as_str().unwrap_or(""), x["snippet"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n");
+        let urls: Vec<&Value> = results.iter().map(|x| &x["url"]).collect();
+        return Ok(json!({ "text": text, "urls": urls }));
+    }
+    if site_refused(&w.url, &crate::config::Config::load().unwrap_or_else(|_| crate::config::Config::defaults()).mcp).is_some() {
+        return Err("the site is in mcp.blocked_sites (or not in mcp.allowed_sites)".into());
+    }
+    if !w.items.is_empty() {
+        let r = call_tool("extract", json!({ "url": w.url, "items": w.items, "fields": w.fields, "limit": 200 }), proxy)?;
+        // One record a line, so a record that moved isn't a change but one that's new or different is.
+        let mut lines: Vec<String> = r["items"].as_array().into_iter().flatten().map(Value::to_string).collect();
+        lines.sort();
+        return Ok(json!({ "text": lines.join("\n") }));
+    }
+    let page = fetch_one(proxy, &w.url, &json!({ "focus": w.condition, "max_chars": 20_000 }))?;
+    if let Some(b) = page["blocked"].as_str() {
+        return Err(format!("the page wanted a person ({b})"));
+    }
+    Ok(json!({ "text": calm(page["content"].as_str().unwrap_or("")), "title": page["title"] }))
+}
+
+/// "3 minutes ago", "2 hrs ago" … made one phrase, so a page's clock doesn't count as a change.
+fn calm(text: &str) -> String {
+    const UNITS: &[&str] = &["second", "seconds", "sec", "secs", "s", "minute", "minutes", "min", "mins", "m", "hour", "hours", "hr", "hrs", "h", "day", "days", "d"];
+    text.lines()
+        .map(|line| {
+            let words: Vec<&str> = line.split(' ').collect();
+            let mut out: Vec<&str> = Vec::with_capacity(words.len());
+            let mut i = 0;
+            while i < words.len() {
+                let digits = words[i].chars().all(|c| c.is_ascii_digit()) && !words[i].is_empty();
+                if digits && words.get(i + 1).is_some_and(|u| UNITS.contains(&u.to_lowercase().as_str())) && words.get(i + 2).is_some_and(|a| a.starts_with("ago")) {
+                    out.push("recently");
+                    i += 3;
+                    continue;
+                }
+                out.push(words[i]);
+                i += 1;
+            }
+            out.join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The lines of `new` that weren't in `old` (+) and the ones gone (-), whatever their order, at most 4000 characters.
+pub fn lines_changed(old: &str, new: &str) -> String {
+    let (was, now): (std::collections::HashSet<&str>, std::collections::HashSet<&str>) = (old.lines().map(str::trim).collect(), new.lines().map(str::trim).collect());
+    let gone = old.lines().map(str::trim).filter(|l| !l.is_empty() && !now.contains(l)).map(|l| format!("- {l}"));
+    let added = new.lines().map(str::trim).filter(|l| !l.is_empty() && !was.contains(l)).map(|l| format!("+ {l}"));
+    let all: String = gone.chain(added).collect::<Vec<_>>().join("\n");
+    all.chars().take(4000).collect()
 }
 
 /// How a search is narrowed: how recent, between which dates (2026-01-31), news only, and for which country (us, de).
@@ -3982,13 +4862,21 @@ fn web_searches(proxy: &EventLoopProxy<UserEvent>, a: &Value) -> Result<Value, S
 
 /// web_search: the user's engine (Google when it can't filter as asked), DuckDuckGo when that one blocks the search,
 /// and with `read` the top results fetched too (narrowed to `focus`, or the query).
-fn web_search(proxy: &EventLoopProxy<UserEvent>, a: &Value) -> Result<Value, String> {
+pub(crate) fn web_search(proxy: &EventLoopProxy<UserEvent>, a: &Value) -> Result<Value, String> {
     let query = a["query"].as_str().unwrap_or("").trim();
     if query.is_empty() {
         return Err("give a query (or queries)".into());
     }
     let limit = a["limit"].as_u64().unwrap_or(10).clamp(1, 30);
-    let sites = strings(&a["sites"]);
+    let mut sites = strings(&a["sites"]);
+    let category = a["category"].as_str().unwrap_or("");
+    sites.extend(match category {
+        "" | "pdf" => vec![],
+        "developer" => vec!["github.com", "stackoverflow.com", "docs.rs", "developer.mozilla.org", "readthedocs.io", "pkg.go.dev", "pypi.org"],
+        "research" => vec!["arxiv.org", "pubmed.ncbi.nlm.nih.gov", "biorxiv.org", "medrxiv.org", "semanticscholar.org", "openreview.net", "nature.com"],
+        "gov" => vec![".gov"],
+        other => return Err(format!("category is one of developer, research, gov or pdf (not {other})")),
+    }.into_iter().map(str::to_string));
     let mut full = match sites.len() {
         0 => query.to_string(),
         1 => format!("{query} site:{}", sites[0]),
@@ -3996,6 +4884,9 @@ fn web_search(proxy: &EventLoopProxy<UserEvent>, a: &Value) -> Result<Value, Str
     };
     for s in strings(&a["exclude_sites"]) {
         full.push_str(&format!(" -site:{s}"));
+    }
+    if category == "pdf" {
+        full.push_str(" filetype:pdf");
     }
     let date = |key: &str| -> Result<&str, String> {
         let d = a[key].as_str().unwrap_or("").trim();
@@ -4127,7 +5018,7 @@ fn web_search(proxy: &EventLoopProxy<UserEvent>, a: &Value) -> Result<Value, Str
     let read = a["read"].as_u64().unwrap_or(0).min(5) as usize;
     if read > 0 {
         let focus_on = a["focus"].as_str().filter(|f| !f.trim().is_empty()).unwrap_or(query).to_string();
-        let opts = json!({ "focus": focus_on, "max_chars": a["max_chars"].as_u64().unwrap_or(6000) });
+        let opts = json!({ "focus": focus_on, "max_chars": a["max_chars"].as_u64().unwrap_or(6000), "highlights": a["highlights"] });
         let urls: Vec<String> = r["results"].as_array().into_iter().flatten().take(read).filter_map(|x| x["url"].as_str().map(str::to_string)).collect();
         let config = crate::config::Config::load().unwrap_or_else(|_| crate::config::Config::defaults());
         let pages: Vec<Value> = std::thread::scope(|s| {
@@ -4361,7 +5252,7 @@ fn map_site(proxy: &EventLoopProxy<UserEvent>, a: &Value) -> Result<Value, Strin
     let read = a["read"].as_u64().unwrap_or(0).min(20) as usize;
     if read > 0 {
         let focus_on = a["focus"].as_str().or(a["search"].as_str()).unwrap_or("").to_string();
-        let opts = json!({ "focus": focus_on, "max_chars": a["max_chars"].as_u64().unwrap_or(6000) });
+        let opts = json!({ "focus": focus_on, "max_chars": a["max_chars"].as_u64().unwrap_or(6000), "highlights": a["highlights"] });
         let urls: Vec<String> = found.iter().take(read).map(|(u, _)| u.clone()).collect();
         let mut pages = Vec::new();
         for chunk in urls.chunks(5) {
@@ -4402,7 +5293,7 @@ fn list_tabs(proxy: &EventLoopProxy<UserEvent>, a: Value) -> Result<Value, Strin
     Ok(json!(out))
 }
 
-fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEvent>) -> Result<Value, String> {
+pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEvent>) -> Result<Value, String> {
     let tab = a.get("tab").and_then(|t| t.as_i64());
     // mcp.stable_refs: false numbers the controls 1, 2, 3… afresh on each snapshot.
     if REF_TOOLS.contains(&name) && crate::config::Config::load().is_ok_and(|c| !c.mcp.stable_refs) {
@@ -4648,19 +5539,76 @@ fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEvent>) -> Res
                     return {{ url: location.href, title: document.title, truncated: more, next_offset: more ? A.off + A.max : undefined, total_chars: more ? body.length : undefined, content: body.slice(A.off, A.off + A.max) }};"));
                 eval(proxy, tab, &js)?
             };
-            keep_focus(&mut page, &focus_on, max);
+            keep_focus(&mut page, &focus_on, max, a["highlights"] == true);
             Ok(page)
         }
         "extract" => {
-            let js = with_args(&json!({ "items": a["items"], "fields": a["fields"], "limit": a["limit"] }), &format!("{FIND_JS}\n{EXTRACT_JS}"));
-            match a["url"].as_str().map(as_address).filter(|u| !u.is_empty()) {
+            let kind = a["kind"].as_str().unwrap_or("").trim().to_string();
+            let recipe = a["recipe"].as_str().unwrap_or("").trim().to_string();
+            let recipes_on = crate::config::Config::load().map_or(true, |c| c.mcp.extract_recipes);
+            if !recipe.is_empty() && !recipes_on {
+                return Err("saved recipes are off (the mcp.extract_recipes setting): give items and fields".into());
+            }
+            let url = a["url"].as_str().map(as_address).filter(|u| !u.is_empty());
+            let host = |page: &str| url::Url::parse(page).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string())).unwrap_or_default();
+            let run = |t: Option<i64>| -> Result<Value, String> {
+                if !kind.is_empty() {
+                    return eval(proxy, t, &with_args(&json!({ "kind": kind, "limit": a["limit"] }), KINDS_JS));
+                }
+                let (mut items, mut fields, mut loaded) = (a["items"].clone(), a["fields"].clone(), false);
+                if !recipe.is_empty() && items.is_null() {
+                    let site = host(eval(proxy, t, "return location.href")?.as_str().unwrap_or(""));
+                    let saved = recipes();
+                    let Some(r) = saved[&site][&recipe].as_object() else {
+                        let names: Vec<&String> = saved[&site].as_object().map(|o| o.keys().collect()).unwrap_or_default();
+                        return Err(if names.is_empty() { format!("there's no saved recipe for {site}: give items and fields with recipe to save one") }
+                            else { format!("{site} has no recipe called {recipe}; saved ones: {}", names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(", ")) });
+                    };
+                    (items, fields, loaded) = (r["items"].clone(), r["fields"].clone(), true);
+                }
+                let js = with_args(&json!({ "items": items, "fields": fields, "limit": a["limit"] }), &format!("{FIND_JS}\n{EXTRACT_JS}"));
+                let mut out = eval(proxy, t, &js).map_err(|e| if loaded { format!("the saved recipe {recipe} no longer matches this page ({e}): the site may have changed, so give items and fields with recipe to save it again") } else { e })?;
+                // A recipe that found something is kept for next time, so the same call gives the same fields.
+                if !recipe.is_empty() && !loaded && !items.is_null() && out["count"].as_u64().unwrap_or(0) > 0 {
+                    let site = host(out["url"].as_str().unwrap_or(""));
+                    let mut saved = recipes();
+                    saved[&site][&recipe] = json!({ "items": items, "fields": fields, "saved": crate::state::now() });
+                    let path = crate::config::data_dir().join("extract-recipes.json");
+                    std::fs::write(&path, serde_json::to_string_pretty(&saved).unwrap_or_default()).map_err(|e| format!("couldn't save the recipe: {e}"))?;
+                    out["recipe"] = json!(format!("saved as {recipe} for {site}: next time extract with just recipe and the same fields come back"));
+                } else if loaded {
+                    out["recipe"] = json!(recipe);
+                }
+                Ok(out)
+            };
+            match url {
                 Some(url) => in_web_tab(proxy, json!({ "url": url }), |t| {
                     let t = wait_ready(proxy, t)?;
                     settle(proxy, t, a["wait_for"].as_str())?;
-                    eval(proxy, t, &js)
+                    run(t)
                 }),
-                None => eval(proxy, wait_ready(proxy, tab)?, &js),
+                None => run(wait_ready(proxy, tab)?),
             }
+        }
+        "watch" => {
+            if a["action"] != "list" && !crate::config::Config::load().map_or(true, |c| c.watch.agents) {
+                return Err("agents can't add or change watches here (the watch.agents setting)".into());
+            }
+            let mut a = a;
+            if a["action"] == "add" {
+                if a["condition"].as_str().is_none_or(|c| c.trim().is_empty()) {
+                    return Err("give condition: what to tell the user about, e.g. \"the price drops below $500\"".into());
+                }
+                match (a["url"].as_str().map(as_address).filter(|u| !u.is_empty()), a["query"].as_str().filter(|q| !q.trim().is_empty())) {
+                    (Some(u), None) => a["url"] = json!(u),
+                    (None, Some(_)) => {}
+                    _ => return Err("give either url (a page) or query (a web search)".into()),
+                }
+                if !a["items"].is_null() && !a["fields"].is_object() {
+                    return Err("with items, give fields too ({ \"price\": \".price\" }), as in extract".into());
+                }
+            }
+            call(proxy, "watch", a)
         }
         "mock_network" => eval(proxy, wait_ready(proxy, tab)?, &with_args(&a, MOCK_JS)),
         "save_pdf" => {
@@ -4998,6 +5946,9 @@ pub fn base64(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::{calm, hidden_note, highlights, lines_changed, redact, task_result, TaskRun, TASKS};
+    use serde_json::json;
+
     #[test]
     fn raw_files_are_told_from_pages() {
         for url in ["https://raw.githubusercontent.com/a/b/main/README.md", "https://x.com/install.ps1?v=1", "https://x.com/a.json"] {
@@ -5058,6 +6009,70 @@ mod tests {
         assert!(out.contains("tools.navigate({ tab, url: \"https://x.test/login\" })") && out.contains("tools.click({ tab, text: \"Sign in\" })"));
         assert!(out.contains("PASSWORD") && out.contains("4. click"), "{out}");
         assert!(super::replay_script(&json!(7), &steps[..1]).starts_with("Nothing was recorded"));
+    }
+
+    #[test]
+    fn redaction_hides_personal_details_and_leaves_ordinary_numbers() {
+        let mut n = std::collections::BTreeMap::new();
+        let text = "Mail jo.smith+news@example.co.uk or call (555) 123-4567 / +44 20 7946 0958. Card 4111 1111 1111 1111, \
+            SSN 123-45-6789, IBAN GB82 WEST 1234 5698 7654 32, key sk-proj-abc123DEF456ghi789JKL012mno and AKIAIOSFODNN7EXAMPLE. \
+            Version 1.2.3, price $1,299.00, order 2024-11-05, 3.14159, room 101, call 1234567890123.";
+        let out = redact(text, &mut n);
+        for gone in ["jo.smith", "123-4567", "7946", "4111", "123-45-6789", "GB82", "sk-proj", "AKIA"] {
+            assert!(!out.contains(gone), "{gone} still in: {out}");
+        }
+        for kept in ["Version 1.2.3", "$1,299.00", "2024-11-05", "3.14159", "room 101"] {
+            assert!(out.contains(kept), "{kept} was hidden: {out}");
+        }
+        assert_eq!((n["email"], n["phone"], n["card"], n["ssn"], n["iban"], n["key"]), (1, 2, 1, 1, 1, 2));
+        assert!(hidden_note(&n).contains("2 phone numbers"));
+        // A Luhn-failing run of digits isn't a card, and neither are addresses, timestamps, picture names or git remotes.
+        let mut m = std::collections::BTreeMap::new();
+        for kept in ["Tracking 1234 5678 9012 3456", "Server at 192.168.10.100", "Population 12.345.678.901", "at 1733400000001 ms",
+            "https://cdn.x.com/logo@2x.png", "git@github.com:a/b.git"] {
+            assert_eq!(redact(kept, &mut m), kept);
+        }
+        assert_eq!(redact("tel:+14155552671", &mut m), "tel:[phone]");
+        assert!(redact("-----BEGIN PGP PRIVATE KEY BLOCK-----\nabc\n-----END PGP PRIVATE KEY BLOCK-----\nafter", &mut m).starts_with("[private key]\nafter"));
+    }
+
+    #[test]
+    fn highlights_keep_just_the_sentences_rows_and_code_that_answer() {
+        let md = "# Pricing\n\nWe have plans for everyone. The Pro plan costs $20 a month and includes 5 seats. Support is by email.\n\n\
+            | Plan | Price | Seats |\n| --- | --- | --- |\n| Free | $0 | 1 |\n| Pro | $20 | 5 |\n| Team | $50 | 20 |\n\n\
+            ## Limits\n\nRate limits reset hourly.\n\n```bash\ncurl -H 'seats: 5' https://api.example.com/pro\n```\n";
+        let h = highlights(md, "how much is the Pro plan", 2000);
+        let c = h["content"].as_str().unwrap();
+        assert!(c.contains("The Pro plan costs $20 a month and includes 5 seats."), "{c}");
+        assert!(c.contains("| Pro | $20 | 5 |") && c.contains("| Plan | Price | Seats |"), "{c}");
+        assert!(!c.contains("Support is by email") && !c.contains("| Free |") && !c.contains("Rate limits"), "{c}");
+        assert!(c.starts_with("## Pricing"), "{c}");
+        // Never more than asked for, even when one piece is long.
+        let long = format!("# A\n\n```\n{}\n```\n", "seats pro plan ".repeat(2000));
+        let h = highlights(&long, "pro plan seats", 600);
+        assert!(h["content"].as_str().unwrap().chars().count() <= 600 && h["truncated"] == true);
+        assert_eq!(super::query_terms("parse a string released").1, vec!["parse", "releas", "string"]);
+    }
+
+    #[test]
+    fn watches_see_changes_not_reordering_or_the_clock() {
+        assert_eq!(calm("Posted 5 minutes ago by Ann\n3 hrs ago"), "Posted recently by Ann\nrecently");
+        assert_eq!(lines_changed("a\nb\nc", "c\na\nb"), "");
+        assert_eq!(lines_changed("price: $500\nin stock", "price: $450\nin stock"), "- price: $500\n+ price: $450");
+    }
+
+    #[test]
+    fn tasks_run_calls_and_hand_back_their_answers() {
+        let now = crate::state::now();
+        let run = TaskRun { id: "t1".into(), session: "s".into(), created: now, updated: now, ttl_ms: 60_000, status: "completed", message: "Finished.".into(),
+            answer: Some(json!({ "content": [{ "type": "text", "text": "hi" }], "isError": false })), cancel: Default::default() };
+        let j = run.json(true);
+        assert_eq!((j["ttl"].as_u64(), j["ttlMs"].as_u64(), j["result"]["content"][0]["text"].as_str()), (Some(60_000), Some(60_000), Some("hi")));
+        assert!(j["createdAt"].as_str().is_some_and(|t| t.len() == 20 && t.ends_with('Z')));
+        TASKS.lock().unwrap().push(run);
+        let r = task_result("t1").unwrap();
+        assert_eq!(r["_meta"]["io.modelcontextprotocol/related-task"]["taskId"], "t1");
+        assert!(task_result("nope").is_err());
     }
 
     #[test]

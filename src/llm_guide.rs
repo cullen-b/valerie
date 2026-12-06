@@ -669,7 +669,16 @@ runs an agent's JavaScript that calls `await tools.<name>({{…}})` for many ste
 take `x` and `y` in page pixels (a tab's `screenshot` says how its pixels map), which reach canvases and frames from other
 sites. Pages can offer agents tools of their own (WebMCP: `navigator.modelContext`, or forms marked `toolname`):
 `page_tools` lists them and `use_page_tool` runs one (`mcp.page_tools: false` turns this off). `extract` pulls records
-(`items` and `fields` as CSS selectors) or a page's tables out as JSON. `record_steps` records the user's own clicks and
+(`items` and `fields` as CSS selectors) or a page's tables out as JSON; `kind: product` reads price, stock, variants and
+ids from the page's own product data, `kind: videos` lists its videos and `kind: branding` its colours, fonts and logo;
+`recipe` saves a site's items and fields under a name so later calls give only `recipe` (`mcp.extract_recipes`, kept in
+`extract-recipes.json` in the data folder). `fetch_page` and `read_page` take `highlights: true` with `focus` for just the
+sentences, table rows and code that answer it, and `fetch_page` reads Word, Excel, PowerPoint and OpenDocument files.
+`web_search` takes `category` (`developer`, `research`, `gov`, `pdf`). `redact: true` on a reading tool, or
+`mcp.redact_personal: true` for all of them, hides email addresses, phone, card and bank numbers and keys. `watch` lets an
+agent watch a page (or just some records on it) or a web search and tell the user when a condition is met; checks reread
+it in a hidden tab and ask an agent only when the watched part changed (`watch.only_when_changed`; `watch.agents: false`
+stops agents adding watches). Long calls can run as MCP tasks for apps that support them (`mcp.tasks`). `record_steps` records the user's own clicks and
 typing in a tab while they show an agent how to do something, and hands back a `run_script` that repeats them (passwords
 are never kept). `save_pdf` saves a page as a PDF (macOS and Windows), and `mock_network` answers a page's API calls with
 made-up responses until it reloads. What agents read from pages comes between `<web-content …>` lines that say it's the

@@ -701,6 +701,12 @@ pub struct NotificationsConfig {
 pub struct WatchConfig {
     pub every_minutes: f64,
     pub notify: bool,
+    /// Ask the agent only when the watched part of the page (or a search's results) changed since the last check.
+    #[serde(default = "yes")]
+    pub only_when_changed: bool,
+    /// Agents can add, list and stop watches (the watch tool).
+    #[serde(default = "yes")]
+    pub agents: bool,
 }
 
 /// Which agent (by name) does each job; empty = agents.default.
@@ -1276,6 +1282,15 @@ pub struct McpConfig {
     /// Tool sets agents see besides the core ones (mcp::TOOL_SETS): dev, browser, valerie, or all.
     #[serde(default = "default_tool_sets")]
     pub tool_sets: Vec<String>,
+    /// Hide email addresses, phone numbers, card numbers and keys in page text before agents get it.
+    #[serde(default)]
+    pub redact_personal: bool,
+    /// extract remembers a site's selectors under a name (recipe) so later calls reuse them.
+    #[serde(default = "yes")]
+    pub extract_recipes: bool,
+    /// Long tool calls can run as MCP tasks: the agent gets a handle and collects the answer later.
+    #[serde(default = "yes")]
+    pub tasks: bool,
 }
 
 fn snapshot_max() -> usize {

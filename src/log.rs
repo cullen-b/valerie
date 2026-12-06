@@ -228,7 +228,7 @@ fn now() -> (String, String) {
 }
 
 /// A UTC time in seconds since 1970 as ("2026-10-18", "17:03:12").
-fn stamp(secs: u64) -> (String, String) {
+pub fn stamp(secs: u64) -> (String, String) {
     let (days, rem) = ((secs / 86_400) as i64, secs % 86_400);
     // Days since 1970-01-01 to a calendar date (Howard Hinnant's civil_from_days).
     let z = days + 719_468;

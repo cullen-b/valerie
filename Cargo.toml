@@ -24,6 +24,7 @@ sha2 = "0.10"
 getrandom = "0.2"
 portable-pty = "0.9.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

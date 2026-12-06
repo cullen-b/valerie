@@ -86,7 +86,9 @@ pub fn run(r: Run) -> Finished {
         let (mut cmd, _) = crate::ai::build(&r.def, mode, &prompt, None, false, &cwd, &crate::ai::Opts::default())?;
         let file = std::fs::File::create(&log)?;
         use std::io::Write;
-        writeln!(&file, "# {} ({})\n# {}\n", r.name, if r.def.cli.is_empty() { "command" } else { &r.def.cli }, r.prompt)?;
+        // Every line of the prompt is marked, so a reply is told from a prompt that runs over several lines.
+        let prompt = r.prompt.lines().map(|l| format!("# {l}")).collect::<Vec<_>>().join("\n");
+        writeln!(&file, "# {} ({})\n{prompt}\n", r.name, if r.def.cli.is_empty() { "command" } else { &r.def.cli })?;
         let mut child = cmd.current_dir(&cwd).stdin(Stdio::null()).stdout(file.try_clone()?).stderr(file).spawn()?;
         if let Ok(mut r) = RUNNING.lock() {
             r.push((r_name.clone(), child.id()));

@@ -133,7 +133,7 @@ pub struct Closed {
     pub place: Option<usize>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Watch {
     pub id: String,
     pub url: String,
@@ -141,6 +141,34 @@ pub struct Watch {
     pub condition: String,
     #[serde(default)]
     pub last: u64,
+    /// A web search to watch for new results (instead of a page).
+    #[serde(default)]
+    pub query: String,
+    /// Watch only these records (extract's items and fields), compared field by field.
+    #[serde(default)]
+    pub items: String,
+    #[serde(default)]
+    pub fields: serde_json::Value,
+    /// Minutes between checks; 0 = watch.every_minutes.
+    #[serde(default)]
+    pub every_minutes: f64,
+    /// Keep watching after it happens (a search always does).
+    #[serde(default)]
+    pub keep: bool,
+    /// What the watched part said at the last check, and a search's results so far.
+    #[serde(default)]
+    pub seen: String,
+    #[serde(default)]
+    pub seen_urls: Vec<String>,
+    /// The last few checks: when, whether anything changed, and what the agent said.
+    #[serde(default)]
+    pub checks: Vec<serde_json::Value>,
+    /// The code the agent starts its verdict with this check, so text on the page can't pass for its answer.
+    #[serde(default)]
+    pub key: String,
+    /// Being read now, so a slow page isn't read twice at once.
+    #[serde(skip)]
+    pub reading: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

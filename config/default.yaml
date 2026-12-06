@@ -565,6 +565,10 @@ notifications:
 watch:
   every_minutes: 30        # how often each watched page is checked
   notify: true             # a system notification when it happens (as well as a chat with the details)
+  only_when_changed: true  # read the page (or rerun the search) each check and ask the agent only when the part being
+                           # watched changed, handing it just what changed; false = an agent opens the page every check. true | false
+  agents: true             # agents can add, list and stop watches themselves (the watch tool), including searches that
+                           # tell you when new results show up. true | false
 
 # Privacy
 privacy:
@@ -1148,6 +1152,13 @@ mcp:
                            # their tools are refused for these addresses and for tabs showing them
   allowed_sites: []        # if any are listed, the only sites agents may use (web_search can still search, but only reads
                            # these). [] = every site not in blocked_sites
+  redact_personal: false   # hide email addresses, phone numbers, card and bank numbers, US social security numbers and
+                           # API keys in what agents read from pages (they see [email], [phone] …); an agent can also ask
+                           # for this one call at a time with redact: true. true | false
+  extract_recipes: true    # extract keeps a site's selectors under a name (recipe) so a later call reuses them and returns
+                           # the same fields every time; kept in extract-recipes.json in the data folder. true | false
+  tasks: true              # a long call (reading many pages, waiting for you) can run as an MCP task: an app that supports
+                           # tasks gets a handle at once and collects the answer later. true | false
   mark_page_text: true     # put what agents read from web pages (read_page, fetch_page, web_search, snapshot, console,
                            # network, and page words quoted after a click) between lines saying it's the site's words, not
                            # instructions, so a page can't pass itself off as you. true | false
