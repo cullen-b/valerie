@@ -860,6 +860,11 @@ function pickMenu(e, key) {
   return true;
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && picked.size) { picked.clear(); showPicked(); send({ t: "focus_page" }); } });
+// sidebar.click_away_clears_picked: a click outside the picked rows (another part of the sidebar, or the page, which
+// takes the keyboard from the sidebar) lets them go.
+const letGoOfPicked = () => { if (picked.size && S && S.sidebar.click_away_clears_picked) { picked.clear(); showPicked(); } };
+document.addEventListener("mousedown", (e) => { if (!e.target.closest || !e.target.closest("[data-pick]")) letGoOfPicked(); }, true);
+addEventListener("blur", letGoOfPicked);
 // sidebar.copy_picked_links: ⌘C (Ctrl+C elsewhere) with several tabs picked copies all their links, in the order they're
 // shown. It listens for the key because WebKit greys out Copy, and sends no copy event, when no text is selected.
 function copyPicked(e) {

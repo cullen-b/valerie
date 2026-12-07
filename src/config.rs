@@ -371,6 +371,7 @@ pub struct SidebarConfig {
     pub double_click_edge: bool,
     pub multi_select: bool,
     pub copy_picked_links: bool,
+    pub click_away_clears_picked: bool,
     pub drop_to_split: bool,
     pub alt_click_to_split: bool,
     pub drag_folders: bool,

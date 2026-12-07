@@ -206,6 +206,8 @@ sidebar:
   multi_select: true       # shift-click picks a run of tabs and folders, ⌘-click (Ctrl elsewhere) adds or drops one;
                            # drag them together, or right-click them to delete them together. Esc lets go. true | false
   copy_picked_links: true  # with several tabs picked that way, ⌘C (Ctrl+C elsewhere) copies all their links, one per line. true | false
+  click_away_clears_picked: true # clicking anywhere but the picked tabs (the page, the rest of the sidebar) lets go of them;
+                           # false keeps them picked until Esc or a plain click on a tab. true | false
   drop_to_split: true      # drop a tab on the middle of another to open the two side by side in split view. true | false
   alt_click_to_split: true # Option-click a tab (Alt-click on Windows and Linux) to show it in split view beside the tab you're on. true | false
   drag_folders: true       # drag a folder by its row to move it (its tabs come along): reorder, put it in another folder,
