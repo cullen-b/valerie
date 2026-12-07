@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        os: [macos-latest]   # Mac first: Linux and Windows are paused until the Mac release is final
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

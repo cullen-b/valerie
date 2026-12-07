@@ -1,6 +1,7 @@
 name: Release
-# Every push to main is tested, built for macOS (signed with Valerie's release key), Linux and Windows, opened on macOS
-# 26 and 15 to check it stays up (scripts/smoke-macos.sh), and published
+# Every push to main is tested, built for macOS (signed with Valerie's release key), opened on macOS 26 and 15 to check
+# it stays up (scripts/smoke-macos.sh), and published. Mac first (owner, 2026-12-06): Linux and Windows builds are
+# paused until the Mac release is final; to bring them back, restore the linux and windows jobs from git history.
 # with latest.json. PUBLISH_TO below decides who gets it:
 #   stable: every build is the stable release everyone gets (and the edge feed too).
 #   edge:   a pre-release only copies on the edge channel get; everyone else waits until it's promoted (promote.yml).
@@ -118,42 +119,6 @@ jobs:
             target/Valerie-macos.zip
             target/Valerie.dmg
 
-  linux:
-    needs: version
-    runs-on: ubuntu-latest
-    env:
-      VALERIE_VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
-      - run: cargo test --locked
-      - run: VALERIE_BUILD="$(git rev-parse --short HEAD)" cargo build --release --locked
-      - run: tar -C target/release -czf valerie-linux-x86_64.tar.gz valerie
-      - uses: actions/upload-artifact@v4
-        with: { name: linux, path: valerie-linux-x86_64.tar.gz }
-
-  windows:
-    needs: version
-    runs-on: windows-latest
-    env:
-      VALERIE_VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked
-      - run: |
-          $env:VALERIE_BUILD = git rev-parse --short HEAD
-          cargo build --release --locked
-      - run: Compress-Archive -Path target/release/valerie.exe -DestinationPath valerie-windows-x86_64.zip
-        shell: pwsh
-      - uses: actions/upload-artifact@v4
-        with: { name: windows, path: valerie-windows-x86_64.zip }
-
   # Opens the built app on each macOS version GitHub offers for free (standard runners; the repo is public) and fails
   # the release if it doesn't stay up with tabs open. 0.1.486 crashed at launch on macOS 26 only.
   smoke:
@@ -171,7 +136,7 @@ jobs:
       - run: scripts/smoke-macos.sh "$RUNNER_TEMP/app/Valerie.app"
 
   publish:
-    needs: [version, macos, smoke, linux, windows]
+    needs: [version, macos, smoke]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -197,16 +162,14 @@ jobs:
               return {"url": f"{base}/{name}", "sha256": hashlib.sha256(open(f"dist/{name}", "rb").read()).hexdigest()}
           json.dump({"version": v, "commit": os.environ["GITHUB_SHA"][:7],
                      "page": f"https://github.com/{repo}/releases/tag/v{v}",
-                     "assets": {"macos": asset("Valerie-macos.zip"), "linux": asset("valerie-linux-x86_64.tar.gz"),
-                                "windows": asset("valerie-windows-x86_64.zip")}},
+                     "assets": {"macos": asset("Valerie-macos.zip")}},
                     open("dist/latest.json", "w"), indent=2)
           PY
           cat dist/latest.json
       - name: Publish (stable, or a testing build stable users get only once it's promoted)
         run: |
           if [ "$PUBLISH_TO" = stable ]; then kind=(--latest); title="Valerie $VERSION"; else kind=(--prerelease); title="Valerie $VERSION (testing)"; fi
-          gh release create "v$VERSION" dist/Valerie-macos.zip dist/Valerie.dmg dist/valerie-linux-x86_64.tar.gz \
-            dist/valerie-windows-x86_64.zip dist/latest.json --title "$title" --notes-file notes.md \
+          gh release create "v$VERSION" dist/Valerie-macos.zip dist/Valerie.dmg dist/latest.json --title "$title" --notes-file notes.md \
             --target "$GITHUB_SHA" "${kind[@]}"
       - name: Edge feed (what copies on the edge channel update from)
         run: |

@@ -11,9 +11,10 @@ See [PLAN.md](PLAN.md) for the architecture, the engine decision and the roadmap
 
 - **Terminal** (smoothest): `curl -fsSL https://cullen-b.github.io/valerie/install.sh | bash`
 - **Homebrew**: `brew install --cask cullen-b/valerie/valerie`
-- **Download**: [Valerie.dmg](https://github.com/cullen-b/valerie/releases/latest/download/Valerie.dmg), or Linux and
-  Windows builds from [Releases](https://github.com/cullen-b/valerie/releases/latest). Website:
+- **Download**: [Valerie.dmg](https://github.com/cullen-b/valerie/releases/latest/download/Valerie.dmg). Website:
   https://cullen-b.github.io/valerie/
+
+Valerie is Mac-only for now (macOS 14 or later). Windows and Linux are coming after the Mac release.
 
 Valerie updates itself (`updates:` in the settings; "Check for Updates" in the command bar) from **stable**
 releases: builds that have been used and approved before they go out. Every push to `main` becomes an **edge**

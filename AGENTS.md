@@ -18,9 +18,17 @@ add a setting so anyone can switch it back on or off:
 No "press Esc to exit full screen" banners, ever, and no "esc to …" reminders unless `escape_hints` is on. The owner
 finds them maddening.
 
+## Mac first (owner, 2026-12-06)
+
+Until the Mac release is final, only macOS is built, tested and released; Windows and Linux work is paused to go
+faster. New features only have to work on a Mac: skip the Windows VM, the Linux container, `shortcut-test.py` on other
+systems and `cargo check --target x86_64-pc-windows-msvc`. Still put Mac-only code behind `cfg!(target_os = "macos")`
+where it's no extra work, so the port is easier. After the final Mac release, agents port everything to Windows and
+Linux and bring back their jobs in `release.yml` and `ci.yml` (see git history).
+
 ## Name a device only when you know it's that device
 
-Valerie runs on macOS, Windows and Linux. Text people see never assumes one: no `⌘`, `⇧`, "Keychain", "Finder" or "macOS dialog"
+Valerie runs on macOS, Windows and Linux (the last two are paused, see above). Text people see never assumes one: no `⌘`, `⇧`, "Keychain", "Finder" or "macOS dialog"
 unless a platform check (`cfg!(target_os = ...)`, `/Mac/.test(navigator.platform)`) chose it. Write Mac and everyone-else versions
 of a shortcut, and hide commands that only work on one system (`on_this_system` in `src/app.rs`). A new shortcut has to work on
 all three; `scripts/shortcut-test.py` presses each one on real machines.
@@ -80,7 +88,7 @@ the owner reports a failure. When you add code where something can fail without 
   path (`passwords.mac_keychain`) only works in a Developer ID build carrying `assets/Valerie.provisionprofile`; to test
   it, copy the test binary into an `.app` with that profile, sign it with the Developer ID and the entitlements
   `bundle-macos.sh` gives `Valerie.app`, and run it with `--ignored keychain`. Unsigned, the test says it was skipped.
-- Every push to `main` is tested, built for macOS, Linux and Windows, signed with Valerie's release key and published
+- Every push to `main` is tested, built for macOS (Linux and Windows are paused), signed with Valerie's release key and published
   with `latest.json` (`.github/workflows/release.yml`). **The owner's rule (2026-11-05): push everything to stable unless
   they explicitly say not to**, so every build goes straight to stable (`PUBLISH_TO: stable` in that file): everyone gets each merge within hours, so a merge is a public release.
   The edge feed (`updates.channel: edge`, the owner's Mac via its `this-mac.yaml`) still gets every build too. To go
@@ -120,7 +128,8 @@ the owner reports a failure. When you add code where something can fail without 
   the owner's real `~/.config/valerie`. After testing one, check that the real config didn't change.
 - The agent shell can't capture the screen. Check UI changes by loading `ui/*.html` in Playwright with a stubbed
   `window.ipc` and mock state.
-- `cargo check --target x86_64-pc-windows-msvc` type-checks the Windows build; CI builds macOS, Linux, Windows.
+- `cargo check --target x86_64-pc-windows-msvc` type-checks the Windows build (not needed while it's paused); CI
+  builds macOS only for now.
 - Speed and memory: `scripts/perf-bench.py --app <a .app>` measures launch, new tab, tab switch, idle CPU, wakeups
   and memory the way ardia.dev/benchmarks does (a test copy; run it at normal priority). `VALERIE_TRACE=1` prints
   each launch step's time.

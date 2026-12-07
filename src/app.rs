@@ -15289,6 +15289,13 @@ impl App {
             return;
         }
         let current = self.update_ready.clone().unwrap_or_else(|| crate::update::current().to_string());
+        // Releases are Mac-only for now: other systems stay on the last build made for them, without hearing about these.
+        if !r.assets.is_empty() && !r.assets.contains_key(crate::update::platform()) {
+            if manual {
+                self.toast(&format!("Valerie {current} is the newest version for this computer"));
+            }
+            return;
+        }
         if !crate::update::newer(&r.version, &current) {
             if manual {
                 match self.update_ready.clone() {

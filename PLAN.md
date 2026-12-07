@@ -209,6 +209,8 @@ Chats good enough to replace a separate coding-agent app (T3 Code, Conductor…)
 - Config sync through the same repo
 
 ### Phase 3: everywhere
+Mac first (owner, 2026-12-06): Windows and Linux builds are paused until the final Mac release; then agents port
+everything to them and bring back their jobs in `release.yml` and `ci.yml`.
 - Windows/Linux polish (WebView2 profiles, WebKitGTK data dirs), CI release builds for all three
 - Optional CEF backend for Chrome extensions
 - Mobile: PWA that reads the sync repo through the GitHub API (tabs, pinned, send-to-device)

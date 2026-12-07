@@ -709,8 +709,8 @@ Lisbon weather · Design review
   <section class="get" id="install">
     <h2>Get Valerie</h2>
     <p>Free and open source.</p>
-    <div class="ctas"><a class="btn primary" data-dl href="https://github.com/cullen-b/valerie/releases/latest/download/Valerie.dmg">Download for Mac</a><a class="btn" id="dl-others" href="https://github.com/cullen-b/valerie/releases/latest">Linux and Windows</a></div>
-    <p class="fine" id="needs">Needs macOS 14 or later.</p>
+    <div class="ctas"><a class="btn primary" data-dl href="https://github.com/cullen-b/valerie/releases/latest/download/Valerie.dmg">Download for Mac</a></div>
+    <p class="fine">Needs macOS 14 or later. Windows and Linux are coming after the Mac release.</p>
     <div class="ways">
       <div class="way" data-mac-only><span>Terminal</span><div class="cmd"><code translate="no">curl -fsSL https://cullen-b.github.io/valerie/install.sh | bash</code><button>Copy</button></div></div>
       <div class="way" data-mac-only><span>Homebrew</span><div class="cmd"><code translate="no">brew install --cask cullen-b/valerie/valerie</code><button>Copy</button></div></div>
@@ -1109,17 +1109,6 @@ for (const b of $$(".cmd button")) b.onclick = () => {
   navigator.clipboard.writeText(b.previousElementSibling.textContent); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500);
 };
 
-// ---------- the download that fits this machine; phones and anything without a build keep the Mac one ----------
-const BUILD = (() => {
-  const ua = navigator.userAgent;
-  if (/Windows NT/.test(ua)) return { os: "Windows", file: "valerie-windows-x86_64.zip", others: "Mac and Linux", needs: "Windows" };
-  if (/Linux x86_64/.test(ua) && !/Android/.test(ua)) return { os: "Linux", file: "valerie-linux-x86_64.tar.gz", others: "Mac and Windows", needs: "Linux with WebKitGTK 4.1" };
-  return { os: "Mac", file: "Valerie.dmg", others: "Linux and Windows", needs: "macOS 14 or later" };
-})();
-for (const a of $$("[data-dl]")) { a.href = `https://github.com/cullen-b/valerie/releases/latest/download/${BUILD.file}`; a.textContent = `Download for ${BUILD.os}`; }
-$("#dl-others").textContent = BUILD.others;
-$("#needs").textContent = `Needs ${BUILD.needs}.`;
-if (BUILD.os !== "Mac") for (const el of $$("[data-mac-only]")) el.remove();
 fetch("https://api.github.com/repos/cullen-b/valerie/releases/latest").then((r) => (r.ok ? r.json() : null)).then((r) => {
   if (r && r.tag_name) $("#ver").textContent = `Version ${r.tag_name.replace(/^v/, "")}. Free and open source.`;
 }).catch(() => {});
