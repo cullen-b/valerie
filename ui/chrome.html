@@ -125,6 +125,7 @@ img.ico, .letter { width: 16px; height: 16px; flex: none; border-radius: 4px; }
 .folder .kids { padding-left: 14px; display: none; }
 .folder.open > .kids { display: block; }
 .folder .kids.folding { display: block; overflow: hidden; position: relative; }
+.folder.measuring, .folder.measuring * { transition: none !important; }
 .divider { display: flex; align-items: center; margin: 10px 4px 6px; color: var(--fg-dim); font-size: 11px; min-height: 14px; }
 .divider span { padding: 0 8px; white-space: nowrap; }
 .divider::before, .divider::after { content: ""; height: 1px; background: var(--line); flex: 1; }
@@ -1127,6 +1128,13 @@ function foldAnimate(id, a, row, kids) {
     return an;
   };
   const main = run(kids, [{ height: h + "px" }, { height: "0px" }]);
+  // The card's margin, padding and background differ when open; ease them too so the folder row doesn't jump.
+  const f = kids.parentNode, box = ["marginTop", "marginBottom", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight", "backgroundColor"];
+  const read = () => { const cs = getComputedStyle(f); return Object.fromEntries(box.map((p) => [p, cs[p]])); };
+  f.classList.add("measuring");
+  const cur = read(); f.classList.toggle("open"); const other = read(); f.classList.toggle("open"); read();
+  f.classList.remove("measuring");
+  if (box.some((p) => cur[p] !== other[p])) run(f, a.open ? [cur, other] : [other, cur]);
   for (const c of kids.children) {
     if (style === "slide") {
       const lift = c.offsetTop + c.offsetHeight;
@@ -1143,6 +1151,7 @@ function foldAnimate(id, a, row, kids) {
     if (folderAnims.get(id) === a) folderAnims.delete(id);
     kids.classList.remove("folding");
     for (const an of kids.getAnimations({ subtree: true })) an.cancel();
+    f.getAnimations().forEach((an) => an.cancel());
     if (chev) chev.getAnimations().forEach((an) => an.cancel());
   };
 }
