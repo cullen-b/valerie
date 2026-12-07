@@ -848,6 +848,8 @@ function pickClick(e, key) {
     pickAnchor = key;
   }
   showPicked();
+  // The keyboard comes to the sidebar while several rows are picked, so ⌘C and Esc reach them.
+  if (picked.size > 1) send({ t: "focus_sidebar" });
   return true;
 }
 // Right-click on one of several picked rows: the menu for all of them. Elsewhere it lets them go.
@@ -857,14 +859,20 @@ function pickMenu(e, key) {
   send({ t: "selection_menu", tabs: ids("t"), folders: ids("f"), x: e.clientX, y: e.clientY });
   return true;
 }
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && picked.size) { picked.clear(); showPicked(); } });
-// sidebar.copy_picked_links: copying with several tabs picked copies all their links, in the order they're shown.
-document.addEventListener("copy", (e) => {
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && picked.size) { picked.clear(); showPicked(); send({ t: "focus_page" }); } });
+// sidebar.copy_picked_links: ⌘C (Ctrl+C elsewhere) with several tabs picked copies all their links, in the order they're
+// shown. It listens for the key because WebKit greys out Copy, and sends no copy event, when no text is selected.
+function copyPicked(e) {
   const tabs = pickKeys().filter((k) => picked.has(k) && k[0] === "t").map((k) => +k.slice(1));
-  if (!S.sidebar.copy_picked_links || tabs.length < 2 || String(getSelection())) return;
+  if (!S || !S.sidebar.copy_picked_links || tabs.length < 2 || String(getSelection())) return;
   e.preventDefault();
   send({ t: "copy_tabs", tabs });
+}
+document.addEventListener("keydown", (e) => {
+  if (e.code !== "KeyC" || e.shiftKey || e.altKey) return;
+  if (/Mac/.test(navigator.platform) ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) copyPicked(e);
 });
+document.addEventListener("copy", (e) => { if (!e.defaultPrevented) copyPicked(e); });
 function tile(t, list, index) {
   const f = el("div", "tile" + (isActive(t) ? " active" : "") + (t.loaded ? "" : " unloaded") + (t.loading ? " loading" : ""));
   f.append(icon(t)); f.title = t.title || t.url;
