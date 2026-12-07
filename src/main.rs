@@ -214,6 +214,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["top", "bottom"].contains(&c.tabs.new_tab_position.as_str()) {
                 problems.push(format!("tabs: new_tab_position is {:?}; use top or bottom", c.tabs.new_tab_position));
             }
+            if !["previous", "neighbor"].contains(&c.tabs.after_close.as_str()) {
+                problems.push(format!("tabs: after_close is {:?}; use previous or neighbor", c.tabs.after_close));
+            }
             if !["here", "editor"].contains(&c.pages.markdown_edit.as_str()) {
                 problems.push(format!("pages: markdown_edit is {:?}; use here or editor", c.pages.markdown_edit));
             }

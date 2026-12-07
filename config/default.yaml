@@ -365,6 +365,8 @@ tabs:
   undo_close: true         # ⌘Z (Ctrl+Z elsewhere) brings back the last closed tab when you're not typing in a box and
                            # the page doesn't use ⌘Z itself. true | false (false = ⌘Z only undoes typing; ⌘⇧T still works)
   close_window_when_empty: true  # ⌘W (Ctrl+W elsewhere) with no tab open closes the window. true | false
+  after_close: previous    # which tab you land on when you close the one you're on. one of: previous (the tab you were
+                           # on before it, like going back) | neighbor (the tab next to it in the list)
   zoom: site               # what ⌘+ / ⌘- zoom applies to. one of: site (every tab of that site, remembered) | tab (just this tab)
   default_zoom: 100        # zoom for every page you haven't zoomed yourself, percent (e.g. 125 for bigger text everywhere)
   zoom_step: 10            # how much each ⌘+ / ⌘- changes the zoom, percent

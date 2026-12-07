@@ -4559,7 +4559,7 @@ impl App {
             if was_active {
                 let order: Vec<TabId> = self.state.order(self.state.active_space, true);
                 // A tab preloaded on hover looks closed, so it's not where closing lands.
-                let next = order.iter().copied().find(|t| *t != tab && self.tab_loaded(*t) && !self.preloaded.contains_key(t));
+                let next = self.previous_tab(tab).or_else(|| order.iter().copied().find(|t| *t != tab && self.tab_loaded(*t) && !self.preloaded.contains_key(t)));
                 self.state.space_mut().active = next;
                 if let Some(n) = next {
                     return self.activate(n);
@@ -4570,8 +4570,12 @@ impl App {
             let space = self.state.space_of(tab);
             let chat = self.chat_of_tab(tab).map(str::to_string);
             let chat_tabs = self.chat_tabs();
+            let previous = (self.state.active_tab() == Some(tab)).then(|| self.previous_tab(tab)).flatten();
             let (views, preloaded) = (&self.views, &self.preloaded);
-            let next = self.state.close_tab(tab, |t| (views.contains_key(&t) || chat_tabs.contains(&t)) && !preloaded.contains_key(&t));
+            let mut next = self.state.close_tab(tab, |t| (views.contains_key(&t) || chat_tabs.contains(&t)) && !preloaded.contains_key(&t));
+            if let Some(p) = previous {
+                next = Some(p);
+            }
             self.drop_view(tab);
             // Closing a chat's tab closes the chat (to Closed, where it can be opened again).
             if let Some(c) = chat.filter(|c| self.chats.iter().any(|x| &x.id == c)) {
@@ -4587,6 +4591,21 @@ impl App {
         self.focus_active();
         self.render();
         self.dirty = true;
+    }
+
+    /// `tabs.after_close: previous`: the tab you were on before `closed`, still open in its space.
+    fn previous_tab(&self, closed: TabId) -> Option<TabId> {
+        if self.config.tabs.after_close != "previous" {
+            return None;
+        }
+        let space = self.state.space_of(closed).unwrap_or(self.state.active_space);
+        self.recent_tabs.iter().copied().find(|t| {
+            *t != closed
+                && self.state.tabs.contains_key(t)
+                && self.state.space_of(*t).map_or(self.state.favorites.contains(t), |s| s == space)
+                && !self.preloaded.contains_key(t)
+                && (self.tab_loaded(*t) || self.state.spaces[space].today.contains(t))
+        })
     }
 
     fn anim_secs(&self) -> f64 {

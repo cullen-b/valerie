@@ -480,6 +480,7 @@ pub struct TabsConfig {
     pub live_icons: bool,
     pub undo_close: bool,
     pub close_window_when_empty: bool,
+    pub after_close: String,
     pub zoom: String,
     pub default_zoom: f64,
     pub zoom_step: f64,
