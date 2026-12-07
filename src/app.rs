@@ -10010,6 +10010,11 @@ impl App {
                 let ids = |k: &str| m[k].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).collect()).unwrap_or_default();
                 self.selection_menu(ids("tabs"), ids("folders"), m["x"].as_f64().unwrap_or(0.0), m["y"].as_f64().unwrap_or(0.0));
             }
+            (Source::Chrome, "copy_tabs") => {
+                let tabs = m["tabs"].as_array().into_iter().flatten().filter_map(|v| v.as_u64());
+                let urls: Vec<String> = tabs.filter_map(|t| self.state.tabs.get(&t)).map(|t| self.clean(&t.url)).collect();
+                self.copy(&urls.join("\n"), &format!("Copied {} links", urls.len()));
+            }
             (Source::Chrome, "folder_menu") => {
                 if let Some(f) = m["folder"].as_u64() {
                     self.folder_menu(f, m["x"].as_f64().unwrap_or(0.0), m["y"].as_f64().unwrap_or(0.0));

@@ -858,6 +858,13 @@ function pickMenu(e, key) {
   return true;
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && picked.size) { picked.clear(); showPicked(); } });
+// sidebar.copy_picked_links: copying with several tabs picked copies all their links, in the order they're shown.
+document.addEventListener("copy", (e) => {
+  const tabs = pickKeys().filter((k) => picked.has(k) && k[0] === "t").map((k) => +k.slice(1));
+  if (!S.sidebar.copy_picked_links || tabs.length < 2 || String(getSelection())) return;
+  e.preventDefault();
+  send({ t: "copy_tabs", tabs });
+});
 function tile(t, list, index) {
   const f = el("div", "tile" + (isActive(t) ? " active" : "") + (t.loaded ? "" : " unloaded") + (t.loading ? " loading" : ""));
   f.append(icon(t)); f.title = t.title || t.url;

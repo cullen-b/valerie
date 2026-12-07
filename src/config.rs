@@ -370,6 +370,7 @@ pub struct SidebarConfig {
     pub tab_numbers_delay_ms: u64,
     pub double_click_edge: bool,
     pub multi_select: bool,
+    pub copy_picked_links: bool,
     pub drop_to_split: bool,
     pub alt_click_to_split: bool,
     pub drag_folders: bool,
