@@ -196,6 +196,45 @@ pub fn prepare(dir: &Path, log_pages: bool) -> Result<()> {
     Ok(())
 }
 
+/// The folder to load a store extension from: a copy under `ready` with this build's shim, so a newer Valerie never
+/// rewrites files an older one still running is loading (it opened a tab per shim request). Other folders load as they are.
+pub fn ready_copy(dir: &Path, ready: &Path, log_pages: bool) -> Result<std::path::PathBuf> {
+    let Ok(installed) = std::fs::metadata(dir.join(MARKER)).and_then(|m| m.modified()) else { return Ok(dir.to_path_buf()) };
+    let manifest = std::fs::read_to_string(dir.join("manifest.json"))?;
+    let secs = installed.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let key = crate::blocking::hash(&format!("{SHIM}{log_pages}{manifest}{secs}"));
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let target = ready.join(format!("{name}-{key}"));
+    if !target.join(STAMP).is_file() {
+        std::fs::create_dir_all(ready)?;
+        let tmp = ready.join(format!(".{name}-{key}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        // -c: an APFS clone, so the copy takes no extra space.
+        let clone = if cfg!(target_os = "macos") { "-cR" } else { "-R" };
+        if !crate::platform::command("cp").arg(clone).arg(dir).arg(&tmp).status()?.success() {
+            bail!("couldn't copy {} to {}", dir.display(), tmp.display());
+        }
+        prepare(&tmp, log_pages)?;
+        if std::fs::rename(&tmp, &target).is_err() {
+            let _ = std::fs::remove_dir_all(&tmp);
+            if !target.join(STAMP).is_file() {
+                bail!("couldn't move the copy into {}", target.display());
+            }
+        }
+    }
+    // Copies for other versions, unused for a week, are left over from earlier builds or installs.
+    let week = std::time::Duration::from_secs(7 * 24 * 3600);
+    for e in std::fs::read_dir(ready).into_iter().flatten().flatten() {
+        let other = e.file_name().to_string_lossy().strip_prefix(&format!("{name}-")).is_some_and(|k| k.len() == 16) && e.path() != target;
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > week);
+        if other && old {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    let _ = crate::platform::command("touch").arg(&target).status();
+    Ok(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,6 +283,28 @@ mod tests {
         std::fs::write(dir.join("manifest.json"), r#"{"name":"…"}"#).unwrap();
         assert_eq!(folder_name(&dir, ID), ID);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn extensions_load_from_a_copy_and_the_folder_stays_as_installed() {
+        let base = std::env::temp_dir().join(format!("valerie-cws-ready-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, ready) = (base.join("exts/bitwarden"), base.join("ready"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), r#"{"manifest_version":3,"background":{"service_worker":"bg.js"}}"#).unwrap();
+        std::fs::write(dir.join("bg.js"), "start();\n").unwrap();
+        assert_eq!(ready_copy(&dir, &ready, true).unwrap(), dir, "not from the store: loads as it is");
+        std::fs::write(dir.join(MARKER), ID).unwrap();
+        let copy = ready_copy(&dir, &ready, true).unwrap();
+        assert!(copy.starts_with(&ready) && copy.file_name().unwrap().to_string_lossy().starts_with("bitwarden-"));
+        assert!(std::fs::read_to_string(copy.join("bg.js")).unwrap().starts_with(START));
+        assert_eq!(std::fs::read_to_string(dir.join("bg.js")).unwrap(), "start();\n", "the installed folder is never changed");
+        assert!(!dir.join(SHIM_FILE).exists());
+        assert_eq!(ready_copy(&dir, &ready, true).unwrap(), copy, "made once");
+        let other = ready_copy(&dir, &ready, false).unwrap();
+        assert_ne!(other, copy, "a different shim gets its own copy, so the first one's user keeps theirs");
+        assert!(copy.join(STAMP).is_file() && other.join(STAMP).is_file());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

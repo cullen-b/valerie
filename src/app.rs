@@ -16138,13 +16138,16 @@ impl App {
             if loaded.contains(&e.name) || !self.extension_on(&e.name) {
                 continue;
             }
-            if let Err(err) = if e.appex { Ok(()) } else { crate::chrome_store::prepare(&e.dir, self.config.extensions.log_page_problems) } {
-                crate::log::line("extensions", format!("{}: couldn't put Valerie's Chrome fixes in front of it: {err:#}", e.name));
-            }
             if self.state.extension_grants.get(&e.name) == Some(&e.print) {
+                let ready = crate::config::data_dir().join("extensions-ready");
+                let dir = if e.appex { Ok(e.dir.clone()) } else { crate::chrome_store::ready_copy(&e.dir, &ready, self.config.extensions.log_page_problems) };
+                let dir = dir.unwrap_or_else(|err| {
+                    crate::log::line("extensions", format!("{}: couldn't put Valerie's Chrome fixes in front of it: {err:#}", e.name));
+                    e.dir.clone()
+                });
                 self.ext_loading += 1;
                 let (p, name) = (self.proxy.clone(), e.name.clone());
-                crate::extensions::load(e.name.clone(), &e.dir, e.appex, self.config.extensions.web_inspector, move |result| send(&p, UserEvent::ExtensionLoaded { name, result, announce }));
+                crate::extensions::load(e.name.clone(), &dir, e.appex, self.config.extensions.web_inspector, move |result| send(&p, UserEvent::ExtensionLoaded { name, result, announce }));
             } else if !self.ext_asking {
                 self.ext_asking = true;
                 let wants = if e.wants.is_empty() { "nothing special".to_string() } else { e.wants.iter().take(12).cloned().collect::<Vec<_>>().join(", ") };
