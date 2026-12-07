@@ -1722,6 +1722,7 @@ impl App {
         // Logins from the bare binary come along the first time Valerie runs as an app (before any page exists).
         let names: Vec<String> = config.profiles.iter().map(|p| p.name.clone()).collect();
         platform::merge_bare_logins(&config::data_dir().join("logins-merged-from-bare-binary.txt"), &names);
+        crate::extensions::forget_saved_backgrounds();
         trace("  window");
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         let full = rect(0.0, 0.0, size.width, size.height);

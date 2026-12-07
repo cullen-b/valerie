@@ -91,6 +91,11 @@ pub fn answer(name: &str, ctx: *mut AnyObject, url: &str, ask: &dyn Fn(crate::ex
     let text = |k: &str| args[k].as_str().unwrap_or("").to_string();
     match what.as_str() {
         "idle" => json!({ "state": idle_state(args["threshold"].as_f64().unwrap_or(60.0)) }),
+        // extensions.log_page_problems: WebKit on macOS 26 doesn't list errors from extension pages and workers, so the shim sends them.
+        "log" => {
+            crate::log::line("extensions", format!("{name}: {}", text("text").chars().take(500).collect::<String>()));
+            json!({ "ok": true })
+        }
         "clipboard_read" if asks_for(ctx, "clipboardRead") => unsafe {
             let s: *mut NSString = msg_send![pasteboard(), stringForType: &*NSString::from_str("public.utf8-plain-text")];
             json!({ "text": if s.is_null() { String::new() } else { (*s).to_string() } })

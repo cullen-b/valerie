@@ -10,20 +10,33 @@
     if (Symbol[name] === undefined) Object.defineProperty(Symbol, name, { value: Symbol.for("Symbol." + name) });
   }
 
-  // extensions.log_page_problems: say in Valerie's log why a popup or page doesn't come up. Uncaught errors already reach
-  // the log through WebKit's list of extension errors, so these are thrown from a timer to get there too.
-  if ("__VALERIE_LOG_PAGES__" === "true" && typeof document !== "undefined") {
-    let left = 20;
-    const report = (what) => left-- > 0 && setTimeout(() => { throw new Error("Valerie: " + location.pathname + location.hash + ": " + what); });
+  // extensions.log_page_problems: say in Valerie's log why a popup, page or the background doesn't work. Sent to Valerie
+  // (`ask("log")`, below); where that can't go, thrown from a timer so WebKit's list of extension errors gets it.
+  if ("__VALERIE_LOG_PAGES__" === "true") {
+    let left = 30;
+    const where = typeof document !== "undefined" ? location.pathname + location.hash : "background";
+    const report = (what) => {
+      if (left-- <= 0) return;
+      const text = "Valerie: " + where + ": " + what;
+      const thrown = () => setTimeout(() => { throw new Error(text); });
+      try { ask("log", { text }).catch(thrown); } catch (_) { thrown(); } // `ask` isn't set up until this script ends
+    };
+    const said = (a) => a.map((x) => {
+      if (x && x.stack) return x + " at " + x.stack.split("\n")[0];
+      if (x && typeof x === "object" && (x.message || x.name)) return (x.name || "Error") + ": " + x.message;
+      if (x && typeof x === "object") { try { const j = JSON.stringify(x); if (j !== "{}") return j; } catch (_) {} return Object.prototype.toString.call(x); }
+      return String(x);
+    }).join(" ");
     addEventListener("error", (e) => {
       const t = e.target;
       if (t && t !== root && (t.src || t.href)) report("couldn't load " + (t.src || t.href));
+      else if ((e.error || e.message) && !String(e.message || "").includes("Valerie: ")) report("error: " + said([e.error || e.message]));
     }, true);
-    addEventListener("unhandledrejection", (e) => {
-      const r = e.reason;
-      report("a promise failed: " + (r && r.stack ? r + " at " + r.stack.split("\n")[0] : String(r)));
-    });
-    setTimeout(() => {
+    addEventListener("unhandledrejection", (e) => report("a promise failed: " + said([e.reason])));
+    // Extensions log their own failures with console.error (Bitwarden's LogService does) and carry on.
+    const error = console.error;
+    console.error = function (...a) { report("console.error: " + said(a)); return error.apply(this, a); };
+    if (typeof document !== "undefined") setTimeout(() => {
       const b = document.body;
       if (!b || (!b.innerText.trim() && b.querySelector("#loading, [class*=spin], [class*=loading]"))) report("still on its loading screen after 15 seconds");
     }, 15000);

@@ -255,6 +255,34 @@ mod mac {
         LOADED.with(|l| l.borrow().iter().map(|(n, _)| n.clone()).collect())
     }
 
+    /// WebKit on macOS 26 keeps each extension's background service worker and runs that saved copy instead of the
+    /// extension's files, and can't replace it, so updates and Valerie's fixes never reach it (Bitwarden's popup spun
+    /// forever on a worker saved before them). Drop the saved workers before WebKit starts, so each launch registers the
+    /// background afresh from the folder. Only the ServiceWorkers folder goes: the extension's own storage stays.
+    pub fn forget_saved_backgrounds() {
+        let id: Option<String> = unsafe {
+            let b: *mut AnyObject = msg_send![objc2::class!(NSBundle), mainBundle];
+            let id: *mut NSString = msg_send![b, bundleIdentifier];
+            (!id.is_null()).then(|| (*id).to_string())
+        };
+        let folder = id.or_else(|| std::env::current_exe().ok()?.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let (Some(home), Some(folder)) = (dirs::home_dir(), folder) else { return };
+        let root = home.join("Library/WebKit").join(folder).join("WebsiteData/Default");
+        let mut dropped = 0;
+        for top in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+            for d in std::fs::read_dir(top.path()).into_iter().flatten().flatten() {
+                let (origin, workers) = (d.path().join("origin"), d.path().join("ServiceWorkers"));
+                let extension = std::fs::read(&origin).is_ok_and(|b| b.windows(16).any(|w| w == b"webkit-extension"));
+                if extension && workers.is_dir() && std::fs::remove_dir_all(&workers).is_ok() {
+                    dropped += 1;
+                }
+            }
+        }
+        if dropped > 0 {
+            crate::log::line("extensions", format!("dropped {dropped} saved background worker(s), so backgrounds start from their folders"));
+        }
+    }
+
     fn controller() -> Option<Retained<AnyObject>> {
         let cls = AnyClass::get(c"WKWebExtensionController")?;
         CONTROLLER.with(|c| {
@@ -798,6 +826,16 @@ mod mac {
                 if !ok {
                     return done(Err(describe(error)));
                 }
+                // Start its background now, and say in the log when WebKit can't (its pages then wait on it forever).
+                let has_bg: bool = msg_send![ext, hasBackgroundContent];
+                if has_bg {
+                    let who = name.clone();
+                    let started = block2::RcBlock::new(move |err: *mut AnyObject| {
+                        let what = if err.is_null() { "background started".to_string() } else { format!("background didn't start: {}", describe(err)) };
+                        crate::log::line("extensions", format!("{who}: {what}"));
+                    });
+                    let _: () = msg_send![&*ctx, loadBackgroundContentWithCompletionHandler: &*started];
+                }
                 crate::ext_more::loaded(&name, Retained::as_ptr(&ctx) as *mut AnyObject, shimmed);
                 LOADED.with(|l| l.borrow_mut().push((name, ctx)));
                 done(Ok(()))
@@ -962,6 +1000,7 @@ mod other {
     pub fn sync(_seen: &[super::Seen], _active: Option<u64>) {}
     pub fn log_errors() {}
     pub fn permission_answer(_reply: u64, _allowed: bool) {}
+    pub fn forget_saved_backgrounds() {}
 }
 
 #[cfg(not(target_os = "macos"))]
