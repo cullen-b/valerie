@@ -37,8 +37,36 @@ jobs:
         # Same rule as scripts/bundle-macos.sh: major.minor from Cargo.toml, then the commit count.
         run: echo "version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2 | cut -d. -f1-2).$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
 
-  macos:
+  # Tests run beside the builds; publish waits for both.
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+
+  # Apple silicon and Intel compile at the same time on two machines; the macos job joins them into one app.
+  build:
     needs: version
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    runs-on: macos-latest
+    env:
+      VALERIE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "${{ matrix.target }}" }
+      - uses: Swatinem/rust-cache@v2
+        with: { key: "${{ matrix.target }}" }
+      - run: VALERIE_BUILD="$(git rev-parse --short HEAD)" cargo build --release --locked --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with: { name: "bin-${{ matrix.target }}", path: "target/${{ matrix.target }}/release/valerie" }
+
+  macos:
+    needs: [version, build]
     runs-on: macos-latest
     env:
       VALERIE_VERSION: ${{ needs.version.outputs.version }}
@@ -50,11 +78,8 @@ jobs:
       VALERIE_NOTARY_TEAM: 69JL3L3WVB
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked
+      - uses: actions/download-artifact@v4
+        with: { pattern: "bin-*", path: bins }
       - name: Signing key
         env:
           P12: ${{ env.MACOS_SIGNER == 'developer-id' && secrets.MACOS_DEVELOPER_ID_P12 || secrets.MACOS_SIGNING_P12 }}
@@ -89,7 +114,7 @@ jobs:
             echo "VALERIE_SIGN_IDENTITY=Valerie Release" >> "$GITHUB_ENV"
           fi
       - name: Build Valerie.app (Apple silicon + Intel)
-        run: VALERIE_UNIVERSAL=1 ./scripts/bundle-macos.sh
+        run: VALERIE_PREBUILT=bins ./scripts/bundle-macos.sh
       - name: Check the signature updates are checked against
         run: |
           codesign -d -r- target/Valerie.app 2>&1 | grep designated
@@ -136,7 +161,7 @@ jobs:
       - run: scripts/smoke-macos.sh "$RUNNER_TEMP/app/Valerie.app"
 
   publish:
-    needs: [version, macos, smoke]
+    needs: [version, test, macos, smoke]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -145,7 +170,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
+        with: { name: macos, path: dist }
       - name: Release notes (commits since the last release; for stable, since the last stable one)
         run: |
           if [ "$PUBLISH_TO" = stable ]; then PREV=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true); fi

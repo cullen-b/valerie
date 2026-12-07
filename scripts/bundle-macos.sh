@@ -12,7 +12,11 @@ VERSION="$VALERIE_VERSION"
 APP=target/Valerie.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-if [ -n "${VALERIE_UNIVERSAL:-}" ]; then
+if [ -n "${VALERIE_PREBUILT:-}" ]; then
+  # Releases: the Apple silicon and Intel binaries CI built side by side (one folder each under this one), joined.
+  lipo -create -output "$APP/Contents/MacOS/valerie" "$VALERIE_PREBUILT"/*/valerie
+  chmod +x "$APP/Contents/MacOS/valerie"
+elif [ -n "${VALERIE_UNIVERSAL:-}" ]; then
   # One app for Apple silicon and Intel Macs (releases).
   cargo build --release --locked --target aarch64-apple-darwin
   cargo build --release --locked --target x86_64-apple-darwin
