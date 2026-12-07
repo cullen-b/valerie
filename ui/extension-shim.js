@@ -50,8 +50,15 @@
   const manifest = (() => { try { return api.runtime.getManifest() || {}; } catch (_) { return {}; } })();
   const wants = new Set(manifest.permissions || []);
   const pageURL = (p) => { try { return api.runtime.getURL(p); } catch (_) { return p; } };
+  // An older Valerie running this newer shim opens the address as a real tab: close it and stop asking.
+  let unanswered = false;
+  const opened = (tab) => {
+    unanswered = true;
+    try { if (tab && tab.id !== undefined) api.tabs.remove(tab.id); } catch (_) {}
+    throw new Error("Valerie can't do that here");
+  };
   const ask = (what, args) => {
-    if (!create) return Promise.reject(new Error("Valerie can't do that here"));
+    if (!create || unanswered) return Promise.reject(new Error("Valerie can't do that here"));
     const url = "https://valerie.invalid/" + what + "?q=" + encodeURIComponent(JSON.stringify(args || {}));
     const answer = (e) => {
       const m = /VALERIE_REPLY:([\s\S]*):VALERIE_END/.exec((e && e.message) || "");
@@ -59,7 +66,7 @@
       if (r.error) throw new Error(r.error);
       return r;
     };
-    try { return Promise.resolve(create({ url, active: false })).then(() => ({}), answer); } catch (e) { return Promise.reject(e); }
+    try { return Promise.resolve(create({ url, active: false })).then(opened, answer); } catch (e) { return Promise.reject(e); }
   };
   // Chrome's style: a callback as the last argument, or a promise without one.
   const both = (p, cb) => {
