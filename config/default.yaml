@@ -342,6 +342,7 @@ find:
   whole_words: false       # find starts out matching whole words only ("pay" doesn't find "display"). true | false
   option_buttons: true     # Aa (match case) and W (whole words) buttons in the find bar; Alt+C and Alt+W switch them
                            # either way (Option on a Mac). true | false
+  close_button: true       # an ✕ at the right end of the find bar that closes it (Esc closes it either way). true | false
 
 
 # --------------------------------------------------------------------------------------------------------------

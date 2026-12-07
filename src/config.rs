@@ -413,6 +413,7 @@ pub struct FindConfig {
     pub match_case: bool,
     pub whole_words: bool,
     pub option_buttons: bool,
+    pub close_button: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

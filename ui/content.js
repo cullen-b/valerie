@@ -634,6 +634,9 @@ function ui() {
     .find .opt:hover { color: rgba(255,255,255,.8); }
     .find .opt.on { background: rgba(255,255,255,.18); color: #fff; }
     .find.question .opt { display: none; }
+    .find .close { all: unset; display: grid; place-items: center; width: 18px; height: 18px; margin-left: 2px; border-radius: 5px; color: rgba(255,255,255,.45);
+                   font-size: 10px; cursor: default; user-select: none; }
+    .find .close:hover { background: rgba(255,255,255,.12); color: #fff; }
     .swipe-x { position: fixed; left: 0; top: 50%; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: rgba(28,28,32,.82); color: #fff; font: 22px/1 -apple-system, system-ui; pointer-events: none; transition: background .12s; }
     .swipe-x.ready { background: ${cfg.accent || "#9d8cff"}; }
     .loadbar { position: fixed; top: 0; left: 0; height: 2px; width: 0; background: ${cfg.accent || "#9d8cff"}; box-shadow: 0 0 6px ${cfg.accent || "#9d8cff"};
@@ -1696,7 +1699,14 @@ function openFind(initial) {
       return b;
     };
     const opts = f.option_buttons === false ? [] : [opt("matchCase", "Aa", "Match case (" + alt + "C)"), opt("wholeWords", "W", "Whole words (" + alt + "W)")];
-    fnd.bar.append(fnd.input, fnd.count, ...opts, fnd.ask);
+    const close = [];
+    if (f.close_button !== false) {
+      const x = document.createElement("button"); x.type = "button"; x.tabIndex = -1; x.className = "close"; x.textContent = "✕";
+      x.title = "Close"; x.setAttribute("aria-label", "Close find bar");
+      x.addEventListener("mousedown", (e) => { e.preventDefault(); closeAnswer(); closeFind(); });
+      close.push(x);
+    }
+    fnd.bar.append(fnd.input, fnd.count, ...opts, fnd.ask, ...close);
     root.appendChild(fnd.bar);
     enter(fnd.bar, "find_bar", [{ opacity: 0, transform: "translateY(-8px)" }, { opacity: 1, transform: "none" }], 140);
     fnd.input.addEventListener("keydown", (e) => {
