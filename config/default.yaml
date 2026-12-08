@@ -446,7 +446,7 @@ chats:
                            # cursor | hermes. Valerie's own chats count as the app they talk to. [] = every app's
   other_apps:              # chats from the AI apps on this computer, listed in the Chats sidebar beside Valerie's own.
                            # Open one to carry on in Valerie: the same app answers, in the same conversation
-    enabled: true          # true | false
+    enabled: false         # true | false (false = the Chats sidebar lists only Valerie's own chats)
     apps: [claude, codex, opencode, t3]  # which apps' chats to list. any of: claude (Claude Code) | codex | opencode |
                            # t3 (T3 Code)
     recent: 25             # how many of each app's newest chats are listed; the search box finds all the older ones
