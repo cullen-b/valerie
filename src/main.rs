@@ -217,6 +217,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["previous", "neighbor"].contains(&c.tabs.after_close.as_str()) {
                 problems.push(format!("tabs: after_close is {:?}; use previous or neighbor", c.tabs.after_close));
             }
+            if !["open", "all"].contains(&c.tabs.next_tab.as_str()) {
+                problems.push(format!("tabs: next_tab is {:?}; use open or all", c.tabs.next_tab));
+            }
             if !["here", "editor"].contains(&c.pages.markdown_edit.as_str()) {
                 problems.push(format!("pages: markdown_edit is {:?}; use here or editor", c.pages.markdown_edit));
             }

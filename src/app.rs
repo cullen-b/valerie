@@ -8268,7 +8268,15 @@ impl App {
                 self.activate(tab)
             }
             Command::NextTab | Command::PrevTab => {
-                let list = self.cycle_list();
+                let mut list = self.cycle_list();
+                if self.config.tabs.next_tab == "open" {
+                    let active = self.state.active_tab();
+                    let open: Vec<TabId> = list.iter().copied().filter(|t| Some(*t) == active || self.tab_loaded(*t)).collect();
+                    // With no other open tab, step through them all rather than stand still.
+                    if open.len() > 1 {
+                        list = open;
+                    }
+                }
                 if list.is_empty() {
                     return;
                 }

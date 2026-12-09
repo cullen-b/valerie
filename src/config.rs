@@ -481,6 +481,7 @@ pub struct TabsConfig {
     pub undo_close: bool,
     pub close_window_when_empty: bool,
     pub after_close: String,
+    pub next_tab: String,
     pub zoom: String,
     pub default_zoom: f64,
     pub zoom_step: f64,
