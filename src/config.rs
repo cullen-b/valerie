@@ -380,6 +380,8 @@ pub struct SidebarConfig {
     pub drag_to_edge_ms: f64,
     pub reorder_spaces: bool,
     pub split_rows: bool,
+    /// "each" | "one"
+    pub split_row_buttons: String,
     /// "hover" | "always" | "never" (true and false from older settings files mean always and never).
     #[serde(deserialize_with = "title_scroll_mode")]
     pub scroll_long_titles: String,

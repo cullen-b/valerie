@@ -220,6 +220,8 @@ sidebar:
   reorder_spaces: true     # drag a space's button along the bottom of the sidebar to change the order of your spaces. true | false
   split_rows: true         # tabs in split view show as one row (one wide tile among pinned icons) that you drag, pin
                            # and keep as one. false = separate rows, marked with a bar. true | false
+  split_row_buttons: each  # buttons on a split-view row: each (a × per page closes just that page, and a button between
+                           # them ends split view) | one (one × closes both pages)
   scroll_long_titles: hover # a tab title too long for its row ends in "…" and scrolls sideways like a stock ticker:
                            # one of: hover (while the pointer is on it) | always | never
   title_scroll_speed: 30   # how fast those titles scroll, pixels per second (5 slow … 200 fast)

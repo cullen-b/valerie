@@ -106,6 +106,26 @@ body.pointer .tile:hover .x.minus { display: grid; } body.pointer .tile .x.minus
 .splitrow .half { flex: 1; min-width: 0; height: calc(100% - 8px); display: flex; align-items: center; gap: 8px; padding: 0 7px;
   border-radius: calc(var(--tab-h) * .2); transition: background .12s; }
 .splitrow .sep { flex: none; width: 1px; height: 40%; background: var(--line); }
+/* split_row_buttons: each: a × per page, and a button between them that ends split view; resting on it parts the halves */
+.splitrow .half .x { margin-left: auto; margin-right: -4px; }
+.splitrow .mid { flex: none; width: 18px; height: 70%; display: grid; place-items: center; position: relative; border-radius: 6px; color: var(--fg-dim); cursor: default; }
+.splitrow .mid::before { content: ""; position: absolute; left: 50%; top: 22%; bottom: 22%; width: 1px; background: var(--line);
+  transition: transform .2s ease, opacity .15s ease; }
+.splitrow .mid svg { width: 14px; height: 14px; opacity: 0; transform: scale(.7); transition: opacity .15s ease, transform .2s cubic-bezier(.34,1.56,.64,1); }
+.splitrow .mid svg path { transition: transform .25s cubic-bezier(.34,1.56,.64,1); }
+body.pointer .splitrow:hover .mid::before { opacity: 0; transform: scaleY(.3); }
+body.pointer .splitrow:hover .mid svg { opacity: 1; transform: none; }
+body.pointer .splitrow .mid:hover { color: var(--fg); background: var(--hover); }
+body.pointer .splitrow .mid:hover .l { transform: translateX(-1.5px); }
+body.pointer .splitrow .mid:hover .r { transform: translateX(1.5px); }
+.splitrow .mid svg .c { opacity: .55; }
+.splitrow .half { transition: background .12s, transform .28s cubic-bezier(.34,1.56,.64,1), box-shadow .2s ease; }
+body.pointer .splitrow:has(.mid:hover) .half { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); }
+body.pointer .splitrow:has(.mid:hover) .half:first-child { transform: translateX(-3px) rotate(-1deg); }
+body.pointer .splitrow:has(.mid:hover) .half:last-of-type { transform: translateX(3px) rotate(1deg); }
+body.dragging .splitrow .mid svg { display: none; }
+@media (prefers-reduced-motion: reduce) { .splitrow .half, .splitrow .mid svg, .splitrow .mid svg path { transition: none; }
+  body.pointer .splitrow:has(.mid:hover) .half { transform: none !important; } }
 .splitrow.active .half.focused { background: var(--hover); }
 body.pointer .splitrow .half:hover { background: var(--hover); }
 .half.unloaded .title { color: var(--fg-dim); }
@@ -182,7 +202,7 @@ body.size-compact .grid { grid-template-columns: 1fr; gap: 6px; }
 body.size-compact .tile { height: 40px; }
 body.size-compact .row { justify-content: center; padding: 0; gap: 0; }
 body.size-compact .splitrow .half { justify-content: center; padding: 0; }
-body.size-compact .splitrow .sep { display: none; }
+body.size-compact .splitrow .sep, body.size-compact .splitrow .mid { display: none; }
 body.size-compact .splittile { grid-column: auto !important; }
 body.size-compact .row img.ico, body.size-compact .row .letter { width: calc(var(--tab-icon) + 2px); height: calc(var(--tab-icon) + 2px); }
 body.size-compact .folder .kids { padding-left: 0; }
@@ -1004,18 +1024,43 @@ function splitHalf(t, key, label) {
   preloadOnHover(h, t);
   return h;
 }
-// A split-view group (sidebar.split_rows) as one row: it drags, pins and keeps as one; × closes its pages.
+// The button between a split row's halves that ends split view (sidebar.split_row_buttons: each).
+function unsplitButton(tab) {
+  const b = el("div", "mid"), ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("fill", "none"); svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.6"); svg.setAttribute("stroke-linecap", "round"); svg.setAttribute("stroke-linejoin", "round");
+  [["c", "M8 3v10"], ["l", "M4 5.5 1.5 8 4 10.5M1.5 8h4"], ["r", "M12 5.5 14.5 8 12 10.5M14.5 8h-4"]].forEach(([c, d]) => {
+    const p = document.createElementNS(ns, "path"); p.setAttribute("class", c); p.setAttribute("d", d); svg.append(p);
+  });
+  b.append(svg); b.title = "Close Split View";
+  b.onclick = (e) => { e.stopPropagation(); cmd({ cmd: "unsplit", tab }); };
+  return b;
+}
+// A split-view group (sidebar.split_rows) as one row: it drags, pins and keeps as one. With split_row_buttons: each, a ×
+// on each side closes just that page and the button between them ends split view; with one, a single × closes both.
 function splitRow(tabs, list, index, span) {
   const key = "t" + tabs[0].id, r = el("div", "row splitrow");
   r.classList.toggle("active", tabs.some(isActive));
-  tabs.forEach((t, k) => { if (k) r.append(el("div", "sep")); r.append(splitHalf(t, key, true)); });
+  const each = S.sidebar.split_row_buttons !== "one";
+  tabs.forEach((t, k) => {
+    if (k) r.append(each ? unsplitButton(t.id) : el("div", "sep"));
+    const h = r.appendChild(splitHalf(t, key, true));
+    if (!each) return;
+    const minus = t.pinned && S.sidebar.minus_for_saved_tabs !== false;
+    if (minus && !t.loaded) return;
+    const x = el("div", "x" + (minus ? " minus" : ""), minus ? "−" : "×");
+    x.title = minus ? "Close (keeps it in the sidebar)" : "Close";
+    x.onclick = (e) => { e.stopPropagation(); closeHere([t.id]); };
+    h.append(x);
+  });
+  pickable(r, key);
+  source(r, tabs[0].id, list, index, tabs.map((t) => t.id), span);
+  if (each) return r;
   const pinned = tabs[0].pinned, minus = pinned && S.sidebar.minus_for_saved_tabs !== false;
   const x = el("div", "x" + (minus ? " minus" : ""), minus ? "−" : "×");
   x.title = pinned ? "Close (keeps them in the sidebar)" : "Close both";
   x.onclick = (e) => { e.stopPropagation(); closeHere(tabs.map((t) => t.id)); };
   if (!(minus && !tabs.some((t) => t.loaded))) r.append(x);
-  pickable(r, key);
-  source(r, tabs[0].id, list, index, tabs.map((t) => t.id), span);
   return r;
 }
 // The same among the pinned icons: one wide tile with a side per page.

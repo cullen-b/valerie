@@ -136,6 +136,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["card", "plain"].contains(&c.sidebar.folder_style.as_str()) {
                 problems.push(format!("sidebar: folder_style is {:?}; use card or plain", c.sidebar.folder_style));
             }
+            if !["each", "one"].contains(&c.sidebar.split_row_buttons.as_str()) {
+                problems.push(format!("sidebar: split_row_buttons is {:?}; use each or one", c.sidebar.split_row_buttons));
+            }
             if !["folder", "icons"].contains(&c.sidebar.compact_pinned.as_str()) {
                 problems.push(format!("sidebar: compact_pinned is {:?}; use folder or icons", c.sidebar.compact_pinned));
             }
