@@ -333,6 +333,7 @@ pub struct SidebarConfig {
     pub folder_minus: bool,
     pub close_folder_with_last_tab: bool,
     pub open_folder_of_active_tab: bool,
+    pub folded_folders_show_open_tabs: bool,
     pub closed_tab_goes_home: bool,
     pub folder_animation: String,
     pub folder_animation_ms: f64,

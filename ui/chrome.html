@@ -125,6 +125,8 @@ img.ico, .letter { width: 16px; height: 16px; flex: none; border-radius: 4px; }
 .folder .kids { padding-left: 14px; display: none; }
 .folder.open > .kids { display: block; }
 .folder .kids.folding { display: block; overflow: hidden; position: relative; }
+.folder.peek > .kids { display: block; }
+.folder.peek > .kids:not(.folding) > :not(.awake), .folder .kids.peekm > :not(.awake) { display: none !important; }
 .folder.measuring, .folder.measuring * { transition: none !important; }
 .divider { display: flex; align-items: center; margin: 10px 4px 6px; color: var(--fg-dim); font-size: 11px; min-height: 14px; }
 .divider span { padding: 0 8px; white-space: nowrap; }
@@ -312,9 +314,9 @@ body.size-compact #needs { justify-content: center; padding: 0; }
 body.size-compact #needs .what, body.size-compact #needs .n { display: none; }
 @media (prefers-reduced-motion: reduce) { #needs i { animation: none; } }
 /* sidebar.folder_style: card. An open folder is a rounded card; folded up, it's a plain row (sidebar.folder_preview adds icons and a count) */
-body.folders-card .folder.open { background: var(--tile); }
+body.folders-card .folder.open, body.folders-card .folder.peek { background: var(--tile); }
 body.folders-card .folder { border-radius: calc(var(--tab-h) * .32); padding: 0 2px; margin: 0; }
-body.folders-card .folder.open { padding: 2px; margin: 5px 0; }
+body.folders-card .folder.open, body.folders-card .folder.peek { padding: 2px; margin: 5px 0; }
 body.folders-card .folder .folder { background: none; padding: 0; margin: 0; border-radius: 0; }
 body.folders-card .folder .kids { padding-left: 0; }
 body.folders-card .folder .folder .kids { padding-left: 14px; }
@@ -1091,7 +1093,13 @@ function folderEl(n, section = "pinned", list = section, index = 0, around = { s
   const next = iconsAround && S.pinned.slice(index + 1).every((x) => x.type !== "folder") ? afterPinned : null;
   zone(r, { kind: "folder", list, index, open: n.open, at: f, payload: around, into: { ...inside, list: inner }, iconsAround, next });
   const kids = el("div", "kids");
-  eachRun(n.children, (r) => kids.append(r.folder ? folderEl(r.folder, section, inner, r.i, inside) : runRow(r, inner, inside)));
+  eachRun(n.children, (r) => {
+    const row = r.folder ? folderEl(r.folder, section, inner, r.i, inside) : runRow(r, inner, inside);
+    // sidebar.folded_folders_show_open_tabs: rows holding an open tab stay in sight when the folder folds up.
+    if ((r.folder ? flat(r.folder.children) : r.tabs || [r.t]).some((t) => t.loaded)) row.classList.add("awake");
+    kids.append(row);
+  });
+  if (!n.open && S.sidebar.folded_folders_show_open_tabs !== false && kids.querySelector(":scope > .awake")) f.classList.add("peek");
   f.append(r, kids);
   folderNow.set(n.id, n.open);
   const was = folderSeen.get(n.id);
@@ -1127,7 +1135,18 @@ function foldAnimate(id, a, row, kids) {
     an.currentTime = at;
     return an;
   };
-  const main = run(kids, [{ height: h + "px" }, { height: "0px" }]);
+  // Folded up, a folder may still show its open tabs (sidebar.folded_folders_show_open_tabs): shrink to just those.
+  const peek = S.sidebar.folded_folders_show_open_tabs !== false && kids.querySelector(":scope > .awake");
+  const tops = new Map();
+  let end = 0;
+  if (peek) {
+    for (const c of kids.children) tops.set(c, c.offsetTop);
+    kids.classList.add("peekm");
+    end = kids.offsetHeight;
+    for (const c of kids.children) if (c.classList.contains("awake")) tops.set(c, c.offsetTop - tops.get(c));
+    kids.classList.remove("peekm");
+  }
+  const main = run(kids, [{ height: h + "px" }, { height: end + "px" }]);
   // The card's margin, padding and background differ when open; ease them too so the folder row doesn't jump.
   const f = kids.parentNode, box = ["marginTop", "marginBottom", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight", "backgroundColor"];
   const read = () => { const cs = getComputedStyle(f); return Object.fromEntries(box.map((p) => [p, cs[p]])); };
@@ -1136,7 +1155,8 @@ function foldAnimate(id, a, row, kids) {
   f.classList.remove("measuring");
   if (box.some((p) => cur[p] !== other[p])) run(f, a.open ? [cur, other] : [other, cur]);
   for (const c of kids.children) {
-    if (style === "slide") {
+    if (peek && c.classList.contains("awake")) run(c, [{ transform: "none" }, { transform: `translateY(${tops.get(c)}px)` }]);
+    else if (style === "slide") {
       const lift = c.offsetTop + c.offsetHeight;
       run(c, [{ transform: "none", opacity: 1 }, { opacity: 1, offset: 0.45 }, { transform: `translateY(${-lift}px) scale(.94)`, opacity: 0 }]);
     } else run(c, [{ opacity: 1 }, { opacity: 0 }]);

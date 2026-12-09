@@ -153,6 +153,8 @@ sidebar:
   close_folder_with_last_tab: true # closing (−) the last open tab in a folder also folds the folder up. false = it stays open
   open_folder_of_active_tab: true # going to a tab inside a folded-up folder (command bar, switcher, a link) opens the folder
                            # so you can see where the tab lives. false = folders stay as they are
+  folded_folders_show_open_tabs: true # folding up a folder keeps its open tabs showing under it; only the closed ones
+                           # fold away. false = folding hides every tab in it
   closed_tab_goes_home: true # closing (−) a pinned or kept tab sends it back to its pinned page, so opening it again starts
                            # there. false = it reopens on the page you were last on
   folder_animation: slide  # how a folder opens and folds up. one of: slide (its tabs slide up into the folder and back
