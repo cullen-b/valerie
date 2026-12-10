@@ -2760,7 +2760,9 @@ document.addEventListener("input", (e) => {
 }, true);
 let lastSent = "";
 function captureCredential(scope) {
-  const pw = [...((scope && scope !== document && scope.querySelectorAll) ? scope.querySelectorAll("input[type=password]") : pwFields())].find((p) => p.value);
+  const filled = [...((scope && scope !== document && scope.querySelectorAll) ? scope.querySelectorAll("input[type=password]") : pwFields())].filter((p) => p.value);
+  // A change-password form (current, new, confirm): the new one is what to save.
+  const pw = filled.find((p) => /\bnew-password\b/i.test(p.autocomplete || "")) || (filled.length > 1 ? filled[filled.length - 1] : filled[0]);
   if (!pw) return;
   const uf = userFieldFor(pw);
   let username = uf && uf.value;
@@ -2805,20 +2807,20 @@ function helpBar(who, note, nonce, choices) {
 }
 function helpBarClose() { if (helpBox) promptOut(helpBox); helpBox = null; }
 
-function offerSave(host, username, nonce, vaults) {
+function offerSave(host, username, nonce, vaults, update) {
   // Windows can get here before the new page has any HTML to show this on.
-  if (!document.documentElement) return document.addEventListener("DOMContentLoaded", () => offerSave(host, username, nonce, vaults), { once: true });
+  if (!document.documentElement) return document.addEventListener("DOMContentLoaded", () => offerSave(host, username, nonce, vaults, update), { once: true });
   if (offered === nonce) return;
   offered = nonce;
   const box = document.createElement("div"); box.className = "save";
-  const p = document.createElement("p"); p.textContent = tr("Save password" + (username ? " for " + username : "") + " on " + host + "?");
+  const p = document.createElement("p"); p.textContent = tr((update ? "Update saved password" : "Save password") + (username ? " for " + username : "") + " on " + host + "?");
   box.append(p);
   const button = (label, cls, msg) => {
     const b = document.createElement("button"); b.textContent = tr(label); if (cls) b.className = cls;
     b.addEventListener("click", (e) => { if (!e.isTrusted) return; promptOut(box); if (msg) post(msg); });
     box.append(b);
   };
-  button("Save", "primary", { t: "save_password", nonce, vault: vaults[0] });
+  button(update ? "Update" : "Save", "primary", { t: "save_password", nonce, vault: vaults[0] });
   vaults.slice(1).forEach((v) => button("Save to " + v, "", { t: "save_password", nonce, vault: v }));
   button("Never", "", { t: "never_password", nonce });
   button("Not now", "", { t: "dismiss_password", nonce });

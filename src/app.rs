@@ -6958,7 +6958,9 @@ impl App {
             return crate::log::line("passwords", "not offering to save: the page changed or too much time passed");
         }
         let host = url::Url::parse(&p.origin).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
-        let args = json!([host, p.username, p.nonce, self.vaults_for_target(p.target)]);
+        let vaults = self.vaults_for_target(p.target);
+        let update = passwords::list(&vaults).iter().any(|e| e.origin == p.origin && e.username == p.username);
+        let args = json!([host, p.username, p.nonce, vaults, update]);
         if let Some(v) = self.view_for(p.target) {
             let _ = v.evaluate_script(&format!("window.__valerie && __valerie.offerSave(...{args})"));
         }
@@ -7087,7 +7089,13 @@ impl App {
                     return;
                 }
                 let vaults = self.vaults_for_target(target);
-                let saved: Vec<passwords::Entry> = passwords::list(&vaults).into_iter().filter(|e| e.origin == origin && e.username == username).collect();
+                let here: Vec<passwords::Entry> = passwords::list(&vaults).into_iter().filter(|e| e.origin == origin).collect();
+                // Change-password pages often show no username: with one login saved here, it's that one's new password.
+                let username = match here.as_slice() {
+                    [only] if username.is_empty() => only.username.as_str(),
+                    _ => username,
+                };
+                let saved: Vec<passwords::Entry> = here.iter().filter(|e| e.username == username).cloned().collect();
                 let (username, password) = (username.to_string(), password.to_string());
                 if saved.is_empty() {
                     return self.credential_checked(target, origin, username, password, false);
@@ -7116,6 +7124,14 @@ impl App {
                 let vault = m["vault"].as_str().unwrap_or_default().to_string();
                 if !self.vaults_for_target(target).contains(&vault) {
                     return;
+                }
+                // A remembered pick for this site now fills the login just saved, not the one it replaces.
+                let key = self.password_choice_key(target, &p.origin);
+                if let Some(c) = self.state.password_choice.get_mut(&key) {
+                    if (c.vault.as_str(), c.username.as_str()) != (vault.as_str(), p.username.as_str()) {
+                        (c.vault, c.username) = (vault.clone(), p.username.clone());
+                        self.dirty = true;
+                    }
                 }
                 // The system's store may stop to ask something (unlock the keyring, say), and the browser shouldn't freeze meanwhile.
                 let proxy = self.proxy.clone();
