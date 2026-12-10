@@ -1214,6 +1214,10 @@ fn hint_timeout_default() -> u64 {
     30
 }
 
+fn ff_prepare_tabs_default() -> usize {
+    10
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VimConfig {
     pub enabled: bool,
@@ -1237,6 +1241,10 @@ pub struct VimConfig {
     pub hint_timeout: u64,
     #[serde(default = "yes")]
     pub ff_keeps_hints: bool,
+    #[serde(default = "yes")]
+    pub ff_follows_tabs: bool,
+    #[serde(default = "ff_prepare_tabs_default")]
+    pub ff_prepare_tabs: usize,
     pub copy_zones: f64,
     pub excluded_hosts: Vec<String>,
     pub pass_at_edge: Vec<String>,

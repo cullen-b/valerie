@@ -4447,6 +4447,7 @@ impl App {
         }
         if self.state.active_tab() != Some(tab) {
             self.queue_event("tab_switched", Some(tab), None);
+            self.hints_follow(tab);
         }
         self.recent_tabs.retain(|t| *t != tab);
         self.recent_tabs.insert(0, tab);
@@ -4591,6 +4592,48 @@ impl App {
         self.focus_active();
         self.render();
         self.dirty = true;
+    }
+
+    /// Hints that stay on (ff) move with you to `tab` (vim.ff_follows_tabs), and tabs near it work out theirs ahead.
+    fn hints_follow(&mut self, tab: TabId) {
+        let Some(prev) = self.state.active_tab() else { return };
+        let Some(&(new_tab, _)) = self.hint_stay.get(&Target::Tab(prev)) else { return };
+        if !self.config.vim.ff_follows_tabs || !self.config.vim.enabled {
+            return;
+        }
+        if let Some(v) = self.views.get(&prev) {
+            let _ = v.evaluate_script("window.__valerie && __valerie.endHints()");
+        }
+        self.hint_stay.remove(&Target::Tab(prev));
+        self.hint_stay.insert(Target::Tab(tab), (new_tab, now_ms()));
+        // A sleeping tab gets them from after_load once it has loaded.
+        if let Some(v) = self.views.get(&tab) {
+            let _ = v.evaluate_script(&format!("window.__valerie && __valerie.keepHints({new_tab}, 0)"));
+        }
+        self.prepare_hints_around(tab);
+    }
+
+    /// While hints stay on in `tab`, the open tabs nearest it in tab order work out their hints ahead (vim.ff_prepare_tabs).
+    fn prepare_hints_around(&self, tab: TabId) {
+        let n = self.config.vim.ff_prepare_tabs;
+        if n == 0 || !self.config.vim.enabled {
+            return;
+        }
+        let list = self.cycle_list();
+        let Some(at) = list.iter().position(|t| *t == tab) else { return };
+        let len = list.len();
+        let mut near: Vec<(usize, TabId)> = list
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| **t != tab && self.views.contains_key(t))
+            .map(|(i, t)| (i.abs_diff(at).min(len - i.abs_diff(at)), *t))
+            .collect();
+        near.sort_by_key(|(d, _)| *d);
+        for (_, t) in near.into_iter().take(n) {
+            if let Some(v) = self.views.get(&t) {
+                let _ = v.evaluate_script("window.__valerie && __valerie.prepHints && __valerie.prepHints()");
+            }
+        }
     }
 
     /// `tabs.after_close: previous`: the tab you were on before `closed`, still open in its space.
@@ -10407,7 +10450,10 @@ impl App {
             // f hints that stay on (vim.hint_mode: stay): the page asks on start, and says when they start or stop.
             (Source::Page(target), "hint_stay") => {
                 if m["on"].as_bool() == Some(true) {
-                    self.hint_stay.insert(target, (m["new_tab"].as_bool() == Some(true), now_ms()));
+                    let fresh = self.hint_stay.insert(target, (m["new_tab"].as_bool() == Some(true), now_ms())).is_none();
+                    if let (true, Target::Tab(id)) = (fresh, target) {
+                        self.prepare_hints_around(id);
+                    }
                     if self.state.tips_shown.insert("hint_stay".into()) {
                         self.dirty = true;
                         let stop = if self.config.escape_hints { " until you press Esc" } else { "" };

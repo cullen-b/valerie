@@ -1015,13 +1015,10 @@ addEventListener("scroll", () => {
 }, { capture: true, passive: true });
 if (document.readyState === "loading") addEventListener("DOMContentLoaded", () => post({ t: "hint_stay_ask" }), { once: true });
 else post({ t: "hint_stay_ask" });
-function startHints(newTab, quiet) {
-  const t0 = performance.now();
-  if (cfg.vim.hint_mode === "stay" && (!quiet || !hintStay)) { hintStay = { newTab: !!newTab }; stayUsed(); }
+// What's clickable on screen, each with its label, in reading order.
+function labeledHintables() {
   let items = collectHintables();
-  if (!items.length) return quiet ? undefined : toast("Nothing to click");
-  const stable = cfg.vim.hint_labels !== "reading_order";
-  if (stable) {
+  if (cfg.vim.hint_labels !== "reading_order") {
     // Repeats ("Reply" on every comment) are told apart by their order on the page.
     const seen = new Map();
     for (const it of items) { const k = controlKey(it.el), c = seen.get(k) || 0; seen.set(k, c + 1); it.key = k + "#" + c; it.id = hintId(it.key); }
@@ -1031,13 +1028,40 @@ function startHints(newTab, quiet) {
   }
   // Reading order: top to bottom, then left to right, so nearby things get similar labels.
   items.sort((a, b) => Math.round(a.r.top / 8) - Math.round(b.r.top / 8) || a.r.left - b.r.left);
-  const ls = stable ? items.map((it) => it.label) : labels(items.length);
+  if (cfg.vim.hint_labels === "reading_order") { const ls = labels(items.length); items.forEach((it, i) => { it.label = ls[i]; }); }
+  return items;
+}
+// Hints worked out ahead while ff is on in another tab (vim.ff_prepare_tabs), so they show at once when you come here.
+// Any change to the page, a scroll or a resize throws them away.
+let prepped = null, prepWatch = null;
+function dropPrepped() { prepped = null; if (prepWatch) { prepWatch.disconnect(); prepWatch = null; } }
+function prepHints() {
+  if (!cfg.vim.enabled || excluded() || mode === "hints" || prepped || !document.body) return;
+  const items = labeledHintables();
+  prepped = { items, x: scrollX, y: scrollY, w: innerWidth, h: innerHeight };
+  prepWatch = new MutationObserver(dropPrepped);
+  prepWatch.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+}
+function takePrepped() {
+  const p = prepped; dropPrepped();
+  if (!p || p.x !== scrollX || p.y !== scrollY || p.w !== innerWidth || p.h !== innerHeight || !p.items.every((it) => it.el.isConnected)) return null;
+  return p.items;
+}
+addEventListener("scroll", () => { if (prepped) dropPrepped(); }, { capture: true, passive: true });
+// ff moved to another tab with you (vim.ff_follows_tabs): it ends here.
+// Valerie already knows, so nothing is sent back (a late "off" could undo a quick switch back here).
+function endHints() { clearTimeout(stayTimer); clearTimeout(idleTimer); hintStay = null; if (mode === "hints") stopHints(); }
+function startHints(newTab, quiet) {
+  const t0 = performance.now();
+  if (cfg.vim.hint_mode === "stay" && (!quiet || !hintStay)) { hintStay = { newTab: !!newTab }; stayUsed(); }
+  const items = takePrepped() || labeledHintables();
+  if (!items.length) return quiet ? undefined : toast("Nothing to click");
   const root = ui(), frag = document.createDocumentFragment();
-  hints = { newTab, typed: "", items: items.map(({ el, r, id }, i) => {
-    const d = document.createElement("div"); d.className = "hint"; d.textContent = ls[i];
+  hints = { newTab, typed: "", items: items.map(({ el, r, id, label }) => {
+    const d = document.createElement("div"); d.className = "hint"; d.textContent = label;
     d.style.transform = `translate(${Math.max(r.left - 2, 0)}px, ${Math.max(r.top - 2, 0)}px)`;
     frag.appendChild(d);
-    return { e: el, label: ls[i], d, id };
+    return { e: el, label, d, id };
   }), ms: performance.now() - t0 };
   root.appendChild(frag);
   mode = "hints";
@@ -2950,7 +2974,7 @@ Object.defineProperty(window, "__valerie", {
     api: pluginApi, pluginReply, once,
     closeFind, media, reader, request, askAction,
     notificationPermission: (s) => notifyHooks.permission(s), notificationClicked: (id) => notifyHooks.clicked(id), locationFix: (r) => locationHooks.fix(r), keyed: () => kbArm(true), ask: (q) => { openFind(q); askPage(q); },
-    configure: (c) => { if (c.edge && !cfg.edge) edgeArmedAt = performance.now() + 700; cfg = withSite(c); applyBoostCss(); applyDark(); applyUserCss(); mdTheme(); }, splitPill: (on) => { splitPill = !!on; }, shown: () => { if (releaseHeld) releaseHeld(true); }, covered: (on) => leftView(!!on), toast, find: openFind, findStep, hints: startHints, keepHints,
+    configure: (c) => { if (c.edge && !cfg.edge) edgeArmedAt = performance.now() + 700; cfg = withSite(c); applyBoostCss(); applyDark(); applyUserCss(); mdTheme(); }, splitPill: (on) => { splitPill = !!on; }, shown: () => { if (releaseHeld) releaseHeld(true); }, covered: (on) => leftView(!!on), toast, find: openFind, findStep, hints: startHints, keepHints, prepHints, endHints,
     nextKey,
     accounts: (list, nonce, auto, remember) => {
       accounts = list; fillNonce = nonce; autoIndex = Number.isInteger(auto) ? auto : -1; remembers = !!remember;
