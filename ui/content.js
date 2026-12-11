@@ -915,10 +915,14 @@ function collectHintables() {
 // vim.ff_keeps_hints: the letters that start hints (f, F) press twice to keep them on, so they aren't label letters.
 const ffKeeps = () => cfg.vim.ff_keeps_hints !== false && cfg.vim.hint_mode !== "stay";
 const hintStarters = () => new Set(Object.entries(cfg.vim.bindings || {}).filter(([k, v]) => k.length === 1 && (v === "hints" || v === "hints_new_tab")).map(([k]) => k.toLowerCase()));
+// vim.hints_use_scroll_keys: false keeps the scroll keys (j k h l) out of hint labels so they scroll while hints show.
+const SCROLLS = new Set(["scroll_down", "scroll_up", "scroll_left", "scroll_right"]);
+const scrollKeys = () => cfg.vim.hints_use_scroll_keys ? new Set() : new Set(Object.entries(cfg.vim.bindings || {}).filter(([k, v]) => k.length === 1 && SCROLLS.has(v)).map(([k]) => k.toLowerCase()));
 const hintChars = () => {
   const all = [...new Set((cfg.vim.hint_characters || "sadfjklewcmpgh").toLowerCase())].join("");
-  if (!ffKeeps()) return all;
-  const starters = hintStarters(), rest = [...all].filter((c) => !starters.has(c)).join("");
+  const skip = scrollKeys();
+  if (ffKeeps()) for (const k of hintStarters()) skip.add(k);
+  const rest = [...all].filter((c) => !skip.has(c)).join("");
   return rest.length >= 2 ? rest : all;
 };
 function labels(n, chars = hintChars()) {
@@ -1078,6 +1082,12 @@ function hintKey(k) {
     else if (hints.f) { stayOff(); stopHints(); }
     else hints.f = true;
     return;
+  }
+  // A scroll key before any label letter scrolls; hints that stay come back after (the scroll listener), others end.
+  if (!hints.typed && k.length === 1 && scrollKeys().has(k) && !hintChars().includes(k)) {
+    const action = cfg.vim.bindings[k];
+    if (!hintStay) stopHints();
+    return run(action);
   }
   hints.f = false;
   if (k === "Backspace") hints.typed = hints.typed.slice(0, -1);

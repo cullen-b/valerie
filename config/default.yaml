@@ -988,6 +988,7 @@ vim:
   hold_scroll_acceleration: 7000   # how quickly it speeds up, pixels per second, per second
   hold_scroll_max_speed: 14000     # top speed while holding, pixels per second
   hint_characters: "sadfjklewcmpgh"   # letters used for `f` link hints, most comfortable first
+  hints_use_scroll_keys: false   # false: f/ff hint labels skip the keys bound to scroll_down/up/left/right (j k h l), and those keys scroll while hints show; true: they're hint letters too. true | false
   hint_mode: once          # once: f is one click, then hints go; stay: after f, hints come back after each click, on each new page and after scrolling, until Escape. one of: stay | once
   hint_timeout: 30        # with hint_mode: stay, hints go after this many seconds without a click; 0 keeps them until Escape. seconds
   ff_keeps_hints: true     # with hint_mode: once, pressing f twice (ff) keeps hints coming back after each click, like stay, until Escape or ff again; f and F then aren't used as hint letters. true | false

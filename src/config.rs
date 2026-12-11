@@ -1233,6 +1233,8 @@ pub struct VimConfig {
     pub hold_scroll_acceleration: f64,
     pub hold_scroll_max_speed: f64,
     pub hint_characters: String,
+    #[serde(default)]
+    pub hints_use_scroll_keys: bool,
     pub hint_labels: String,
     pub remember_hints: bool,
     #[serde(default = "hint_mode_once")]
