@@ -1268,6 +1268,9 @@ pub struct McpConfig {
     #[serde(deserialize_with = "network_log_mode")]
     pub network_log: String,
     pub ask_before_paying: bool,
+    /// Ask the person each time an agent quits or restarts Valerie.
+    #[serde(default)]
+    pub ask_before_quitting: bool,
     /// Agents' clicks as real mouse clicks inside the page (macOS, Windows), which sites trust; false sends script clicks.
     pub real_clicks: bool,
     pub paying_words: Vec<String>,

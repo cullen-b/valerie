@@ -762,7 +762,8 @@ platform and can use Valerie's commands and settings. Both can be shared in the 
 - Page-side `script.js` only reaches the browser through `valerie.call`, with the tools in its plugin's `permissions`
   (which the user approves); pages themselves can't use a plugin's key.
 - Clearing a site's data (`clear_site_data`) or every site's cookies (`clear_cache_and_cookies`) always asks the user,
-  and so do `delete_space`, `close_other_tabs`, `restart` and `quit` when an agent runs them. `clear_cache` (keeps
+  and so do `delete_space` and `close_other_tabs` when an agent runs them (`restart` and `quit` too with
+  `mcp.ask_before_quitting: true`). `clear_cache` (keeps
   logins) and `hard_reload` (reload skipping the cache) don't. Agents can't start other agents (`run_agent`, `customize`).
 - Data (tabs, history) lives in `{data}`; don't edit it by hand while Valerie is running.
 - When something fails (sync, updates, plugins, hooks, a page), read Valerie's log: the `read_logs` tool (filter by

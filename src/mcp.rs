@@ -707,8 +707,8 @@ fn allowed(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEv
         let what = match args["command"]["cmd"].as_str().unwrap_or("") {
             "delete_space" => Some(format!("remove the space {}", args["command"]["name"].as_str().map(|n| format!("“{n}”")).unwrap_or_else(|| "you're in".into()))),
             "close_other_tabs" => Some("close all your other tabs".to_string()),
-            "restart" => Some("restart Valerie".to_string()),
-            "quit" => Some("quit Valerie".to_string()),
+            "restart" if cached_config().mcp.ask_before_quitting => Some("restart Valerie".to_string()),
+            "quit" if cached_config().mcp.ask_before_quitting => Some("quit Valerie".to_string()),
             _ => None,
         };
         if let Some(what) = what {
