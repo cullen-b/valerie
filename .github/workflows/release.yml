@@ -10,6 +10,11 @@ on:
     branches: [main]
     paths-ignore: ["**.md", "site/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
+    inputs:
+      skip_macos26_smoke:
+        description: "Publish without the macOS 26 smoke test (only when GitHub has no macOS 26 runner)"
+        type: boolean
+        default: false
 
 # A newer push replaces a release still being built.
 concurrency:
@@ -151,7 +156,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15]
+        os: ${{ fromJSON(inputs.skip_macos26_smoke && '["macos-15"]' || '["macos-26", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
