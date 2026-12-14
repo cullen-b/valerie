@@ -430,7 +430,10 @@ pub fn install_bundled() {
     }
     let mut out: Vec<String> = names;
     out.extend(prints.into_iter().map(|(k, v)| format!("{k} {v}")));
-    let _ = std::fs::write(&record, out.join("\n") + "\n");
+    let next = out.join("\n") + "\n";
+    if next != text {
+        let _ = std::fs::write(&record, next);
+    }
 }
 
 /// A disabled example so people and LLMs can copy the format.

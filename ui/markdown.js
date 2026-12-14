@@ -1,16 +1,7 @@
 // ---------- Markdown files: shown as a formatted document (pages.markdown) ----------
-// Part of content.js (joined into the same function), so it shares cfg, post, tr and darkWanted. A .md file (or a page
-// sent as text/markdown) is rebuilt as a document: GitHub-style Markdown, an outline, highlighted code, Source to see
-// the text, and for files on this computer, Edit and live updates when the file changes. Built with createElement only.
-const MD_EXT = /\.(md|markdown|mdown|mkdn|mkd|mdwn)$/i;
-function isMarkdownDoc() {
-  if (!cfg.pages || cfg.pages.markdown === false) return false;
-  const type = (document.contentType || "").toLowerCase();
-  if (type === "text/markdown" || type === "text/x-markdown") return true;
-  let path = location.pathname;
-  try { path = decodeURIComponent(path); } catch (_) {}
-  return (type === "text/plain" || (location.protocol === "file:" && type !== "text/html")) && MD_EXT.test(path);
-}
+// Loaded on demand by Valerie only when a page is a Markdown document (saves 59 KB of JS per non-Markdown tab).
+// Receives (getCfg, post, tr, darkWanted, isMarkdownDoc, hooks) from content.js's __valerie._runMd.
+let cfg = getCfg();
 
 function mdEl(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
@@ -600,12 +591,13 @@ function mdUtf8(text) {
   }
   try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch (_) { return text; }
 }
-let mdShown = false, mdTheme = () => {}, mdUpdate = () => {}, mdEditorText = () => null, mdEditorSaved = () => {};
+let mdShown = false;
 function markdownViewer() {
   if (!isMarkdownDoc()) return;
   const start = () => {
     if (mdShown || !document.body) return;
     mdShown = true;
+    cfg = getCfg();
     const pre = document.body.querySelector("pre");
     let src = mdUtf8((pre || document.body).textContent);
     const local = location.protocol === "file:";
@@ -695,9 +687,9 @@ function markdownViewer() {
     addEventListener("pagehide", () => keep("y", scrollY));
 
     const dark = matchMedia("(prefers-color-scheme: dark)");
-    const theme = () => { const want = cfg.pages.markdown_theme || "auto"; document.documentElement.classList.toggle("dark", want === "dark" || (want === "auto" && (dark.matches || !!darkWanted()))); };
+    const theme = () => { cfg = getCfg(); const want = cfg.pages.markdown_theme || "auto"; document.documentElement.classList.toggle("dark", want === "dark" || (want === "auto" && (dark.matches || !!darkWanted()))); };
     theme(); dark.addEventListener("change", theme);
-    mdTheme = theme;
+    hooks.theme = theme;
 
     // ---------- the built-in editor: the text beside a live preview, saved as you type (pages.markdown_edit: here) ----------
     const ed = mdEl("div", "vmd-editor"), ta = mdEl("textarea"), pv = mdEl("div", "vmd-preview");
@@ -715,8 +707,8 @@ function markdownViewer() {
       if (saving != null) { again = true; return; }
       saving = ta.value; again = false; setStatus("Saving…"); tell("save");
     };
-    mdEditorText = () => (editHere ? ta.value : null);
-    mdEditorSaved = (err) => {
+    hooks.text = () => (editHere ? ta.value : null);
+    hooks.saved = (err) => {
       const was = saving; saving = null;
       if (err) return setStatus("Couldn't save", "bad", String(err));
       src = was;
@@ -777,7 +769,7 @@ function markdownViewer() {
 
     // Valerie watches a file on this computer and sends it again when it's saved (yours or your AI's edits).
     if (local && cfg.pages.markdown_live !== false) {
-      mdUpdate = (text) => {
+      hooks.update = (text) => {
         if (editing) {
           if (text === ta.value || text === saving) { src = text; return; }   // our own save
           if (!dirty) { src = text; ta.value = text; preview(); return; }

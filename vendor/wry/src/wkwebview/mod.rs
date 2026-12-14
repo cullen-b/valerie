@@ -287,6 +287,8 @@ impl InnerWebView {
             &NSString::from_str(&name),
           );
         }));
+        // Release our +1 from `[cls new]`; `config` now owns the handler.
+        let _: () = objc2::msg_send![handler, release];
         if set_result.is_err() {
           return Err(Error::UrlSchemeRegisterError(name));
         }
@@ -700,15 +702,17 @@ impl InnerWebView {
           w.parent_view = Some(parent_view);
         }
 
-        // make sure the window is always on top when we create a new webview
-        let app = NSApplication::sharedApplication(mtm);
-        if os_major_version >= 14 {
-          // <https://developer.apple.com/documentation/appkit/nsapplication/activate()>
-          // Available: macOS 14+
-          NSApplication::activate(&app);
-        } else {
-          #[allow(deprecated)]
-          NSApplication::activateIgnoringOtherApps(&app, true);
+        if !is_child {
+          // make sure the window is always on top when we create a new top-level webview
+          let app = NSApplication::sharedApplication(mtm);
+          if os_major_version >= 14 {
+            // <https://developer.apple.com/documentation/appkit/nsapplication/activate()>
+            // Available: macOS 14+
+            NSApplication::activate(&app);
+          } else {
+            #[allow(deprecated)]
+            NSApplication::activateIgnoringOtherApps(&app, true);
+          }
         }
       }
 
@@ -1436,6 +1440,18 @@ impl Drop for InnerWebView {
           .ivars()
           .controller
           .removeScriptMessageHandlerForName(ipc);
+      }
+
+      // Stop loading, detach delegates/scripts/rules, and tear down WebPageProxy immediately so WebKit frees
+      // GPU/IOSurface backing stores and page memory right away instead of waiting for deferred dealloc.
+      self.webview.stopLoading();
+      self.webview.setNavigationDelegate(None);
+      self.webview.setUIDelegate(None);
+      self.manager.removeAllUserScripts();
+      self.manager.removeAllContentRuleLists();
+      let has_close: bool = objc2::msg_send![&self.webview, respondsToSelector: objc2::sel!(_close)];
+      if has_close {
+        let _: () = objc2::msg_send![&self.webview, _close];
       }
 
       // Remove webview from window's NSView before dropping.

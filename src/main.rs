@@ -655,10 +655,10 @@ fn main() -> anyhow::Result<()> {
     let _ = unsafe { windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS) };
     let args: Vec<String> = std::env::args().skip(1).collect();
     app::trace("main");
-    let loaded = Config::load();
+    let loaded = Config::load_with_base();
     app::trace("config read");
-    log::init(loaded.as_ref().map_or(Config::defaults().logs.keep_days, |c| c.logs.keep_days));
-    log::set_level(&loaded.as_ref().map_or(Config::defaults().logs.level, |c| c.logs.level.clone()));
+    log::init(loaded.as_ref().map_or(Config::defaults().logs.keep_days, |(c, _)| c.logs.keep_days));
+    log::set_level(&loaded.as_ref().map_or(Config::defaults().logs.level, |(c, _)| c.logs.level.clone()));
     // A panic inside a WebKit callback aborts the app with no message; this puts what and where in the log first.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -666,7 +666,7 @@ fn main() -> anyhow::Result<()> {
         log::line("panic", format!("{what} at {}", info.location().map_or_else(String::new, |l| l.to_string())));
         default_hook(info);
     }));
-    let config = loaded.unwrap_or_else(|e| {
+    let (config, base_config) = loaded.unwrap_or_else(|e| {
         log::line("config", format!("config error, using defaults: {e:#}"));
         let mut defaults = Config::defaults();
         // Logins are stored by profile name: a test instance with a broken config must not fall back to the real ones.
@@ -674,7 +674,8 @@ fn main() -> anyhow::Result<()> {
             defaults.profiles.iter_mut().for_each(|p| p.name = format!("Test {}", p.name));
             defaults.spaces.iter_mut().for_each(|s| s.profile = s.profile.take().map(|p| format!("Test {p}")));
         }
-        defaults
+        Config::set_cached(&defaults);
+        (defaults, serde_yaml::Value::Null)
     });
     #[cfg(target_os = "macos")]
     passwords::keychain::configure(config.passwords.mac_keychain != "classic", config.passwords.icloud_keychain);
@@ -962,7 +963,7 @@ fn main() -> anyhow::Result<()> {
     }
     #[cfg(target_os = "linux")]
     linux_nvidia_fix(&config.app.linux_nvidia_fix);
-    let result = app::run(config, urls);
+    let result = app::run(config, base_config, urls);
     if let Err(e) = &result {
         log::line("app", format!("couldn't start: {e:#}"));
         #[cfg(windows)]

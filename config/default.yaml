@@ -737,8 +737,8 @@ little_window:
   open_links_alone: true   # when the main window is closed or Valerie isn't running, a link from another app opens
                            # only a little window (links routed to a space too). true | false (false = the main
                            # window opens as well)
-  keep_one_ready: true     # a hidden little window waits ready, so a link opens in it at once (costs a little
-                           # memory). true | false (false = each little window is made when a link arrives)
+  keep_one_ready: false    # a hidden little window waits ready, so a link opens in it at once (costs extra memory).
+                           # true | false (false = each little window is made when a link arrives)
   remember_size: true      # a new little window opens at the size you last resized one to. true | false (false =
                            # always width and height below)
   open_without_reloading: true   # "Open in …" moves the page itself into your tabs, as it is, without loading it
@@ -1422,3 +1422,5 @@ extensions:
   log_page_problems: true  # Chrome Web Store extensions write to Valerie's log when their background or one of their pages
                            # (a popup) can't load a file, hits an error, logs one, or is still on its loading screen after
                            # 15 seconds. true | false
+  memory_limit_mb: 512     # restart a runaway extension background process if its memory goes over this many MB while no
+                           # extension popup or side panel is open (at most every 10 minutes). A number in MB; 0 = never

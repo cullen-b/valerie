@@ -125,23 +125,23 @@ function timerObservers() {
     try { own.get(obs).callback.call(obs, entries, obs); } catch (err) { setTimeout(() => { throw err; }); }
   };
   const tick = () => {
-    if (ticking) return;
+    if (ticking || document.visibilityState !== "hidden") return;
     ticking = true;
     setTimeout(function run() {
-      if (document.visibilityState === "hidden") {
-        for (const obs of live) {
-          const fresh = [], targets = own.get(obs).targets;
-          for (const [t, last] of targets) {
-            const m = measure(obs, t);
-            if (m.key !== last) { targets.set(t, m.key); fresh.push(m.entry); }
-          }
-          if (fresh.length) tell(obs, fresh);
+      if (document.visibilityState !== "hidden" || !live.size) { ticking = false; return; }
+      for (const obs of live) {
+        const fresh = [], targets = own.get(obs).targets;
+        for (const [t, last] of targets) {
+          const m = measure(obs, t);
+          if (m.key !== last) { targets.set(t, m.key); fresh.push(m.entry); }
         }
+        if (fresh.length) tell(obs, fresh);
       }
-      if (live.size) setTimeout(run, 250);
+      if (live.size && document.visibilityState === "hidden") setTimeout(run, 250);
       else ticking = false;
     }, 250);
   };
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && live.size) tick(); });
   class IntersectionObserver extends Native {
     constructor(callback, options) {
       if (typeof callback !== "function") throw new TypeError("IntersectionObserver needs a callback function");
@@ -1771,14 +1771,17 @@ function openFind(initial) {
       enter(fnd.map, "find_bar", [{ opacity: 0, transform: "translateX(16px)" }, { opacity: 1, transform: "none" }], 160);
       let dragging = false;
       fnd.map.addEventListener("mousedown", (e) => { dragging = true; minimapScrollTo(e); e.preventDefault(); });
-      addEventListener("mousemove", (e) => { if (dragging) minimapScrollTo(e); }, true);
-      addEventListener("mouseup", () => { dragging = false; }, true);
+      fnd.onMove = (e) => { if (dragging) minimapScrollTo(e); };
+      fnd.onUp = () => { dragging = false; };
+      addEventListener("mousemove", fnd.onMove, true);
+      addEventListener("mouseup", fnd.onUp, true);
       // Draw the page silhouette after the find box is on screen, so typing never waits for it.
       setTimeout(() => { buildSilhouette(); drawMinimap(); }, 30);
     }
     fnd.onScroll = () => drawMinimap();
+    fnd.onResize = () => { if (fnd.bar) { buildSilhouette(); runSearch(); } };
     addEventListener("scroll", fnd.onScroll, true);
-    addEventListener("resize", () => { if (fnd.bar) { buildSilhouette(); runSearch(); } });
+    addEventListener("resize", fnd.onResize);
   }
   if (initial) fnd.input.value = initial;
   fnd.bar.classList.toggle("question", isQuestion(fnd.input.value));
@@ -1799,12 +1802,16 @@ function closeFind() {
   if (!fnd.bar) return;
   leave(fnd.bar, "find_bar", [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-4px)" }], 100);
   if (fnd.map) leave(fnd.map, "find_bar", [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(8px)" }], 100);
-  removeEventListener("scroll", fnd.onScroll, true); cancelAnimationFrame(fnd.raf);
+  removeEventListener("scroll", fnd.onScroll, true);
+  if (fnd.onMove) removeEventListener("mousemove", fnd.onMove, true);
+  if (fnd.onUp) removeEventListener("mouseup", fnd.onUp, true);
+  if (fnd.onResize) removeEventListener("resize", fnd.onResize);
+  cancelAnimationFrame(fnd.raf);
   if (canHighlight) { CSS.highlights.delete("valerie-find"); CSS.highlights.delete("valerie-find-current"); }
   // Leave the current match selected so ⌘C copies it, like other browsers.
   const cur = fnd.items[fnd.cur];
   if (cur) { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(cur.range); }
-  Object.assign(fnd, { bar: null, input: null, count: null, items: [], cur: -1, map: null, sil: null, query: "" });
+  Object.assign(fnd, { bar: null, input: null, count: null, items: [], cur: -1, map: null, sil: null, query: "", onMove: null, onUp: null, onResize: null });
 }
 
 // ---------- don't let pages grab focus before you've touched them (keeps vim keys working) ----------
@@ -2226,19 +2233,26 @@ for (const fn of ["pushState", "replaceState"]) {
   const orig = history[fn];
   history[fn] = function () { const r = orig.apply(this, arguments); setTimeout(report, 0); return r; };
 }
-addEventListener("popstate", report); addEventListener("hashchange", report); document.addEventListener("visibilitychange", report);
+addEventListener("popstate", report); addEventListener("hashchange", report); document.addEventListener("visibilitychange", () => setTimeout(report, 0));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", report);
 document.addEventListener("play", report, true); document.addEventListener("pause", report, true); document.addEventListener("volumechange", report, true);
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => { report(); watchIcons(); }); else { report(); watchIcons(); }
 addEventListener("load", report);
 
 // ---------- a thin line along the top while the page loads (handy when the sidebar is hidden) ----------
+// Wait 120ms before creating the Shadow DOM + bar, so fast pages (<120ms) never allocate UI DOM/styles just to tear them down.
 if (cfg.pages && cfg.pages.loading_bar && document.readyState === "loading" && document.documentElement) {
-  const bar = document.createElement("div"); bar.className = "loadbar"; ui().appendChild(bar);
-  requestAnimationFrame(() => requestAnimationFrame(() => (bar.style.width = "82%")));
+  let bar = null;
+  const showBar = setTimeout(() => {
+    if (document.readyState !== "loading" || !document.documentElement) return;
+    bar = document.createElement("div"); bar.className = "loadbar"; ui().appendChild(bar);
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (bar) bar.style.width = "82%"; }));
+  }, 120);
   addEventListener("load", () => {
+    clearTimeout(showBar);
+    if (!bar) return;
     bar.style.transition = "width .2s ease-out, opacity .25s .2s"; bar.style.width = "100%"; bar.style.opacity = "0";
-    setTimeout(() => bar.remove(), 500);
+    setTimeout(() => bar && bar.remove(), 500);
   }, { once: true });
 }
 
@@ -2323,6 +2337,25 @@ function pageLooksDark() {
   }
   return false;
 }
+const MD_EXT = /\.(md|markdown|mdown|mkdn|mkd|mdwn)$/i;
+const mdHooks = { theme: () => {}, update: () => {}, text: () => null, saved: () => {} };
+let mdRequested = false;
+function isMarkdownDoc() {
+  if (!cfg.pages || cfg.pages.markdown === false) return false;
+  const type = (document.contentType || "").toLowerCase();
+  if (type === "text/markdown" || type === "text/x-markdown") return true;
+  let path = location.pathname;
+  try { path = decodeURIComponent(path); } catch (_) {}
+  return (type === "text/plain" || (location.protocol === "file:" && type !== "text/html")) && MD_EXT.test(path);
+}
+function checkMarkdownDoc() {
+  if (!mdRequested && isMarkdownDoc()) {
+    mdRequested = true;
+    post({ t: "markdown_viewer" });
+  }
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", checkMarkdownDoc); else checkMarkdownDoc();
+
 let darkSkipped = false;
 function applyDark() {
   const want = !isMarkdownDoc() && darkWanted();   // the Markdown viewer has its own dark look
@@ -2457,7 +2490,14 @@ function popupOffer(site, nonce) {
 {
   let tries = 0, timer = 0, finished = false;
   const look = () => { timer = 0; if (!finished && (cookieBanners() || ++tries > 20)) { finished = true; cmpWatch.disconnect(); } };
-  const cmpWatch = new MutationObserver(() => { if (!timer) timer = setTimeout(look, 400); });
+  const cmpWatch = new MutationObserver((muts) => {
+    if (timer) return;
+    for (const m of muts) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType === 1) { timer = setTimeout(look, 400); return; }
+      }
+    }
+  });
   const start = () => {
     if (((cfg.privacy || {}).cookie_banners || "off") === "off") return;
     look(); if (!finished) cmpWatch.observe(document.documentElement, { childList: true, subtree: true }); setTimeout(() => cmpWatch.disconnect(), 15000);
@@ -2484,7 +2524,7 @@ document.addEventListener("mouseover", (e) => {
   if (!(cfg.links && cfg.links.show_url_on_hover)) return;
   const a = e.target.closest && e.target.closest("a[href]");
   clearTimeout(pillTimer);
-  if (!a || !/^https?:/.test(a.href)) { pillTimer = setTimeout(hidePill, 120); return; }
+  if (!a || !/^https?:/.test(a.href)) { if (pill) pillTimer = setTimeout(hidePill, 120); return; }
   // Back on a link while the pill fades: bring the same one back instead of making another.
   if (pillFading) { clearTimeout(pillFading); pillFading = 0; fadePill(1, 120); }
   if (!pill) {
@@ -2629,9 +2669,10 @@ function allInputs() {
   walk(document);
   return out;
 }
-const pwFields = () => allInputs().filter((i) => i.type === "password" && visible(i));
+const pwFields = () => (shadowLogin ? allInputs().filter((i) => i.type === "password") : [...document.querySelectorAll("input[type=password]")]).filter(visible);
 function userFieldFor(pw) {
-  const list = pw && pw.form ? [...pw.form.querySelectorAll("input")] : allInputs();
+  if (!pw) return null;
+  const list = pw.form ? [...pw.form.querySelectorAll("input")] : allInputs();
   let best = null;
   for (const i of list) {
     if (i === pw) break;
@@ -2648,8 +2689,13 @@ let menuFor = null;
 function hideMenu() { if (menu) { menu.remove(); menu = null; } menuFor = null; }
 // Strong signs on their own; a plain text box counts when it sits before a password or is named like a login.
 const strongLogin = (f) => f.type === "password" || f.type === "email" || /username|email/.test(f.autocomplete);
-const loginField = (f) => f instanceof HTMLInputElement && (strongLogin(f) || f === userFieldFor(pwFields()[0])
-  || (/^(text|tel|)$/i.test(f.type) && /user|email|login|account|identifier/i.test(f.name + " " + f.id)));
+const loginField = (f) => {
+  if (!(f instanceof HTMLInputElement)) return false;
+  if (strongLogin(f)) return true;
+  if (/^(text|tel|)$/i.test(f.type) && /user|email|login|account|identifier/i.test(f.name + " " + f.id)) return true;
+  const pw = pwFields()[0];
+  return !!(pw && f === userFieldFor(pw));
+};
 function showAccounts(field) {
   if (!accounts.length) return hideMenu();
   const row = (a, i) => ({ text: a.username || "(no username)", sub: "Valerie · " + a.vault + (i === autoIndex ? " · " + tr("fills by itself") : ""),
@@ -2699,17 +2745,24 @@ function showMenu(field, rows) {
   rows.forEach((r) => addRow(r));
   ui().appendChild(menu);
   enter(menu, "page_messages", [{ opacity: 0, transform: "scale(.98)", transformOrigin: "0 0" }, { opacity: 1, transform: "none", transformOrigin: "0 0" }], 110);
-  // Follow the field while the page slides it into place (Google's password step) or scrolls.
+  // Follow the field while the page slides it into place (Google's password step) or scrolls, without forcing layout when stationary.
   const m = menu;
+  let lastBox = "";
   const place = () => {
     if (menu !== m) return;
     if (!field.isConnected) return hideMenu();
-    // Still zero-size while it animates in: wait for it instead of closing.
-    m.style.display = visible(field) ? "" : "none";
     const r = field.getBoundingClientRect();
-    m.style.left = Math.max(r.left, 4) + "px"; m.style.top = r.bottom + 4 + "px";
-    // No room under the field: above it instead.
-    if (r.bottom + 4 + m.offsetHeight > innerHeight && r.top > m.offsetHeight + 4) m.style.top = r.top - m.offsetHeight - 4 + "px";
+    const vis = r.width > 0 || r.height > 0;
+    const key = vis ? `${r.left | 0},${r.top | 0},${r.bottom | 0},${innerHeight}` : "h";
+    if (key !== lastBox) {
+      lastBox = key;
+      m.style.display = vis ? "" : "none";
+      if (vis) {
+        m.style.left = Math.max(r.left, 4) + "px";
+        m.style.top = r.bottom + 4 + "px";
+        if (r.bottom + 4 + m.offsetHeight > innerHeight && r.top > m.offsetHeight + 4) m.style.top = r.top - m.offsetHeight - 4 + "px";
+      }
+    }
     requestAnimationFrame(place);
   };
   place();
@@ -2768,7 +2821,7 @@ document.addEventListener("mousedown", (e) => {
   if (e.isTrusted && codeLogins.length && !menu && f === deepActive() && codeField(f)) showCodes(f);
 }, true);
 // Only hide if focus really left: a step change blurs the old field and focuses the new one within this delay.
-document.addEventListener("focusout", () => setTimeout(() => { if (deepActive() !== menuFor) hideMenu(); }, 150), true);
+document.addEventListener("focusout", () => { if (menu) setTimeout(() => { if (deepActive() !== menuFor) hideMenu(); }, 150); }, true);
 // Clicking a field that already has focus (no focusin) still brings the list back.
 document.addEventListener("mousedown", (e) => {
   const f = deepTarget(e);
@@ -2861,12 +2914,25 @@ function offerSave(host, username, nonce, vaults, update) {
   promptIn(box);
   setTimeout(() => promptOut(box), (cfg.save_prompt_seconds || 30) * 1000);
 }
-// Watch for login forms that appear later, but only while the tab is visible and until one is found.
+// Watch for login forms that appear later, but only when an input/form element is actually added (not on text/timer ticks).
 let loginTimer = 0;
-const loginWatch = new MutationObserver(() => { if (loginTimer) return; loginTimer = setTimeout(() => { loginTimer = 0; checkLogin(); }, 500); });
+const addedInput = (muts) => {
+  for (const m of muts) {
+    for (const n of m.addedNodes) {
+      if (n.nodeType !== 1) continue;
+      if (n.tagName === "INPUT" || n.tagName === "FORM" || (n.querySelector && n.querySelector("input"))) return true;
+    }
+  }
+  return false;
+};
+const loginWatch = new MutationObserver((muts) => {
+  if (loginTimer || !addedInput(muts)) return;
+  loginTimer = setTimeout(() => { loginTimer = 0; checkLogin(); }, 500);
+});
 const watchLogin = () => {
   if (reportedForm || document.hidden) return loginWatch.disconnect();
-  loginWatch.observe(document, { childList: true, subtree: true }); checkLogin();
+  loginWatch.observe(document, { childList: true, subtree: true });
+  setTimeout(checkLogin, 0);
 };
 watchLogin();
 document.addEventListener("visibilitychange", watchLogin);
@@ -2984,7 +3050,7 @@ Object.defineProperty(window, "__valerie", {
     api: pluginApi, pluginReply, once,
     closeFind, media, reader, request, askAction,
     notificationPermission: (s) => notifyHooks.permission(s), notificationClicked: (id) => notifyHooks.clicked(id), locationFix: (r) => locationHooks.fix(r), keyed: () => kbArm(true), ask: (q) => { openFind(q); askPage(q); },
-    configure: (c) => { if (c.edge && !cfg.edge) edgeArmedAt = performance.now() + 700; cfg = withSite(c); applyBoostCss(); applyDark(); applyUserCss(); mdTheme(); }, splitPill: (on) => { splitPill = !!on; }, shown: () => { if (releaseHeld) releaseHeld(true); }, covered: (on) => leftView(!!on), toast, find: openFind, findStep, hints: startHints, keepHints, prepHints, endHints,
+    configure: (c) => { if (c.edge && !cfg.edge) edgeArmedAt = performance.now() + 700; cfg = withSite(c); applyBoostCss(); applyDark(); applyUserCss(); mdHooks.theme(); }, splitPill: (on) => { splitPill = !!on; }, shown: () => { if (releaseHeld) releaseHeld(true); }, covered: (on) => leftView(!!on), toast, find: openFind, findStep, hints: startHints, keepHints, prepHints, endHints,
     nextKey,
     accounts: (list, nonce, auto, remember) => {
       accounts = list; fillNonce = nonce; autoIndex = Number.isInteger(auto) ? auto : -1; remembers = !!remember;
@@ -3002,9 +3068,10 @@ Object.defineProperty(window, "__valerie", {
       return { on: net.on, started_now: net.on && !was, had_bodies: had, requests: networkRows(o) };
     },
     helpBar, helpBarClose,
-    markdownUpdate: (text) => mdUpdate(String(text)),
-    markdownText: () => mdEditorText(),
-    markdownSaved: (err) => mdEditorSaved(err),
+    markdownUpdate: (text) => mdHooks.update(String(text)),
+    markdownText: () => mdHooks.text(),
+    markdownSaved: (err) => mdHooks.saved(err),
+    _runMd: (fn) => fn(() => cfg, post, tr, darkWanted, isMarkdownDoc, mdHooks),
   }),
   writable: false, configurable: false,
 });

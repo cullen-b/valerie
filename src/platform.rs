@@ -282,10 +282,26 @@ mod mac {
         }
     }
 
-    /// A configuration with a profile's storage (what wry makes from a data store identifier).
+    /// One shared WKProcessPool per profile, so tabs in the same profile share WebKit's process pool/caches
+    /// instead of creating a brand-new pool for every site.
+    fn profile_pool(id: [u8; 16]) -> objc2::rc::Retained<AnyObject> {
+        thread_local! {
+            static POOLS: std::cell::RefCell<std::collections::HashMap<[u8; 16], objc2::rc::Retained<AnyObject>>> = Default::default();
+        }
+        POOLS.with(|m| {
+            let mut m = m.borrow_mut();
+            m.entry(id)
+                .or_insert_with(|| unsafe { msg_send![objc2::class!(WKProcessPool), new] })
+                .clone()
+        })
+    }
+
+    /// A configuration with a profile's storage (what wry makes from a data store identifier) and shared process pool.
     pub fn profile_configuration(id: [u8; 16]) -> objc2::rc::Retained<AnyObject> {
         unsafe {
             let config: objc2::rc::Retained<AnyObject> = msg_send![objc2::class!(WKWebViewConfiguration), new];
+            let pool = profile_pool(id);
+            let _: () = msg_send![&*config, setProcessPool: &*pool];
             let uuid: *mut AnyObject = msg_send![objc2::class!(NSUUID), alloc];
             let uuid: *mut AnyObject = msg_send![uuid, initWithUUIDBytes: id.as_ptr()];
             let store: *mut AnyObject = msg_send![objc2::class!(WKWebsiteDataStore), dataStoreForIdentifier: uuid];
@@ -295,12 +311,16 @@ mod mac {
         }
     }
 
-    /// Safari's way with hidden tabs: their timers fire less and less often the longer they stay hidden.
+    /// Safari's way with hidden tabs: their timers fire less and less often (and suspend on macOS 14+) while out of sight.
     pub fn slow_hidden_timers(config: &AnyObject) {
         unsafe {
             let prefs: *mut AnyObject = msg_send![config, preferences];
             if prefs.is_null() {
                 return;
+            }
+            if msg_send![prefs, respondsToSelector: objc2::sel!(setInactiveSchedulingPolicy:)] {
+                // WKInactiveSchedulingPolicy::Throttle (1): throttles hidden pages without stalling cold launch or background eval_js.
+                let _: () = msg_send![prefs, setInactiveSchedulingPolicy: 1isize];
             }
             if msg_send![prefs, respondsToSelector: objc2::sel!(_setHiddenPageDOMTimerThrottlingEnabled:)] {
                 let _: () = msg_send![prefs, _setHiddenPageDOMTimerThrottlingEnabled: true];
@@ -310,6 +330,70 @@ mod mac {
             }
             if msg_send![prefs, respondsToSelector: objc2::sel!(_setPageVisibilityBasedProcessSuppressionEnabled:)] {
                 let _: () = msg_send![prefs, _setPageVisibilityBasedProcessSuppressionEnabled: true];
+            }
+        }
+    }
+
+    /// Ask WebKit to collect freed JS objects and clear its unused WebProcess cache in this view's process pool.
+    pub fn reclaim_memory(wv: &WebView) {
+        let v = ptr(wv);
+        unsafe {
+            let cfg: *mut AnyObject = msg_send![v, configuration];
+            if cfg.is_null() {
+                return;
+            }
+            let pool: *mut AnyObject = msg_send![cfg, processPool];
+            if pool.is_null() {
+                return;
+            }
+            if msg_send![pool, respondsToSelector: objc2::sel!(_garbageCollectJavaScriptObjects)] {
+                let _: () = msg_send![pool, _garbageCollectJavaScriptObjects];
+            }
+            if msg_send![pool, respondsToSelector: objc2::sel!(_clearWebProcessCache)] {
+                let _: () = msg_send![pool, _clearWebProcessCache];
+            }
+        }
+    }
+
+    fn hex_rgb(hex: &str) -> Option<(f64, f64, f64)> {
+        let h = hex.trim().trim_start_matches('#');
+        if h.len() == 6 {
+            let r = u8::from_str_radix(&h[0..2], 16).ok()? as f64 / 255.0;
+            let g = u8::from_str_radix(&h[2..4], 16).ok()? as f64 / 255.0;
+            let b = u8::from_str_radix(&h[4..6], 16).ok()? as f64 / 255.0;
+            Some((r, g, b))
+        } else {
+            None
+        }
+    }
+
+    /// Set the view's under-page background colour (macOS 12+) so a loading tab matches the theme instead of flashing white.
+    pub fn set_under_page_color(wv: &WebView, hex: &str) {
+        let Some((r, g, b)) = hex_rgb(hex) else { return };
+        let v = ptr(wv);
+        unsafe {
+            if msg_send![v, respondsToSelector: objc2::sel!(setUnderPageBackgroundColor:)] {
+                let color: *mut AnyObject = msg_send![objc2::class!(NSColor), colorWithSRGBRed: r, green: g, blue: b, alpha: 1.0f64];
+                let _: () = msg_send![v, setUnderPageBackgroundColor: color];
+            }
+        }
+    }
+
+    /// Set alpha immediately without CoreAnimation (used to hide an unpainted new tab while keeping `isHidden = false`).
+    pub fn set_alpha_immediate(wv: &WebView, alpha: f64) {
+        let v = ptr(wv);
+        unsafe {
+            let _: () = msg_send![v, setAlphaValue: alpha];
+        }
+    }
+
+    /// Toggle WebKit's window occlusion detection (false = draw even when covered; true = pause when hidden/covered).
+    pub fn set_occlusion_detection(wv: &WebView, enabled: bool) {
+        use objc2::sel;
+        let v = ptr(wv);
+        unsafe {
+            if msg_send![v, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)] {
+                let _: () = msg_send![v, _setWindowOcclusionDetectionEnabled: enabled];
             }
         }
     }
@@ -2798,6 +2882,55 @@ pub fn stop_process(pid: i32) {
     let _ = pid;
 }
 
+/// Non-tab WebKit WebContent processes owned by this Valerie app (e.g. extension background processes) with their
+/// physical memory footprint in bytes. Fast and subprocess-free (`proc_pid_rusage`); empty when not launched as an app.
+#[cfg(target_os = "macos")]
+pub fn extension_memory_candidates(exclude_pids: &[u32]) -> Vec<(i32, u64)> {
+    extern "C" {
+        fn proc_listallpids(buffer: *mut std::ffi::c_void, size: i32) -> i32;
+        fn proc_name(pid: i32, buffer: *mut std::ffi::c_void, size: u32) -> i32;
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut std::ffi::c_void) -> i32;
+        fn dlsym(handle: *mut std::ffi::c_void, symbol: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+    }
+    const RTLD_DEFAULT: *mut std::ffi::c_void = -2isize as *mut std::ffi::c_void;
+    let symbol = unsafe { dlsym(RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr()) };
+    if symbol.is_null() {
+        return vec![];
+    }
+    let responsible: extern "C" fn(i32) -> i32 = unsafe { std::mem::transmute(symbol) };
+    let me = std::process::id() as i32;
+    if responsible(me) != me {
+        return vec![];
+    }
+    let mut pids = vec![0i32; 8192];
+    let found = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), (pids.len() * 4) as i32) };
+    let mut out = Vec::new();
+    for pid in pids.into_iter().take(found.max(0) as usize).filter(|&p| p > 0) {
+        if exclude_pids.contains(&(pid as u32)) {
+            continue;
+        }
+        let mut name = [0u8; 64];
+        let n = unsafe { proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+        if n <= 0 || !name[..n as usize].starts_with(b"com.apple.WebKit.WebContent") {
+            continue;
+        }
+        if responsible(pid) != me {
+            continue;
+        }
+        let mut ru = [0u64; 48];
+        if unsafe { proc_pid_rusage(pid, 4, ru.as_mut_ptr().cast()) } == 0 {
+            // rusage_info_v4: ri_phys_footprint is at index 2 + 7.
+            out.push((pid, ru[2 + 7]));
+        }
+    }
+    out
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn extension_memory_candidates(_exclude_pids: &[u32]) -> Vec<(i32, u64)> {
+    vec![]
+}
+
 #[cfg(test)]
 mod graphics_tests {
     #[test]
@@ -3048,18 +3181,138 @@ pub fn ui_builder<'a>(sidebar: &WebView) -> wry::WebViewBuilder<'a> {
     }
 }
 
-/// A page's configuration on macOS: the profile's storage, extensions if any, and (with `mate`) sharing that page's
-/// web process.
+/// A page's configuration on macOS: the profile's storage, shared process pool, extensions if any, content rules,
+/// and (with `mate`) sharing that page's web process.
 #[cfg(target_os = "macos")]
-pub fn page_configuration(id: [u8; 16], extensions: Option<objc2::rc::Retained<objc2::runtime::AnyObject>>, mate: Option<&WebView>, slow_hidden: bool) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
-    let config = extensions.or_else(|| (mate.is_some() || slow_hidden).then(|| mac::profile_configuration(id)))?;
+pub fn page_configuration(
+    id: [u8; 16],
+    extensions: Option<objc2::rc::Retained<objc2::runtime::AnyObject>>,
+    mate: Option<&WebView>,
+    slow_hidden: bool,
+    rules: Option<&objc2::rc::Retained<objc2::runtime::AnyObject>>,
+) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+    let config = extensions.unwrap_or_else(|| mac::profile_configuration(id));
     if let Some(m) = mate {
         mac::relate(&config, m);
     }
     if slow_hidden {
         mac::slow_hidden_timers(&config);
     }
+    if let Some(list) = rules {
+        unsafe {
+            let ucc: *mut objc2::runtime::AnyObject = objc2::msg_send![&*config, userContentController];
+            if !ucc.is_null() {
+                let _: () = objc2::msg_send![ucc, addContentRuleList: &**list];
+            }
+        }
+    }
     Some(config)
+}
+
+pub fn reclaim_memory(wv: &WebView) {
+    #[cfg(target_os = "macos")]
+    mac::reclaim_memory(wv);
+    #[cfg(not(target_os = "macos"))]
+    let _ = wv;
+}
+
+pub fn set_under_page_color(wv: &WebView, hex: &str) {
+    #[cfg(target_os = "macos")]
+    mac::set_under_page_color(wv, hex);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (wv, hex);
+}
+
+pub fn set_alpha_immediate(wv: &WebView, alpha: f64) {
+    #[cfg(target_os = "macos")]
+    mac::set_alpha_immediate(wv, alpha);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (wv, alpha);
+}
+
+pub fn set_occlusion_detection(wv: &WebView, enabled: bool) {
+    #[cfg(target_os = "macos")]
+    mac::set_occlusion_detection(wv, enabled);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (wv, enabled);
+}
+
+/// Wait until any of `paths` is written/renamed/deleted (kqueue EVFILT_VNODE on macOS), or `timeout` elapses.
+/// Returns `true` if the OS signaled a filesystem event, `false` on timeout.
+pub fn wait_for_fs_change(paths: &[std::path::PathBuf], timeout: std::time::Duration) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{c_int, c_void, CString};
+        use std::os::unix::ffi::OsStrExt;
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct KEvent {
+            ident: usize,
+            filter: i16,
+            flags: u16,
+            fflags: u32,
+            data: isize,
+            udata: *mut c_void,
+        }
+        #[repr(C)]
+        struct Timespec {
+            tv_sec: isize,
+            tv_nsec: isize,
+        }
+        extern "C" {
+            fn kqueue() -> c_int;
+            fn kevent(kq: c_int, changelist: *const KEvent, nchanges: c_int, eventlist: *mut KEvent, nevents: c_int, timeout: *const Timespec) -> c_int;
+            fn open(path: *const std::ffi::c_char, oflag: c_int, ...) -> c_int;
+            fn close(fd: c_int) -> c_int;
+        }
+        const EVFILT_VNODE: i16 = -4;
+        const EV_ADD: u16 = 0x0001;
+        const EV_CLEAR: u16 = 0x0020;
+        const NOTE_MASK: u32 = 0x01 | 0x02 | 0x04 | 0x08 | 0x20; // DELETE | WRITE | EXTEND | ATTRIB | RENAME
+        const O_EVTONLY: c_int = 0x8000;
+
+        let kq = unsafe { kqueue() };
+        if kq < 0 {
+            std::thread::sleep(timeout);
+            return false;
+        }
+        let mut fds = Vec::with_capacity(paths.len());
+        let mut changes = Vec::with_capacity(paths.len());
+        for p in paths {
+            let Ok(cpath) = CString::new(p.as_os_str().as_bytes()) else { continue };
+            let fd = unsafe { open(cpath.as_ptr(), O_EVTONLY) };
+            if fd >= 0 {
+                fds.push(fd);
+                changes.push(KEvent {
+                    ident: fd as usize,
+                    filter: EVFILT_VNODE,
+                    flags: EV_ADD | EV_CLEAR,
+                    fflags: NOTE_MASK,
+                    data: 0,
+                    udata: std::ptr::null_mut(),
+                });
+            }
+        }
+        if changes.is_empty() {
+            unsafe { close(kq) };
+            std::thread::sleep(timeout);
+            return false;
+        }
+        let ts = Timespec { tv_sec: timeout.as_secs() as isize, tv_nsec: timeout.subsec_nanos() as isize };
+        let mut out = KEvent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: std::ptr::null_mut() };
+        let n = unsafe { kevent(kq, changes.as_ptr(), changes.len() as c_int, &mut out, 1, &ts) };
+        for fd in fds {
+            unsafe { close(fd) };
+        }
+        unsafe { close(kq) };
+        n > 0
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = paths;
+        std::thread::sleep(timeout);
+        false
+    }
 }
 
 /// The system and its version, for the log ("macOS Version 26.5.2 (Build 25F84)").
@@ -3354,10 +3607,14 @@ pub fn fade_in(wv: &WebView, secs: f64) {
 
 /// Safari's user agent for this OS version, so sites serve their full modern pages.
 pub fn safari_user_agent() -> String {
-    let version = safari_version().unwrap_or_else(|| "18.0".into());
-    format!(
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{version} Safari/605.1.15"
-    )
+    static UA: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    UA.get_or_init(|| {
+        let version = safari_version().unwrap_or_else(|| "18.0".into());
+        format!(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{version} Safari/605.1.15"
+        )
+    })
+    .clone()
 }
 
 /// Chrome's user agent for this system, with a version that keeps pace with Chrome's four-week releases.

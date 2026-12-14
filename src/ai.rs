@@ -1537,6 +1537,27 @@ pub struct ClosedChat {
     pub stub: bool,
 }
 
+/// Header-only shape for reading closed chats without deserializing full message histories.
+#[derive(Deserialize)]
+struct ClosedChatHeader {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    folder: String,
+    #[serde(default)]
+    agent: String,
+    #[serde(default)]
+    closed_at: u64,
+    #[serde(default)]
+    updated: u64,
+    #[serde(default)]
+    origin: String,
+    #[serde(default)]
+    messages: Vec<serde::de::IgnoredAny>,
+}
+
 /// Closed chats, most recently closed first.
 pub fn load_closed(dir: &Path) -> Vec<ClosedChat> {
     let mut out: Vec<ClosedChat> = std::fs::read_dir(dir.join("closed"))
@@ -1545,7 +1566,8 @@ pub fn load_closed(dir: &Path) -> Vec<ClosedChat> {
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
         .filter_map(|e| {
-            let c: Chat = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
+            let f = std::fs::File::open(e.path()).ok()?;
+            let c: ClosedChatHeader = serde_json::from_reader(std::io::BufReader::new(f)).ok()?;
             let title = if c.title.is_empty() { "New chat".to_string() } else { c.title };
             let stub = c.messages.is_empty() && !c.origin.is_empty();
             Some(ClosedChat { id: c.id, title, folder: c.folder, agent: c.agent, closed: if c.closed_at > 0 { c.closed_at } else { c.updated }, origin: c.origin, stub })

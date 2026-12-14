@@ -338,8 +338,22 @@ impl Little {
 pub struct App {
     window: Window,
     chrome: WebView,
-    overlay: WebView,
+    overlay: Option<WebView>,
+    overlay_ready: bool,
+    overlay_pending: Option<String>,
     views: HashMap<TabId, WebView>,
+    /// Tabs that were opened in the background (need `__valerie.shown()` once when first shown).
+    background_opened: HashSet<TabId>,
+    /// Split panes that currently have a border applied (so `highlight_panes` is O(1) instead of O(N)).
+    bordered_panes: std::cell::RefCell<HashSet<TabId>>,
+    /// Cached chrome/window layout tuple so tab switches skip redundant AppKit bounds/traffic-light updates.
+    last_chrome_layout: Option<(i32, i32, i32, i32, bool, bool)>,
+    last_traffic_hidden: Option<bool>,
+    /// Cached contents of `ui/page.css` (refreshed on config reload / custom CSS push) so `page_config()` avoids disk I/O.
+    page_css: String,
+    last_graphics_buffers: u64,
+    /// When launched by an external link that opens alone, defer loading `chrome.html` until after the link paints.
+    chrome_deferred: bool,
     zoom: HashMap<TabId, f64>,
     /// Zoom each view currently has, so it's only set when it changes.
     zoom_applied: HashMap<TabId, f64>,
@@ -449,6 +463,8 @@ pub struct App {
     stopped_loads: std::collections::HashSet<&'static std::panic::Location<'static>>,
     graphics_checked: u64,
     graphics_restarted: u64,
+    ext_mem_checked: u64,
+    ext_mem_restarted: u64,
     /// When the last of them started loading (a page that never finishes holds the rest up only this long).
     restore_started: u64,
     /// Set while handling an event that should show the window (done once the borrow ends).
@@ -1428,6 +1444,7 @@ const LITTLE_BLANK: &str = "data:text/html,%3Cmeta%20name=color-scheme%20content
 
 /// What the hidden ready little window shows until its link's page arrives: the system's light or dark, with a thin
 /// moving line at the top while the page is on the way (`little_window.loading_line`).
+#[allow(dead_code)]
 fn little_waiting_page(line: bool) -> String {
     let style = if line {
         "html,body{margin:0;height:100%}i{position:fixed;top:0;left:0;height:2px;width:30%;background:currentColor;opacity:.35;\
@@ -1673,7 +1690,7 @@ fn mac_window(wb: WindowBuilder) -> WindowBuilder {
 }
 
 impl App {
-    fn new(elwt: &EventLoopWindowTarget<UserEvent>, config: Config, proxy: EventLoopProxy<UserEvent>) -> Result<App> {
+    fn new(elwt: &EventLoopWindowTarget<UserEvent>, config: Config, base_config: serde_yaml::Value, chrome_deferred: bool, proxy: EventLoopProxy<UserEvent>) -> Result<App> {
         platform::set_pause_when_covered(config.pages.pause_when_covered);
         // Last session's size and place (if it still fits a screen), else the configured size, else most of the screen.
         let mut state = State::load(&state_path());
@@ -1722,45 +1739,33 @@ impl App {
         // Logins from the bare binary come along the first time Valerie runs as an app (before any page exists).
         let names: Vec<String> = config.profiles.iter().map(|p| p.name.clone()).collect();
         platform::merge_bare_logins(&config::data_dir().join("logins-merged-from-bare-binary.txt"), &names);
-        crate::extensions::forget_saved_backgrounds();
+        if config.extensions.enabled && std::fs::read_dir(crate::extensions::dir(&config.extensions)).ok().and_then(|mut d| d.next()).is_some() {
+            crate::extensions::forget_saved_backgrounds();
+        }
         trace("  window");
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         let full = rect(0.0, 0.0, size.width, size.height);
         let p = proxy.clone();
+        let loaded_plugins = plugins::load_all().0;
         // Windows a layout replaces (already allowed) are drawn that way from the first frame.
         if let Some(layout) = window_layout::active(&config.layout.arrangement) {
-            let allowed: HashMap<&'static str, String> = window_layout::replacements(&layout, &plugins::load_all().0).into_iter()
+            let allowed: HashMap<&'static str, String> = window_layout::replacements(&layout, &loaded_plugins).into_iter()
                 .filter(|r| state.plugin_grants.get(&r.grant).is_some_and(|g| g.iter().any(|x| *x == r.print)))
                 .map(|r| (r.page, r.html)).collect();
             window_layout::set_replaced(allowed);
         }
-        let chrome = WebViewBuilder::new()
-            .with_html(ui_page("chrome.html", &config))
+        let chrome_builder = WebViewBuilder::new()
             .with_bounds(full)
             .with_accept_first_mouse(true)
             .with_devtools(true)
             .with_ipc_handler(move |r| send(&p, UserEvent::Ipc { from: Source::Chrome, msg: r.into_body() }))
-            .with_navigation_handler(own_page_only("sidebar"))
-            .child_of(&window)?;
+            .with_navigation_handler(own_page_only("sidebar"));
+        let chrome = if chrome_deferred {
+            chrome_builder.with_url("about:blank").child_of(&window)?
+        } else {
+            chrome_builder.with_html(ui_page("chrome.html", &config)).child_of(&window)?
+        };
         trace("  sidebar view");
-        let p = proxy.clone();
-        let overlay = platform::ui_builder(&chrome)
-            .with_html(ui_page("palette.html", &config))
-            .with_bounds(full)
-            .with_transparent(true)
-            .with_visible(false)
-            .with_ipc_handler(move |r| send(&p, UserEvent::Ipc { from: Source::Overlay, msg: r.into_body() }))
-            .with_navigation_handler(own_page_only("command bar"))
-            .child_of(&window)?;
-        #[cfg(target_os = "linux")]
-        {
-            use wry::WebViewExtUnix;
-            let p = proxy.clone();
-            linux_keys::set_bar(overlay.webview(), move || {
-                send(&p, UserEvent::Ipc { from: Source::Overlay, msg: json!({ "t": "cmd", "cmd": { "cmd": "close_command_bar" } }).to_string() })
-            });
-        }
-        trace("  command bar view");
         platform::install_page_dialogs(&chrome);
         platform::watch_scroll_phases(&chrome);
         {
@@ -1779,11 +1784,22 @@ impl App {
         }
         let user_agent = if config.user_agent.is_empty() { platform::safari_user_agent() } else { config.user_agent.clone() };
         trace("  user agent");
+        set_has_live_widgets(&loaded_plugins);
+        let page_css = user_css("page.css", &config);
         Ok(App {
             window,
             chrome,
-            overlay,
+            overlay: None,
+            overlay_ready: false,
+            overlay_pending: None,
             views: HashMap::new(),
+            background_opened: HashSet::new(),
+            bordered_panes: Default::default(),
+            last_chrome_layout: None,
+            last_traffic_hidden: None,
+            page_css,
+            last_graphics_buffers: 0,
+            chrome_deferred,
             zoom: HashMap::new(),
             zoom_applied: HashMap::new(),
             hint_stay: HashMap::new(),
@@ -1853,6 +1869,8 @@ impl App {
             stopped_loads: Default::default(),
             graphics_checked: 0,
             graphics_restarted: 0,
+            ext_mem_checked: 0,
+            ext_mem_restarted: 0,
             restore_started: 0,
             pending_reveal: None,
             reveal_when_chrome_ready: false,
@@ -1921,7 +1939,7 @@ impl App {
             agents_running: Vec::new(),
             agent_runs: Vec::new(),
             boosts: load_boosts(),
-            plugins: plugins::load_all().0,
+            plugins: loaded_plugins,
             sidebar_peek: false,
             chrome_floating: false,
             split_grab: None,
@@ -1990,7 +2008,7 @@ impl App {
             status_menu: None,
             global_keys: Vec::new(),
             app_print: String::new(),
-            base_config: serde_yaml::Value::Null,
+            base_config,
             config_space: None,
             sites_shared: Default::default(),
             view_agents: HashMap::new(),
@@ -2068,7 +2086,7 @@ impl App {
             "privacy": self.config.privacy, "toast_seconds": self.config.toast_seconds, "toast_seconds_long": self.config.toast_seconds_long, "animations": animations_on(&self.config),
             "network_log": if self.config.mcp.enabled { self.config.mcp.network_log.as_str() } else { "never" },
             "page_tools": self.config.mcp.enabled && self.config.mcp.page_tools,
-            "ui_css": user_css("page.css", &self.config), "strings": self.strings, "hide_menu": self.config.context_menu.hide,
+            "ui_css": self.page_css, "strings": self.strings, "hide_menu": self.config.context_menu.hide,
             "sites": self.config.sites, "mouse": self.config.mouse, "plugin_contexts": self.plugin_contexts(),
             "redirects": self.config.rules.iter().filter(|r| !r.redirect.is_empty() && !r.to.is_empty()).map(|r| json!({ "from": r.redirect, "to": r.to, "site": r.site })).collect::<Vec<_>>(),
             "hide_rules": self.config.rules.iter().filter(|r| !r.hide.trim().is_empty()).map(|r| json!({ "selector": r.hide, "site": r.site })).collect::<Vec<_>>(),
@@ -2127,8 +2145,7 @@ impl App {
     }
 
     fn content_script(&self, target: Target) -> String {
-        // markdown.js shares content.js's function, after it (it needs content.js's helpers and settings).
-        format!("(function (CFG) {{\n{}\n{}\n}})({});", ui("content.js"), ui("markdown.js"), self.page_config_for(target, &self.page_config()))
+        format!("(function (CFG) {{\n{}\n}})({});", ui("content.js"), self.page_config_for(target, &self.page_config()))
     }
 
     /// The space a page belongs to (little windows and Peek count as the space they were opened from).
@@ -2294,7 +2311,7 @@ impl App {
             let mut base = WebViewBuilder::new().with_data_store_identifier(id);
             // With extensions loaded, pages get a configuration that has them (and the profile's storage).
             let mate = mate.and_then(|t| self.views.get(&t));
-            if let Some(c) = platform::page_configuration(id, crate::extensions::page_configuration(id), mate, slow) {
+            if let Some(c) = platform::page_configuration(id, crate::extensions::page_configuration(id), mate, slow, self.rules.as_ref().map(|r| &r.0)) {
                 base = base.with_webview_configuration(unsafe { objc2::rc::Retained::cast_unchecked(c) });
             }
             f(self, base)
@@ -2564,6 +2581,7 @@ impl App {
         let ext_page = crate::extensions::page_configuration_for(&url);
         #[cfg(not(target_os = "macos"))]
         let ext_page: Option<()> = None;
+        let used_ext_page = ext_page.is_some();
         let mut built = match ext_page {
             // An extension's own page (its options, say) is built the way WebKit requires for it.
             #[cfg(target_os = "macos")]
@@ -2583,6 +2601,9 @@ impl App {
             Ok(v) => {
                 platform::allow_magnification(&v, self.config.gestures.pinch_to_zoom);
                 platform::prefer_dark(&v, self.config.pages.dark_mode == "always");
+                if let Some(bg) = self.theme_for(space).background.first() {
+                    platform::set_under_page_color(&v, bg);
+                }
                 self.zoom_applied.remove(&tab);
                 let z = self.zoom_for(tab);
                 if z != 1.0 {
@@ -2590,12 +2611,14 @@ impl App {
                     self.zoom_applied.insert(tab, z);
                 }
                 #[cfg(target_os = "macos")]
-                if self.rules.is_some() {
+                if used_ext_page && self.rules.is_some() {
                     blocking::mac::apply(&v, self.rules.as_ref());
                 }
-                self.views.insert(tab, v);
                 // Not at launch: the window itself waits for the first page to draw.
+                // Keep the view visible (`isHidden = false`) so WebKit paints at full foreground priority immediately,
+                // while `alpha = 0` + `underPageBackgroundColor` prevent any white flash until `drawn()` fades it in.
                 if self.revealed && self.config.pages.wait_for_first_draw {
+                    platform::set_alpha_immediate(&v, 0.0);
                     self.waiting_draw.insert(tab);
                     let p = self.proxy.clone();
                     std::thread::spawn(move || {
@@ -2603,17 +2626,20 @@ impl App {
                         send(&p, UserEvent::DrawTimeout(tab));
                     });
                 }
+                if !self.panes().contains(&tab) {
+                    platform::set_occlusion_detection(&v, true);
+                }
+                self.views.insert(tab, v);
             }
             Err(e) => crate::log::line("webview", format!("could not create webview: {e}")),
         }
     }
 
-    /// A page kept hidden until it drew has drawn (or waited long enough): fade it in.
+    /// A page kept transparent until it drew has drawn (or waited long enough): fade it in.
     fn drawn(&mut self, tab: TabId) {
         if !self.waiting_draw.remove(&tab) || !self.panes().contains(&tab) {
             return;
         }
-        self.layout();
         if let Some(v) = self.views.get(&tab) {
             platform::fade_in(v, self.anim_secs().min(0.15));
         }
@@ -2621,10 +2647,19 @@ impl App {
 
     /// Every page goes away through here so its sound stops with it, not a moment later.
     fn drop_view(&mut self, tab: TabId) {
+        let profile = self.view_profiles.get(&tab).cloned();
         if let Some(v) = self.views.remove(&tab) {
             platform::silence(&v);
+            drop(v);
+            // If other tabs share this profile's process pool, ask WebKit to collect freed JS objects/process cache.
+            if let Some(prof) = profile {
+                if let Some(other) = self.views.iter().find(|(id, _)| self.view_profiles.get(id) == Some(&prof)).map(|(_, v)| v) {
+                    platform::reclaim_memory(other);
+                }
+            }
         }
         self.adopted.retain(|_, (t, _)| *t != tab);
+        self.bordered_panes.borrow_mut().remove(&tab);
     }
 
     fn unload(&mut self, tab: TabId) {
@@ -2923,16 +2958,23 @@ impl App {
         // The welcome guide's share of the window while an agent works beside it.
         let guide_w = (size.width * 0.46).round().min(size.width - 380.0).max(size.width.min(380.0) / 2.0);
         let floating = self.sidebar_floats();
-        if floating {
-            let sw = self.sidebar_width();
-            let x = if self.config.layout.sidebar_position == SidebarPosition::Right { size.width - sw } else { 0.0 };
-            let _ = self.chrome.set_bounds(rect(x, 0.0, sw, size.height));
-        } else {
-            let _ = self.chrome.set_bounds(full);
+        let right_side = self.config.layout.sidebar_position == SidebarPosition::Right;
+        let sw = if floating { self.sidebar_width() } else { size.width };
+        let cx_bar = if floating && right_side { size.width - sw } else { 0.0 };
+        let chrome_key = (cx_bar.round() as i32, sw.round() as i32, size.width.round() as i32, size.height.round() as i32, floating, right_side);
+        if self.last_chrome_layout != Some(chrome_key) {
+            self.last_chrome_layout = Some(chrome_key);
+            if floating {
+                let _ = self.chrome.set_bounds(rect(cx_bar, 0.0, sw, size.height));
+            } else {
+                let _ = self.chrome.set_bounds(full);
+            }
+            platform::follow_window(&self.chrome, if floating { platform::Follow::Side { right: right_side } } else { platform::Follow::Fill });
+            if let Some(ov) = &self.overlay {
+                let _ = ov.set_bounds(self.bar_bounds(size.width, size.height));
+                platform::follow_window(ov, platform::Follow::Fill);
+            }
         }
-        let _ = self.overlay.set_bounds(self.bar_bounds(size.width, size.height));
-        platform::follow_window(&self.chrome, if floating { platform::Follow::Side { right: self.config.layout.sidebar_position == SidebarPosition::Right } } else { platform::Follow::Fill });
-        platform::follow_window(&self.overlay, platform::Follow::Fill);
         let (x, y, w, h) = self.content_area(size.width, size.height);
         let panes = self.panes();
         if panes.len() < 2 {
@@ -2940,9 +2982,13 @@ impl App {
         }
         let rects = self.pane_rects(&panes, x, w);
         let chat_pane = panes.iter().position(|t| self.chat_of_tab(*t).is_some_and(|c| self.chats.iter().any(|x| x.id == c))).map(|i| (i, rects[i]));
-        for (id, v) in &self.views {
-            if !panes.contains(id) && !platform::in_page_fullscreen(v) {
-                let _ = v.set_visible(false);
+        // Only hide panes that were previously visible and are leaving the screen (O(1) instead of O(N) over all tabs).
+        for id in &self.shown_panes {
+            if !panes.contains(id) {
+                if let Some(v) = self.views.get(id).filter(|v| !platform::in_page_fullscreen(v)) {
+                    platform::set_occlusion_detection(v, true);
+                    let _ = v.set_visible(false);
+                }
             }
         }
         for id in panes.iter().filter(|id| self.crashed.contains(id)).copied().collect::<Vec<_>>() {
@@ -2960,14 +3006,17 @@ impl App {
                     let _ = v.set_bounds(rect(px, y, pw, h));
                 }
                 platform::follow_window(v, platform::Follow::Pane { first: i == 0, last: i + 1 == panes.len() });
-                let _ = v.set_visible(!self.waiting_draw.contains(id));
-                // Tell a page that just appeared, so media it held in the background starts even if WebKit's own visibility lags.
-                if !self.waiting_draw.contains(id) && !self.shown_panes.contains(id) {
+                // Active pane keeps drawing when covered (unless pages.pause_when_covered); hidden tabs allow occlusion.
+                platform::stay_drawn_when_covered(v);
+                // Keep active views visible even while waiting_draw (`alpha = 0` hides blank frames without stalling WebKit FCP).
+                let _ = v.set_visible(true);
+                // Tell a background-opened page that just appeared, so held media starts even if WebKit's visibility lags.
+                if self.background_opened.remove(id) {
                     let _ = v.evaluate_script("window.__valerie && __valerie.shown()");
                 }
             }
         }
-        self.shown_panes = panes.iter().copied().filter(|id| self.views.contains_key(id) && !self.waiting_draw.contains(id)).collect();
+        self.shown_panes = panes.iter().copied().filter(|id| self.views.contains_key(id)).collect();
         if !self.config_stale.is_empty() {
             let behind: Vec<TabId> = panes.iter().copied().filter(|id| self.config_stale.remove(id)).collect();
             if !behind.is_empty() {
@@ -3088,8 +3137,11 @@ impl App {
             }
             _ => self.config.layout.tab_bar == TabBar::Side && (!self.config.layout.sidebar_visible || self.config.layout.sidebar_position == SidebarPosition::Right),
         };
-        platform::set_traffic_lights_hidden(&self.window, hide_lights);
-        platform::place_traffic_lights(&self.window, 20.0); // the middle of the sidebar's 40px back / reload row
+        if self.last_traffic_hidden != Some(hide_lights) {
+            self.last_traffic_hidden = Some(hide_lights);
+            platform::set_traffic_lights_hidden(&self.window, hide_lights);
+            platform::place_traffic_lights(&self.window, 20.0); // the middle of the sidebar's 40px back / reload row
+        }
         if let Some(p) = &self.peek {
             let (px, py, pw, ph) = self.peek_rect();
             let _ = p.view.set_bounds(rect(px, py, pw, ph));
@@ -3102,7 +3154,9 @@ impl App {
         }
         self.chrome_floating = floating;
         if self.bar_open {
-            platform::bring_to_front(&self.overlay);
+            if let Some(ov) = &self.overlay {
+                platform::bring_to_front(ov);
+            }
         }
     }
 
@@ -3188,7 +3242,9 @@ impl App {
                 if let Some((_, v)) = &self.float_bar {
                     let _ = v.load_html(&html());
                 }
-                let _ = self.overlay.load_html(&html());
+                if let Some(ov) = &self.overlay {
+                    let _ = ov.load_html(&html());
+                }
             }
             "little.html" => {
                 for l in self.littles.values() {
@@ -3732,11 +3788,27 @@ impl App {
         let mode = self.config.layout.split_focus.as_str();
         let active = self.state.active_tab();
         let accent = hex_rgba(&self.theme_for(self.state.active_space).accent);
-        for (id, v) in &self.views {
-            let focused = split && Some(*id) == active;
+        let mut bordered = self.bordered_panes.borrow_mut();
+        // Clear borders from any previously bordered tabs no longer needing one.
+        let prev: Vec<TabId> = bordered.iter().copied().collect();
+        for id in prev {
+            let keep = split && Some(id) == active && matches!(mode, "border" | "both") && panes.contains(&id);
+            if !keep {
+                bordered.remove(&id);
+                if let Some(v) = self.views.get(&id) {
+                    platform::set_border(v, 0.0, accent);
+                }
+            }
+        }
+        for &id in &panes {
+            let Some(v) = self.views.get(&id) else { continue };
+            let focused = split && Some(id) == active;
             let border = focused && matches!(mode, "border" | "both");
-            platform::set_border(v, if border { self.config.layout.split_border_width } else { 0.0 }, accent);
-            if self.peek.is_none() && panes.contains(id) {
+            if border {
+                platform::set_border(v, self.config.layout.split_border_width, accent);
+                bordered.insert(id);
+            }
+            if self.peek.is_none() && !self.waiting_draw.contains(&id) {
                 let dim = split && !focused && matches!(mode, "dim" | "both");
                 platform::set_alpha(v, if dim { self.config.layout.split_unfocused_opacity.clamp(0.05, 1.0) } else { 1.0 }, 0.12);
             }
@@ -3975,11 +4047,15 @@ impl App {
     // ---------------------------------------------------------------- rendering
 
     fn tab_vm(&self, t: &Tab) -> Value {
+        self.tab_vm_in(t, self.state.is_pinned(t.id), self.state.section_of(t.id))
+    }
+
+    fn tab_vm_in(&self, t: &Tab, pinned: bool, section: Option<&'static str>) -> Value {
         // A tab preloaded on hover looks exactly as it did until it's clicked.
         if let Some(p) = self.preloaded.get(&t.id) {
             return json!({
                 "id": t.id, "url": t.url, "favicon": p.favicon, "title": p.title, "loaded": false, "loading": false,
-                "playing": false, "muted": false, "media": null, "pinned": self.state.is_pinned(t.id), "section": self.state.section_of(t.id),
+                "playing": false, "muted": false, "media": null, "pinned": pinned, "section": section,
             });
         }
         if let Some(chat) = self.chat_of_tab(t.id) {
@@ -3989,15 +4065,15 @@ impl App {
                 "id": t.id, "url": t.url, "favicon": CHAT_TAB_ICON, "chat": chat,
                 "title": t.custom_title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| title.to_string()),
                 "loaded": true, "loading": self.chat_running.contains(chat), "playing": false, "muted": false, "media": null,
-                "unread": c.is_some_and(|c| c.unread), "pinned": self.state.is_pinned(t.id), "section": self.state.section_of(t.id),
+                "unread": c.is_some_and(|c| c.unread), "pinned": pinned, "section": section,
             });
         }
         json!({
             "id": t.id, "url": t.url, "favicon": t.favicon,
             "title": t.custom_title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| t.title.clone()),
             "loaded": self.views.contains_key(&t.id), "loading": t.loading, "playing": t.playing, "muted": t.muted, "media": t.media,
-            "pinned": self.state.is_pinned(t.id),
-            "section": self.state.section_of(t.id),
+            "pinned": pinned,
+            "section": section,
         })
     }
 
@@ -4207,16 +4283,16 @@ impl App {
         self.toast(&if done.is_empty() { "Capture failed".to_string() } else { format!("Page captured: {}", done.join(" and ")) });
     }
 
-    fn node_vm(&self, n: &Node) -> Option<Value> {
+    fn node_vm(&self, n: &Node, pinned: bool, section: &'static str) -> Option<Value> {
         match n {
             Node::Tab { id } => {
-                let mut v = self.tab_vm(self.state.tabs.get(id)?);
+                let mut v = self.tab_vm_in(self.state.tabs.get(id)?, pinned, Some(section));
                 v["type"] = json!("tab");
                 Some(v)
             }
             Node::Folder { id, name, open, children } => Some(json!({
                 "type": "folder", "id": id, "name": name, "open": open,
-                "children": children.iter().filter_map(|c| self.node_vm(c)).collect::<Vec<_>>(),
+                "children": children.iter().filter_map(|c| self.node_vm(c, pinned, section)).collect::<Vec<_>>(),
             })),
         }
     }
@@ -4266,10 +4342,10 @@ impl App {
             "active_space": self.state.active_space,
             "theme": if self.chats_open { self.chats_theme() } else { self.theme_for(self.state.active_space) },
             "layout": layout,
-            "kept": s.kept.iter().filter_map(|n| self.node_vm(n)).collect::<Vec<_>>(),
-            "favorites": self.state.favorites.iter().filter_map(|id| self.state.tabs.get(id)).map(|t| self.tab_vm(t)).collect::<Vec<_>>(),
-            "pinned": s.pinned.iter().filter_map(|n| self.node_vm(n)).collect::<Vec<_>>(),
-            "today": s.today.iter().filter_map(|id| self.state.tabs.get(id)).map(|t| self.tab_vm(t)).collect::<Vec<_>>(),
+            "kept": s.kept.iter().filter_map(|n| self.node_vm(n, false, "kept")).collect::<Vec<_>>(),
+            "favorites": self.state.favorites.iter().filter_map(|id| self.state.tabs.get(id)).map(|t| self.tab_vm_in(t, false, Some("favorite"))).collect::<Vec<_>>(),
+            "pinned": s.pinned.iter().filter_map(|n| self.node_vm(n, true, "pinned")).collect::<Vec<_>>(),
+            "today": s.today.iter().filter_map(|id| self.state.tabs.get(id)).map(|t| self.tab_vm_in(t, false, Some("today"))).collect::<Vec<_>>(),
             "active": active,
             "split": active.and_then(|a| self.state.split_of(a)).cloned().unwrap_or_default(),
             "splits": s.splits,
@@ -4486,6 +4562,7 @@ impl App {
         if activate {
             self.activate(id);
         } else {
+            self.background_opened.insert(id);
             self.ensure_view(id);
             self.layout();
             self.render();
@@ -4515,7 +4592,20 @@ impl App {
         // Extension pages and web pages can't share a page: going between them builds a new one.
         let swap = self.views.get(&tab).is_some_and(|v| v.url().ok().map(|u| crate::extensions::extension_host(&u)) != Some(crate::extensions::extension_host(url)));
         if swap {
-            self.drop_view(tab);
+            self.unload(tab);
+            self.view_profiles.remove(&tab);
+            self.view_agents.remove(&tab);
+            self.zoom.remove(&tab);
+            self.zoom_applied.remove(&tab);
+            self.committed_url.remove(&tab);
+            self.script_urls.remove(&Target::Tab(tab));
+            self.hint_stay.remove(&Target::Tab(tab));
+            self.blocked_popups.remove(&Target::Tab(tab));
+            self.fill_offers.remove(&Target::Tab(tab));
+            self.code_offers.remove(&Target::Tab(tab));
+            self.keyed.remove(&Target::Tab(tab));
+            self.page_answers.remove(&Target::Tab(tab));
+            self.background_opened.remove(&tab);
             self.ready_views.remove(&tab);
         }
         match self.views.get(&tab) {
@@ -4577,7 +4667,20 @@ impl App {
             if let Some(p) = previous {
                 next = Some(p);
             }
-            self.drop_view(tab);
+            self.unload(tab);
+            self.view_profiles.remove(&tab);
+            self.view_agents.remove(&tab);
+            self.zoom.remove(&tab);
+            self.zoom_applied.remove(&tab);
+            self.committed_url.remove(&tab);
+            self.script_urls.remove(&Target::Tab(tab));
+            self.hint_stay.remove(&Target::Tab(tab));
+            self.blocked_popups.remove(&Target::Tab(tab));
+            self.fill_offers.remove(&Target::Tab(tab));
+            self.code_offers.remove(&Target::Tab(tab));
+            self.keyed.remove(&Target::Tab(tab));
+            self.page_answers.remove(&Target::Tab(tab));
+            self.background_opened.remove(&tab);
             // Closing a chat's tab closes the chat (to Closed, where it can be opened again).
             if let Some(c) = chat.filter(|c| self.chats.iter().any(|x| &x.id == c)) {
                 self.close_chat(c);
@@ -4668,7 +4771,9 @@ impl App {
             self.queue_event("space_switched", self.state.active_tab(), None);
             self.prepare_little_later();
             if self.bar_open {
-                let _ = self.bar_view().evaluate_script(&format!("palette.spaceChanged({})", json!(self.theme_for(i))));
+                if let Some(bv) = self.bar_view() {
+                    let _ = bv.evaluate_script(&format!("palette.spaceChanged({})", json!(self.theme_for(i))));
+                }
             }
         }
         let settings_changed = self.apply_space_settings();
@@ -5166,12 +5271,63 @@ impl App {
             }
             return;
         }
-        let _ = self.overlay.evaluate_script(&format!("palette.open({data})"));
-        let _ = self.overlay.set_visible(true);
-        platform::bring_to_front(&self.overlay);
-        let _ = focus_view(&self.overlay);
-        self.repaint_under_bar();
+        self.show_overlay(format!("palette.open({data})"));
+    }
+
+    /// Create the in-window command-bar overlay lazily on first use, avoiding a permanent transparent WKWebView at launch.
+    fn ensure_overlay(&mut self) -> bool {
+        if self.overlay.is_some() {
+            return true;
+        }
+        let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+        let p = self.proxy.clone();
+        match platform::ui_builder(&self.chrome)
+            .with_html(ui_page("palette.html", &self.config))
+            .with_bounds(self.bar_bounds(size.width, size.height))
+            .with_transparent(true)
+            .with_visible(false)
+            .with_ipc_handler(move |r| send(&p, UserEvent::Ipc { from: Source::Overlay, msg: r.into_body() }))
+            .with_navigation_handler(own_page_only("command bar"))
+            .child_of(&self.window)
+        {
+            Ok(ov) => {
+                platform::follow_window(&ov, platform::Follow::Fill);
+                #[cfg(target_os = "linux")]
+                {
+                    use wry::WebViewExtUnix;
+                    let p = self.proxy.clone();
+                    linux_keys::set_bar(ov.webview(), move || {
+                        send(&p, UserEvent::Ipc { from: Source::Overlay, msg: json!({ "t": "cmd", "cmd": { "cmd": "close_command_bar" } }).to_string() })
+                    });
+                }
+                self.overlay = Some(ov);
+                self.overlay_ready = false;
+                true
+            }
+            Err(e) => {
+                crate::log::line("command bar", format!("couldn't create command bar overlay: {e}"));
+                false
+            }
+        }
+    }
+
+    /// Open the in-window command bar overlay with `script`, queuing it if the overlay is still loading its first frame.
+    fn show_overlay(&mut self, script: String) {
+        if !self.ensure_overlay() {
+            return;
+        }
         self.bar_open = true;
+        if self.overlay_ready {
+            if let Some(ov) = &self.overlay {
+                let _ = ov.evaluate_script(&script);
+                let _ = ov.set_visible(true);
+                platform::bring_to_front(ov);
+                let _ = focus_view(ov);
+            }
+            self.repaint_under_bar();
+        } else {
+            self.overlay_pending = Some(script);
+        }
     }
 
     /// The command bar alone, in its own panel over whatever app is in front (`command_bar.over_other_apps`).
@@ -5242,20 +5398,15 @@ impl App {
     }
 
     /// The view the command bar is open in (its own panel when it's over other apps).
-    fn bar_view(&self) -> &WebView {
-        self.float_bar.as_ref().filter(|_| self.bar_floating).map(|(_, v)| v).unwrap_or(&self.overlay)
+    fn bar_view(&self) -> Option<&WebView> {
+        self.float_bar.as_ref().filter(|_| self.bar_floating).map(|(_, v)| v).or(self.overlay.as_ref())
     }
 
     /// One line of text in the command bar overlay (shown above everything, whatever the sidebar's size).
     fn open_prompt(&mut self, label: &str, value: &str, then: Value, field: &str) {
         let data = json!({ "mode": "prompt", "prompt": { "label": label, "value": value, "then": then, "field": field },
                            "theme": self.theme_for(self.state.active_space), "items": [], "options": self.config.command_bar, "escape_hints": self.config.escape_hints, "font": self.config.layout.font });
-        let _ = self.overlay.evaluate_script(&format!("palette.open({data})"));
-        let _ = self.overlay.set_visible(true);
-        platform::bring_to_front(&self.overlay);
-        let _ = focus_view(&self.overlay);
-        self.repaint_under_bar();
-        self.bar_open = true;
+        self.show_overlay(format!("palette.open({data})"));
     }
 
     /// A native right-click menu at (x, y) in the main window; each entry runs a command (None = separator).
@@ -5712,8 +5863,11 @@ impl App {
             }
             return;
         }
-        let _ = self.overlay.evaluate_script("palette.hide()");
-        let _ = self.overlay.set_visible(false);
+        self.overlay_pending = None;
+        if let Some(ov) = &self.overlay {
+            let _ = ov.evaluate_script("palette.hide()");
+            let _ = ov.set_visible(false);
+        }
         self.repaint_under_bar();
         self.focus_active();
     }
@@ -5749,6 +5903,8 @@ impl App {
         };
         let l = match ready {
             Some(l) => {
+                platform::set_occlusion_detection(&l.view, self.config.pages.pause_when_covered);
+                let _ = l.view.set_visible(true);
                 let _ = l.view.load_url(url);
                 // Made a while ago: the usual size may have changed since.
                 let (w, h) = self.little_size();
@@ -5786,7 +5942,7 @@ impl App {
     /// The window and its two views; the page's view first, so the page starts loading as early as it can.
     fn build_little(&mut self, url: &str, space: usize, size: Option<(f64, f64)>, visible: bool, private: bool, elwt: &EventLoopWindowTarget<UserEvent>) -> Option<Little> {
         let (w, h) = size.unwrap_or_else(|| self.little_size());
-        let mut builder = mac_window(WindowBuilder::new())
+        let builder = mac_window(WindowBuilder::new())
             .with_title(if private { "Valerie — Private" } else { "Valerie" })
             .with_visible(visible)
             .with_inner_size(LogicalSize::new(w, h))
@@ -5804,7 +5960,16 @@ impl App {
         realize_hidden(&window);
         let id = window.id();
         let profile = self.site_profile(url).unwrap_or_else(|| self.profile_for(space));
-        let place = |b: WebViewBuilder<'_>| b.with_visible(true).with_bounds(rect(0.0, LITTLE_BAR, w, h - LITTLE_BAR)).child_of(&window);
+        let place = |b: WebViewBuilder<'_>| {
+            let built = b.with_visible(visible).with_bounds(rect(0.0, LITTLE_BAR, w, h - LITTLE_BAR)).child_of(&window);
+            if !visible {
+                if let Ok(ref v) = built {
+                    // Let WebKit sleep a pre-warmed hidden little window instead of keeping it compositing off-screen.
+                    platform::set_occlusion_detection(v, true);
+                }
+            }
+            built
+        };
         let view = if private {
             // Cookies and storage that live only as long as the window; no profile, no extensions.
             self.protocol_taken.set(false);
@@ -5985,8 +6150,8 @@ impl App {
         if self.ready_little.as_ref().is_some_and(|r| r.space == space) {
             return;
         }
-        let waiting = little_waiting_page(self.config.little_window.loading_line);
-        self.ready_little = self.build_little(&waiting, space, None, false, false, elwt);
+        // Keep a pre-warmed hidden window on about:blank (no CSS animation running at 60 fps while hidden).
+        self.ready_little = self.build_little("about:blank", space, None, false, false, elwt);
     }
 
     fn little_to_main(&mut self, id: WindowId, space: Option<String>) {
@@ -6264,6 +6429,9 @@ impl App {
                 crate::log::set_level(&c.logs.level);
                 platform::set_pause_when_covered(c.pages.pause_when_covered);
                 self.config = c;
+                Config::set_cached(&self.config);
+                self.page_css = user_css("page.css", &self.config);
+                set_has_live_widgets(&self.plugins);
                 self.refresh_win_layout();
                 self.load_strings();
                 self.push_ui_custom();
@@ -6346,6 +6514,7 @@ impl App {
             c.layout.sidebar_visible = self.config.layout.sidebar_visible;
         }
         self.config = c;
+        Config::set_cached(&self.config);
         if !same_layout {
             self.refresh_win_layout();
         }
@@ -6729,6 +6898,9 @@ impl App {
 
     /// Recently Closed, the recent pages in History and the Bookmarks menu, each rebuilt only when what it shows changed.
     fn fill_dynamic_menus(&mut self) {
+        if self._menu.is_none() {
+            return;
+        }
         use std::hash::{Hash, Hasher};
         let hash = |f: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -6751,9 +6923,11 @@ impl App {
         }
         // History: the pages visited last (menu.recent_pages of them).
         let n = self.config.menu.recent_pages;
-        let recent: Vec<&crate::state::HistoryEntry> = self.state.history.iter().filter(|h| h.url.starts_with("http")).take(n).collect();
-        let key = hash(&|h| recent.iter().for_each(|e| (&e.url, &e.title).hash(h)));
+        let key = hash(&|h| {
+            self.state.history.iter().filter(|e| e.url.starts_with("http")).take(n).for_each(|e| (&e.url, &e.title).hash(h));
+        });
         if let Some((m, keep)) = self.dyn_menus.history.clone().filter(|_| self.dyn_menus.keys[1] != key) {
+            let recent: Vec<&crate::state::HistoryEntry> = self.state.history.iter().filter(|h| h.url.starts_with("http")).take(n).collect();
             clear_from(&m, keep);
             self.dyn_menus.cmds.retain(|k, _| !k.0.starts_with("recent-"));
             if !recent.is_empty() {
@@ -6767,17 +6941,18 @@ impl App {
             self.dyn_menus.keys[1] = key;
         }
         // Bookmarks: favorites, then the pinned tabs (folders as submenus) of this space, then of the others.
-        let title = |id: &TabId| self.state.tabs.get(id).map(|t| t.display_title().to_string());
         let key = hash(&|h| {
             self.state.active_space.hash(h);
-            self.state.favorites.iter().for_each(|id| (id, title(id)).hash(h));
-            fn walk(nodes: &[crate::state::Node], h: &mut std::collections::hash_map::DefaultHasher, title: &dyn Fn(&TabId) -> Option<String>) {
+            for id in &self.state.favorites {
+                (id, self.state.tabs.get(id).map(|t| t.display_title())).hash(h);
+            }
+            fn walk(nodes: &[crate::state::Node], tabs: &std::collections::BTreeMap<TabId, Tab>, h: &mut std::collections::hash_map::DefaultHasher) {
                 for n in nodes {
                     match n {
-                        crate::state::Node::Tab { id } => (id, title(id)).hash(h),
+                        crate::state::Node::Tab { id } => (id, tabs.get(id).map(|t| t.display_title())).hash(h),
                         crate::state::Node::Folder { name, children, .. } => {
                             name.hash(h);
-                            walk(children, h, title);
+                            walk(children, tabs, h);
                             0u8.hash(h);
                         }
                     }
@@ -6785,10 +6960,11 @@ impl App {
             }
             for sp in &self.state.spaces {
                 sp.name.hash(h);
-                walk(&sp.pinned, h, &title);
+                walk(&sp.pinned, &self.state.tabs, h);
             }
         });
         if let Some((m, keep)) = self.dyn_menus.bookmarks.clone().filter(|_| self.dyn_menus.keys[2] != key) {
+            let title = |id: &TabId| self.state.tabs.get(id).map(|t| t.display_title().to_string());
             clear_from(&m, keep);
             let mut cmds = std::mem::take(&mut self.dyn_menus.cmds);
             cmds.retain(|k, _| !k.0.starts_with("bm-"));
@@ -7258,7 +7434,9 @@ impl App {
         let key = match crate::otp::Secret::parse(m["key"].as_str().unwrap_or_default()) {
             Ok(k) => k,
             Err(why) => {
-                let _ = self.overlay.evaluate_script(&format!("palette.promptError({})", json!(self.translate(&why))));
+                if let Some(ov) = &self.overlay {
+                    let _ = ov.evaluate_script(&format!("palette.promptError({})", json!(self.translate(&why))));
+                }
                 return;
             }
         };
@@ -7525,12 +7703,7 @@ impl App {
     fn open_list(&mut self, title: &str, items: Vec<Value>) {
         let data = json!({ "mode": "list", "placeholder": title, "theme": self.theme_for(self.state.active_space), "items": items,
                            "options": self.config.command_bar, "escape_hints": self.config.escape_hints, "font": self.config.layout.font });
-        let _ = self.overlay.evaluate_script(&format!("palette.open({data})"));
-        let _ = self.overlay.set_visible(true);
-        platform::bring_to_front(&self.overlay);
-        let _ = focus_view(&self.overlay);
-        self.repaint_under_bar();
-        self.bar_open = true;
+        self.show_overlay(format!("palette.open({data})"));
     }
 
     fn start_agent(&mut self, name: String, prompt: String, agent: Option<String>, model: Option<String>) {
@@ -7588,18 +7761,29 @@ impl App {
         allow.extend(self.config.sites.iter().filter(|(_, s)| s.as_ref().and_then(|s| s.ad_blocking) == Some(false)).map(|(k, _)| k.trim_start_matches("*.").to_string()));
         let lists = if cb.enabled { cb.lists.clone() } else { vec![] };
         let p = self.proxy.clone();
-        std::thread::spawn(move || match blocking::fetch(&lists, cb.refresh_days) {
-            Ok(mut l) => {
-                l.filters.extend(mine);
-                l.exceptions.extend(my_exceptions);
-                let json = blocking::rules_json(&l.domains, &l.filters, &l.exceptions, &allow);
-                // If WebKit can't read some filter, fall back to the hosts lists alone.
-                let fallback = (!l.filters.is_empty()).then(|| blocking::rules_json(&l.domains, &[], &[], &allow));
-                let hash = blocking::hash(&json);
-                let unchanged = blocking::stored_hash().as_deref() == Some(hash.as_str());
-                send(&p, UserEvent::BlocklistBuilt { json: (!unchanged).then_some(json), hash, fallback });
+        std::thread::spawn(move || {
+            if let (Some(fp), Some(stored)) = (blocking::fresh_input_fingerprint(&lists, cb.refresh_days, &mine, &my_exceptions, &allow), blocking::stored_hash()) {
+                if blocking::stored_input_hash().as_deref() == Some(fp.as_str()) {
+                    send(&p, UserEvent::BlocklistBuilt { json: None, hash: stored, fallback: None });
+                    return;
+                }
             }
-            Err(e) => crate::log::line("blocking", format!("content blocking disabled: {e:#}")),
+            match blocking::fetch(&lists, cb.refresh_days) {
+                Ok(mut l) => {
+                    l.filters.extend(mine.clone());
+                    l.exceptions.extend(my_exceptions.clone());
+                    let json = blocking::rules_json(&l.domains, &l.filters, &l.exceptions, &allow);
+                    // If WebKit can't read some filter, fall back to the hosts lists alone.
+                    let fallback = (!l.filters.is_empty()).then(|| blocking::rules_json(&l.domains, &[], &[], &allow));
+                    let hash = blocking::hash(&json);
+                    if let Some(fp) = blocking::fresh_input_fingerprint(&lists, cb.refresh_days, &mine, &my_exceptions, &allow) {
+                        blocking::store_input_hash(&fp);
+                    }
+                    let unchanged = blocking::stored_hash().as_deref() == Some(hash.as_str());
+                    send(&p, UserEvent::BlocklistBuilt { json: (!unchanged).then_some(json), hash, fallback });
+                }
+                Err(e) => crate::log::line("blocking", format!("content blocking disabled: {e:#}")),
+            }
         });
     }
 
@@ -7926,9 +8110,26 @@ impl App {
         }
     }
 
-    /// Once a minute, off the main thread: how many graphics buffers WebKit's graphics process holds.
+    /// Off the main thread: how many graphics buffers WebKit's graphics process holds.
+    /// Adaptive cadence: avoids spawning `/usr/bin/footprint` every 60s when idle with few tabs, while still checking
+    /// every 60s once buffers climb toward half the budget.
     fn check_graphics_buffers(&mut self, t: u64) {
-        if !self.config.app.refresh_graphics || t.saturating_sub(self.graphics_checked) < 60 {
+        if !self.config.app.refresh_graphics {
+            return;
+        }
+        let budget = self.config.app.graphics_buffers_budget;
+        let interval = if self.last_graphics_buffers >= budget / 2 {
+            60
+        } else if self.views.len() <= 4 && self.littles.is_empty() {
+            600
+        } else {
+            180
+        };
+        if self.graphics_checked == 0 {
+            self.graphics_checked = t;
+            return;
+        }
+        if t.saturating_sub(self.graphics_checked) < interval {
             return;
         }
         self.graphics_checked = t;
@@ -7996,6 +8197,37 @@ impl App {
         true
     }
 
+    /// Safety net for runaway extension background processes (extensions.memory_limit_mb): if a non-tab WebContent
+    /// process exceeds the limit while no extension popup or side panel is open, restart it so WebKit starts fresh.
+    fn check_extension_memory(&mut self, t: u64) {
+        let limit_mb = self.config.extensions.memory_limit_mb;
+        if limit_mb == 0 || crate::extensions::loaded().is_empty() {
+            return;
+        }
+        if self.ext_mem_checked == 0 {
+            self.ext_mem_checked = t;
+            return;
+        }
+        if t.saturating_sub(self.ext_mem_checked) < 120 {
+            return;
+        }
+        self.ext_mem_checked = t;
+        if t.saturating_sub(self.ext_mem_restarted) < 600 || crate::extensions::any_popup_open() {
+            return;
+        }
+        let known = self.tm_known_web_pids();
+        let limit_bytes = limit_mb.saturating_mul(1024 * 1024);
+        for (pid, bytes) in platform::extension_memory_candidates(&known) {
+            if bytes >= limit_bytes {
+                self.ext_mem_restarted = t;
+                let mb = bytes / (1024 * 1024);
+                crate::log::line("memory", format!("restarted extension process {pid} using {mb} MB (extensions.memory_limit_mb {limit_mb})"));
+                platform::stop_process(pid);
+                break;
+            }
+        }
+    }
+
     fn tick(&mut self) {
         self.panel_checks_done.clear();
         for page in window_layout::overdue() {
@@ -8026,8 +8258,10 @@ impl App {
         let t = now();
         self.free_memory_when_closed(t);
         self.check_graphics_buffers(t);
+        self.check_extension_memory(t);
         self.quit_if_unused_by_anyone(t);
         self.restore_next();
+        let mut ui_changed = false;
         let panes = self.panes();
         let archive_secs = (self.config.tabs.archive_after_hours * 3600.0) as u64;
         if archive_secs > 0 {
@@ -8042,6 +8276,7 @@ impl App {
                 self.state.archive_tab(id);
                 self.drop_view(id);
                 self.dirty = true;
+                ui_changed = true;
             }
         }
         let unload_secs = (self.config.tabs.unload_after_minutes * 60.0) as u64;
@@ -8057,6 +8292,7 @@ impl App {
                 .collect();
             for id in idle {
                 self.unload(id);
+                ui_changed = true;
             }
         }
         let interval = (self.config.sync.interval_minutes * 60.0) as u64;
@@ -8071,14 +8307,14 @@ impl App {
         self.check_watches();
         self.check_tasks(false);
         self.tend_chats();
-        if self.state.track_changes() {
+        if (self.dirty || !self.config.sync.repo.is_empty()) && self.state.track_changes() {
             self.dirty = true;
         }
         if self.dirty {
             self.save();
         }
-        // Nothing can see the sidebar behind a closed window; show_main draws it.
-        if !self.main_hidden || !self.littles.is_empty() {
+        // Only re-render on tick when something actually changed (avoids full sidebar JSON serialization every 30s idle).
+        if ui_changed && (!self.main_hidden || !self.littles.is_empty()) {
             self.render();
         }
     }
@@ -9713,12 +9949,7 @@ impl App {
                 // Like open_prompt, but the box hides what's typed and answers with "one_time_key", never a command.
                 let data = json!({ "mode": "prompt", "prompt": { "label": label, "value": "", "then": {}, "field": "key", "secret": true, "nonce": nonce },
                                    "theme": self.theme_for(self.state.active_space), "items": [], "options": self.config.command_bar, "escape_hints": self.config.escape_hints, "font": self.config.layout.font });
-                let _ = self.overlay.evaluate_script(&format!("palette.open({data})"));
-                let _ = self.overlay.set_visible(true);
-                platform::bring_to_front(&self.overlay);
-                let _ = focus_view(&self.overlay);
-                self.repaint_under_bar();
-                self.bar_open = true;
+                self.show_overlay(format!("palette.open({data})"));
             }
             Command::AddOneTimeCode { .. } => {
                 self.close_bar();
@@ -10036,10 +10267,24 @@ impl App {
                     self.reveal("nothing to load");
                 }
             }
+            (Source::Overlay, "ready") => {
+                self.overlay_ready = true;
+                if let Some(script) = self.overlay_pending.take().filter(|_| self.bar_open && !self.bar_floating) {
+                    if let Some(ov) = &self.overlay {
+                        let _ = ov.evaluate_script(&script);
+                        let _ = ov.set_visible(true);
+                        platform::bring_to_front(ov);
+                        let _ = focus_view(ov);
+                    }
+                    self.repaint_under_bar();
+                }
+            }
             (Source::Overlay, "bar_height") => {
                 self.bar_height = m["height"].as_f64().unwrap_or(self.bar_height);
                 let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
-                let _ = self.overlay.set_bounds(self.bar_bounds(size.width, size.height));
+                if let Some(ov) = &self.overlay {
+                    let _ = ov.set_bounds(self.bar_bounds(size.width, size.height));
+                }
                 self.repaint_under_bar();
             }
             (Source::Overlay, "otp_codes") => self.send_bar_codes(),
@@ -10304,6 +10549,17 @@ impl App {
                         }
                     }
                 });
+            }
+            (Source::Page(target), "markdown_viewer") => {
+                if !self.config.pages.markdown {
+                    return;
+                }
+                let Some(v) = self.view_for(target) else { return };
+                let script = format!(
+                    "window.__valerie && __valerie._runMd && __valerie._runMd(function (getCfg, post, tr, darkWanted, isMarkdownDoc, hooks) {{\n{}\n}});",
+                    ui("markdown.js")
+                );
+                let _ = v.evaluate_script(&script);
             }
             (Source::Page(target), "pdf_viewer") => {
                 let Some(v) = self.view_for(target) else { return };
@@ -11088,7 +11344,6 @@ impl App {
                 }
                 if f.name.starts_with("Customize") || f.name.starts_with("Welcome") {
                     self.reload_config();
-                    self.build_menu();
                 }
                 if f.name == ICON_RUN {
                     self.icon_drawn(&f);
@@ -11134,6 +11389,7 @@ impl App {
                 Err(_) if hash.is_none() => {
                     // WebKit's cached copy is gone: forget the hash and compile from scratch.
                     let _ = std::fs::remove_file(blocking::dir().join("compiled.hash"));
+                    let _ = std::fs::remove_file(blocking::dir().join("input.hash"));
                     self.start_blocklist();
                 }
                 Err(e) => self.toast(&format!("Content blocking failed: {e}")),
@@ -11154,7 +11410,9 @@ impl App {
             UserEvent::PluginConfirmed { plugin, title, context } => self.run_plugin_command(&plugin, &title, context, true, elwt),
             UserEvent::SearchResults { query, plugin, title, items } => {
                 if self.bar_open && !items.is_empty() {
-                    let _ = self.bar_view().evaluate_script(&format!("palette.more({}, {}, {}, {})", json!(query), json!(plugin), json!(title), json!(items)));
+                    if let Some(bv) = self.bar_view() {
+                        let _ = bv.evaluate_script(&format!("palette.more({}, {}, {}, {})", json!(query), json!(plugin), json!(title), json!(items)));
+                    }
                 }
             }
             UserEvent::WidgetText { key, text } => {
@@ -11292,12 +11550,17 @@ impl App {
                 // The bar may have closed while they were made.
                 if self.bar_open {
                     self.codes_on_screen = codes.as_object().is_some_and(|m| !m.is_empty());
-                    let _ = self.bar_view().evaluate_script(&format!("palette.codes({codes})"));
+                    if let Some(bv) = self.bar_view() {
+                        let _ = bv.evaluate_script(&format!("palette.codes({codes})"));
+                    }
                 }
             }
             UserEvent::CredentialChecked { target, origin, username, password, known } => self.credential_checked(target, origin, username, password, known),
             UserEvent::PasswordStoreWaiting => self.explain_keychain_prompt(),
-            UserEvent::GraphicsBuffers { pid, count } => self.tend_graphics_buffers(pid, count),
+            UserEvent::GraphicsBuffers { pid, count } => {
+                self.last_graphics_buffers = count;
+                self.tend_graphics_buffers(pid, count);
+            }
             // Ended on purpose (Task Manager): the tab sleeps, on screen or not, until it's shown or reloaded, and it
             // doesn't count as a crash; reloading at once would start a runaway page again.
             UserEvent::PageCrashed { target: Target::Tab(id), .. } if self.ended_by_user.remove(&id).is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(30)) => {
@@ -12096,7 +12359,7 @@ impl App {
                     return;
                 }
                 let view = match args["part"].as_str().unwrap_or("sidebar") {
-                    "command_bar" => Some(self.bar_view()),
+                    "command_bar" => self.bar_view(),
                     "chats" => self.chat_view.as_ref(),
                     "terminal" => self.terminal_view.as_ref(),
                     "welcome" => self.welcome_view.as_ref(),
@@ -12255,21 +12518,23 @@ impl App {
         trace("  event loop running");
         self.known_plugins = self.plugins.iter().map(|p| p.name.clone()).collect();
         self.known_plugins.extend(crate::extensions::find(&crate::extensions::dir(&self.config.extensions)).iter().map(|e| ext_key(&e.name)));
-        // The active space's own settings apply from the start.
-        if let Ok(base) = Config::merged(&std::fs::read_to_string(config::config_path()).unwrap_or_default()) {
-            self.base_config = base;
-            let c = self.config.clone();
-            self.config = self.with_space_settings(c);
+        // The active space's own settings apply from the start (reusing the merged base from launch).
+        if !self.base_config.is_null() {
+            let space = self.space_name(self.state.active_space);
+            if self.config.spaces.iter().any(|s| s.name == space && s.settings.is_some()) {
+                let c = self.config.clone();
+                self.config = self.with_space_settings(c);
+                Config::set_cached(&self.config);
+            } else {
+                self.config_space = Some(space);
+            }
         }
         if let Ok(mut s) = self.sites_shared.write() {
             s.clone_from(&self.config.sites);
         }
         trace("  settings merged");
         self.ensure_plugin_keys();
-        self.init_print = self.init_fingerprint();
-        trace("  fingerprint");
         self.load_strings();
-        self.apply_app_settings();
         trace("start");
         // An agent's tool call started Valerie: no window and no pages, only what the call needs.
         if std::env::var_os(crate::mcp::STARTED_FOR_AGENT).is_some() {
@@ -12279,25 +12544,31 @@ impl App {
             set_window_closed(true);
         }
         let a = self.state.active_space;
-        self.switch_space(a);
-        if !urls.is_empty() {
+        // When launched by a link that opens alone in a little window, open it straight away without creating and
+        // immediately discarding the hidden main window's tabs.
+        let opens_alone = !urls.is_empty()
+            && self.config.little_window.enabled
+            && self.config.little_window.open_links_alone
+            && !urls.iter().any(|u| u == "valerie://show");
+        if opens_alone {
             self.open_external(urls, elwt);
-        }
-        if self.started_for_agent {
-            for p in self.panes() {
-                self.unload(p);
+        } else {
+            if !self.started_for_agent {
+                self.switch_space(a);
+            }
+            if !urls.is_empty() {
+                self.open_external(urls, elwt);
             }
         }
         trace("active space requested");
-        // After the first page is asked for, so it loads while the menus are made.
-        self.build_menu();
-        trace("  menu");
+        self.init_print = self.init_fingerprint();
+        self.apply_app_settings();
         let p = self.proxy.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(1500));
             send(&p, UserEvent::RevealTimeout);
         });
-        if self.state.active_tab().is_none() {
+        if self.state.active_tab().is_none() && !self.main_hidden {
             // Nothing to load: show as soon as the sidebar has drawn.
             self.reveal_when_chrome_ready = true;
         }
@@ -12374,6 +12645,12 @@ impl App {
     /// Bring the main window forward, showing it again if it was closed while a little window stayed open.
     fn show_main(&mut self) {
         self.started_for_agent = false;
+        if std::mem::take(&mut self.chrome_deferred) {
+            let _ = self.chrome.load_html(&ui_page("chrome.html", &self.config));
+        }
+        if self._menu.is_none() {
+            self.build_menu();
+        }
         if std::mem::take(&mut self.main_hidden) {
             set_window_closed(false);
             self.panels_stale = true;
@@ -12411,6 +12688,13 @@ impl App {
     }
 
     fn after_reveal(&mut self) {
+        if std::mem::take(&mut self.chrome_deferred) {
+            let _ = self.chrome.load_html(&ui_page("chrome.html", &self.config));
+        }
+        if self._menu.is_none() {
+            self.build_menu();
+            trace("  menu");
+        }
         if let Some((bad, now)) = crate::update::take_rollback_note() {
             self.toast(&format!("Valerie {bad} kept crashing when it opened, so you're back on {now}. Your tabs and settings are as they were"));
         }
@@ -12474,9 +12758,15 @@ impl App {
 }
 
 static WINDOW_CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HAS_LIVE_WIDGETS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn set_window_closed(closed: bool) {
     WINDOW_CLOSED.store(closed, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn set_has_live_widgets(plugins: &[plugins::Plugin]) {
+    let any = plugins.iter().any(|p| p.manifest.enabled && p.manifest.sidebar.iter().any(|w| w.text_from.is_some()));
+    HAS_LIVE_WIDGETS.store(any, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Add how the settings are now to the change history, after a moment so files saved together land together.
@@ -12501,7 +12791,13 @@ fn watch_config(proxy: EventLoopProxy<UserEvent>) {
         let mtime = || {
             let m = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
             let boosts = std::fs::read_dir(boosts_dir()).into_iter().flatten().flatten().filter_map(|e| m(&e.path()));
-            let plugin_dirs: Vec<PathBuf> = std::fs::read_dir(plugins::plugins_dir()).into_iter().flatten().flatten().map(|e| e.path()).collect();
+            let plugin_dirs: Vec<PathBuf> = std::fs::read_dir(plugins::plugins_dir())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.file_name().is_none_or(|n| n != ".installed"))
+                .collect();
             let plugin_files: Vec<std::time::SystemTime> = plugin_dirs
                 .iter()
                 .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().filter_map(|e| m(&e.path())))
@@ -12517,9 +12813,21 @@ fn watch_config(proxy: EventLoopProxy<UserEvent>) {
         };
         let mut last = mtime();
         loop {
-            // A closed window can wait for a settings change; it shouldn't wake the Mac to look.
             let closed = WINDOW_CLOSED.load(std::sync::atomic::Ordering::Relaxed);
-            std::thread::sleep(std::time::Duration::from_millis(if closed { 5000 } else { 800 }));
+            // Event-driven kqueue wait on macOS (instant hot-reload on config/dir writes, near-zero idle wakeups).
+            let mut watched = vec![config::config_dir(), path.clone(), config::this_mac_path(), boosts_dir(), plugins::plugins_dir()];
+            for d in ["ui", "strings", "extensions", "layouts", "pages"] {
+                watched.push(config::config_dir().join(d));
+            }
+            let wait = if cfg!(target_os = "macos") {
+                std::time::Duration::from_secs(if closed { 30 } else { 15 })
+            } else {
+                std::time::Duration::from_millis(if closed { 5000 } else { 800 })
+            };
+            if platform::wait_for_fs_change(&watched, wait) {
+                // Brief coalesce so atomic editor writes settle before reading.
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
             let m = mtime();
             if m != last {
                 last = m;
@@ -12916,7 +13224,7 @@ fn menu_shortcut(msg: *const std::ffi::c_void) -> bool {
     }
 }
 
-pub fn run(config: Config, urls: Vec<String>) -> Result<()> {
+pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) -> Result<()> {
     trace("launch");
     crate::update::clean_up_previous();
     trace("  cleaned up");
@@ -12942,7 +13250,7 @@ pub fn run(config: Config, urls: Vec<String>) -> Result<()> {
     crate::mcp::set_ask_user(config.mcp.ask_user);
     std::thread::spawn(crate::game_host::clean_up_leftovers);
     if config.mcp.enabled {
-        crate::mcp::spawn(config.mcp.port, crate::mcp::load_or_create_token(), proxy.clone());
+        crate::mcp::spawn(config.mcp.port, crate::mcp::load_or_create_token(), config.mcp.answer_in_background, proxy.clone());
     }
     let p = proxy.clone();
     std::thread::spawn(move || loop {
@@ -12951,20 +13259,29 @@ pub fn run(config: Config, urls: Vec<String>) -> Result<()> {
     });
     let p = proxy.clone();
     std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(5));
-        send(&p, UserEvent::WidgetTick);
+        let active = HAS_LIVE_WIDGETS.load(std::sync::atomic::Ordering::Relaxed) && !WINDOW_CLOSED.load(std::sync::atomic::Ordering::Relaxed);
+        std::thread::sleep(std::time::Duration::from_secs(if active { 5 } else { 30 }));
+        if HAS_LIVE_WIDGETS.load(std::sync::atomic::Ordering::Relaxed) && !WINDOW_CLOSED.load(std::sync::atomic::Ordering::Relaxed) {
+            send(&p, UserEvent::WidgetTick);
+        }
     });
     watch_config(proxy.clone());
     #[cfg(unix)]
     quit_on_stop_signals(proxy.clone());
     crate::history::configure(config.change_history.enabled, config.change_history.keep);
     trace("  threads started");
-    let mut app = App::new(&event_loop, config, proxy)?;
+    let chrome_deferred = !urls.is_empty()
+        && config.little_window.enabled
+        && config.little_window.open_links_alone
+        && !urls.iter().any(|u| u == "valerie://show");
+    let mut app = App::new(&event_loop, config, base_config, chrome_deferred, proxy)?;
     // After App::new, which installs the bundled plugins: those aren't a change anyone made.
     record_changes_soon();
     trace("  app made");
     app.refresh_win_layout();
-    app.layout();
+    if !chrome_deferred {
+        app.layout();
+    }
     trace("window and sidebar created");
     // Before the event loop: the first page starts loading while macOS finishes launching the app.
     app.start(urls, &event_loop);
@@ -12982,7 +13299,6 @@ pub fn run(config: Config, urls: Vec<String>) -> Result<()> {
             Event::WindowEvent { window_id, event, .. } => {
                 app.window_event(window_id, event, elwt);
                 app.drain_events(elwt);
-                app.fill_dynamic_menus();
             }
             Event::Reopen { .. } => app.show_main(),
             Event::Opened { urls } => {
@@ -16158,7 +16474,9 @@ impl App {
             let _ = v.evaluate_script(&format!("window.__valerieUi && __valerieUi.apply({})", ui_custom(page, &self.config)));
         };
         apply(&self.chrome, "chrome.html");
-        apply(&self.overlay, "palette.html");
+        if let Some(ov) = &self.overlay {
+            apply(ov, "palette.html");
+        }
         if let Some((_, v)) = &self.float_bar {
             apply(v, "palette.html");
         }
@@ -16197,7 +16515,6 @@ impl App {
     fn go_back_to_change(&mut self, id: &str) -> Result<String, String> {
         let entry = crate::history::go_back(id)?;
         self.reload_config();
-        self.build_menu();
         self.pages_changed("changes");
         self.toast(&entry.why);
         Ok(entry.why)
@@ -16207,7 +16524,6 @@ impl App {
         match restore_snapshot() {
             Ok(what) => {
                 self.reload_config();
-                self.build_menu();
                 self.toast(&if what.is_empty() { "Undid the last customization".to_string() } else { format!("Undid: {what}") });
             }
             Err(e) => self.toast(&format!("Couldn't undo: {e}")),

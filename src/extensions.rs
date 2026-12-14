@@ -233,9 +233,9 @@ pub use mac::*;
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use objc2::msg_send;
-    use objc2::rc::Retained;
+    use objc2::rc::{Retained, Weak};
     use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::{msg_send, sel};
     use objc2_foundation::NSString;
     use std::cell::RefCell;
 
@@ -243,6 +243,8 @@ mod mac {
         static CONTROLLER: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
         /// Loaded extensions: (folder name, its WKWebExtensionContext).
         static LOADED: RefCell<Vec<(String, Retained<AnyObject>)>> = const { RefCell::new(Vec::new()) };
+        /// Weak handle to the most recently shown action popover, so memory watchdogs never interrupt an open popup.
+        static LAST_POPOVER: RefCell<Weak<AnyObject>> = RefCell::new(Weak::default());
     }
 
     /// Whether this macOS can run web extensions.
@@ -912,6 +914,19 @@ mod mac {
         LOADED.with(|l| l.borrow().iter().find(|(n, _)| n == name).map(|(_, c)| c.clone()))
     }
 
+    /// Look up a loaded extension's WKWebExtensionContext by folder name.
+    pub fn context_for(name: &str) -> Option<Retained<AnyObject>> {
+        context(name)
+    }
+
+    /// Whether an extension's toolbar popup or side panel is currently visible on screen.
+    pub fn any_popup_open() -> bool {
+        if crate::ext_more::any_panel_open() {
+            return true;
+        }
+        LAST_POPOVER.with_borrow(|w| w.load().is_some_and(|p| unsafe { msg_send![&*p, isShown] }))
+    }
+
     /// The configuration a page of a loaded extension must be built with (WebKit refuses extension pages in any other).
     pub fn page_configuration_for(url: &str) -> Option<Retained<AnyObject>> {
         let host = super::extension_host(url)?;
@@ -966,13 +981,20 @@ mod mac {
             let shown: bool = msg_send![popover, isShown];
             if shown {
                 if toggle {
-                    let _: () = msg_send![popover, close];
+                    if msg_send![action, respondsToSelector: sel!(closePopup)] {
+                        let _: () = msg_send![action, closePopup];
+                    } else {
+                        let _: () = msg_send![popover, close];
+                    }
                 }
                 return Ok(());
             }
             let rect = objc2_foundation::NSRect::new(objc2_foundation::NSPoint::new(x, y), objc2_foundation::NSSize::new(1.0, 1.0));
             // NSRectEdgeMinY: below the point in a flipped view.
             let _: () = msg_send![popover, showRelativeToRect: rect, ofView: view, preferredEdge: 1usize];
+            if let Some(p) = Retained::retain(popover) {
+                LAST_POPOVER.set(Weak::from_retained(&p));
+            }
         }
         Ok(())
     }
@@ -1001,6 +1023,9 @@ mod other {
     pub fn log_errors() {}
     pub fn permission_answer(_reply: u64, _allowed: bool) {}
     pub fn forget_saved_backgrounds() {}
+    pub fn any_popup_open() -> bool {
+        false
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

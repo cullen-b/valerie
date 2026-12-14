@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Days to keep (0 = no log files) and the day last written, to prune again when the date changes.
-static STATE: Mutex<Option<(u64, String)>> = Mutex::new(None);
+/// Days to keep (0 = no log files), the day last written, and the cached open log file handle.
+static STATE: Mutex<Option<(u64, String, Option<std::fs::File>)>> = Mutex::new(None);
 /// 0 = errors and messages only, 1 = also events, 2 = also every page load.
 static LEVEL: AtomicU8 = AtomicU8::new(1);
 
@@ -19,7 +19,7 @@ pub fn dir() -> PathBuf {
 
 /// Start logging to files (until this runs, lines only go to stderr, which keeps tests out of the real log).
 pub fn init(keep_days: u64) {
-    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some((keep_days, String::new()));
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some((keep_days, String::new(), None));
 }
 
 /// `logs.level`: errors | events | verbose.
@@ -47,16 +47,25 @@ pub fn line(area: &str, msg: impl std::fmt::Display) {
     let text = format!("{day}T{time}Z [{area}] {}", msg.to_string().replace('\n', "\n    "));
     eprintln!("valerie: {text}");
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((keep, last)) = st.as_mut() else { return };
+    let Some((keep, last, file)) = st.as_mut() else { return };
     if *keep == 0 {
         return;
     }
-    if *last != day {
-        prune(*keep);
-        *last = day.clone();
+    if *last != day || file.is_none() {
+        if *last != day {
+            #[cfg(test)]
+            prune(*keep);
+            #[cfg(not(test))]
+            {
+                let k = *keep;
+                std::thread::spawn(move || prune(k));
+            }
+            *last = day.clone();
+        }
+        let _ = std::fs::create_dir_all(dir());
+        *file = std::fs::OpenOptions::new().create(true).append(true).open(dir().join(format!("valerie-{day}.log"))).ok();
     }
-    let _ = std::fs::create_dir_all(dir());
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir().join(format!("valerie-{day}.log"))) {
+    if let Some(f) = file.as_mut() {
         let _ = writeln!(f, "{text}");
     }
 }

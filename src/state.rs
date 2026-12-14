@@ -925,13 +925,15 @@ impl State {
             return;
         }
         if let Some(i) = self.history.iter().position(|h| h.url == url) {
-            let mut h = self.history.remove(i);
+            let h = &mut self.history[i];
             h.visits += 1;
             h.last = now();
             if !title.is_empty() {
                 h.title = title.to_string();
             }
-            self.history.insert(0, h);
+            if i > 0 {
+                self.history[..=i].rotate_right(1);
+            }
         } else {
             self.history.insert(
                 0,

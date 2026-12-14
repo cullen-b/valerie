@@ -99,16 +99,25 @@
 
   if (create && wants.has("idle")) {
     let interval = 60, last = null, timer = null;
-    const onStateChanged = event(() => {
-      timer = timer || setInterval(() => {
-        if (!onStateChanged.hasListeners()) return;
+    const period = () => Math.min(Math.max(10000, interval * 250), 30000);
+    const stopIdle = () => { if (timer) { clearInterval(timer); timer = null; } };
+    const startIdle = () => {
+      if (timer || !onStateChanged.hasListeners()) return;
+      timer = setInterval(() => {
+        if (!onStateChanged.hasListeners()) { stopIdle(); return; }
         ask("idle", { threshold: interval }).then((r) => { if (last && r.state !== last) onStateChanged.fire(r.state); last = r.state; }, () => {});
-      }, 10000);
-    });
+      }, period());
+    };
+    const onStateChanged = event(startIdle);
+    const origRemove = onStateChanged.removeListener;
+    onStateChanged.removeListener = (f) => { origRemove(f); if (!onStateChanged.hasListeners()) stopIdle(); };
     const idle = {
       IdleState: Object.freeze({ ACTIVE: "active", IDLE: "idle", LOCKED: "locked" }),
       queryState: (threshold, cb) => both(ask("idle", { threshold }).then((r) => r.state), cb),
-      setDetectionInterval: (s) => { interval = Math.max(15, Number(s) || 60); },
+      setDetectionInterval: (s) => {
+        interval = Math.max(15, Number(s) || 60);
+        if (timer) { stopIdle(); startIdle(); }
+      },
       getAutoLockDelay: (cb) => both(Promise.resolve(0), cb),
       onStateChanged,
     };

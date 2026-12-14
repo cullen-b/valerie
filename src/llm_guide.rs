@@ -742,7 +742,8 @@ shortcuts win a clash), and permissions they ask for later (Valerie asks the use
 Chrome's `idle`, `notifications` (shown as Valerie notices), `offscreen`, `sidePanel` (a panel at the right of the page),
 `clipboardRead` and `webRequestAuthProvider` (a site's name-and-password prompt asks the extension first), done by Valerie
 (`ui/extension-shim.js`, `src/ext_more.rs`). With `extensions.log_page_problems`, an extension page that can't load a
-file or stays on its loading screen says why in Valerie's log (area `extensions`).
+file or stays on its loading screen says why in Valerie's log (area `extensions`). `extensions.memory_limit_mb` restarts a
+runaway extension background process when its memory passes that limit in MB (`0` disables it).
 **What doesn't:** other Chrome-only APIs such as `identity`, `downloads`, `bookmarks`, `history`, `privacy` and
 `debugger`; clicks on an extension's notification; badges on a toolbar button (Valerie has no per-extension
 toolbar buttons: popups open from the command bar or "Manage Extensions"); private windows (they run without extensions). Valerie names what won't work in
@@ -783,13 +784,22 @@ platform and can use Valerie's commands and settings. Both can be shared in the 
     g
 }
 
+fn write_if_changed(path: &std::path::Path, body: &str) {
+    if std::fs::read_to_string(path).ok().as_deref() != Some(body) {
+        let _ = std::fs::write(path, body);
+    }
+}
+
 /// Write the guide, Claude pointer, defaults reference and example plugin into the config folder.
 pub fn install() {
     let dir = config_dir();
     let agents = dir.join("AGENTS.md");
     let current = std::fs::read_to_string(&agents).unwrap_or_default();
     if current.is_empty() || current.starts_with(MARKER) {
-        let _ = std::fs::write(&agents, guide());
+        let next = guide();
+        if next != current {
+            let _ = std::fs::write(&agents, next);
+        }
     }
     let claude = dir.join("CLAUDE.md");
     if !claude.exists() {
@@ -801,17 +811,17 @@ pub fn install() {
     }
     let reference = dir.join("reference");
     let _ = std::fs::create_dir_all(&reference);
-    let _ = std::fs::write(reference.join("default-config.yaml"), crate::config::DEFAULT_YAML);
+    write_if_changed(&reference.join("default-config.yaml"), crate::config::DEFAULT_YAML);
     let layouts = reference.join("layouts");
     let _ = std::fs::create_dir_all(&layouts);
     for (name, text) in crate::window_layout::built_ins() {
-        let _ = std::fs::write(layouts.join(format!("{name}.yaml")), text);
+        write_if_changed(&layouts.join(format!("{name}.yaml")), text);
     }
     // Valerie's own windows, to read and copy (`duplicate_window`).
     let windows = reference.join("windows");
     let _ = std::fs::create_dir_all(&windows);
     for (window, page) in crate::window_layout::WINDOWS {
-        let _ = std::fs::write(windows.join(format!("{window}.html")), crate::app::ui(page));
+        write_if_changed(&windows.join(format!("{window}.html")), &crate::app::ui(page));
     }
     crate::plugins::install_bundled();
     let example = crate::plugins::plugins_dir().join("_example");
@@ -851,33 +861,6 @@ fn visible_strings(src: &str, out: &mut std::collections::BTreeSet<String>) {
     }
 }
 
-/// Messages Valerie shows (toasts), with {} where a name or number goes.
-fn toast_strings(src: &str, out: &mut std::collections::BTreeSet<String>) {
-    for part in src.split("toast(").skip(1) {
-        let p = part.trim_start().trim_start_matches('&').trim_start_matches("format!(").trim_start();
-        let Some(rest) = p.strip_prefix('"') else { continue };
-        let Some(end) = rest.find('"') else { continue };
-        let mut s = String::new();
-        let mut depth = 0;
-        for c in rest[..end].chars() {
-            match c {
-                '{' => {
-                    if depth == 0 {
-                        s.push_str("{}");
-                    }
-                    depth += 1;
-                }
-                '}' => depth -= 1,
-                c if depth == 0 => s.push(c),
-                _ => {}
-            }
-        }
-        if s.chars().any(|c| c.is_alphabetic()) && !s.contains('\\') {
-            out.insert(s);
-        }
-    }
-}
-
 /// Valerie's own words as a strings/<language>.yaml to translate (`valerie strings`), generated from the code.
 pub fn strings_template() -> String {
     let mut words = std::collections::BTreeSet::new();
@@ -899,7 +882,12 @@ pub fn strings_template() -> String {
     ] {
         visible_strings(src, &mut words);
     }
-    toast_strings(include_str!("app.rs"), &mut words);
+    // Toast strings extracted from src/app.rs at build time by build.rs (avoids embedding 1 MB of Rust source in the binary).
+    for line in include_str!(concat!(env!("OUT_DIR"), "/toast_strings.txt")).lines() {
+        if !line.is_empty() {
+            words.insert(line.to_string());
+        }
+    }
     let map: std::collections::BTreeMap<String, String> = words.into_iter().map(|w| (w.clone(), w)).collect();
     format!(
         "# Valerie's words, to translate. Save as strings/<language>.yaml in the config folder (e.g. strings/es.yaml), set\n\

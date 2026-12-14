@@ -264,6 +264,10 @@ pub fn site_settings_for(sites: &BTreeMap<String, Option<SiteSettings>>, url: &s
     out
 }
 
+fn default_ext_memory_limit_mb() -> u64 {
+    512
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExtensionsConfig {
     pub enabled: bool,
@@ -281,6 +285,8 @@ pub struct ExtensionsConfig {
     pub web_inspector: bool,
     #[serde(default = "yes")]
     pub log_page_problems: bool,
+    #[serde(default = "default_ext_memory_limit_mb")]
+    pub memory_limit_mb: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1974,7 +1980,45 @@ pub fn merge(base: &mut Value, over: Value) {
     }
 }
 
+#[cfg(not(test))]
+static LIVE_CONFIG: std::sync::OnceLock<std::sync::RwLock<Option<std::sync::Arc<Config>>>> = std::sync::OnceLock::new();
+
 impl Config {
+    /// Update the live in-memory config snapshot so background threads (e.g. MCP) don't re-read/re-parse YAML from disk.
+    pub fn set_cached(cfg: &Config) {
+        #[cfg(not(test))]
+        if let Ok(mut g) = LIVE_CONFIG.get_or_init(|| std::sync::RwLock::new(None)).write() {
+            *g = Some(std::sync::Arc::new(cfg.clone()));
+        }
+        #[cfg(test)]
+        let _ = cfg;
+    }
+
+    /// Fast read of the current in-memory config; falls back to `Config::load()` before the app has started (CLI/tests).
+    pub fn cached() -> Result<std::sync::Arc<Config>> {
+        #[cfg(not(test))]
+        if let Some(c) = LIVE_CONFIG.get_or_init(|| std::sync::RwLock::new(None)).read().ok().and_then(|g| g.clone()) {
+            return Ok(c);
+        }
+        Self::load().map(std::sync::Arc::new)
+    }
+
+    /// Load the user config and its merged YAML base in one pass (avoids reading and merging twice at startup).
+    pub fn load_with_base() -> Result<(Config, Value)> {
+        let path = config_path();
+        if !path.exists() {
+            std::fs::create_dir_all(config_dir())?;
+            std::fs::write(&path, STARTER_YAML)?;
+        }
+        #[cfg(not(test))]
+        kept_back_on();
+        let text = std::fs::read_to_string(&path)?;
+        let base = Self::merged(&text).with_context(|| format!("in {}", path.display()))?;
+        let cfg: Config = serde_yaml::from_value(base.clone()).with_context(|| format!("in {}", path.display()))?;
+        Self::set_cached(&cfg);
+        Ok((cfg, base))
+    }
+
     pub fn defaults() -> Config {
         serde_yaml::from_value(default_value().clone()).expect("default config is valid")
     }
@@ -1989,7 +2033,9 @@ impl Config {
         #[cfg(not(test))]
         kept_back_on();
         let text = std::fs::read_to_string(&path)?;
-        Self::parse(&text).with_context(|| format!("in {}", path.display()))
+        let cfg = Self::parse(&text).with_context(|| format!("in {}", path.display()))?;
+        Self::set_cached(&cfg);
+        Ok(cfg)
     }
 
     pub fn parse(text: &str) -> Result<Config> {
@@ -2074,18 +2120,22 @@ impl Config {
         if !self.sync.device.is_empty() {
             return self.sync.device.clone();
         }
-        #[cfg(target_os = "macos")]
-        if let Some(n) = crate::platform::command("scutil").args(["--get", "ComputerName"]).output().ok().and_then(|o| String::from_utf8(o.stdout).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-            return n;
-        }
-        crate::platform::command("hostname")
-            .arg("-s")
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "device".into())
+        static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        HOST.get_or_init(|| {
+            #[cfg(target_os = "macos")]
+            if let Some(n) = crate::platform::command("scutil").args(["--get", "ComputerName"]).output().ok().and_then(|o| String::from_utf8(o.stdout).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                return n;
+            }
+            crate::platform::command("hostname")
+                .arg("-s")
+                .output()
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "device".into())
+        })
+        .clone()
     }
 }
 

@@ -316,6 +316,44 @@ pub fn store_hash(h: &str) {
     let _ = std::fs::write(dir().join("compiled.hash"), h);
 }
 
+/// Fingerprint of the cached blocklist files + user rules + allow list, when every cached list is still fresh.
+/// Matches `stored_input_hash()` to skip re-parsing 100k+ lines and building multi-MB JSON on repeat launches.
+pub fn fresh_input_fingerprint(urls: &[String], refresh_days: f64, mine: &[Value], exceptions: &[Value], allow: &[String]) -> Option<String> {
+    let mut parts = String::with_capacity(512);
+    for url in urls {
+        let path = cache_path(url);
+        if !fresh(&path, refresh_days) {
+            return None;
+        }
+        let meta = std::fs::metadata(&path).ok()?;
+        let mtime = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+        parts.push_str(url);
+        parts.push('\0');
+        parts.push_str(&meta.len().to_string());
+        parts.push(':');
+        parts.push_str(&mtime.to_string());
+        parts.push('\n');
+    }
+    parts.push_str(&Value::Array(mine.to_vec()).to_string());
+    parts.push('\0');
+    parts.push_str(&Value::Array(exceptions.to_vec()).to_string());
+    parts.push('\0');
+    for a in allow {
+        parts.push_str(a);
+        parts.push('\n');
+    }
+    Some(hash(&parts))
+}
+
+pub fn stored_input_hash() -> Option<String> {
+    std::fs::read_to_string(dir().join("input.hash")).ok()
+}
+
+pub fn store_input_hash(h: &str) {
+    let _ = std::fs::create_dir_all(dir());
+    let _ = std::fs::write(dir().join("input.hash"), h);
+}
+
 #[cfg(target_os = "macos")]
 pub mod mac {
     use objc2::rc::Retained;

@@ -50,7 +50,8 @@ struct Row {
 impl App {
     /// Valerie's own views that aren't tabs or little windows' pages, with what each is.
     fn tm_own_views(&self) -> Vec<(&'static str, &WebView)> {
-        let mut out: Vec<(&'static str, &WebView)> = vec![("Sidebar and bars", &self.chrome), ("Sidebar and bars", &self.overlay)];
+        let mut out: Vec<(&'static str, &WebView)> = vec![("Sidebar and bars", &self.chrome)];
+        out.extend(self.overlay.iter().map(|v| ("Sidebar and bars", v)));
         out.extend(self.chat_view.iter().map(|v| ("Chat", v)));
         out.extend(self.terminal_view.iter().map(|v| ("Terminal", v)));
         out.extend(self.welcome_view.iter().map(|v| ("Welcome", v)));
@@ -61,6 +62,38 @@ impl App {
         out.extend(self.peek.iter().map(|p| ("Peek", &p.view)));
         out.extend(self.panels.values().map(|p| ("Panels", &p.view)));
         out.extend(self.littles.values().map(|l| ("Little window bars", &l.bar)));
+        out
+    }
+
+    /// WebContent process IDs backing open tabs, little windows, parked peeks, and Valerie's own UI views.
+    pub(super) fn tm_known_web_pids(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut push = |v: &WebView| {
+            if let Some(pid) = sys::web_pid(v) {
+                if !out.contains(&pid) {
+                    out.push(pid);
+                }
+            }
+        };
+        for v in self.views.values() {
+            push(v);
+        }
+        for l in self.littles.values() {
+            push(&l.view);
+            for p in &l.others {
+                push(&p.view);
+            }
+        }
+        if let Some(l) = &self.ready_little {
+            push(&l.view);
+            push(&l.bar);
+        }
+        for p in &self.parked_peeks {
+            push(&p.view);
+        }
+        for (_, v) in self.tm_own_views() {
+            push(v);
+        }
         out
     }
 

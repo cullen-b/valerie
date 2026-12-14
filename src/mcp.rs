@@ -186,12 +186,18 @@ pub fn idle_for(now: u64) -> u64 {
     now.saturating_sub(last)
 }
 
-pub fn spawn(port: u16, token: String, proxy: EventLoopProxy<UserEvent>) {
+fn cached_config() -> std::sync::Arc<crate::config::Config> {
+    crate::config::Config::cached().unwrap_or_else(|_| std::sync::Arc::new(crate::config::Config::defaults()))
+}
+
+pub fn spawn(port: u16, token: String, answer_in_background: bool, proxy: EventLoopProxy<UserEvent>) {
     let for_agent = std::env::var_os(STARTED_FOR_AGENT).is_some();
     #[cfg(target_os = "macos")]
-    if crate::config::Config::load().map_or(true, |c| c.mcp.answer_in_background) {
+    if answer_in_background {
         stay_out_of_app_nap();
     }
+    #[cfg(not(target_os = "macos"))]
+    let _ = answer_in_background;
     std::thread::spawn(move || {
         let server = match tiny_http::Server::http(("127.0.0.1", port)) {
             Ok(s) => s,
@@ -238,7 +244,7 @@ fn handle_http(mut rq: tiny_http::Request, port: u16, token: &str, proxy: &Event
     }
     let path = rq.url().split('?').next().unwrap_or("").to_string();
     // The Firecrawl v2 API (mcp.firecrawl_api), so Firecrawl's SDKs and scripts work against Valerie.
-    if (path.starts_with("/v2/") || path == "/health") && crate::config::Config::load().map_or(true, |c| c.mcp.firecrawl_api) {
+    if (path.starts_with("/v2/") || path == "/health") && cached_config().mcp.firecrawl_api {
         let mut body = String::new();
         let _ = rq.as_reader().take(16 << 20).read_to_string(&mut body);
         let args: Value = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
@@ -369,7 +375,7 @@ fn offered_sets(who: &Caller) -> Vec<String> {
     if !asked.is_empty() {
         return asked.split([',', ' ']).map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
     }
-    crate::config::Config::load().map(|c| c.mcp.tool_sets).unwrap_or_else(|_| vec!["dev".into()])
+    cached_config().mcp.tool_sets.clone()
 }
 
 /// Whether `name` is on the list for these sets: core tools always are.
@@ -415,7 +421,7 @@ fn risky_action(name: &str, args: &Value, proxy: &EventLoopProxy<UserEvent>) -> 
         return Ok(None);
     }
     // A config that doesn't load counts as the defaults, so the check stays on.
-    let config = crate::config::Config::load().unwrap_or_else(|_| crate::config::Config::defaults());
+    let config = cached_config();
     if !config.mcp.ask_before_paying {
         return Ok(None);
     }
@@ -513,7 +519,7 @@ fn form_fields(fields: &Value) -> Result<Vec<Value>, String> {
 }
 
 fn run_script(script: &str, tab: Option<i64>, proxy: &EventLoopProxy<UserEvent>) -> Result<Value, String> {
-    let config = crate::config::Config::load().unwrap_or_else(|_| crate::config::Config::defaults());
+    let config = cached_config();
     if !config.mcp.ask_before_paying {
         // Async, so `await` works at the top of an agent's script.
         return eval(proxy, tab, &format!("return (async () => {{\n{script}\n}})();"));
@@ -664,7 +670,7 @@ pub(crate) fn site_refused(url: &str, c: &crate::config::McpConfig) -> Option<St
 
 /// Refuse a call that would reach a site the user keeps agents away from: an address it's given, or the tab it works on.
 fn sites_allowed(name: &str, args: &Value, proxy: &EventLoopProxy<UserEvent>) -> Result<(), String> {
-    let Ok(c) = crate::config::Config::load() else { return Ok(()) };
+    let Ok(c) = crate::config::Config::cached() else { return Ok(()) };
     if c.mcp.blocked_sites.is_empty() && c.mcp.allowed_sites.is_empty() {
         return Ok(());
     }
@@ -753,7 +759,7 @@ const TASK_TOOLS: &[&str] = &["web_search", "fetch_page", "map_site", "crawl", "
     "save_pdf", "run_in_terminal", "navigate", "open_tab", "screenshot"];
 
 fn catalog_answer(method: &str, params: &Value, who: &Caller) -> Option<Value> {
-    let tasks = crate::config::Config::load().map_or(true, |c| c.mcp.tasks);
+    let tasks = cached_config().mcp.tasks;
     Some(match method {
         // An app that asks for a version spoken here gets it; any other gets the newest one that starts with initialize.
         "initialize" => json!({
@@ -818,7 +824,7 @@ const QUOTING_TOOLS: &[&str] = &["click", "type", "press_key", "hover", "drag", 
 /// page can't end the fence early without knowing the tag, so it can't pass itself off as the user or as Valerie.
 fn fenced(name: &str, body: String) -> String {
     let quotes = QUOTING_TOOLS.contains(&name) && (body.contains("New on the page: ") || body.contains("It says: ") || name == "eval_js" || name == "wait_for_tab");
-    if !(PAGE_TEXT_TOOLS.contains(&name) || quotes) || !crate::config::Config::load().map(|c| c.mcp.mark_page_text).unwrap_or(true) {
+    if !(PAGE_TEXT_TOOLS.contains(&name) || quotes) || !cached_config().mcp.mark_page_text {
         return body;
     }
     let tag = &random_hex()[..8];
@@ -849,7 +855,7 @@ fn rpc(msg: Value, proxy: &EventLoopProxy<UserEvent>, who: &Caller) -> Option<Va
     if let Some(result) = catalog_answer(method, &params, who) {
         return Some(answer_to(id, Ok(result)));
     }
-    let tasks_on = || crate::config::Config::load().map_or(true, |c| c.mcp.tasks);
+    let tasks_on = || cached_config().mcp.tasks;
     let result = match method {
         // 2025-11-25 tasks: the app asked for one, so it gets the handle at once.
         "tools/call" if params["task"].is_object() && tasks_on() => Ok(json!({ "task": start_task(params, who, proxy, &id) })),
@@ -922,7 +928,7 @@ fn tool_answer(params: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>, 
             // mcp.redact_personal (or redact: true): personal details in page text are hidden before the agent sees them.
             let mut hidden = std::collections::BTreeMap::new();
             if (PAGE_TEXT_TOOLS.contains(&name) || QUOTING_TOOLS.contains(&name) || name == "run_script")
-                && (args["redact"] == true || crate::config::Config::load().is_ok_and(|c| c.mcp.redact_personal)) {
+                && (args["redact"] == true || cached_config().mcp.redact_personal) {
                 if let Ok(v) = result.as_mut() {
                     redact_value(v, &mut hidden);
                 }
@@ -1088,10 +1094,10 @@ fn dispatch(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserE
             sent
         }
         // mcp.snapshot_format: agents get the controls as an outline of lines; JSON for scripts and `valerie call`.
-        "snapshot" if !json_out && crate::config::Config::load().map(|c| c.mcp.snapshot_format != "json").unwrap_or(true) => {
+        "snapshot" if !json_out && cached_config().mcp.snapshot_format != "json" => {
             let mut a = args.clone();
             a["_outline"] = json!(true);
-            a["_max"] = json!(crate::config::Config::load().map(|c| c.mcp.snapshot_max).unwrap_or(200));
+            a["_max"] = json!(cached_config().mcp.snapshot_max);
             call_tool(name, a, proxy)
         }
         _ => call_tool(name, args.clone(), proxy),
@@ -1101,7 +1107,7 @@ fn dispatch(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserE
 /// run_script: the agent's JavaScript runs in a blank hidden tab and calls tools through `tools.<name>(…)`; each call is
 /// checked and run here as if the agent had made it, and only what the script returns (and logs) goes back.
 fn code_mode(a: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>) -> Result<Value, String> {
-    if !crate::config::Config::load().map(|c| c.mcp.scripts).unwrap_or(true) {
+    if !cached_config().mcp.scripts {
         return Err("run_script is off (the mcp.scripts setting). Call the tools one at a time instead.".into());
     }
     let script = a["script"].as_str().filter(|s| !s.trim().is_empty()).ok_or("give script: the body of an async function that calls tools.<name>({…}) and returns what you want back")?;
@@ -1791,13 +1797,16 @@ pub fn tools() -> Vec<Value> {
              (the names to use in ui/*.css).", json!({ "part": { "type": "string", "description": "sidebar (default), command_bar, chats, welcome, plugins, answer (the answer to a question asked in find), little_bar (the front little window's top bar) or panel:<block id> for a layout's panel" } }), &[]),
     ];
     let ask = ASK_USER.load(std::sync::atomic::Ordering::Relaxed);
-    let scripts = crate::config::Config::load().map(|c| c.mcp.scripts).unwrap_or(true);
+    let scripts = cached_config().mcp.scripts;
     all.into_iter().filter(|t| (web || !WEB.contains(&t["name"].as_str().unwrap_or(""))) && (ask || t["name"] != "ask_user") && (scripts || t["name"] != "run_script")).collect()
 }
 
 /// Every tool's name (what plugin `permissions` can list).
 pub fn tool_names() -> Vec<String> {
-    tools().iter().filter_map(|t| t["name"].as_str().map(str::to_string)).filter(|n| n != "approve").collect()
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES
+        .get_or_init(|| tools().iter().filter_map(|t| t["name"].as_str().map(str::to_string)).filter(|n| n != "approve").collect())
+        .clone()
 }
 
 /// Send a bug report to triage.repo from the user's GitHub account (signing them in first if needed): its address.
@@ -1999,7 +2008,7 @@ fn act_with(proxy: &EventLoopProxy<UserEvent>, a: &Value, action: impl FnOnce(Op
     let _ = eval(proxy, tab, WATCH_JS);
     // mcp.report_changes: the page's controls now, so the answer can say what the action changed.
     let changes = a["changes"].as_bool() != Some(false)
-        && crate::config::Config::load().map(|c| c.mcp.report_changes).unwrap_or(true)
+        && cached_config().mcp.report_changes
         && eval(proxy, tab, &with_args(a, &format!("{FIND_JS}\n{CHANGES_BEFORE_JS}"))).is_ok();
     let done = match action(tab) {
         Ok(v) => v,
@@ -4751,7 +4760,7 @@ pub fn watch_read(proxy: &EventLoopProxy<UserEvent>, w: &crate::state::Watch) ->
         let urls: Vec<&Value> = results.iter().map(|x| &x["url"]).collect();
         return Ok(json!({ "text": text, "urls": urls }));
     }
-    if site_refused(&w.url, &crate::config::Config::load().unwrap_or_else(|_| crate::config::Config::defaults()).mcp).is_some() {
+    if site_refused(&w.url, &cached_config().mcp).is_some() {
         return Err("the site is in mcp.blocked_sites (or not in mcp.allowed_sites)".into());
     }
     if !w.items.is_empty() {
@@ -5061,7 +5070,7 @@ pub(crate) fn web_search(proxy: &EventLoopProxy<UserEvent>, a: &Value) -> Result
         let focus_on = a["focus"].as_str().filter(|f| !f.trim().is_empty()).unwrap_or(query).to_string();
         let opts = json!({ "focus": focus_on, "max_chars": a["max_chars"].as_u64().unwrap_or(6000), "highlights": a["highlights"] });
         let urls: Vec<String> = r["results"].as_array().into_iter().flatten().take(read).filter_map(|x| x["url"].as_str().map(str::to_string)).collect();
-        let config = crate::config::Config::load().unwrap_or_else(|_| crate::config::Config::defaults());
+        let config = cached_config();
         let pages: Vec<Value> = std::thread::scope(|s| {
             let (opts, config) = (&opts, &config);
             let jobs: Vec<_> = urls.iter().map(|u| s.spawn(move || match site_refused(u, &config.mcp) {
@@ -5337,7 +5346,7 @@ fn list_tabs(proxy: &EventLoopProxy<UserEvent>, a: Value) -> Result<Value, Strin
 pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEvent>) -> Result<Value, String> {
     let tab = a.get("tab").and_then(|t| t.as_i64());
     // mcp.stable_refs: false numbers the controls 1, 2, 3… afresh on each snapshot.
-    if REF_TOOLS.contains(&name) && crate::config::Config::load().is_ok_and(|c| !c.mcp.stable_refs) {
+    if REF_TOOLS.contains(&name) && !cached_config().mcp.stable_refs {
         a["_numbered"] = json!(true);
     }
     if matches!(name, "click" | "hover" | "scroll" | "drag" | "upload_file") && a["text"].is_string() {
@@ -5379,7 +5388,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
             let t = went["tab"].as_i64().or(tab);
             let out = loaded(proxy, t, &mark, was.as_deref(), went)?;
             // A redirect can end on a site the user keeps agents away from.
-            let refused = crate::config::Config::load().ok().and_then(|c| out["url"].as_str().and_then(|u| site_refused(u, &c.mcp)));
+            let refused = crate::config::Config::cached().ok().and_then(|c| out["url"].as_str().and_then(|u| site_refused(u, &c.mcp)));
             if let Some(why) = refused {
                 let _ = eval(proxy, t, "location.replace('about:blank'); return true;");
                 return Err(why);
@@ -5390,7 +5399,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
         "open_tab" if a["hidden"].as_bool() == Some(true) => {
             let opened = call(proxy, name, a)?;
             let t = opened["tab"].as_i64();
-            let refused = |v: &Value| crate::config::Config::load().ok().and_then(|c| v["url"].as_str().and_then(|u| site_refused(u, &c.mcp)));
+            let refused = |v: &Value| crate::config::Config::cached().ok().and_then(|c| v["url"].as_str().and_then(|u| site_refused(u, &c.mcp)));
             match loaded(proxy, t, "", None, opened.clone()) {
                 Ok(v) if refused(&v).is_some() => {
                     let _ = call(proxy, "close_tab", json!({ "tab": t }));
@@ -5410,7 +5419,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
         // Search words become a search page's address; with mcp.allowed_sites, that has to be allowed too.
         "open_tab" => {
             let opened = call(proxy, name, a)?;
-            let refused = crate::config::Config::load().ok().and_then(|c| opened["url"].as_str().and_then(|u| site_refused(u, &c.mcp)));
+            let refused = crate::config::Config::cached().ok().and_then(|c| opened["url"].as_str().and_then(|u| site_refused(u, &c.mcp)));
             match refused {
                 Some(why) => {
                     let _ = call(proxy, "close_tab", json!({ "tab": opened["tab"] }));
@@ -5423,7 +5432,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
         | "search_history" | "delete_history" | "list_archived" | "list_closed_tabs" | "list_downloads" | "site_state" | "read_ui" => call(proxy, name, a),
         "clear_site_data" => clear_site_data(proxy, a),
         "report_issue" => {
-            let config = crate::config::Config::load().unwrap_or_else(|_| crate::config::Config::defaults());
+            let config = cached_config();
             if !config.triage.file_issues {
                 return Err("Sending reports is off (the triage.file_issues setting). Show the user the text to post themselves.".into());
             }
@@ -5586,7 +5595,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
         "extract" => {
             let kind = a["kind"].as_str().unwrap_or("").trim().to_string();
             let recipe = a["recipe"].as_str().unwrap_or("").trim().to_string();
-            let recipes_on = crate::config::Config::load().map_or(true, |c| c.mcp.extract_recipes);
+            let recipes_on = cached_config().mcp.extract_recipes;
             if !recipe.is_empty() && !recipes_on {
                 return Err("saved recipes are off (the mcp.extract_recipes setting): give items and fields".into());
             }
@@ -5632,7 +5641,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
             }
         }
         "watch" => {
-            if a["action"] != "list" && !crate::config::Config::load().map_or(true, |c| c.watch.agents) {
+            if a["action"] != "list" && !cached_config().watch.agents {
                 return Err("agents can't add or change watches here (the watch.agents setting)".into());
             }
             let mut a = a;
@@ -5733,7 +5742,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
         }
         "click" => {
             let script_click = with_args(&a, &format!("{END_SCRIPT_GUARDS_JS}\n{FIND_JS}\n{POINTER_JS}\nreturn clickOn(find());"));
-            let config = crate::config::Config::load().unwrap_or_else(|_| crate::config::Config::defaults());
+            let config = cached_config();
             let real = config.mcp.real_clicks && cfg!(any(target_os = "macos", target_os = "windows"));
             let at_point = a["x"].is_number() && a["y"].is_number() && a["ref"].is_null() && a["selector"].is_null() && a["find_text"].is_null();
             if at_point && real {
@@ -5810,7 +5819,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
         }
         "hover" => {
             let script_hover = with_args(&a, &format!("{FIND_JS}\n{POINTER_JS}\nreturn hoverOn(find());"));
-            let config = crate::config::Config::load().unwrap_or_else(|_| crate::config::Config::defaults());
+            let config = cached_config();
             let real = config.mcp.real_clicks && cfg!(any(target_os = "macos", target_os = "windows"));
             act_with(proxy, &a, |tab| {
                 // A real mouse move (no click), so the page's CSS :hover styles change too and hover menus open.

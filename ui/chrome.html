@@ -65,7 +65,7 @@ body.pointer .tile:hover { background: var(--active); }
 .tile img, .tile .letter { width: 20px; height: 20px; }
 .tile.unloaded img, .tile.unloaded .letter { filter: grayscale(.35); opacity: .7; }
 .tile .audio { position: absolute; right: 5px; top: 3px; font-size: 9px; color: var(--accent); }
-#lists { flex: 1; min-height: 0; display: flex; flex-direction: column; will-change: transform; }
+#lists { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #pins { flex: none; margin: 0 -4px; padding: 0 4px; }
 #scroll { flex: 1; overflow-y: auto; overflow-x: hidden; margin: 0 -4px; padding: 0 4px; }
 #scroll::-webkit-scrollbar { width: 0; }
@@ -588,12 +588,16 @@ function flip(change) {
   const items = [...document.querySelectorAll("#scroll .row, #scroll .tile, #pins .tile, #pinfly .row, #pinfly .tile")];
   const before = new Map(items.map((n) => [n, n.getBoundingClientRect()]));
   change();
+  const moved = [];
   for (const n of items) {
     const a = before.get(n), b = n.getBoundingClientRect();
     const dx = a.left - b.left, dy = a.top - b.top;
-    if (!dx && !dy) continue;
-    n.style.transition = "none"; n.style.transform = `translate(${dx}px, ${dy}px)`;
-    n.getBoundingClientRect();
+    if (dx || dy) moved.push([n, dx, dy]);
+  }
+  if (!moved.length) return;
+  for (const [n, dx, dy] of moved) { n.style.transition = "none"; n.style.transform = `translate(${dx}px, ${dy}px)`; }
+  void document.body.offsetWidth;
+  for (const [n] of moved) {
     n.style.transition = "transform 150ms cubic-bezier(.2,.8,.2,1)"; n.style.transform = "";
     clearTimeout(n._flip); n._flip = setTimeout(() => { n.style.transition = ""; }, 170);
   }
@@ -760,10 +764,15 @@ function spaceDragMove(x, y) {
   if ((after ? o.nextSibling : o.previousSibling) === d.node) return;
   const sibs = [...o.parentNode.children], before = new Map(sibs.map((n) => [n, n.getBoundingClientRect()]));
   after ? o.after(d.node) : o.before(d.node);
+  const moved = [];
   for (const n of sibs) {
     const a = before.get(n), b = n.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top;
-    if (!dx && !dy) continue;
-    n.style.transition = "none"; n.style.transform = `translate(${dx}px, ${dy}px)`; n.getBoundingClientRect();
+    if (dx || dy) moved.push([n, dx, dy]);
+  }
+  if (!moved.length) return;
+  for (const [n, dx, dy] of moved) { n.style.transition = "none"; n.style.transform = `translate(${dx}px, ${dy}px)`; }
+  void o.parentNode.offsetWidth;
+  for (const [n] of moved) {
     n.style.transition = "transform 150ms cubic-bezier(.2,.8,.2,1)"; n.style.transform = "";
     clearTimeout(n._flip); n._flip = setTimeout(() => { n.style.transition = ""; }, 170);
   }
@@ -1711,27 +1720,48 @@ let held = 0, heldState = null;
 const flushHeld = () => { held = 0; if (heldState) { const s = heldState; heldState = null; render(s); } };
 document.addEventListener("mousedown", (e) => { if (e.button === 0) held = setTimeout(flushHeld, 1000); }, true);
 document.addEventListener("mouseup", () => { if (held) { clearTimeout(held); held = 0; setTimeout(flushHeld, 0); } }, true);
+let lastListOrder = null, lastRootKey = "", lastBodyClass = "";
+function listOrderKey(st) {
+  if (!st || (st.chats && st.chats.open)) return "";
+  const nodeKey = (n) => (n.type === "folder" ? "f" + n.id + (n.collapsed ? "c" : "o") + "[" + n.children.map(nodeKey).join(",") + "]" : "t" + n.id + (n.loaded ? "L" : ""));
+  const tabIds = (arr) => (arr || []).map((t) => t.id).join(",");
+  const splits = (st.splits || []).map((g) => g.join("+")).join(";");
+  return st.active_space + "|" + tabIds(st.favorites) + "|" + (st.pinned || []).map(nodeKey).join(",") + "|" + (st.kept || []).map(nodeKey).join(",") + "|" + tabIds(st.today) + "|" + splits + "|" + (st.space_chats || []).map((c) => c.id).join(",");
+}
 function render(state) {
   if (held && !(drag && drag.active) && !(spDrag && spDrag.active) && !resizing && !blockDrag) { heldState = state; return; }
   heldState = null;
-  const before = S && anim("tabs") ? listSnap() : null, spFrom = S && anim("space_highlight") ? spVisual() : null;
+  const orderKey = listOrderKey(state);
+  const listChanged = orderKey !== lastListOrder;
+  const before = S && listChanged && anim("tabs") ? listSnap() : null, spFrom = S && anim("space_highlight") ? spVisual() : null;
+  lastListOrder = orderKey;
   S = state; iconsUsed = new Set();
   folderSeen = folderNow; folderNow = new Map();
   applyTheme(S.theme);
   document.documentElement.classList.toggle("vibrant", !!S.vibrancy && S.vibrancy !== "none");
   const root = document.documentElement, b = document.body;
-  root.style.setProperty("--sw", S.layout.sidebar_width + "px");
-  root.style.setProperty("--pin-cols", Math.max(1, Math.min(12, +S.sidebar.pinned_columns || 4)));
-  root.style.setProperty("--pin-h", Math.max(20, +S.sidebar.pinned_tile_height || 46) + "px");
-  document.body.style.fontFamily = S.layout.font ? `${S.layout.font}, -apple-system, system-ui, sans-serif` : "";
+  const pinCols = Math.max(1, Math.min(12, +S.sidebar.pinned_columns || 4));
+  const pinH = Math.max(20, +S.sidebar.pinned_tile_height || 46);
   const th = Math.min(120, Math.max(16, +S.sidebar.tab_height || 38));
-  root.style.setProperty("--tab-h", th + "px");
-  root.style.setProperty("--tab-icon", Math.round(Math.min(36, Math.max(11, th * .42))) + "px");
-  root.style.setProperty("--tab-font", Math.min(22, Math.max(9.5, th * .342)).toFixed(1) + "px");
+  const rootKey = `${S.layout.sidebar_width}|${pinCols}|${pinH}|${S.layout.font}|${th}`;
+  if (rootKey !== lastRootKey) {
+    lastRootKey = rootKey;
+    root.style.setProperty("--sw", S.layout.sidebar_width + "px");
+    root.style.setProperty("--pin-cols", pinCols);
+    root.style.setProperty("--pin-h", pinH + "px");
+    b.style.fontFamily = S.layout.font ? `${S.layout.font}, -apple-system, system-ui, sans-serif` : "";
+    root.style.setProperty("--tab-h", th + "px");
+    root.style.setProperty("--tab-icon", Math.round(Math.min(36, Math.max(11, th * .42))) + "px");
+    root.style.setProperty("--tab-font", Math.min(22, Math.max(9.5, th * .342)).toFixed(1) + "px");
+  }
   const hadPointer = b.classList.contains("pointer");
-  b.className = (hadPointer ? "pointer " : "") + (S.layout.tab_bar === "top" ? "top " : "") + S.layout.sidebar_position + " size-" + (S.layout.sidebar_size || "full") +
+  const nextBodyClass = (hadPointer ? "pointer " : "") + (S.layout.tab_bar === "top" ? "top " : "") + S.layout.sidebar_position + " size-" + (S.layout.sidebar_size || "full") +
     (drag && drag.active ? " dragging" : "") + (edge.dir ? (edge.dir < 0 ? " edge-prev" : " edge-next") : "") + (resizing ? " resizing" : "") +
     (S.sidebar.folder_style === "plain" ? "" : " folders-card") + (S.sidebar.folder_arrow ? "" : " no-folder-arrow");
+  if (nextBodyClass !== lastBodyClass) {
+    lastBodyClass = nextBodyClass;
+    b.className = nextBodyClass;
+  }
   const hidden = !S.layout.sidebar_visible && !S.peek;
   root.classList.toggle("floating", !!S.peek_float);
   $("#sidebar").classList.toggle("hidden", hidden);
@@ -1919,7 +1949,8 @@ function render(state) {
   keepDrag();
   if (picked.size) { const live = new Set(pickKeys()); picked = new Set([...picked].filter((k) => live.has(k))); showPicked(); }
   for (const k of iconNodes.keys()) if (!iconsUsed.has(k)) iconNodes.delete(k);
-  listAfter(before, where, hidden, chatsOpen);
+  if (before) listAfter(before, where, hidden, chatsOpen);
+  else if (!listChanged) listSig = JSON.stringify([where, hidden, S.layout, S.sidebar]);
   glideSpace(spFrom);
   startShown(empty);
   if (tabNums) tabNumbers(tabNums);
@@ -1987,7 +2018,12 @@ addEventListener("message", (e) => {
 });
 
 function renderTop() {
-  const tb = $("#topbar"); tb.innerHTML = "";
+  const tb = $("#topbar");
+  if (S.layout.tab_bar !== "top") {
+    if (tb.childNodes.length) tb.innerHTML = "";
+    return;
+  }
+  tb.innerHTML = "";
   const sp = el("div", "chip spc", (S.spaces[S.active_space].icon || "") + " " + S.spaces[S.active_space].name);
   sp.onclick = () => cmd({ cmd: "next_space" });
   const tabs = el("div", "tabs");
@@ -2303,9 +2339,9 @@ addEventListener("keydown", (e) => {
 });
 
 // Hover effects only while the pointer is over the sidebar: it can't see the pointer leave onto a page.
-addEventListener("mousemove", () => document.body.classList.add("pointer"), { passive: true });
-document.documentElement.addEventListener("mouseleave", () => { document.body.classList.remove("pointer"); closeFly(); hidePreview(); });
-function pointerOut() { hidePreview(); if (!resizing && !(drag && drag.active)) { document.body.classList.remove("pointer"); closeFly(); } }
+addEventListener("mousemove", () => { if (!document.body.classList.contains("pointer")) { document.body.classList.add("pointer"); lastBodyClass = document.body.className; } }, { passive: true });
+document.documentElement.addEventListener("mouseleave", () => { document.body.classList.remove("pointer"); lastBodyClass = document.body.className; closeFly(); hidePreview(); });
+function pointerOut() { hidePreview(); if (!resizing && !(drag && drag.active)) { document.body.classList.remove("pointer"); lastBodyClass = document.body.className; closeFly(); } }
 
 // Key sequences: after the first key of one, the next key pressed here goes to Valerie.
 let seqUntil = 0;
