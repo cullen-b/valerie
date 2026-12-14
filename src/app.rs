@@ -7321,8 +7321,8 @@ impl App {
                 }
                 let proxy = self.proxy.clone();
                 std::thread::spawn(move || {
-                    // Never worth a Keychain window: a saved password that can't be read without one counts as this one.
-                    let known = saved.iter().any(|e| passwords::password_quiet(e).is_none_or(|pw| pw == password));
+                    // Never worth a Keychain window: one that can't be read quietly may be the old password, so ask to update.
+                    let known = saved.iter().any(|e| passwords::password_quiet(e).is_some_and(|pw| pw == password));
                     send(&proxy, UserEvent::CredentialChecked { target, origin, username, password, known });
                 });
             }
@@ -7368,7 +7368,7 @@ impl App {
 
     fn credential_checked(&mut self, target: Target, origin: String, username: String, password: String, known: bool) {
         if known || self.is_private(target) {
-            return;
+            return crate::log::line("passwords", if known { "not offering to save: this password is already saved" } else { "not offering to save: private window" });
         }
         self.pending_save = Some(PendingSave { target, origin, username, password, nonce: crate::mcp::random_hex(), at: now() });
         self.offer_pending_save();
