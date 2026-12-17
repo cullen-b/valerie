@@ -181,6 +181,13 @@ mod mac {
         objc2::rc::Retained::as_ptr(&v) as *mut AnyObject
     }
 
+    /// Whether the page is using the camera and the microphone (WKMediaCaptureState: 0 none, 1 active, 2 muted).
+    pub fn capturing(wv: &WebView) -> (bool, bool) {
+        let v = ptr(wv);
+        let (camera, mic): (isize, isize) = unsafe { (msg_send![v, cameraCaptureState], msg_send![v, microphoneCaptureState]) };
+        (camera != 0, mic != 0)
+    }
+
     /// Whether the page has an address: a view whose only load became a download has none.
     pub fn has_url(wv: &WebView) -> bool {
         let url: *mut AnyObject = unsafe { msg_send![ptr(wv), URL] };
@@ -3151,6 +3158,17 @@ pub fn set_global_hotkeys(keys: &[(u32, u32)], on: impl Fn(u32) + Send + 'static
     {
         let _ = (keys, on);
         Vec::new()
+    }
+}
+
+/// Whether the page is using the camera and the microphone right now. Only the Mac can tell; elsewhere both are false.
+pub fn capturing(wv: &WebView) -> (bool, bool) {
+    #[cfg(target_os = "macos")]
+    return mac::capturing(wv);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = wv;
+        (false, false)
     }
 }
 

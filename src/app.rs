@@ -703,6 +703,8 @@ pub struct App {
     config_space: Option<String>,
     /// `sites:` settings, shared with each page's permission and pop-up handlers.
     sites_shared: std::sync::Arc<std::sync::RwLock<std::collections::BTreeMap<String, Option<config::SiteSettings>>>>,
+    /// Sites you let use the camera and the microphone (state's camera_sites, microphone_sites), for the permission handlers.
+    media_shared: MediaSites,
     /// The user agent each tab's page was made with (a site can have its own).
     view_agents: HashMap<TabId, String>,
     /// Extensions the user turned down this session, and whether "Load this extension?" is showing.
@@ -1348,6 +1350,8 @@ fn start_background_css(v: &str) -> String {
     v.to_string()
 }
 
+type MediaSites = std::sync::Arc<std::sync::RwLock<(std::collections::BTreeSet<String>, std::collections::BTreeSet<String>)>>;
+
 fn site_of(url: &str) -> Option<String> {
     url::Url::parse(url).ok()?.host_str().map(|h| h.trim_start_matches("www.").to_lowercase())
 }
@@ -1695,6 +1699,7 @@ impl App {
         // Last session's size and place (if it still fits a screen), else the configured size, else most of the screen.
         let mut state = State::load(&state_path());
         trace("  state read");
+        let media_shared: MediaSites = std::sync::Arc::new(std::sync::RwLock::new((state.camera_sites.clone(), state.microphone_sites.clone())));
         // Downloads that were running when Valerie last quit didn't finish.
         for d in state.downloads.iter_mut().filter(|d| d.state == "downloading") {
             d.state = "failed".into();
@@ -2011,6 +2016,7 @@ impl App {
             base_config,
             config_space: None,
             sites_shared: Default::default(),
+            media_shared,
             view_agents: HashMap::new(),
             ext_denied: Default::default(),
             ext_asking: false,
@@ -2375,6 +2381,7 @@ impl App {
         let blocked_proxy = self.proxy.clone();
         let (camera, microphone) = (self.config.permissions.camera.clone(), self.config.permissions.microphone.clone());
         let location = self.config.permissions.location.clone();
+        let remembered = self.config.permissions.ask_once.then(|| self.media_shared.clone());
         // The page's address right now, for `sites:` settings decided as the page asks (camera, pop-ups).
         let current = std::sync::Arc::new(std::sync::Mutex::new(url.to_string()));
         let (current2, current3, current4) = (current.clone(), current.clone(), current.clone());
@@ -2464,9 +2471,20 @@ impl App {
         let built = built
             .with_permission_handler(move |kind| {
                 let site = site_of_page(&current3, &sites2);
+                // A site you allowed before is allowed again, unless the config now says otherwise.
+                let allowed_before = |camera: bool| {
+                    let page = current3.lock().map(|c| c.clone()).unwrap_or_default();
+                    let (Some(r), Some(host)) = (&remembered, site_of(&page)) else { return false };
+                    r.read().map(|m| if camera { m.0.contains(&host) } else { m.1.contains(&host) }).unwrap_or(false)
+                };
+                let ask_or = |set: Option<String>, policy: &String, camera: bool| match set.filter(|v| v != "ask") {
+                    Some(v) => v,
+                    None if policy == "ask" && allowed_before(camera) => "allow".into(),
+                    None => policy.clone(),
+                };
                 let choice = match kind {
-                    wry::PermissionKind::Camera => site.camera.unwrap_or_else(|| camera.clone()),
-                    wry::PermissionKind::Microphone => site.microphone.unwrap_or_else(|| microphone.clone()),
+                    wry::PermissionKind::Camera => ask_or(site.camera, &camera, true),
+                    wry::PermissionKind::Microphone => ask_or(site.microphone, &microphone, false),
                     // Windows and Linux; on the Mac WebKit never asks, and ui/content.js answers pages instead.
                     wry::PermissionKind::Geolocation => site.location.unwrap_or_else(|| location.clone()),
                     _ => "ask".into(),
@@ -9285,6 +9303,13 @@ impl App {
                 self.refresh_content_config();
                 self.toast(&format!("Notifications from {site}: {}", if allow { "allowed" } else { "blocked" }));
             }
+            Command::ForgetSiteCamera => {
+                let Some(site) = self.state.active_tab().and_then(|t| self.state.tabs.get(&t)).and_then(|t| site_of(&t.url)) else { return };
+                let forgot = self.state.camera_sites.remove(&site) | self.state.microphone_sites.remove(&site);
+                self.sync_media_shared();
+                self.dirty = true;
+                self.toast(&if forgot { format!("{site} will ask again for the camera and microphone after a reload") } else { format!("{site} wasn't remembered for the camera or microphone") });
+            }
             Command::ToggleSiteLocation => {
                 let Some(site) = self.state.active_tab().and_then(|t| self.state.tabs.get(&t)).and_then(|t| site_of(&t.url)) else { return };
                 let allow = self.location_state(&site) != "granted";
@@ -10783,6 +10808,7 @@ impl App {
             (Source::Page(Target::Tab(id)), "notify") => self.site_notification(id, &m),
             (Source::Page(Target::Tab(id)), "notify_permission") => self.notify_permission(id),
             (Source::Page(Target::Tab(id)), "location") => self.location_wanted(id),
+            (Source::Page(Target::Tab(id)), "media_on") => self.media_on(id),
             (Source::Page(Target::Tab(id)), "passkey_wanted") => self.passkey_wanted(id),
             (Source::Chat, "ready") => {
                 self.render_chat();
@@ -14901,6 +14927,34 @@ impl App {
         platform::ask(v, &format!("Allow {site} to send notifications?"), &body, "Allow", "Don't Allow", move |allowed| {
             send(&p, UserEvent::NotifyPermission { tab, site: s, allowed });
         });
+    }
+
+    /// A page got the camera or microphone: if the tab really is using them, you allowed it, so remember the site.
+    /// Checked against WebKit rather than trusted, since any page can send this message.
+    fn media_on(&mut self, tab: TabId) {
+        if !self.config.permissions.ask_once {
+            return;
+        }
+        let (Some(v), Some(site)) = (self.views.get(&tab), self.state.tabs.get(&tab).and_then(|t| site_of(&t.url))) else { return };
+        let (camera, microphone) = platform::capturing(v);
+        let mut changed = false;
+        if camera {
+            changed |= self.state.camera_sites.insert(site.clone());
+        }
+        if microphone {
+            changed |= self.state.microphone_sites.insert(site.clone());
+        }
+        if changed {
+            crate::log::line("permissions", format!("remembered {site}: camera {camera}, microphone {microphone}"));
+            self.sync_media_shared();
+            self.dirty = true;
+        }
+    }
+
+    fn sync_media_shared(&self) {
+        if let Ok(mut m) = self.media_shared.write() {
+            *m = (self.state.camera_sites.clone(), self.state.microphone_sites.clone());
+        }
     }
 
     /// "granted" | "denied" | "default" for a site: the config's `sites:`, then the user's answers, then the policy.

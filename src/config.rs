@@ -1042,6 +1042,7 @@ pub struct PermissionsConfig {
     pub camera: String,
     pub microphone: String,
     pub location: String,
+    pub ask_once: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

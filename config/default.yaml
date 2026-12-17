@@ -595,6 +595,8 @@ privacy:
 permissions:
   camera: ask
   microphone: ask
+  ask_once: true           # remember the sites you let use the camera or microphone, so they don't ask again after Valerie
+                           # restarts or updates. forget_site_camera makes the site you're on ask again. true | false
   location: ask            # sites that want to know where you are (maps, "near me"). Your answer is remembered per site;
                            # toggle_site_location flips the site you're on. On Linux, ask means no
 

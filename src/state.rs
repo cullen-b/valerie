@@ -295,6 +295,11 @@ pub struct State {
     /// Answers to "Allow this site to use your location?" (site → allowed).
     #[serde(default)]
     pub location_sites: BTreeMap<String, bool>,
+    /// Sites you let use the camera and the microphone, so they aren't asked again after a restart (`permissions.ask_once`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub camera_sites: std::collections::BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub microphone_sites: std::collections::BTreeSet<String>,
     /// Pages an agent checks in the background (Watch This Page…).
     #[serde(default)]
     pub watches: Vec<Watch>,

@@ -367,6 +367,17 @@ const notifyHooks = { permission() {}, clicked() {} };
   notifyHooks.clicked = (id) => { const n = live.get(id); if (n) { window.focus(); n._fire("click"); } };
 })();
 
+// ---------- camera and microphone: tell Valerie when a page got them, so it can remember you allowed the site ----------
+(() => {
+  const MD = window.MediaDevices && MediaDevices.prototype, get = MD && MD.getUserMedia;
+  if (typeof get !== "function") return;
+  Object.defineProperty(MD, "getUserMedia", { writable: true, configurable: true, value: function getUserMedia(c) {
+    const p = get.call(this, c);
+    p.then(() => post({ t: "media_on" }), () => {});
+    return p;
+  } });
+})();
+
 // ---------- location for websites: from the computer, once you've allowed the site ----------
 // WebKit on the Mac gives apps like Valerie a navigator.geolocation that always says "denied", so pages get this one.
 const locationHooks = { fix() {} };

@@ -177,6 +177,7 @@ changed in plain words. Some translations:
 | "Keep chats out of my spaces" / "plain folders" / "no needs-you pill" | `sidebar.space_chats: false` (chats only in the Chats space), `sidebar.folder_style: plain`, `sidebar.folder_preview: true` (icons and a tab count on folded folders), `sidebar.folder_arrow: true` (the open/closed arrow on folders), `sidebar.needs_you: false`; `move_chat {{ chat, space }}` moves a chat to another space's sidebar |
 | "Always let Meet use my camera" / "this site's video shouldn't autoplay" | `sites: {{ meet.google.com: {{ camera: allow, microphone: allow }} }}`, `sites: {{ youtube.com: {{ autoplay: false }} }}` |
 | "Let this map use my location" / "no site may ask where I am" | `sites: {{ maps.example.com: {{ location: allow }} }}`, `permissions.location: deny` (the `toggle_site_location` command flips the site you're on) |
+| "Stop asking for my camera after every restart" / "ask every time" | `permissions.ask_once: true` remembers sites you allowed (default), `false` asks after each restart; the `forget_site_camera` command makes the site you're on ask again |
 | "Use old Reddit" | `rules: [{{ redirect: "https://www.reddit.com/*", to: "https://old.reddit.com/*" }}]` |
 | "Block this tracker" / "use EasyList" | `rules: [{{ block: "||tracker.example^" }}]`; add the list's address to `content_blocking.lists` |
 | "Hide comments on this site" | `rules: [{{ hide: '#comments', site: example.com }}]` (or `boosts/<host>.css`) |

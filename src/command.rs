@@ -638,6 +638,8 @@ pub enum Command {
     ToggleSiteNotifications,
     /// Allow or stop the site you're on from knowing your location.
     ToggleSiteLocation,
+    /// Make the site you're on ask again before using the camera and microphone.
+    ForgetSiteCamera,
     /// Install (if needed) and sign in to an agent CLI in one step.
     SetUpAgent {
         agent: String,
@@ -952,7 +954,7 @@ impl Command {
 
 /// Whether a command works on this computer: some use parts only macOS has (Safari, its share sheet, its location service).
 pub fn on_this_system(name: &str) -> bool {
-    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "share_page" | "copy_image")
+    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "forget_site_camera" | "share_page" | "copy_image")
 }
 
 /// Whether agents are refused the command called `name` (`Command::agent_forbidden`), tried with and without options.
@@ -1047,6 +1049,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("share_plugin", "Share Plugin (put one of your plugins or extensions in the marketplace)"),
     ("toggle_site_notifications", "Notifications from This Site: Allow / Block"),
     ("toggle_site_location", "Location for This Site: Allow / Block"),
+    ("forget_site_camera", "Camera and Microphone for This Site: Ask Again"),
     ("new_task", "Create Task… (an agent does something for you: a morning brief, joining meetings, opening pages…)"),
     ("toggle_dark_page", "Dark Mode for This Site"),
     ("capture_page", "Capture Page (screenshot)"),
