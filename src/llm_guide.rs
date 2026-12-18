@@ -152,7 +152,8 @@ changed in plain words. Some translations:
 | "Don't update by yourself" / "ask before updating" | `updates.install: ask` (or `off` to only be told) |
 | "Give me test builds" / "early versions" / "beta" | `updates.channel: edge` in this-mac.yaml (or "Toggle Test Builds"); `stable` goes back |
 | "Open my settings in VS Code" / "in vim" | `editor: "Visual Studio Code"` (any app's name), or `editor: vim` with `terminal: Ghostty` (or Terminal, iTerm, WezTerm, kitty, Alacritty) |
-| "I need to sign in with a passkey" | `passwords.passkeys_through_safari: true`, then "Sign In with Safari" in the command bar (needs Full Disk Access for Valerie) |
+| "I need to sign in with a passkey" | `passwords.passkeys_through_safari: true`: clicking a site's passkey button offers Safari, or run "Sign In with Safari" in the command bar (needs Full Disk Access for Valerie) |
+| "Stop the note about passkeys on sign-in pages" | `passwords.passkey_note: false` |
 | "Sites ask for a passkey and it never works" | leave `passwords.offer_passkeys: auto` (Apple hasn't given Valerie the passkey permission yet, so sites are told to use passwords) |
 | "Stop explaining the Keychain window" / "stop the Always Allow message" | `passwords.explain_keychain_prompt: false` |
 | "Stop asking about the WebCrypto Master Key" | `passwords.webcrypto_key: valerie` (the default: Valerie keeps that key in its data folder, so the Mac never asks); `keychain` keeps it in the Keychain, which asks after every update |

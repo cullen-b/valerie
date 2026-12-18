@@ -1052,6 +1052,8 @@ passwords:
                            # your password instead of showing a passkey prompt that never finishes) | on | off
   passkeys_through_safari: true  # when a site asks for a passkey, offer to sign in through Safari (where passkeys
                            # work) and bring the login back. Also "Sign In with Safari" in the command bar. true | false
+  passkey_note: true       # on a sign-in page that takes passkeys, show a small note offering Safari, once per site until
+                           # Valerie quits (needs passkeys_through_safari; clicking a passkey button always offers). true | false
   explain_keychain_prompt: true  # on Mac, when the system asks for permission to use a saved password, explain why
                            # and to click Always Allow ("Don't Show Again" turns this off). true | false
   fewer_keychain_prompts: true  # on Mac, after an update the system asks again before Valerie reads each saved

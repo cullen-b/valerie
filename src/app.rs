@@ -510,6 +510,12 @@ pub struct App {
     location_off_said: bool,
     /// Sites already offered "Sign in with Safari" this session.
     passkey_offered: std::collections::HashSet<String>,
+    /// When the last of those offers appeared, so a page can't ask over and over.
+    passkey_asked_at: Option<std::time::Instant>,
+    /// Sites whose sign-in page already got the passkey note this session.
+    passkey_noted: std::collections::HashSet<String>,
+    /// The passkey note a tab is showing: (site, nonce its button must send back).
+    passkey_notes: HashMap<TabId, (String, String)>,
     /// When "Sign In with Safari" last opened Safari, to tell whether Safari has saved the login since.
     safari_opened: Option<std::time::SystemTime>,
     /// Recent notifications per site, so one site can't flood you.
@@ -1899,6 +1905,9 @@ impl App {
             locating: false,
             location_off_said: false,
             passkey_offered: Default::default(),
+            passkey_asked_at: None,
+            passkey_noted: Default::default(),
+            passkey_notes: Default::default(),
             safari_opened: None,
             notify_times: HashMap::new(),
             sync_gen: 0,
@@ -2098,6 +2107,7 @@ impl App {
             "hide_rules": self.config.rules.iter().filter(|r| !r.hide.trim().is_empty()).map(|r| json!({ "selector": r.hide, "site": r.site })).collect::<Vec<_>>(),
             "save_prompt_seconds": self.config.passwords.save_prompt_seconds, "dark": { "mode": self.config.pages.dark_mode, "sites": self.state.dark_sites }, "cookie_buttons": self.state.cookie_buttons, "pages": self.config.pages,
             "chrome_web_store": self.config.extensions.enabled && self.config.extensions.chrome_web_store && crate::extensions::supported(),
+            "passkey_help": self.passkey_help().then(|| json!({ "note": self.config.passwords.passkey_note })),
             "notifications": { "policy": self.config.notifications.websites, "sites": self.notify_states() },
             "site_location": cfg!(target_os = "macos").then(|| json!({ "policy": self.config.permissions.location, "sites": self.state.location_sites.iter().map(|(s, a)| (s.clone(), json!(if *a { "granted" } else { "denied" }))).collect::<serde_json::Map<_, _>>() })),
             "ai": ai })
@@ -2110,6 +2120,11 @@ impl App {
             "off" => false,
             _ => platform::passkeys_work(),
         }
+    }
+
+    /// Whether to offer Safari for the passkeys Valerie can't use (`passwords.passkeys_through_safari`).
+    fn passkey_help(&self) -> bool {
+        cfg!(target_os = "macos") && self.config.passwords.passkeys_through_safari && !self.offer_passkeys()
     }
 
     /// The page settings for one page: page_config plus the space it's in (plugins can be limited to spaces).
@@ -4619,6 +4634,7 @@ impl App {
             self.script_urls.remove(&Target::Tab(tab));
             self.hint_stay.remove(&Target::Tab(tab));
             self.blocked_popups.remove(&Target::Tab(tab));
+            self.passkey_notes.remove(&tab);
             self.fill_offers.remove(&Target::Tab(tab));
             self.code_offers.remove(&Target::Tab(tab));
             self.keyed.remove(&Target::Tab(tab));
@@ -4694,6 +4710,7 @@ impl App {
             self.script_urls.remove(&Target::Tab(tab));
             self.hint_stay.remove(&Target::Tab(tab));
             self.blocked_popups.remove(&Target::Tab(tab));
+            self.passkey_notes.remove(&tab);
             self.fill_offers.remove(&Target::Tab(tab));
             self.code_offers.remove(&Target::Tab(tab));
             self.keyed.remove(&Target::Tab(tab));
@@ -10809,7 +10826,14 @@ impl App {
             (Source::Page(Target::Tab(id)), "notify_permission") => self.notify_permission(id),
             (Source::Page(Target::Tab(id)), "location") => self.location_wanted(id),
             (Source::Page(Target::Tab(id)), "media_on") => self.media_on(id),
-            (Source::Page(Target::Tab(id)), "passkey_wanted") => self.passkey_wanted(id),
+            (Source::Page(Target::Tab(id)), "passkey_wanted") => self.passkey_wanted(id, m["clicked"].as_bool() == Some(true)),
+            (Source::Page(Target::Tab(id)), "passkey_site") => self.passkey_site(id),
+            (Source::Page(Target::Tab(id)), "passkey_safari") => {
+                let site = self.state.tabs.get(&id).and_then(|t| site_of(&t.url));
+                if self.passkey_notes.remove(&id).is_some_and(|(s, nonce)| Some(s) == site && m["nonce"].as_str() == Some(nonce.as_str())) {
+                    self.sign_in_with_safari(id);
+                }
+            }
             (Source::Chat, "ready") => {
                 self.render_chat();
                 // Opening Chats the first time focuses it before its page exists, and those keys would be lost.
@@ -15923,13 +15947,20 @@ impl App {
         self.blocked_popups.insert(target, (page, url, site, nonce));
     }
 
-    /// A page asked for a passkey, which Valerie can't do yet: offer Safari, once per site per session.
-    fn passkey_wanted(&mut self, tab: TabId) {
+    /// A page asked for a passkey, which Valerie can't do yet: offer Safari. Once per site per session when the page asks
+    /// by itself; every time when the user clicked for it.
+    fn passkey_wanted(&mut self, tab: TabId, clicked: bool) {
         let Some(site) = self.state.tabs.get(&tab).and_then(|t| site_of(&t.url)) else { return };
-        trace(&format!("{site} asked for a passkey"));
-        if !cfg!(target_os = "macos") || !self.config.passwords.passkeys_through_safari || self.preloaded.contains_key(&tab) || !self.passkey_offered.insert(site.clone()) {
+        if !self.passkey_help() || self.preloaded.contains_key(&tab) || self.state.web_tabs.contains(&tab) {
             return;
         }
+        // A click and the request it causes arrive together, and a page could fake clicks.
+        let just_asked = self.passkey_asked_at.is_some_and(|t| t.elapsed().as_secs() < 15);
+        if just_asked || (!self.passkey_offered.insert(site.clone()) && !clicked) {
+            return;
+        }
+        self.passkey_asked_at = Some(std::time::Instant::now());
+        crate::log::line("passkeys", format!("{site} asked for a passkey ({}): offered Safari", if clicked { "clicked" } else { "by itself" }));
         let Some(v) = self.views.get(&tab) else { return };
         let p = self.proxy.clone();
         let body = "Valerie can't use passkeys yet. Safari can: sign in there, then bring the login back here.";
@@ -15938,6 +15969,19 @@ impl App {
                 send(&p, UserEvent::SafariSignIn { tab });
             }
         });
+    }
+
+    /// A sign-in page that takes passkeys: say so in a small note, once per site per session (`passwords.passkey_note`).
+    fn passkey_site(&mut self, tab: TabId) {
+        let Some(site) = self.state.tabs.get(&tab).and_then(|t| site_of(&t.url)) else { return };
+        if !self.passkey_help() || !self.config.passwords.passkey_note || self.preloaded.contains_key(&tab) || self.state.web_tabs.contains(&tab) || self.passkey_offered.contains(&site) || !self.passkey_noted.insert(site.clone()) {
+            return;
+        }
+        let Some(v) = self.views.get(&tab) else { return };
+        let nonce = crate::mcp::random_hex();
+        let _ = v.evaluate_script(&format!("window.__valerie && __valerie.passkeyOffer({}, {})", json!(site), json!(nonce)));
+        crate::log::line("passkeys", format!("{site} takes passkeys: showed the Safari note"));
+        self.passkey_notes.insert(tab, (site, nonce));
     }
 
     /// Open the tab's page in Safari and wait (in a sheet) for the user to come back.

@@ -2497,6 +2497,52 @@ function popupOffer(site, nonce) {
   promptIn(box);
   setTimeout(() => promptOut(box), 20000);
 }
+// ---------- passkeys: Valerie can't use them yet, so offer Safari (passwords.passkeys_through_safari) ----------
+const PASSKEY_TEXT = /\b(pass-?keys?|security key)\b/i;
+const NOT_PASSKEY_SIGN_IN = /\b(add|create|set ?up|register|learn|what|why|who|how|about|manage|remove|delete|rename|edit|without)\b/i;
+const passkeyControl = (el) => {
+  const text = (el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || "").trim();
+  return text.length <= 60 && PASSKEY_TEXT.test(text) && !NOT_PASSKEY_SIGN_IN.test(text);
+};
+const PASSKEY_CONTROLS = "button, [role=button], input[type=submit], input[type=button], a[href]";
+document.addEventListener("click", (e) => {
+  if (!e.isTrusted || !cfg.passkey_help) return;
+  const el = e.composedPath().find((n) => n instanceof Element && n.matches(PASSKEY_CONTROLS));
+  // A link to another site is reading about passkeys, not signing in with one.
+  if (el && !(el.hostname && el.hostname !== location.hostname) && passkeyControl(el)) post({ t: "passkey_wanted", clicked: true });
+}, true);
+// Most sites drop their passkey button without saying so when a browser has none: notice the sign-in page itself.
+{
+  let told = false;
+  const look = () => {
+    if (told || !(cfg.passkey_help && cfg.passkey_help.note) || !document.body) return;
+    const shown = (el) => el.getClientRects().length > 0;
+    const field = [...document.querySelectorAll("input[type=password], input[type=email], input[autocomplete~=username], input[autocomplete~=webauthn]")].filter(shown);
+    if (!field.length) return;
+    if (field.some((f) => /\bwebauthn\b/i.test(f.autocomplete || f.getAttribute("autocomplete") || "")) || [...document.querySelectorAll("button, [role=button]")].some(passkeyControl)) {
+      told = true;
+      post({ t: "passkey_site" });
+    }
+  };
+  const start = () => { for (const ms of [500, 2000, 5000]) setTimeout(look, ms); };
+  if (document.readyState === "complete") start(); else addEventListener("load", start, { once: true });
+  addEventListener("focusin", () => setTimeout(look, 300), true);
+}
+function passkeyOffer(site, nonce) {
+  if (!document.documentElement) return;
+  const box = document.createElement("div"); box.className = "save";
+  const p = document.createElement("p"); p.textContent = tr(`Have a passkey for ${site}? Use it in Safari, then bring the login here`);
+  box.append(p);
+  const button = (label, cls, msg) => {
+    const b = document.createElement("button"); b.textContent = tr(label); if (cls) b.className = cls;
+    b.addEventListener("click", (e) => { if (!e.isTrusted) return; promptOut(box); if (msg) post(msg); });
+    box.append(b);
+  };
+  button("Sign In with Safari", "primary", { t: "passkey_safari", nonce });
+  button("Not now", "", null);
+  promptIn(box);
+  setTimeout(() => promptOut(box), 20000);
+}
 // Banners load late, so keep looking for a few seconds after load, then stop watching.
 {
   let tries = 0, timer = 0, finished = false;
@@ -3070,7 +3116,7 @@ Object.defineProperty(window, "__valerie", {
     },
     codes: (list, nonce) => { codeLogins = list; codeNonce = nonce; const f = deepActive(); if (codeField(f)) showCodes(f); },
     fillCode,
-    fill, offerSave, cookieOffer, popupOffer,
+    fill, offerSave, cookieOffer, popupOffer, passkeyOffer,
     consoleLines: () => consoleKept.slice(),
     timerFrames,
     network: (o) => {

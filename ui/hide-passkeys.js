@@ -2,12 +2,13 @@
 // and WebKit still offers them, so sites show a passkey prompt that never finishes. Hiding them makes sites offer
 // passwords or "try another way" instead.
 (() => {
-  let ipc = window.ipc && window.ipc.postMessage && window.ipc.postMessage.bind(window.ipc);
+  // Frames have no window.ipc, so this goes straight to WebKit's handler (kept now, before the page can replace it).
+  const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ipc;
+  const send = handler && handler.postMessage.bind(handler);
   const wanted = () => {
-    try {
-      ipc = ipc || window.ipc.postMessage.bind(window.ipc);
-      if (window.top === window) ipc(JSON.stringify({ t: "passkey_wanted" }));
-    } catch (e) {}
+    const clicked = !!(navigator.userActivation && navigator.userActivation.isActive);
+    // A frame (an ad, say) only gets to ask right after a click in it.
+    if (send && (clicked || window.top === window)) try { send('{"t":"passkey_wanted","clicked":' + clicked + "}"); } catch (e) {}
   };
   try { delete window.PublicKeyCredential; } catch (e) {}
   // On the prototype: on a tab's first page navigator.credentials may not exist yet when this runs.

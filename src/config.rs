@@ -1431,6 +1431,7 @@ pub struct PasswordsConfig {
     pub save_prompt_seconds: f64,
     pub offer_passkeys: String,
     pub passkeys_through_safari: bool,
+    pub passkey_note: bool,
     pub explain_keychain_prompt: bool,
     pub fewer_keychain_prompts: bool,
     /// Mac store for saved items: "modern" (data protection keychain, Developer ID builds only) or "classic".
