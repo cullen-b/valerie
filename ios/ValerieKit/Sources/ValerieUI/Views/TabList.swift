@@ -493,12 +493,14 @@ struct SpacePager: UIViewRepresentable {
             heightChanged()
         }
 
-        /// Rows can go on telling VoiceOver where they were before the sheet moved, until their list scrolls a little.
         func stopped(_ n: Int) {
             guard n != stops else { return }
             stops = n
-            if lists.indices.contains(active) { lists[active].nudge() }
+            refreshPlaces()
         }
+
+        /// Rows can go on telling VoiceOver where they were before the sheet or the pager moved, until their list scrolls a little.
+        private func refreshPlaces() { if lists.indices.contains(active) { lists[active].nudge() } }
 
         override func layoutSubviews() {
             super.layoutSubviews()
@@ -529,12 +531,14 @@ struct SpacePager: UIViewRepresentable {
 
         func scrollViewDidEndDragging(_ s: UIScrollView, willDecelerate: Bool) { if !willDecelerate { settle() } }
         func scrollViewDidEndDecelerating(_ s: UIScrollView) { settle() }
+        func scrollViewDidEndScrollingAnimation(_ s: UIScrollView) { refreshPlaces() }
 
         private func settle() {
             let i = min(max(Int(position.rounded()), 0), max(0, lists.count - 1))
             if i != active { Haptic.tap(browser.config.mobile.haptics) }
             active = i
             browser.finishSwipe(to: i)
+            refreshPlaces()
             heightChanged()
         }
     }

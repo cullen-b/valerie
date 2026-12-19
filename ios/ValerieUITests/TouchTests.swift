@@ -73,8 +73,10 @@ import XCTest
         // Waiting over a space's icon goes there, and the tab can be put down in its list.
         let spot = app.buttons["Work"].firstMatch.middle
         carry(row("bravo"), to: spot, hold: 1.6)
-        until("Work didn’t open") { self.app.buttons["crates.io"].exists && self.app.buttons["crates.io"].isHittable }
-        until("the tabs aren’t in Work") { self.row("alpha").isHittable && self.row("bravo").isHittable }
+        // By place: on a closed iPhone Duo nothing in a list counts as hittable, though taps and drags work.
+        let shown = { (b: XCUIElement) in b.exists && self.app.frame.contains(b.frame) }
+        until("Work didn’t open") { shown(self.app.buttons["crates.io"]) }
+        until("the tabs aren’t in Work") { shown(self.row("alpha")) && shown(self.row("bravo")) }
         shot("moved-space")
     }
 
