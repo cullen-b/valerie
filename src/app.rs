@@ -18131,9 +18131,20 @@ impl App {
         }
     }
 
+    /// chats.show, or [] (every app) when other apps' chats are off and it names only apps that Valerie's chats don't use.
+    fn chats_show(&self) -> &[String] {
+        let show = &self.config.chats.show;
+        let used = |a: &String| self.chats.iter().any(|c| self.chat_app(c) == *a);
+        if self.config.chats.other_apps.enabled || show.iter().any(used) {
+            show
+        } else {
+            &[]
+        }
+    }
+
     /// chats.show: whether this app's chats are listed ([] = every app's).
     fn app_shown(&self, app: &str) -> bool {
-        let show = &self.config.chats.show;
+        let show = self.chats_show();
         show.is_empty() || show.iter().any(|a| a == app)
     }
 
@@ -18564,7 +18575,7 @@ impl App {
             e.push(None);
         }
         e.push(Some((format!("Show Only {title}"), json!({ "cmd": "toggle_chat_app", "app": app, "only": true }))));
-        if !self.config.chats.show.is_empty() {
+        if !self.chats_show().is_empty() {
             e.push(Some(("Show Every App".to_string(), json!({ "cmd": "toggle_chat_app", "app": "", "only": true }))));
         }
         self.popup(e, x, y);
@@ -18583,7 +18594,7 @@ impl App {
     /// Show or hide one app's chats (`only`: show just it; app "" with `only`: every app's), saved in chats.show.
     fn toggle_chat_app(&mut self, app: &str, only: bool) {
         let all = self.chat_apps();
-        let mut show: Vec<String> = if self.config.chats.show.is_empty() { all.clone() } else { self.config.chats.show.clone() };
+        let mut show: Vec<String> = if self.chats_show().is_empty() { all.clone() } else { self.chats_show().to_vec() };
         if only {
             show = if app.is_empty() { vec![] } else { vec![app.to_string()] };
         } else if show.iter().any(|a| a == app) {

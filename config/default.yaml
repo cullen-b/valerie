@@ -449,7 +449,8 @@ chats:
   app_buttons: true        # a row of buttons under it, one per app (Claude Code, Codex, T3 Code …): click one to show or
                            # hide its chats; right-click one to start new chats with it. true | false
   show: []                 # whose chats the Chats sidebar lists, by app: any of claude | codex | opencode | t3 | pi |
-                           # cursor | hermes. Valerie's own chats count as the app they talk to. [] = every app's
+                           # cursor | hermes. Valerie's own chats count as the app they talk to. [] = every app's.
+                           # With other_apps off (below), a list that fits none of Valerie's own chats is ignored
   other_apps:              # chats from the AI apps on this computer, listed in the Chats sidebar beside Valerie's own.
                            # Open one to carry on in Valerie: the same app answers, in the same conversation
     enabled: false         # true | false (false = the Chats sidebar lists only Valerie's own chats)
