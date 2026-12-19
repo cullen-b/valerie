@@ -103,7 +103,7 @@
         "kept" : [
 
         ],
-        "modified" : 1000002,
+        "modified" : 1000001,
         "name" : "Work",
         "pinned" : [
 
@@ -112,6 +112,12 @@
 
         ],
         "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "Plan",
+            "type" : "tab",
+            "url" : "https://plan.example.com/"
+          },
           {
             "custom_title" : null,
             "title" : "Wiki",
@@ -149,6 +155,77 @@
             "title" : "Mail",
             "type" : "tab",
             "url" : "https://mail.example.com/"
+          },
+          {
+            "custom_title" : null,
+            "title" : "Quick",
+            "type" : "tab",
+            "url" : "https://quick.example.com/"
+          }
+        ]
+      },
+      {
+        "kept" : [
+
+        ],
+        "modified" : 1000001,
+        "name" : "Work",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "Plan",
+            "type" : "tab",
+            "url" : "https://plan.example.com/"
+          },
+          {
+            "custom_title" : null,
+            "title" : "Wiki",
+            "type" : "tab",
+            "url" : "https://wiki.example.com/"
+          }
+        ]
+      }
+    ],
+    "updated" : 1
+  },
+  "macTakes" : {
+    "device" : "Mac",
+    "favorites" : [
+
+    ],
+    "favorites_modified" : 0,
+    "id" : "mac",
+    "spaces" : [
+      {
+        "kept" : [
+
+        ],
+        "modified" : 1003601,
+        "name" : "Personal",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "Mail",
+            "type" : "tab",
+            "url" : "https://mail.example.com/"
+          },
+          {
+            "custom_title" : null,
+            "title" : "Plan",
+            "type" : "tab",
+            "url" : "https://plan.example.com/"
           },
           {
             "custom_title" : null,
@@ -301,9 +378,13 @@
         "kept" : [
 
         ],
-        "modified" : 1000002,
+        "modified" : 1000001,
         "name" : "Work",
         "pinned" : [
+          {
+            "title" : "Plan",
+            "url" : "https://plan.example.com/"
+          },
           {
             "title" : "Wiki",
             "url" : "https://wiki.example.com/"
@@ -313,6 +394,12 @@
 
         ],
         "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "Plan",
+            "type" : "tab",
+            "url" : "https://plan.example.com/"
+          },
           {
             "custom_title" : null,
             "title" : "Wiki",
@@ -341,6 +428,178 @@
     "updated" : 1
   },
   "phoneRepeats" : {
+    "device" : "Phone",
+    "favorites" : [
+
+    ],
+    "favorites_modified" : 0,
+    "id" : "phone",
+    "mobile" : {
+      "kept" : [
+
+      ],
+      "modified" : 0,
+      "name" : "Mobile",
+      "pinned" : [
+
+      ],
+      "tabs" : [
+
+      ],
+      "tree" : [
+        {
+          "custom_title" : null,
+          "title" : "",
+          "type" : "tab",
+          "url" : "https://mail.google.com"
+        },
+        {
+          "custom_title" : null,
+          "title" : "",
+          "type" : "tab",
+          "url" : "https://calendar.google.com"
+        },
+        {
+          "custom_title" : null,
+          "title" : "",
+          "type" : "tab",
+          "url" : "https://maps.google.com"
+        },
+        {
+          "custom_title" : null,
+          "title" : "",
+          "type" : "tab",
+          "url" : "https://www.youtube.com"
+        },
+        {
+          "custom_title" : null,
+          "title" : "",
+          "type" : "tab",
+          "url" : "https://www.reddit.com"
+        },
+        {
+          "custom_title" : null,
+          "title" : "",
+          "type" : "tab",
+          "url" : "https://en.wikipedia.org"
+        }
+      ]
+    },
+    "spaces" : [
+      {
+        "kept" : [
+
+        ],
+        "modified" : 1003601,
+        "name" : "Personal",
+        "pinned" : [
+          {
+            "title" : "Mail",
+            "url" : "https://mail.example.com/"
+          },
+          {
+            "title" : "Plan",
+            "url" : "https://plan.example.com/"
+          },
+          {
+            "title" : "Quick",
+            "url" : "https://quick.example.com/"
+          }
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "Mail",
+            "type" : "tab",
+            "url" : "https://mail.example.com/"
+          },
+          {
+            "custom_title" : null,
+            "title" : "Plan",
+            "type" : "tab",
+            "url" : "https://plan.example.com/"
+          },
+          {
+            "custom_title" : null,
+            "title" : "Quick",
+            "type" : "tab",
+            "url" : "https://quick.example.com/"
+          }
+        ]
+      },
+      {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "School",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+
+        ]
+      },
+      {
+        "kept" : [
+
+        ],
+        "modified" : 1000001,
+        "name" : "Work",
+        "pinned" : [
+          {
+            "title" : "Plan",
+            "url" : "https://plan.example.com/"
+          },
+          {
+            "title" : "Wiki",
+            "url" : "https://wiki.example.com/"
+          }
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "Plan",
+            "type" : "tab",
+            "url" : "https://plan.example.com/"
+          },
+          {
+            "custom_title" : null,
+            "title" : "Wiki",
+            "type" : "tab",
+            "url" : "https://wiki.example.com/"
+          }
+        ]
+      },
+      {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+
+        ]
+      }
+    ],
+    "updated" : 1
+  },
+  "phoneSettles" : {
     "device" : "Phone",
     "favorites" : [
 

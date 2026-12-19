@@ -25,12 +25,12 @@ extension BrowserState {
 
     /// Pinned tabs outside folders: the tiles.
     public func tiles(in space: Int) -> [TabID] {
-        spaces[space].pinned.compactMap { if case .tab(let id) = $0 { id } else { nil } }
+        visible(spaces[space].pinned).compactMap { if case .tab(let id) = $0 { id } else { nil } }
     }
 
     /// Pinned folders, then the kept list.
     public func savedRows(in space: Int) -> [TabRow] {
-        Self.rows(spaces[space].pinned.filter { if case .folder = $0 { true } else { false } }, .pinned) + Self.rows(spaces[space].kept, .kept)
+        Self.rows(visible(spaces[space].pinned).filter { if case .folder = $0 { true } else { false } }, .pinned) + Self.rows(visible(spaces[space].kept), .kept)
     }
 
     public func folderName(_ id: TabID) -> String? {
@@ -58,7 +58,7 @@ extension BrowserState {
         }
         switch p.section {
         case .favorites:
-            guard let j = next(favorites) else { return false }
+            guard let j = next(favorites, { tabs[$0]?.leaving == nil }) else { return false }
             move(id, to: .favorites, in: p.space, at: j)
         case .today:
             guard let j = next(spaces[p.space].today) else { return false }
@@ -68,7 +68,8 @@ extension BrowserState {
             guard let home = Self.parent(of: id, in: tree) else { return false }
             // Tiles and folders are drawn apart when they're pinned, so they only trade places with their own kind.
             let apart = p.section == .pinned && home.folder == nil, isTab = tabs[id] != nil
-            guard let j = next(home.children.map(\.id), { !apart || (tabs[$0] != nil) == isTab }) else { return false }
+            let hidden = Set(home.children.filter(hides).map(\.id))
+            guard let j = next(home.children.map(\.id), { !hidden.contains($0) && (!apart || (tabs[$0] != nil) == isTab) }) else { return false }
             move(id, to: p.section, in: p.space, at: j, folder: home.folder)
         }
         return true

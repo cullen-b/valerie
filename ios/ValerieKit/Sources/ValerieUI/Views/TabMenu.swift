@@ -37,7 +37,7 @@ extension Browser {
         }
         if !isPrivate(id) {
             if place.section == .pinned || place.section == .favorites {
-                out.append(MenuEntry(title: "Unpin", symbol: "pin.slash") { self.move(id, to: .today) })
+                out.append(MenuEntry(title: "Unpin (no longer saved)", symbol: "pin.slash") { self.move(id, to: .today) })
             } else {
                 out.append(MenuEntry(title: "Pin", symbol: "pin") { self.move(id, to: .pinned) })
             }

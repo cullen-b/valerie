@@ -13,6 +13,7 @@ extension Tab {
         customTitle = try c.decodeIfPresent(String.self, forKey: .customTitle)
         pinnedURL = try c.decodeIfPresent(String.self, forKey: .pinnedURL)
         desktopSite = try c.get(.desktopSite, false)
+        leaving = try? c.decodeIfPresent(Leaving.self, forKey: .leaving)
     }
 }
 
@@ -103,6 +104,7 @@ extension BrowserState {
         favoritesHash = try c.decodeIfPresent(String.self, forKey: .favoritesHash)
         favoritesElsewhere = (try? c.decodeIfPresent(Elsewhere.self, forKey: .favoritesElsewhere)) ?? Elsewhere()
         syncedWith = try c.decodeIfPresent(String.self, forKey: .syncedWith)
+        moved = (try? c.get(.moved, [])) ?? []
         closed = try c.get(.closed, [])
         order = try c.get(.order, [])
         hiddenMobile = try c.decodeIfPresent(Space.self, forKey: .hiddenMobile)

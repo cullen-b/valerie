@@ -5,7 +5,8 @@ import Testing
 /// What the phone's edits do to a Mac's saved tabs. Each case ends in the file the phone would send; `cargo test
 /// ios_compat` gives that file to the Mac's own `apply_remote` and checks that the Mac ends up with `expected`.
 struct PhoneEdits {
-    struct Case: Codable, Equatable { var name: String; var mac, phone, expected: DeviceTabs }
+    /// `others` are the files of other computers that the Mac finds beside the phone's.
+    struct Case: Codable, Equatable { var name: String; var mac: DeviceTabs; var others: [DeviceTabs]?; var phone, expected: DeviceTabs }
 
     static func mac(_ tree: [SyncNode], kept: [SyncNode] = [], modified: Int, favorites: [SyncNode] = [], favoritesModified: Int = 0, _ more: [SyncedSpace] = []) -> DeviceTabs {
         DeviceTabs(device: "Mac", id: "mac", updated: 1, spaces: [SyncedSpace(name: "Personal", tree: tree, kept: kept, modified: modified)] + more,
@@ -132,8 +133,11 @@ struct PhoneEdits {
         p.move(id("Plan", p), to: .pinned, in: 0)
         p.move(id("Music", p), to: .kept, in: workSpace(p))
         p.trackChanges()
-        out.append(Case(name: "tabs moved between spaces, and from the favorites", mac: two, phone: sync(&p, [two]),
-                        expected: mac([node("Mail"), node("Plan")], modified: 1_001, favoritesModified: 901, [SyncedSpace(name: "Work", tree: [node("Wiki")], kept: [node("Music")], modified: 1_101)])))
+        let both = mac([node("Mail"), node("Plan")], modified: 1_001, favorites: [node("Music")], favoritesModified: 900,
+                       [SyncedSpace(name: "Work", tree: [node("Plan"), node("Wiki")], kept: [node("Music")], modified: 1_101)])
+        out.append(Case(name: "tabs moved between spaces, and from the favorites, are in both places at first", mac: two, phone: sync(&p, [two]), expected: both))
+        out.append(Case(name: "and leave the old ones once the Mac has them in the new ones", mac: both, phone: sync(&p, [both]),
+                        expected: mac([node("Mail"), node("Plan")], modified: 1_001, favoritesModified: 901, [SyncedSpace(name: "Work", tree: [node("Wiki")], kept: [node("Music")], modified: 1_102)])))
         p = phone(after: two)
         p.move(id("Plan", p), to: .pinned, in: p.spaces.firstIndex { $0.kind == .mobile }!)
         p.move(id("Music", p), to: .today, in: p.spaces.firstIndex { $0.kind == .mobile }!)
@@ -186,17 +190,20 @@ struct PhoneEdits {
 
         // Stop Syncing, remove and add things, and connect to the same repo again.
         p = phone(after: start)
+        let unchanged = sync(&p, [start])
         p.forgetSync()
         remove("News", &p)
         remove("Music", &p)
         pin("Trip", &p)
         let unplugged = p
-        out.append(Case(name: "what was removed while sync was off stays on the Mac after connecting again", mac: start, phone: sync(&p, [start], own: without),
-                        expected: mac([node("Mail"), .folder(name: "Reading", children: [node("News"), node("Blog")]), node("Trip")], kept: [node("Docs")], modified: 1_002, favorites: [node("Music")], favoritesModified: 902)))
+        out.append(Case(name: "what was removed while sync was off stays on the Mac after connecting again", mac: start, phone: sync(&p, [start], own: unchanged),
+                        expected: mac([node("Mail"), .folder(name: "Reading", children: [node("News"), node("Blog")]), node("Trip")], kept: [node("Docs")], modified: 1_001, favorites: [node("Music")], favoritesModified: 900)))
         p = unplugged
         out.append(Case(name: "also when the Mac has changed since", mac: five, phone: sync(&p, [five]),
                         expected: mac([node("One"), node("Mail"), node("Two"), .folder(name: "Reading", children: [node("News"), node("Three"), node("Blog")]), node("Trip"), node("Four")],
                                       kept: [node("Docs"), node("Five")], modified: 2_001, favorites: five.favorites, favoritesModified: 2_100)))
+
+        out += twoMacs() + olderThanItsFile()
 
         // A space that no computer shows yet: the tab stays where computers have it, and a copy waits in the new space.
         p = phone(after: start)
@@ -226,6 +233,73 @@ struct PhoneEdits {
         let deleted = mac([node("Mail")], modified: 1_000)
         out.append(Case(name: "a space deleted on the Mac isn't made again", mac: deleted, phone: sync(&p, [deleted]), expected: deleted))
         return out
+    }
+
+    /// The phone moves a tab from Work to Personal while one of two Macs sleeps. That one wakes and saves something in Personal
+    /// before its first sync, so its Personal, without the tab, counts everywhere until the phone syncs again. Each case is one
+    /// sync of one Mac; none of them may leave a Mac without the tab.
+    static func twoMacs() -> [Case] {
+        func on(_ id: String, _ personal: [String], _ m: Int, _ work: [String], _ n: Int) -> DeviceTabs {
+            var d = mac(personal.map(node), modified: m, [SyncedSpace(name: "Work", tree: work.map(node), modified: n)])
+            (d.device, d.id) = ("Mac \(id)", id)
+            return d
+        }
+        let a = on("a", ["Mail"], 1_000, ["Plan", "Wiki"], 1_100), b = on("b", ["Mail"], 1_000, ["Plan", "Wiki"], 1_100)
+        var p = phone(after: a)
+        p.applyRemote([a, b], from: "me/valerie-sync")
+        p.move(id("Plan", p), to: .pinned, in: 0)
+        p.trackChanges()
+        let moves = sync(&p, [a, b])
+        let a1 = on("a", ["Mail", "Plan"], 1_001, ["Plan", "Wiki"], 1_100)
+        let woke = on("b", ["Mail", "Quick"], 2_000, ["Plan", "Wiki"], 1_100)
+        let a2 = on("a", ["Mail", "Quick"], 2_000, ["Plan", "Wiki"], 1_100)
+        let again = sync(&p, [a1, woke])
+        let a3 = on("a", ["Mail", "Plan", "Quick"], 2_001, ["Plan", "Wiki"], 1_100), b3 = on("b", ["Mail", "Plan", "Quick"], 2_001, ["Plan", "Wiki"], 1_100)
+        // Only one of the Macs has sent a file that shows it in Personal.
+        let waits = sync(&p, [a3, woke]), settles = sync(&p, [a3, b3])
+        let a4 = on("a", ["Mail", "Plan", "Quick"], 2_001, ["Wiki"], 1_101), b4 = on("b", ["Mail", "Plan", "Quick"], 2_001, ["Wiki"], 1_101)
+        return [
+            Case(name: "two Macs: the awake one gets the moved tab in both spaces", mac: a, others: [b], phone: moves, expected: a1),
+            Case(name: "two Macs: the one that slept keeps its own Personal, and the tab in Work", mac: woke, others: [a1], phone: moves, expected: woke),
+            Case(name: "two Macs: the awake one takes that Personal, and keeps the tab in Work", mac: a1, others: [woke], phone: moves, expected: a2),
+            Case(name: "two Macs: the phone adds it to that Personal, for the awake one", mac: a2, others: [woke], phone: again, expected: a3),
+            Case(name: "two Macs: and for the one that slept", mac: woke, others: [a2], phone: again, expected: b3),
+            Case(name: "two Macs: it stays in Work until both have it in Personal", mac: b3, others: [a3], phone: waits, expected: b3),
+            Case(name: "two Macs: then it leaves Work on the awake one", mac: a3, others: [b3], phone: settles, expected: a4),
+            Case(name: "two Macs: and on the one that slept", mac: b3, others: [a3], phone: settles, expected: b4),
+        ]
+    }
+
+    /// The phone saves a tab and sends it, and the Mac takes it and sleeps before it sends its own file again. Then the phone
+    /// comes back from an older backup, or without anything it had saved, and finds more in its own file than it remembers.
+    static func olderThanItsFile() -> [Case] {
+        let start = mac([node("Mail"), node("News")], modified: 1_000), has = mac([node("Mail"), node("News"), node("Trip")], modified: 1_001)
+        var p = phone(after: start)
+        let backup = p
+        pin("Trip", &p)
+        let sent = sync(&p, [start])
+        var restored = backup, edited = backup, lost = BrowserState(), late = backup
+        lost.reconcile(with: .standard)
+        pin("Maps", &edited)
+        remove("News", &edited)
+        let newer = mac([node("Mail"), node("News"), node("Quick")], modified: 2_000)
+        var removed = phone(after: start)
+        let before = removed
+        remove("News", &removed)
+        let without = sync(&removed, [start])
+        var old = before
+        return [
+            Case(name: "a phone that sent a tab", mac: start, phone: sent, expected: has),
+            Case(name: "and is restored from a backup without it doesn't take it off the Mac", mac: has, phone: sync(&restored, [start], own: sent), expected: has),
+            // Whether the removal went up after the backup can't be told, so that tab stays.
+            Case(name: "also with a tab saved and one removed that the backup hadn't sent", mac: has, phone: sync(&edited, [start], own: sent),
+                 expected: mac([node("Mail"), node("Maps"), node("News"), node("Trip")], modified: 1_002)),
+            Case(name: "nor one that lost everything it had saved", mac: has, phone: sync(&lost, [start], own: sent), expected: has),
+            Case(name: "and it adds the tab to a newer list that never had it", mac: newer, phone: sync(&late, [newer], own: sent),
+                 expected: mac([node("Mail"), node("News"), node("Trip"), node("Quick")], modified: 2_001)),
+            Case(name: "what it had removed and sent before that stays removed", mac: mac([node("Mail")], modified: 1_001), phone: sync(&old, [start], own: without),
+                 expected: mac([node("Mail")], modified: 1_001)),
+        ]
     }
 
     static func workSpace(_ s: BrowserState) -> Int { s.sharedSpace(named: "Work")! }
@@ -262,7 +336,7 @@ struct PhoneEdits {
 
     /// The review's timeline: the phone moves a tab while the Mac sleeps, and the Mac changes the space it went to before it
     /// hears of that. `cargo test ios_compat` plays it against the Mac's real code.
-    struct Move: Codable, Equatable { var start, phoneMoves, macEdits, macAfter, phoneRepeats, end: DeviceTabs }
+    struct Move: Codable, Equatable { var start, phoneMoves, macEdits, macAfter, phoneRepeats, macTakes, phoneSettles, end: DeviceTabs }
 
     static func move() -> Move {
         let hour = 3_600, t = 1_000_000
@@ -273,10 +347,11 @@ struct PhoneEdits {
         p.trackChanges()
         let first = sync(&p, [start])
         let edited = mac([node("Mail"), node("Quick")], modified: t + hour, [work([node("Plan"), node("Wiki")], t + 1)])
-        let after = mac([node("Mail"), node("Quick")], modified: t + hour, [work([node("Wiki")], t + 2)])
-        let again = sync(&p, [after])
+        let again = sync(&p, [edited])
+        let takes = mac([node("Mail"), node("Plan"), node("Quick")], modified: t + hour + 1, [work([node("Plan"), node("Wiki")], t + 1)])
+        let settles = sync(&p, [takes])
         let end = mac([node("Mail"), node("Plan"), node("Quick")], modified: t + hour + 1, [work([node("Wiki")], t + 2)])
-        return Move(start: start, phoneMoves: first, macEdits: edited, macAfter: after, phoneRepeats: again, end: end)
+        return Move(start: start, phoneMoves: first, macEdits: edited, macAfter: edited, phoneRepeats: again, macTakes: takes, phoneSettles: settles, end: end)
     }
 
     @Test func aMoveSurvivesAMacThatSlept() throws {
@@ -286,6 +361,8 @@ struct PhoneEdits {
         mac.apply([m.phoneMoves])
         #expect(mac.file.spaces == m.macAfter.spaces)
         mac.apply([m.phoneRepeats])
+        #expect(mac.file.spaces == m.macTakes.spaces)
+        mac.apply([m.phoneSettles])
         #expect(mac.file.spaces == m.end.spaces)
         try Self.check(m, "phone-move.json")
     }
@@ -345,7 +422,7 @@ struct PhoneEdits {
         let cases = Self.cases()
         for c in cases {
             var m = Mac(c.mac)
-            m.apply([c.phone])
+            m.apply((c.others ?? []) + [c.phone])
             #expect(m.file.spaces == c.expected.spaces && m.file.favorites == c.expected.favorites && m.file.favorites_modified == c.expected.favorites_modified, "\(c.name): \(m.file)")
         }
         try Self.check(cases, "phone-edits.json")
@@ -414,9 +491,39 @@ struct PhoneEdits {
         }
     }
 
-    /// One or two Macs, a phone, two spaces and the favorites, any order of edits, syncs, sleep and reconnecting. The one
-    /// rule: a saved tab is never gone everywhere unless someone removed it. And once all have synced, the lists are the same.
-    @Test(arguments: 0..<(Int(ProcessInfo.processInfo.environment["RUNS"] ?? "") ?? 3_000)) func noSavedTabIsEverLost(seed: Int) {
+    /// Who took a tab out of a list, for every version of every list, so that a loss can be told by its cause.
+    struct Ledger {
+        enum Why: String { case removedOnPhone = "removed on the phone", movedOnPhone = "moved on the phone", removedOnMac = "removed on a Mac", movedOnMac = "moved on a Mac",
+                                dropped = "the phone left it out", mistaken = "the phone took it for removed", neverHad = "a Mac that never had it there saved its own list" }
+        enum How { case savedOnPhone, movedOnPhone, onMac }
+        struct Version { var why: [String: Why] = [:], how: [String: How] = [:] }
+        /// By list and number.
+        var versions: [String: [Int: Version]] = [:]
+        /// What each device has now, by device and list.
+        var at: [String: [String: Version]] = [:]
+        /// How a tab last left each device, and the last of all.
+        var last: [String: (who: String, whys: [Why], hows: [How])] = [:]
+
+        mutating func edit(_ device: String, _ list: String, out: Set<String>, _ why: Why, in new: Set<String>, _ how: How) {
+            for t in out { at[device, default: [:]][list, default: Version()].why[t] = why }
+            for t in new {
+                at[device, default: [:]][list, default: Version()].how[t] = how
+                at[device]![list]!.why[t] = nil
+            }
+        }
+        mutating func stamp(_ device: String, _ list: String, _ number: Int) { if versions[list]?[number] == nil { versions[list, default: [:]][number] = at[device]?[list] ?? Version() } }
+        mutating func take(_ device: String, _ list: String, _ number: Int) { at[device, default: [:]][list] = versions[list]?[number] ?? Version() }
+        mutating func left(_ t: String, _ device: String, from lists: [String], before: [String: Version]) {
+            last[t] = (device, lists.map { at[device]?[$0]?.why[t] ?? .neverHad }, lists.map { before[$0]?.how[t] ?? .onMac })
+        }
+        func cause(_ t: String) -> String { last[t].map { "\($0.who == "phone" ? "phone" : "Mac") synced: " + Set($0.whys.map(\.rawValue)).sorted().joined(separator: " + ") } ?? "nobody's sync" }
+    }
+
+    /// One or two Macs, a phone, two spaces and the favorites, any order of edits, syncs, sleep, reconnecting and old backups.
+    /// The rules: a tab leaves a Mac's lists only when someone removed it, or because of what two Macs do to each other; what
+    /// the phone moved never does. A saved tab is never gone everywhere unless someone removed it; that it can be reopened
+    /// doesn't count. And once all have synced, the lists are the same.
+    @Test(arguments: (Int(ProcessInfo.processInfo.environment["FROM"] ?? "") ?? 0)..<(Int(ProcessInfo.processInfo.environment["RUNS"] ?? "") ?? 3_000)) func noSavedTabIsEverLost(seed: Int) {
         var dice = Dice(state: UInt64(seed)), clock = 1_000_000, count = 0
         func roll(_ n: Int) -> Int { Int.random(in: 0..<n, using: &dice) }
         var first = Self.mac([node("Start"), .folder(name: "F", children: [node("Inside")])], kept: [node("Low")], modified: seed.isMultiple(of: 3) ? 0 : 999_000, favorites: [node("Star")],
@@ -431,16 +538,25 @@ struct PhoneEdits {
         var p = BrowserState()
         p.reconcile(with: .standard)
 
-        /// Tabs that someone removed, knowing no other copy; that had several copies; that a Mac moved between lists.
-        var unsent: [String: Set<String>] = [:], savedAt: [String: [String: (step: Int, clock: Int)]] = [:], sentAt = 0, joins = false
-        var removed = Set<String>(), removedCopies: [String: Int] = [:], carried = Set<String>(), made = Set<String>(), onPhone = Set<String>(), reopenable = Set<String>()
+        /// What you took out of each list on the phone and it hasn't sent yet.
+        var unsent: [String: Set<String>] = [:], left: [String: Set<String>] = [:]
+        var savedAt: [String: [String: (step: Int, clock: Int)]] = [:], sentAt = 0, joins = false
+        /// Tabs that someone removed, knowing no other copy; that had several copies.
+        var removed = Set<String>(), removedCopies: [String: Int] = [:], made = Set<String>(), counted = Set<String>()
+        var ledger = Ledger(), backup = (p, unsent)
         func all(_ d: DeviceTabs) -> [String] { Self.titles(d.spaces.flatMap { $0.tree + $0.kept } + d.favorites) }
         /// The lists that computers get, by name.
         func lists(_ d: DeviceTabs) -> [String: [String]] { Dictionary(uniqueKeysWithValues: d.spaces.map { ($0.name, Self.titles($0.tree + $0.kept)) } + [("favorites", Self.titles(d.favorites))]) }
         func lists(_ s: BrowserState) -> [String: [String]] {
             Dictionary(uniqueKeysWithValues: s.spaces.filter { $0.kind == .shared }.map { ($0.name, Self.titles(s.syncTree($0.pinned) + s.syncTree($0.kept))) } + [("favorites", Self.titles(s.syncTree(s.favorites.map(Node.tab))))])
         }
-        func all(_ s: BrowserState) -> [String] { Self.titles(s.spaces.filter { $0.kind == .shared }.flatMap { s.syncTree($0.pinned) + s.syncTree($0.kept) } + s.syncTree(s.favorites.map(Node.tab))) }
+        /// The same, without what's only still there for the other devices.
+        func shown(_ s: BrowserState) -> [String: [String]] {
+            Dictionary(uniqueKeysWithValues: s.spaces.indices.filter { s.spaces[$0].kind == .shared }.map { (s.spaces[$0].name, Self.titles(s.syncTree(s.savedTabs(in: $0).map(Node.tab)))) } + [("favorites", Self.titles(s.syncTree(s.shownFavorites.map(Node.tab))))])
+        }
+        func all(_ s: BrowserState) -> [String] { lists(s).sorted { $0.key < $1.key }.flatMap(\.value) }
+        func number(_ d: DeviceTabs, _ list: String) -> Int { list == "favorites" ? d.favorites_modified : d.spaces.first { $0.name == list }?.modified ?? 0 }
+        func has(_ lists: [String: [String]], _ t: String) -> [String] { lists.filter { $0.value.contains(t) }.map(\.key).sorted() }
         func took(_ t: String, _ left: [String]) {
             removedCopies[t, default: 0] += 1
             if !left.contains(t) || removedCopies[t]! > 1 { removed.insert(t) }
@@ -451,45 +567,98 @@ struct PhoneEdits {
             guard !knownTo, !all(p).contains(t), !repo.values.contains(where: { all($0).contains(t) }), !macs.contains(where: { $0.file.id != mac && all($0.file).contains(t) }), !unsent.values.contains(where: { $0.contains(t) }) else { return }
             removed.remove(t)
             removedCopies[t] = nil
-            onPhone.remove(t)
+            counted.remove(t)
+        }
+        /// Tabs whose move the phone forgot halfway, with everything else since its backup. Deleting one of the two on a Mac may take both.
+        var forgotten = Set<String>()
+        /// Whether the tab may have left this device the way it did.
+        func fair(_ t: String) -> Bool {
+            guard let l = ledger.last[t], !l.whys.contains(.dropped), !l.whys.contains(.mistaken) else { return false }
+            let whys = ["Personal", "Work", "favorites"].compactMap { ledger.at[l.who]?[$0]?.why[t] }
+            if removed.contains(t) || whys.contains(.removedOnPhone) || whys.contains(.removedOnMac) { return true }
+            // From here on nobody removed it. Two Macs may overwrite each other's lists, but the phone has no part in it.
+            // It took the phone's old list without the tab, and then it must have had it in the new one, unless that was taken out on a Mac.
+            return macs.count > 1 && (!l.whys.contains(.movedOnPhone) || whys.contains(.movedOnMac))
         }
         func check(_ what: String) {
             let here = Set(all(p)), has = macs.reduce(here) { $0.union(all($1.file)) }
-            onPhone.formUnion(here)
             made.formUnion(has)
-            // Two Macs can overwrite each other's lists without this phone (their own rule), so there only what it had counts.
-            for t in (macs.count == 1 ? made : onPhone).subtracting(removed).subtracting(has) {
-                // Gone from every list without anyone removing the last one they saw: one of two copies was removed here and the
-                // other there, or one Mac overwrote the list that another had moved it to. It can still be reopened.
-                let expected = removedCopies[t] != nil || (macs.count > 1 && carried.contains(t))
-                #expect(expected && p.closed.contains { $0.tab.title == t }, "seed \(seed), after \(what): \(t) is gone")
-                reopenable.insert(t)
+            // What the phone sent is still there for whoever syncs next.
+            for t in made.subtracting(removed).subtracting(has).subtracting(repo["phone"].map(all) ?? []) where counted.insert(t).inserted {
+                // With one Mac there's nobody else who could have overwritten it, and removing one of two leaves the other.
+                #expect(fair(t) && (macs.count > 1 || forgotten.contains(t)), "seed \(seed), after \(what): \(t) is gone (\(ledger.cause(t)))")
+                if ProcessInfo.processInfo.environment["COUNT"] != nil { print("GONE \(macs.count) Mac(s), \(p.closed.contains { $0.tab.title == t } ? "reopenable on the phone" : "never on the phone"), \(ledger.cause(t))") }
             }
         }
         /// One time in ten nothing goes up, and one in ten it does but the phone never hears so.
         func syncPhone(_ luck: Int = 9) {
-            let others = repo.filter { $0.key != "phone" }.values.sorted { $0.updated > $1.updated }
-            let file = Self.sync(&p, others, own: repo["phone"], answered: luck > 1), here = lists(p)
+            let others = repo.filter { $0.key != "phone" }.values.sorted { $0.updated > $1.updated }, was = lists(p), own = repo["phone"], show = shown(p)
+            /// What's only still in a list for the other devices, because you moved it to another one.
+            for x in was { left[x.key, default: []].formUnion(x.value.filter { t in x.value.count { $0 == t } > show[x.key]!.count { $0 == t } }) }
+            let moved = left
+            let file = Self.sync(&p, others, own: own, answered: luck > 1), here = lists(p), before = ledger.at["phone"] ?? [:]
             for list in ["Personal", "Work", "favorites"] {
-                func number(_ d: DeviceTabs) -> Int { list == "favorites" ? d.favorites_modified : d.spaces.first { $0.name == list }?.modified ?? 0 }
                 var newest = others[0]
-                for d in others where number(d) >= number(newest) { newest = d }
+                for d in others where number(d, list) >= number(newest, list) { newest = d }
+                let there = lists(newest)[list] ?? []
                 // The phone never removes what a Mac saved after the phone last sent that list, or anything when it connects anew.
-                for t in lists(newest)[list] ?? [] where joins || savedAt[list]?[t].map({ $0.step > sentAt && $0.clock <= number(newest) }) == true {
-                    #expect(unsent[list]?.contains(t) == true || here[list]!.contains(t), "seed \(seed), step \(count): the phone took \(t) out of \(list)")
+                // What you moved goes only when every Mac has it in another list.
+                // Unless its own newer file says that it was removed before.
+                let gone = own.map { number($0, list) > number(newest, list) ? Set(there).subtracting(lists($0)[list] ?? []) : [] } ?? []
+                for t in there where !here[list]!.contains(t) && (joins && !gone.contains(t) || savedAt[list]?[t].map({ $0.step > sentAt && $0.clock <= number(newest, list) }) == true) {
+                    #expect(unsent[list]?.contains(t) == true || moved[list]?.contains(t) == true, "seed \(seed), step \(count): the phone took \(t) out of \(list)")
                 }
+                let best = ledger.versions[list]?[number(newest, list)] ?? Ledger.Version(), mine = before[list] ?? Ledger.Version()
+                var now = Ledger.Version()
+                for t in Set(there + was[list]! + Array(best.why.keys) + Array(mine.why.keys) + (own.flatMap { lists($0)[list] } ?? [])) {
+                    if here[list]!.contains(t) { now.how[t] = there.contains(t) ? best.how[t] ?? .onMac : mine.how[t] ?? .savedOnPhone; continue }
+                    if moved[list]?.contains(t) == true, there.contains(t) || was[list]!.contains(t), unsent[list]?.contains(t) != true {
+                        let everywhere = others.allSatisfy { d in lists(d).contains { $0.key != list && $0.value.contains(t) } }
+                        now.why[t] = best.why[t] ?? .movedOnPhone
+                        if there.contains(t), !gone.contains(t) { #expect(everywhere, "seed \(seed), step \(count): \(t) left \(list) before every Mac had it elsewhere") }
+                    } else if unsent[list]?.contains(t) == true {
+                        now.why[t] = .removedOnPhone
+                    } else {
+                        now.why[t] = there.contains(t) ? (own.map { ledger.versions[list]?[number($0, list)]?.why[t] } ?? nil) ?? .dropped : best.why[t] ?? mine.why[t] ?? (was[list]!.contains(t) ? .mistaken : nil)
+                    }
+                }
+                ledger.at["phone", default: [:]][list] = now
+                if here[list] != nil { ledger.versions[list, default: [:]][number(file, list)] = now }
             }
+            for t in Set(was.values.flatMap { $0 }) where has(here, t).isEmpty { ledger.left(t, "phone", from: has(was, t), before: before) }
             joins = false
             guard luck > 0 else { return }
-            (repo["phone"], sentAt, unsent) = (file, count, [:])
+            (repo["phone"], sentAt, unsent, left) = (file, count, [:], [:])
+        }
+        func stamp(_ m: Int) {
+            let edited = macs[m].edited
+            macs[m].stamp(clock)
+            for list in edited { ledger.stamp(macs[m].file.id, list ?? "favorites", clock) }
+        }
+        func syncMac(_ m: Int) {
+            stamp(m)
+            let id = macs[m].file.id, old = macs[m].file, was = lists(old), before = ledger.at[id] ?? [:]
+            macs[m].sync(&repo, clock)
+            let now = lists(macs[m].file)
+            for list in now.keys where number(macs[m].file, list) != number(old, list) { ledger.take(id, list, number(macs[m].file, list)) }
+            for t in Set(was.values.flatMap { $0 }) where has(now, t).isEmpty {
+                ledger.left(t, id, from: has(was, t), before: before)
+                let saves = ledger.last[t]!.hows.contains(.savedOnPhone) && (all(p).contains(t) || repo["phone"].map(all)?.contains(t) == true)
+                #expect(fair(t) || saves, "seed \(seed), step \(count): \(t) left \(id) (\(ledger.cause(t)))")
+                if ProcessInfo.processInfo.environment["COUNT"] != nil, !removed.contains(t) { print("LEFT \(macs.count) Mac(s), \(all(p).contains(t) ? "the phone still has it and sends it again" : "not on the phone"), \(ledger.cause(t))") }
+            }
         }
         func editMac(_ m: Int) {
-            let before = lists(macs[m].file)
+            let before = lists(macs[m].file), id = macs[m].file.id
             defer {
-                for (list, now) in lists(macs[m].file) {
-                    for t in Set(now) where now.filter({ $0 == t }).count > before[list]!.filter({ $0 == t }).count {
+                let after = lists(macs[m].file)
+                for (list, now) in after {
+                    let new = Set(now).filter { t in now.filter { $0 == t }.count > before[list]!.filter { $0 == t }.count }, out = Set(before[list]!).subtracting(now)
+                    ledger.edit(id, list, out: out.filter { t in after.contains { $0.key != list && $0.value.filter { $0 == t }.count > before[$0.key]!.filter { $0 == t }.count } }, .movedOnMac, in: new, .onMac)
+                    ledger.edit(id, list, out: out.filter { t in !after.contains { $0.key != list && $0.value.filter { $0 == t }.count > before[$0.key]!.filter { $0 == t }.count } }, .removedOnMac, in: [], .onMac)
+                    for t in new {
                         savedAt[list, default: [:]][t] = (count, clock)
-                        saved(t, on: macs[m].file.id, knownTo: before.values.contains { $0.contains(t) })
+                        saved(t, on: id, knownTo: before.values.contains { $0.contains(t) })
                     }
                 }
             }
@@ -523,21 +692,29 @@ struct PhoneEdits {
             default:
                 guard let t = tabs(i).randomElement(using: &dice) else { break }
                 take(t, i)
-                carried.insert(t)
                 macs[m].file.spaces[1 - i].tree.append(node(t))
                 macs[m].edited.insert(macs[m].file.spaces[1 - i].name)
             }
         }
         func editPhone() {
-            let before = lists(p)
+            let before = lists(p), seen = shown(p)
             defer {
-                for (list, now) in lists(p) { for t in Set(before[list]!) where now.filter({ $0 == t }).count < before[list]!.filter({ $0 == t }).count {
-                    unsent[list, default: []].insert(t)
-                } }
+                let after = shown(p)
+                for (list, now) in lists(p) {
+                    for t in Set(before[list]!) where now.filter({ $0 == t }).count < before[list]!.filter({ $0 == t }).count { unsent[list, default: []].insert(t) }
+                    let new = Set(now).subtracting(before[list]!), from = new.filter { t in seen.values.contains { $0.contains(t) } && before[list]?.contains(t) == false && !before.contains { $0.value.contains(t) && after[$0.key]!.filter { $0 == t }.count >= seen[$0.key]!.filter { $0 == t }.count && seen[$0.key]!.contains(t) } }
+                    ledger.edit("phone", list, out: [], .removedOnPhone, in: from, .movedOnPhone)
+                    ledger.edit("phone", list, out: [], .removedOnPhone, in: new.subtracting(from), .savedOnPhone)
+                }
+                // Taken out of the list it was moved to: the old one is about to lose it too.
+                for (id, l) in p.tabs.compactMap({ id, t in t.leaving.map { (id, $0) } }) where !after[l.to ?? "favorites"]!.contains(p.tabs[id]!.title) {
+                    let list = p.favorites.contains(id) ? "favorites" : p.spaces.first { BrowserState.ids(in: $0.pinned + $0.kept).contains(id) }!.name
+                    unsent[list, default: []].insert(p.tabs[id]!.title)
+                }
             }
             let i = p.sharedSpace(named: roll(2) == 0 ? "Personal" : "Work")!
-            let rows = BrowserState.ids(in: p.spaces[i].pinned + p.spaces[i].kept), folders = p.spaces[i].pinned.filter { if case .folder = $0 { true } else { false } }.map(\.id)
-            let saved = rows + p.favorites
+            let folders = p.savedRows(in: i).filter { $0.folderOpen != nil && $0.section == .pinned && $0.depth == 0 }.map(\.id)
+            let saved = p.savedTabs(in: i) + p.shownFavorites
             switch roll(10) {
             case 0, 1, 2:
                 let t = [all(p), removed.sorted()][safe: roll(8)]?.randomElement(using: &dice) ?? "T\(count)"
@@ -547,7 +724,7 @@ struct PhoneEdits {
                 guard let x = saved.randomElement(using: &dice) else { break }
                 let t = p.tabs[x]!.title
                 p.remove(x)
-                took(t, all(p))
+                took(t, shown(p).values.flatMap { $0 })
             case 5, 6, 7:
                 // Anywhere, also to Mobile, which makes a copy.
                 let to = [p.sharedSpace(named: "Personal")!, p.sharedSpace(named: "Work")!, p.spaces.firstIndex { $0.kind == .mobile }!][roll(5) % 3]
@@ -558,7 +735,7 @@ struct PhoneEdits {
             p.trackChanges()
         }
 
-        for m in macs.indices { macs[m].sync(&repo, clock) }
+        for m in macs.indices { syncMac(m) }
         for _ in 0..<80 {
             clock += 1 + roll(500)
             count += 1
@@ -566,8 +743,8 @@ struct PhoneEdits {
             switch roll(20) {
             case 0..<6: if awake || roll(4) == 0 { editMac(m) }
             case 6..<11: editPhone()
-            case 11..<15: if awake { macs[m].sync(&repo, clock) }
-            case 15: macs[m].stamp(clock)
+            case 11..<15: if awake { syncMac(m) }
+            case 15: stamp(m)
             case 16: sleeps[m] = clock + 3_600
             case 17 where roll(4) == 0:
                 // Stopped syncing for a while, with the app closed, and then connected to the same repo again; half the time
@@ -579,19 +756,37 @@ struct PhoneEdits {
                 p = try! JSONDecoder().decode(BrowserState.self, from: JSONEncoder().encode(p))
                 p.reconcile(with: .standard)
                 syncPhone()
+            case 17 where roll(3) == 0:
+                // Back from a backup, or without anything it had saved. What was only here is lost with it.
+                let there = Set(repo.values.flatMap { all($0) } + macs.flatMap { all($0.file) })
+                removed.formUnion(Set(all(p)).subtracting(there))
+                let moving = Set(p.moved.map(\.url))
+                if roll(3) == 0 {
+                    (p, unsent, left, joins) = (BrowserState(), [:], [:], true)
+                    p.reconcile(with: .standard)
+                } else {
+                    (p, unsent, left) = (backup.0, backup.1, [:])
+                    for list in unsent.keys {
+                        let e = p.sharedSpace(named: list).map { p.spaces[$0].elsewhere } ?? p.favoritesElsewhere
+                        if let own = repo["phone"], number(own, list) > e.lastSent { unsent[list] = [] }
+                    }
+                }
+                forgotten.formUnion(made.filter { moving.subtracting(p.moved.map(\.url)).contains("https://\($0.lowercased()).example.com/") })
+                syncPhone()
+            case 18 where roll(3) == 0: backup = (p, unsent)
             default: syncPhone(roll(10))
             }
             check("step \(count)")
         }
-        for _ in 0..<5 {
+        for _ in 0..<8 {
             for m in macs.indices {
                 clock += 400
-                macs[m].sync(&repo, clock)
+                syncMac(m)
                 syncPhone()
                 check("the last syncs")
             }
         }
-        if ProcessInfo.processInfo.environment["COUNT"] != nil { print("COUNT \(macs.count) \(made.count) \(reopenable.count)") }
+        if ProcessInfo.processInfo.environment["COUNT"] != nil { print("COUNT \(macs.count) \(made.count) \(counted.count)") }
         for m in macs {
             for s in m.file.spaces {
                 let i = p.sharedSpace(named: s.name)!

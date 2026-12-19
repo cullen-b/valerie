@@ -96,9 +96,10 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     /// still has the tab may come from someone who saved it again. When more went up than this phone remembers doing, it's
     /// back from an old backup, and every removal it knows of is an old one.
     mutating func uploaded(_ copy: SavedCopy, mine: SavedCopy) {
+        let unknown = copy.modified > lastSent
         reserve(copy.modified)
         guard let synced, copy.modified > synced.modified, copy.modified >= from else { return }
-        let has = copy.modified > mine.modified ? [:] : copy.addresses, have = mine.addresses
+        let has = unknown ? [:] : copy.addresses, have = mine.addresses
         for (url, n) in synced.addresses {
             let out = n - max(has[url] ?? 0, have[url] ?? 0)
             if out > 0 { delivered[url] = max(out, delivered[url] ?? 0) }
@@ -111,12 +112,14 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     /// delivered are left out too, so that they come back with a newer list that has them.
     func agreed(with best: SavedCopy, _ copies: [DeviceCopy]) -> SavedCopy {
         guard let synced else { return SavedCopy() }
-        let news = copies.filter { $0.list.modified > synced.modified }.map { (had: seen[$0.device] ?? [:], has: $0.list.addresses) }
+        let news = copies.filter { $0.list.modified > synced.modified && !$0.own }.map { (had: seen[$0.device] ?? [:], has: $0.list.addresses) }
+        let own = copies.first { $0.own && $0.list.modified > synced.modified }?.list.addresses
         let there = best.addresses
         var keep = synced.addresses
         for (url, n) in keep where there[url] ?? 0 < n {
             let removed = news.filter { $0.has[url] ?? 0 < n }.map { ($0.had[url] ?? 0) - ($0.has[url] ?? 0) }.min() ?? 0
-            keep[url] = min(n, (there[url] ?? 0) + max(0, removed))
+            // Out of this phone's own newer file it went because it was removed, here or by a device that had it.
+            keep[url] = min(n, (there[url] ?? 0) + max(0, removed, own.map { n - ($0[url] ?? 0) } ?? 0))
         }
         for (url, out) in delivered { if let n = synced.addresses[url] { keep[url] = min(keep[url] ?? 0, n - out) } }
         return keep == synced.addresses ? synced : synced.keeping(keep, folders: Outline(best).folderNames)
@@ -156,6 +159,8 @@ public struct Elsewhere: Codable, Sendable, Equatable {
 struct DeviceCopy {
     var device: String
     var list: SavedCopy
+    /// This phone's own file, with more in it than the phone remembers.
+    var own = false
 }
 
 /// Tabs and folders by what they are instead of where they are, so a change can be repeated on another tree.

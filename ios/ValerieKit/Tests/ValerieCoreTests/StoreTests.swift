@@ -32,7 +32,7 @@ struct StoreTests {
             return x
         }
         let mac = PhoneEdits.mac([node("Mail"), .folder(name: "Reading", children: [node("News")])], kept: [node("Docs")], modified: 1_000, favorites: [node("Music")], favoritesModified: 900)
-        let keys = ["tabs", "spaces", "activeSpace", "nextID", "favorites", "favoritesModified", "favoritesHash", "favoritesElsewhere", "syncedWith", "closed", "order", "hiddenMobile",
+        let keys = ["tabs", "spaces", "activeSpace", "nextID", "favorites", "favoritesModified", "favoritesHash", "favoritesElsewhere", "syncedWith", "moved", "leaving", "closed", "order", "hiddenMobile",
                     "name", "kind", "pinned", "kept", "today", "active", "splits", "pinnedModified", "pinnedHash", "elsewhere", "inSettings", "synced", "sent", "seen", "from", "delivered", "url", "title", "customTitle", "pinnedURL", "lastActive", "desktopSite", "space", "closedAt", "open", "children", "modified"]
         for k in keys {
             // Inside a synced list "url", "title", "name" and "children" are the Mac's format, which hasn't changed.

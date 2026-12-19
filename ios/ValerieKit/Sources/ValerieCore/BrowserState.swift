@@ -11,8 +11,10 @@ public struct Tab: Codable, Sendable, Equatable, Identifiable {
     public var pinnedURL: String?
     public var lastActive = 0
     public var desktopSite = false
+    /// Set on what's only left in a list until the other devices have it in the one it moved to.
+    public var leaving: Leaving?
 
-    enum CodingKeys: CodingKey { case id, url, title, customTitle, pinnedURL, lastActive, desktopSite }
+    enum CodingKeys: CodingKey { case id, url, title, customTitle, pinnedURL, lastActive, desktopSite, leaving }
 
     public init(id: TabID, url: String, title: String = "", lastActive: Int = 0) {
         (self.id, self.url, self.title, self.lastActive) = (id, url, title, lastActive)
@@ -82,6 +84,7 @@ public struct BrowserState: Codable, Sendable, Equatable {
     public var favoritesElsewhere = Elsewhere()
     /// The repo that the copies in `elsewhere` came from; another repo starts without them.
     public var syncedWith: String?
+    var moved: [Moved] = []
     /// Closed and archived tabs, newest first.
     public var closed: [ClosedTab] = []
     /// The order you dragged the spaces into on this device, by name. Empty = the order in the settings.
@@ -90,7 +93,7 @@ public struct BrowserState: Codable, Sendable, Equatable {
     public var hiddenMobile: Space?
 
     enum CodingKeys: CodingKey {
-        case tabs, spaces, activeSpace, nextID, favorites, favoritesModified, favoritesHash, favoritesElsewhere, syncedWith, closed, order, hiddenMobile
+        case tabs, spaces, activeSpace, nextID, favorites, favoritesModified, favoritesHash, favoritesElsewhere, syncedWith, moved, closed, order, hiddenMobile
     }
 
     public init() {}
@@ -287,9 +290,12 @@ public struct BrowserState: Codable, Sendable, Equatable {
     /// Tabs can be reopened; private ones are forgotten.
     public mutating func remove(_ id: TabID) {
         let folder = spaces.lazy.compactMap { Self.find(id, in: $0.pinned) ?? Self.find(id, in: $0.kept) }.first
-        for t in folder.map({ Self.ids(in: [$0]) }) ?? [id] {
+        for t in folder.map({ Self.ids(in: [$0]) }) ?? [id] where tabs[t]?.leaving == nil {
             if let tab = tabs[t], let p = place(of: t), spaces[p.space].kind != .private { remember(tab, space: spaces[p.space].name) }
             leave(t)
+        }
+        if let folder, let rest = leaveBehind(folder, to: nil, { _ in false }) {
+            for i in spaces.indices { (spaces[i].pinned, spaces[i].kept) = (Self.replacing(id, in: spaces[i].pinned, with: rest), Self.replacing(id, in: spaces[i].kept, with: rest)) }
         }
         detach(id)
         dropUnusedTabs()
@@ -351,7 +357,11 @@ public struct BrowserState: Codable, Sendable, Equatable {
         guard spaces.indices.contains(space) else { return }
         var id = id, node = node
         for s in spaces { if let n = Self.find(id, in: s.pinned) ?? Self.find(id, in: s.kept) { node = n } }
-        if copies(id, to: section, in: space) {
+        // What's only still there for other devices stays there.
+        let whole = node
+        node = visible([node]).first ?? node
+        let copied = copies(id, to: section, in: space)
+        if copied {
             node = copy(node)
             id = node.id
         }
@@ -362,6 +372,12 @@ public struct BrowserState: Codable, Sendable, Equatable {
         }
         let wasActive = spaces.firstIndex { $0.active == id }
         for i in spaces.indices where i != space { spaces[i].splits.removeAll { $0.contains(id) } }
+        if !copied, section != .today, let p = place(of: id), p.section != .today, spaces[space].kind == .shared || section == .favorites {
+            let from = p.section == .favorites ? nil : spaces[p.space].name, to = section == .favorites ? nil : spaces[space].name
+            if from == nil || spaces[p.space].kind == .shared {
+                if from != to { leave(whole, to: to, from: from, space: p.space) } else { node = whole }
+            }
+        }
         detach(id)
         func put<T>(_ x: T, _ list: inout [T]) { list.insert(x, at: min(max(0, index ?? list.count), list.count)) }
         func putNode(_ list: inout [Node]) {
@@ -411,7 +427,7 @@ public struct BrowserState: Codable, Sendable, Equatable {
         if p.section != .favorites, let home = Self.parent(of: id, in: p.section == .pinned ? spaces[p.space].pinned : spaces[p.space].kept) {
             index = home.children.firstIndex { $0.id == id }
             folder = home.folder
-            node = home.children[index!]
+            node = visible([home.children[index!]]).first ?? node
         }
         return index.map { Saved(section: p.section, space: spaces[p.space].name, node: node, tabs: Self.ids(in: [node]).compactMap { tabs[$0] }, index: $0, folder: folder) }
     }

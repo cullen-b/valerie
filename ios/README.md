@@ -98,11 +98,18 @@ GitHub) and `VALERIE_GITHUB_API` (another address for GitHub's API).
   (`ValerieCore/Replay.swift`), and numbers its edit one above that list instead of using the time. An edit made on a
   computer in the meantime is then always the newer one. Until the phone has seen another device's list of a space, it
   sends its own with 0, which never replaces anything.
-- **A tab saved or moved on the phone stays pending until another device's list shows it**, however long that takes; no
-  time limit is involved. A removal is only pending until it has gone up once. If a newer list from another device still
-  has the tab after that, the tab comes back on the phone, because someone may have saved it again. So a tab that was
-  moved on the phone while a computer changed its old list can show up in both places. What has gone up is read from the
-  phone's own file in the repo, so this also holds when an answer got lost or the phone was restored from an old backup.
+- **A tab saved on the phone stays pending until another device's list shows it**, however long that takes; no time limit
+  is involved. A removal is only pending until it has gone up once. If a newer list from another device still has the tab
+  after that, the tab comes back on the phone, because someone may have saved it again. What has gone up is read from the
+  phone's own file in the repo, so this also holds when an answer got lost.
+- **A tab moved to another space, or to or from the favorites, stays in both lists on the computers for a while**
+  (`ValerieCore/Moves.swift`). A computer that slept can keep its own version of the new list and still take the old list,
+  and then it would have the tab in neither. So the phone shows the tab only in its new place, but leaves it in the old
+  list that it sends until every computer's file shows it in the new one. Then it takes it out of the old list. A computer
+  that last synced over 30 days before the newest one isn't waited for. If someone deletes the new one of the two on a
+  computer in the meantime, the old one stays.
+- **The phone's own file can know more than the phone**, after it was restored from an older backup or lost what it had
+  saved. Then that file joins the merge like another device's, so tabs that were saved since then stay.
 - **A saved tab that's missing from a newer list** counts as removed only if the device that sent the list was seen to have
   had the tab while it was up to date with the others. Otherwise the phone adds it again. So in doubt a removed tab can
   come back once, but it isn't lost. Every saved tab that a sync does take away goes in the phone's list of closed tabs,
@@ -116,7 +123,7 @@ GitHub) and `VALERIE_GITHUB_API` (another address for GitHub's API).
 - **A sync that fails is tried again** while the app is in front: after 15 seconds, then each time twice as long, up to 5
   minutes. When only you can fix it (a token that's refused or can't save), it waits for you.
 - **Closing and removing** are different things, as on the computer. Closing a pinned, kept or favorite tab (also when a page
-  or a download does it) puts its page away and leaves the tab where it is. "Close and Remove from Sidebar", "Unpin",
+  or a download does it) puts its page away and leaves the tab where it is. "Close and Remove from Sidebar", "Unpin (no longer saved)",
   "Delete Folder and Its Tabs" and moving it to Today take one out, and they do so on every device. Each says so and
   offers Undo, which puts the tab back in its place with the address it was saved with. Showing a saved tab beside the page
   leaves it saved. Moving one to a space that computers don't get (Mobile) or that none of them shows yet makes a copy.

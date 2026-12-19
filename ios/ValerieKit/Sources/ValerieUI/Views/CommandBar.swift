@@ -112,9 +112,9 @@ private struct CommandBar: View {
         }
         out = Array(out.prefix(80))
         for i in order where s.spaces[i].kind != .private {
-            out += BrowserState.ids(in: s.spaces[i].pinned + s.spaces[i].kept).compactMap { tab($0, .saved($0), s.spaces[i]) }
+            out += s.savedTabs(in: i).compactMap { tab($0, .saved($0), s.spaces[i]) }
         }
-        out += s.favorites.compactMap { tab($0, .saved($0), browser.space) }
+        out += s.shownFavorites.compactMap { tab($0, .saved($0), browser.space) }
         out += browser.fromOtherDevices.map { CommandItem(kind: .synced(device: $0.device), title: $0.tab.title, url: $0.tab.url, detail: $0.device) }
         out += browser.history.entries.prefix(2000).map { CommandItem(kind: .history, title: $0.title.isEmpty ? Routing.site($0.url) : $0.title, url: $0.url, visits: $0.visits) }
         out += s.closed.map { CommandItem(kind: .closed($0.id), title: $0.tab.displayTitle, url: $0.tab.url) }

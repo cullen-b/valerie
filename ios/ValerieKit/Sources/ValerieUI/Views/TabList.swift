@@ -74,9 +74,9 @@ final class TabList: UICollectionView {
         var snap = NSDiffableDataSourceSnapshot<ListSection, ListItem>()
         snap.appendSections([.title])
         snap.appendItems([.title])
-        if kind == .shared, !s.favorites.isEmpty {
+        if kind == .shared, !s.shownFavorites.isEmpty {
             snap.appendSections([.favorites])
-            snap.appendItems(s.favorites.map(ListItem.tile))
+            snap.appendItems(s.shownFavorites.map(ListItem.tile))
         }
         let tiles = s.tiles(in: space), saved = s.savedRows(in: space), dragged = kind == .private ? nil : browser.dragging
         if !tiles.isEmpty {

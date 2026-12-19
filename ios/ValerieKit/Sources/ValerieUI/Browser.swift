@@ -144,7 +144,7 @@ import WebKit
     /// Every tab of the space in the order you see them.
     var listed: [TabID] {
         let i = state.activeSpace
-        return (space.kind == .shared ? state.favorites : []) + state.tiles(in: i) + state.savedRows(in: i).filter { $0.folderOpen == nil }.map(\.id) + space.today
+        return (space.kind == .shared ? state.shownFavorites : []) + state.tiles(in: i) + state.savedRows(in: i).filter { $0.folderOpen == nil }.map(\.id) + space.today
     }
 
     var searchEngine: String {
@@ -365,12 +365,12 @@ import WebKit
     /// Moves a tab or folder, and says so when that isn't all it did: a saved tab put in Today is no longer saved on any
     /// device, and one put in Mobile is a copy.
     func move(_ id: TabID, _ change: (inout BrowserState) -> Void) {
-        let was = state.saved(id), count = state.tabs.count
+        let was = state.saved(id), count = state.tabs.count { $0.value.leaving == nil }
         edit(change)
         guard let was else { return }
         if !state.isSaved(id) {
             sayNotSaved(was)
-        } else if state.tabs.count > count {
+        } else if state.tabs.count(where: { $0.value.leaving == nil }) > count {
             say("Copied. The original stays in \(was.section == .favorites ? "your favorites" : was.space)")
         }
     }
