@@ -81,6 +81,18 @@ import XCTest
         shot("pinned")
     }
 
+    /// Putting a kept tab in Today says what that means, and can be undone.
+    func testDraggingOutOfKeptTabs() throws {
+        try start("unsave")
+        let swift = row("Swift"), alpha = row("alpha")
+        carry(swift, to: alpha.at(0.5, 0.9))
+        until("Swift didn’t go to Today") { swift.frame.minY > alpha.frame.minY - 2 }
+        wait(app.staticTexts["No longer saved, on any device"], 3)
+        shot("no-longer-saved")
+        app.buttons["Undo"].tap()
+        until("Undo didn’t bring it back") { swift.frame.minY < alpha.frame.minY }
+    }
+
     func testIntoFolder() throws {
         try start("folder")
         // Straight onto a closed folder.
@@ -271,6 +283,26 @@ import XCTest
         settle()
         drag(point(1, web.minY + web.height * 0.25), point(web.minX + 260, web.minY + web.height * 0.25), speed: 500)
         until("the edge didn’t bring the sidebar") { self.sidebarShown }
+    }
+
+    /// Showing a kept tab beside the page leaves it kept, as on the computer.
+    func testKeptTabBesideThePage() throws {
+        try start("beside", open: ["https://example.com/"])
+        try needsWide()
+        wait(app.webViews.firstMatch, 30)
+        settle(2)
+        let page = app.webViews.firstMatch.frame, divider = app.descendants(matching: .any)["divider"].firstMatch
+        carry(row("Swift"), to: point(page.maxX - page.width * 0.2, page.midY), hold: 0.5)
+        until("no second page") { divider.exists }
+        settle(4)
+        shot("beside")
+        let text = (try? String(contentsOf: phoneFiles.first ?? URL(fileURLWithPath: "/"), encoding: .utf8)) ?? ""
+        check(text.isEmpty || text.contains("swift.org"), "the list that went up lacks the kept tab")
+        app.terminate()
+        try launch("beside", fresh: false)
+        openTabs()
+        wait(row("Swift"))
+        XCTAssertLessThan(row("Swift").frame.minY, app.buttons["New Tab"].firstMatch.frame.minY)
     }
 
     func testSplit() throws {

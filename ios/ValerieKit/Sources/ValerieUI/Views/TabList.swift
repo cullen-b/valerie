@@ -259,7 +259,7 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
         }
         browser.leaveSplitIfDraggedOut(id)
         let place = landing(path, into: into, of: id), target = into ? cellForItem(at: path) : nil
-        browser.edit { place(&$0, id) }
+        browser.move(id) { place(&$0, id) }
         browser.dragEnded()
         show(space: space, look: look)
         // The preview glides into the place it now has, or into the folder that took it.

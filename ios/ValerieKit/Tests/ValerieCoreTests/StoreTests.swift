@@ -32,8 +32,8 @@ struct StoreTests {
             return x
         }
         let mac = PhoneEdits.mac([node("Mail"), .folder(name: "Reading", children: [node("News")])], kept: [node("Docs")], modified: 1_000, favorites: [node("Music")], favoritesModified: 900)
-        let keys = ["tabs", "spaces", "activeSpace", "nextID", "favorites", "favoritesModified", "favoritesHash", "favoritesSynced", "favoritesSent", "syncedWith", "closed", "order", "hiddenMobile",
-                    "name", "kind", "pinned", "kept", "today", "active", "splits", "pinnedModified", "pinnedHash", "synced", "sent", "url", "title", "customTitle", "pinnedURL", "lastActive", "desktopSite", "space", "closedAt", "open", "children", "modified", "at"]
+        let keys = ["tabs", "spaces", "activeSpace", "nextID", "favorites", "favoritesModified", "favoritesHash", "favoritesElsewhere", "syncedWith", "closed", "order", "hiddenMobile",
+                    "name", "kind", "pinned", "kept", "today", "active", "splits", "pinnedModified", "pinnedHash", "elsewhere", "inSettings", "synced", "sent", "seen", "url", "title", "customTitle", "pinnedURL", "lastActive", "desktopSite", "space", "closedAt", "open", "children", "modified"]
         for k in keys {
             // Inside a synced list "url", "title", "name" and "children" are the Mac's format, which hasn't changed.
             var back = try JSONDecoder().decode(BrowserState.self, from: JSONSerialization.data(withJSONObject: without(k, whole)))
@@ -43,7 +43,7 @@ struct StoreTests {
             // Whatever is missing, the Mac never loses a saved tab over it.
             back.reconcile(with: .standard)
             var m = PhoneEdits.Mac(mac)
-            m.apply(PhoneEdits.sync(&back, [mac], now: 9_000))
+            m.apply([PhoneEdits.sync(&back, [mac])])
             let left = Set(PhoneEdits.titles(m.file.spaces[0].tree + m.file.spaces[0].kept + m.file.favorites))
             #expect(left.isSuperset(of: ["Mail", "News", "Docs", "Music"]), "\(k): \(left)")
         }

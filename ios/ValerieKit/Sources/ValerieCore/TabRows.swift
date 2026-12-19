@@ -40,7 +40,7 @@ extension BrowserState {
         return nil
     }
 
-    private static func parent(of id: TabID, in nodes: [Node], folder: TabID? = nil) -> (folder: TabID?, children: [Node])? {
+    static func parent(of id: TabID, in nodes: [Node], folder: TabID? = nil) -> (folder: TabID?, children: [Node])? {
         if nodes.contains(where: { $0.id == id }) { return (folder, nodes) }
         for case .folder(let f, _, _, let c) in nodes { if let hit = parent(of: id, in: c, folder: f) { return hit } }
         return nil

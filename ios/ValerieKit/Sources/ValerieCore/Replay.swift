@@ -5,11 +5,123 @@ public struct SavedCopy: Codable, Sendable, Equatable {
     public var pinned: [SyncNode] = []
     public var kept: [SyncNode] = []
     public var modified = 0
-    /// When this phone first sent it, by the clock.
-    public var at: Int?
 
     var isEmpty: Bool { pinned.isEmpty && kept.isEmpty }
     var hash: String { BrowserState.treeHash(pinned + [.folder(name: "\u{1}kept", children: kept)]) }
+
+    /// How often each address is in it.
+    var addresses: [String: Int] {
+        func count(_ nodes: [SyncNode], _ out: inout [String: Int]) {
+            for n in nodes {
+                switch n {
+                case .tab(_, let url, _): out[url, default: 0] += 1
+                case .folder(_, let inside): count(inside, &out)
+                }
+            }
+        }
+        var out: [String: Int] = [:]
+        count(pinned + kept, &out)
+        return out
+    }
+
+    /// Only so many of each address. A folder that lost one goes too, unless it's among `folders`, and leaves the rest.
+    func keeping(_ limit: [String: Int], folders: Set<String>) -> SavedCopy {
+        var met: [String: Int] = [:]
+        func cut(_ nodes: [SyncNode]) -> (nodes: [SyncNode], lost: Bool) {
+            var out: [SyncNode] = [], lost = false
+            for n in nodes {
+                switch n {
+                case .tab(_, let url, _):
+                    met[url, default: 0] += 1
+                    if met[url]! <= limit[url] ?? 0 { out.append(n) } else { lost = true }
+                case .folder(let name, let inside):
+                    let c = cut(inside)
+                    if c.lost, !folders.contains(name) { out += c.nodes } else { out.append(.folder(name: name, children: c.nodes)) }
+                    lost = lost || c.lost
+                }
+            }
+            return (out, lost)
+        }
+        return SavedCopy(pinned: cut(pinned).nodes, kept: cut(kept).nodes, modified: modified)
+    }
+
+    func renamingFolder(_ old: String, to new: String) -> SavedCopy {
+        func change(_ nodes: [SyncNode]) -> [SyncNode] {
+            nodes.map { n in
+                guard case .folder(let name, let inside) = n else { return n }
+                return .folder(name: name == old ? new : name, children: change(inside))
+            }
+        }
+        return SavedCopy(pinned: change(pinned), kept: change(kept), modified: modified)
+    }
+}
+
+/// What this phone knows about one list (a space's, or the favorites) on your other devices.
+public struct Elsewhere: Codable, Sendable, Equatable {
+    /// The newest copy at the last sync. Where this phone's list differs from it, an edit made here is still on its way.
+    public var synced: SavedCopy?
+    /// The copies that this phone sent and may still get back from another device, by number.
+    public var sent: [Int: String] = [:]
+    /// Which tabs each device had while this phone had them too, by address. A tab that this phone takes out leaves it.
+    public var seen: [String: [String: Int]] = [:]
+
+    var lastSent: Int { sent.keys.max() ?? 0 }
+
+    mutating func sending(_ copy: SavedCopy) {
+        if copy.modified > 0 { sent[copy.modified] = copy.hash }
+        let last = lastSent
+        sent = sent.filter { $0.key >= synced?.modified ?? 0 || $0.key == last }
+    }
+
+    /// The last copy, without the tabs that `best` lacks although nobody removed them as far as this phone can tell. Those
+    /// count as added here, so they're added again. A device can only have removed what it was seen to have; one that
+    /// was asleep when the tab was saved never had it, and its newer list says nothing about it.
+    func agreed(with best: SavedCopy, _ copies: [DeviceCopy]) -> SavedCopy {
+        guard let synced else { return SavedCopy() }
+        let news = copies.filter { $0.list.modified > synced.modified }.map { (had: seen[$0.device] ?? [:], has: $0.list.addresses) }
+        let there = best.addresses
+        var keep = synced.addresses
+        for (url, n) in keep where there[url] ?? 0 < n {
+            let removed = news.filter { $0.has[url] ?? 0 < n }.map { ($0.had[url] ?? 0) - ($0.has[url] ?? 0) }.min() ?? 0
+            keep[url] = min(n, (there[url] ?? 0) + max(0, removed))
+        }
+        return keep == synced.addresses ? synced : synced.keeping(keep, folders: Outline(best).folderNames)
+    }
+
+    /// Notes what each device has of `mine`. One with a lower number than this phone's last edit (`edit`) may still be about
+    /// to take an earlier edit from here, so what it has now proves nothing new.
+    mutating func notice(_ copies: [DeviceCopy], mine: SavedCopy, edit: Int) {
+        let have = mine.addresses
+        for c in copies {
+            let has = Self.both(c.list.addresses, have)
+            seen[c.device] = c.list.modified >= edit ? has : Self.both(has, seen[c.device] ?? [:])
+        }
+    }
+
+    /// What's in `mine` and not in the newest copy goes out again, and until a device shows it, every device may be about to
+    /// take that newest copy over. So whoever had the tab before can't be taken to have removed it.
+    mutating func addedAgain(_ mine: SavedCopy, to best: SavedCopy) {
+        let there = best.addresses
+        let more = mine.addresses.filter { $0.value > there[$0.key] ?? 0 }
+        guard !more.isEmpty else { return }
+        seen = seen.mapValues { had in had.reduce(into: [:]) { out, x in out[x.key] = more[x.key] == nil ? x.value : min(x.value, there[x.key] ?? 0) } }
+    }
+
+    /// What this phone took out was never seen, so adding it again can't be mistaken for something a device removed.
+    mutating func keepSeen(in mine: SavedCopy) {
+        let have = mine.addresses
+        seen = seen.mapValues { Self.both($0, have) }
+    }
+
+    private static func both(_ a: [String: Int], _ b: [String: Int]) -> [String: Int] {
+        a.reduce(into: [:]) { out, x in if let n = b[x.key] { out[x.key] = min(x.value, n) } }
+    }
+}
+
+/// One device's copy of a list.
+struct DeviceCopy {
+    var device: String
+    var list: SavedCopy
 }
 
 /// Tabs and folders by what they are instead of where they are, so a change can be repeated on another tree.
@@ -21,6 +133,8 @@ struct Outline {
     private(set) var parent: [Key: Key] = [:]
     private var titles: [Key: (title: String, custom: String?)] = [:]
     private var tabsSeen: [String: Int] = [:], foldersSeen: [String: Int] = [:]
+
+    var folderNames: Set<String> { Set(foldersSeen.keys) }
 
     init(_ copy: SavedCopy) {
         add(copy.pinned, to: .pinned)
@@ -84,9 +198,30 @@ struct Outline {
         children[target]!.insert(k, at: before.map { $0 + 1 } ?? after ?? list.count)
     }
 
+    /// Folders of `a` that are gone in `b`, where a new one holds at least half of what was in them.
+    private static func renamed(_ a: SavedCopy, _ b: SavedCopy) -> [(old: String, new: String)] {
+        let x = Outline(a), y = Outline(b)
+        let fresh = y.foldersSeen.filter { $0.value == 1 && x.foldersSeen[$0.key] == nil }.keys.sorted()
+        return x.foldersSeen.filter { $0.value == 1 && y.foldersSeen[$0.key] == nil }.keys.sorted().compactMap { old in
+            let was = Set(x.children[.folder(old, 1)]!)
+            func shared(_ name: String) -> Int { was.intersection(y.children[.folder(name, 1)]!).count }
+            guard let new = fresh.max(by: { shared($0) < shared($1) }), shared(new) > 0, shared(new) * 2 >= was.count else { return nil }
+            return (old, new)
+        }
+    }
+
     /// What changed from `base` to `mine`, done again on `theirs`. Only something that `base` had and `mine` doesn't is
     /// ever taken away, so everything that's new in `theirs` stays.
     static func replay(_ mine: SavedCopy, since base: SavedCopy, onto theirs: SavedCopy) -> SavedCopy {
+        var (base, mine, theirs) = (base, mine, theirs)
+        func has(_ c: SavedCopy, _ name: String) -> Bool { Outline(c).folderNames.contains(name) }
+        // A folder renamed on one side is the same folder on the other, with whatever was put in it there.
+        for r in renamed(base, theirs) where has(mine, r.old) && !has(mine, r.new) {
+            (base, mine) = (base.renamingFolder(r.old, to: r.new), mine.renamingFolder(r.old, to: r.new))
+        }
+        for r in renamed(base, mine) where has(theirs, r.old) && !has(theirs, r.new) {
+            (base, theirs) = (base.renamingFolder(r.old, to: r.new), theirs.renamingFolder(r.old, to: r.new))
+        }
         let old = Outline(base), new = Outline(mine)
         var out = Outline(theirs)
         func visit(_ p: Key) {

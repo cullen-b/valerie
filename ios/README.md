@@ -57,6 +57,8 @@ needs an account of that team in Xcode (Settings, Accounts). `scripts/install-on
 ```sh
 cd ios/ValerieKit && swift test     # formats, merging, sync, layout, search; runs on a Mac without a simulator
 cargo test ios_compat               # the same fixtures through the desktop's real code
+RUNS=60000 swift test               # more of the random syncs that check that no saved tab is lost (normally 3,000)
+WRITE_FIXTURES=1 swift test         # after a change to merging: writes the fixtures again, for `cargo test ios_compat`
 TEST_RUNNER_SHOTS=/some/folder TEST_RUNNER_SYNC=/demo/folder xcodebuild test -project Valerie.xcodeproj -scheme Valerie -destination …
 ```
 
@@ -92,9 +94,18 @@ and `VALERIE_GITHUB_API` (another address for GitHub's API).
   (`ValerieCore/Replay.swift`), and numbers its edit one above that list instead of using the time. An edit made on a
   computer in the meantime is then always the newer one. Until the phone has seen another device's list of a space, it
   sends its own with 0, which never replaces anything.
+- **An edit made on the phone stays pending until another device's list shows it**, however long that takes; no time limit
+  is involved. A saved tab that's missing from a newer list counts as removed only if the device that sent the list was
+  seen to have had the tab. Otherwise the phone adds it again. So in doubt a removed tab can come back once, but it isn't
+  lost. Every saved tab that a sync does take away goes in the phone's list of closed tabs, where it can be reopened.
+- **Spaces follow the computers.** A space that the settings no longer name, and that the computer that synced last no longer
+  has, goes away on the phone too. If it was renamed, its tabs and pending edits move to the new name. If it was deleted,
+  its tabs can be reopened. The phone never sends saved tabs for a space that the settings dropped.
 - **Closing and removing** are different things, as on the computer. Closing a pinned, kept or favorite tab (also when a page
-  or a download does it) puts its page away and leaves the tab where it is. "Close and Remove from Sidebar", "Unpin" and
-  "Delete Folder and Its Tabs" in the menu are the only ways to take one out, and they do so on every device.
+  or a download does it) puts its page away and leaves the tab where it is. "Close and Remove from Sidebar", "Unpin",
+  "Delete Folder and Its Tabs" and moving it to Today take one out, and they do so on every device. Moving it to Today
+  says so and offers Undo. Showing a saved tab beside the page leaves it saved, and moving one to the Mobile space, which
+  computers don't get, makes a copy.
 - **What's kept on the phone**: its files open only after the first unlock since it started. Other devices' tabs
   (`devices.json`) and the downloaded sync files stay out of backups, and Stop Syncing deletes them. The sync key goes to
   iCloud Keychain unless `passwords.icloud_keychain` is false. Only text in the shape of a GitHub token is ever sent to

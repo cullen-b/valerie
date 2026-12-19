@@ -136,8 +136,9 @@ struct StateTests {
         #expect(changed && s.spaces[0].pinnedModified == 51)
         // Another edit while the first is on its way up needs a number of its own, or the Mac would skip it.
         let sent = s.deviceTabs(name: "a", id: "a")
+        s.sending(sent)
         s.rename(pinned, to: "Ours")
-        s.published(sent)
+        s.trackChanges()
         #expect(s.spaces[0].pinnedModified == 52)
     }
 

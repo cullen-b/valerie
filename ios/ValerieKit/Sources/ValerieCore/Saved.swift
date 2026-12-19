@@ -59,13 +59,13 @@ extension Space {
         pinnedModified = try c.get(.pinnedModified, 0)
         pinnedHash = try c.decodeIfPresent(String.self, forKey: .pinnedHash)
         if c.contains(.pinned), c.contains(.kept) {
-            synced = try? c.decodeIfPresent(SavedCopy.self, forKey: .synced)
-            sent = try? c.decodeIfPresent(SavedCopy.self, forKey: .sent)
+            elsewhere = (try? c.decodeIfPresent(Elsewhere.self, forKey: .elsewhere)) ?? Elsewhere()
         }
+        inSettings = try c.decodeIfPresent(Bool.self, forKey: .inSettings)
     }
 
     /// Nothing to compare with: the next sync adds this list to the others' instead of taking away what's missing here.
-    mutating func forgetSync() { (synced, sent) = (nil, nil) }
+    mutating func forgetSync() { elsewhere = Elsewhere() }
 }
 
 extension ClosedTab {
@@ -89,8 +89,7 @@ extension BrowserState {
         favorites = try c.get(.favorites, [])
         favoritesModified = try c.get(.favoritesModified, 0)
         favoritesHash = try c.decodeIfPresent(String.self, forKey: .favoritesHash)
-        favoritesSynced = try? c.decodeIfPresent(SavedCopy.self, forKey: .favoritesSynced)
-        favoritesSent = try? c.decodeIfPresent(SavedCopy.self, forKey: .favoritesSent)
+        favoritesElsewhere = (try? c.decodeIfPresent(Elsewhere.self, forKey: .favoritesElsewhere)) ?? Elsewhere()
         syncedWith = try c.decodeIfPresent(String.self, forKey: .syncedWith)
         closed = try c.get(.closed, [])
         order = try c.get(.order, [])
@@ -100,7 +99,7 @@ extension BrowserState {
         func whole(_ s: Space) -> Bool { Self.ids(in: s.pinned + s.kept).allSatisfy { tabs[$0] != nil } }
         for i in spaces.indices where !whole(spaces[i]) { spaces[i].forgetSync() }
         if let m = hiddenMobile, !whole(m) { hiddenMobile?.forgetSync() }
-        if !c.contains(.favorites) || !favorites.allSatisfy({ tabs[$0] != nil }) { (favoritesSynced, favoritesSent) = (nil, nil) }
+        if !c.contains(.favorites) || !favorites.allSatisfy({ tabs[$0] != nil }) { favoritesElsewhere = Elsewhere() }
     }
 }
 

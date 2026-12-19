@@ -110,7 +110,8 @@ import ValerieCore
             browser.applied(config: found.config, devices: found.devices, from: place, locked: found.locked)
             guard !found.locked else { return status = .locked }
             let me = browser.state.deviceTabs(name: deviceName, id: browser.device.id)
-            if try await engine.publish(me, after: found, encrypted: browser.config.syncEncrypted) { browser.published(me) }
+            browser.sending(me)
+            try await engine.publish(me, after: found, encrypted: browser.config.syncEncrypted)
             browser.device.lastSync = BrowserState.now()
             status = .idle
         } catch is CancellationError {

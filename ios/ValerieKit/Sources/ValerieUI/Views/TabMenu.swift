@@ -66,7 +66,7 @@ extension Browser {
     private func places(_ id: TabID, _ place: (space: Int, section: TabPlace)) -> [MenuEntry] {
         var out: [MenuEntry] = []
         if place.section != .kept { out.append(MenuEntry(title: "Kept Tabs", symbol: "tray.full") { self.move(id, to: .kept) }) }
-        if place.section != .today { out.append(MenuEntry(title: "Today", symbol: "sun.max") { self.move(id, to: .today) }) }
+        if place.section != .today { out.append(MenuEntry(title: "Today (no longer saved)", symbol: "sun.max") { self.move(id, to: .today) }) }
         out += state.savedRows(in: place.space).filter { $0.folderOpen != nil }.map { f in
             MenuEntry(title: state.folderName(f.id) ?? "", symbol: "folder") { self.edit { $0.move(id, to: f.section, in: place.space, folder: f.id) } }
         }
@@ -82,7 +82,8 @@ extension Browser {
 
     private func spacesToMove(_ id: TabID, _ place: (space: Int, section: TabPlace)) -> [MenuEntry] {
         state.spaces.indices.filter { $0 != place.space && state.spaces[$0].kind != .private }.map { i in
-            MenuEntry(title: state.spaces[i].name, symbol: "square.on.circle") { self.move(id, to: place.section == .favorites ? .pinned : place.section, in: i) }
+            let section = place.section == .favorites ? .pinned : place.section, name = state.spaces[i].name
+            return MenuEntry(title: state.copies(id, to: section, in: i) ? "\(name) (a copy)" : name, symbol: "square.on.circle") { self.move(id, to: section, in: i) }
         }
     }
 }

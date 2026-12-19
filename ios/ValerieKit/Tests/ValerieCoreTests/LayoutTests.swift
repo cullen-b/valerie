@@ -79,6 +79,14 @@ struct LayoutTests {
         #expect(s.split(containing: b) == [b, c] && s.split(containing: a) == nil && s.place(of: c)?.space == 0)
         s.move(c, to: .today, in: 1)
         #expect(s.split(containing: b) == nil, "moving one away ends the pair")
+        for section in [TabPlace.pinned, .kept] {
+            let saved = s.open("https://saved.com", title: "Saved", in: 1)
+            s.move(saved, to: section, in: 1)
+            s.activate(b)
+            s.place(saved, leading: false)
+            let copy = s.split(containing: b)![1]
+            #expect(s.place(of: saved)! == (1, section) && copy != saved && s.place(of: copy)! == (0, .today) && s.tabs[copy]?.url == "https://saved.com", "a saved tab stays saved")
+        }
     }
 
     @Test func yourOwnOrderOfSpaces() {

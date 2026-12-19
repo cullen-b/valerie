@@ -50,15 +50,15 @@ public struct Space: Codable, Sendable, Equatable {
     /// The number of the last edit of the pinned and kept trees (0 = never edited, so it never overrides another device).
     public var pinnedModified = 0
     public var pinnedHash: String?
-    /// The newest tree that another device had at the last sync, and the one this phone sent since.
-    public var synced: SavedCopy?
-    public var sent: SavedCopy?
+    public var elsewhere = Elsewhere()
+    /// Whether the settings name it; false = they did once, nil = they never have (a computer made it without them).
+    public var inSettings: Bool?
 
     public init(name: String, kind: Kind = .shared) { (self.name, self.kind) = (name, kind) }
 
     var isEmpty: Bool { pinned.isEmpty && kept.isEmpty && today.isEmpty }
 
-    enum CodingKeys: CodingKey { case name, kind, pinned, kept, today, active, splits, pinnedModified, pinnedHash, synced, sent }
+    enum CodingKeys: CodingKey { case name, kind, pinned, kept, today, active, splits, pinnedModified, pinnedHash, elsewhere, inSettings }
 }
 
 public struct ClosedTab: Codable, Sendable, Equatable, Identifiable {
@@ -79,9 +79,8 @@ public struct BrowserState: Codable, Sendable, Equatable {
     public var favorites: [TabID] = []
     public var favoritesModified = 0
     public var favoritesHash: String?
-    public var favoritesSynced: SavedCopy?
-    public var favoritesSent: SavedCopy?
-    /// The repo that the `synced` trees came from; another repo starts without them.
+    public var favoritesElsewhere = Elsewhere()
+    /// The repo that the copies in `elsewhere` came from; another repo starts without them.
     public var syncedWith: String?
     /// Closed and archived tabs, newest first.
     public var closed: [ClosedTab] = []
@@ -91,7 +90,7 @@ public struct BrowserState: Codable, Sendable, Equatable {
     public var hiddenMobile: Space?
 
     enum CodingKeys: CodingKey {
-        case tabs, spaces, activeSpace, nextID, favorites, favoritesModified, favoritesHash, favoritesSynced, favoritesSent, syncedWith, closed, order, hiddenMobile
+        case tabs, spaces, activeSpace, nextID, favorites, favoritesModified, favoritesHash, favoritesElsewhere, syncedWith, closed, order, hiddenMobile
     }
 
     public init() {}
@@ -125,8 +124,13 @@ public struct BrowserState: Codable, Sendable, Equatable {
             } else {
                 out.append(Space(name: sc.name))
             }
+            out[out.count - 1].inSettings = true
         }
-        out += old.filter { $0.kind == .shared && !$0.isEmpty }
+        out += old.filter { $0.kind == .shared && !$0.isEmpty }.map { s in
+            var s = s
+            if s.inSettings == true { s.inSettings = false }
+            return s
+        }
         let mobile = old.first { $0.kind == .mobile } ?? hiddenMobile
         hiddenMobile = nil
         if config.mobile.spaceEnabled {
@@ -300,11 +304,22 @@ public struct BrowserState: Codable, Sendable, Equatable {
         for i in spaces.indices { (spaces[i].pinned, spaces[i].kept) = (out(spaces[i].pinned), out(spaces[i].kept)) }
     }
 
-    private mutating func remember(_ tab: Tab, space: String) {
-        guard tab.url.hasPrefix("http") else { return }
+    mutating func remember(_ tab: Tab, space: String) {
+        if tab.url.hasPrefix("http") { putInClosed(tab, space: space) }
+    }
+
+    /// A saved tab that went away without you closing it here, with the address it was saved with.
+    mutating func rememberSaved(_ tab: Tab, space: String) {
+        var tab = tab
+        tab.url = tab.pinnedURL ?? tab.url
+        putInClosed(tab, space: space)
+    }
+
+    private mutating func putInClosed(_ tab: Tab, space: String) {
         closed.removeAll { $0.tab.url == tab.url }
         closed.insert(ClosedTab(tab: tab, space: space, closedAt: Self.now()), at: 0)
-        if closed.count > 300 { closed.removeLast(closed.count - 300) }
+        // Room for a few whole spaces: what a deleted space held is only here.
+        if closed.count > 2000 { closed.removeLast(closed.count - 2000) }
     }
 
     @discardableResult
@@ -325,10 +340,18 @@ public struct BrowserState: Codable, Sendable, Equatable {
     }
 
     /// Moves a tab or folder to a place in a section. `index` counts within the section's top level (or the folder),
-    /// after the item has been taken out of its old place.
+    /// after the item has been taken out of its old place. A saved one that goes to a space which computers don't have
+    /// (Mobile) is copied there, because moving it would take it off them.
     public mutating func move(_ id: TabID, to section: TabPlace, in space: Int, at index: Int? = nil, folder: TabID? = nil) {
-        var node = Node.tab(id)
+        guard spaces.indices.contains(space) else { return }
+        var id = id, node = Node.tab(id)
         for s in spaces { if let n = Self.find(id, in: s.pinned) ?? Self.find(id, in: s.kept) { node = n } }
+        if copies(id, to: section, in: space) {
+            node = copy(node)
+            id = node.id
+        }
+        // A sync may have rebuilt the folder since you picked it.
+        let folder = folder.flatMap { Self.find($0, in: section == .pinned ? spaces[space].pinned : spaces[space].kept) == nil ? nil : $0 }
         if case .folder = node {
             guard section == .pinned || section == .kept, folder.map({ Self.find($0, in: [node]) == nil }) ?? true else { return }
         }
@@ -356,14 +379,50 @@ public struct BrowserState: Codable, Sendable, Equatable {
         }
     }
 
-    /// Puts a tab on one side of the active one. Dropped on a page that's already in a pair, it takes that page's place.
+    /// Whether moving this there makes a copy and leaves the saved one where it is.
+    public func copies(_ id: TabID, to section: TabPlace, in space: Int) -> Bool {
+        func reachesComputers(_ i: Int) -> Bool { spaces[i].kind == .shared && spaces[i].inSettings != false }
+        guard section != .favorites, let p = place(of: id), p.section != .today else { return false }
+        return p.section == .favorites ? !reachesComputers(space) : p.space != space && reachesComputers(p.space) && !reachesComputers(space)
+    }
+
+    /// Where a saved tab or folder is, to put it back there.
+    public func spot(of id: TabID) -> (space: Int, section: TabPlace, index: Int, folder: TabID?)? {
+        guard let p = place(of: id), p.section != .today else { return nil }
+        if p.section == .favorites { return favorites.firstIndex(of: id).map { (p.space, .favorites, $0, nil) } }
+        let home = Self.parent(of: id, in: p.section == .pinned ? spaces[p.space].pinned : spaces[p.space].kept)
+        return home.flatMap { h in h.children.firstIndex { $0.id == id }.map { (p.space, p.section, $0, h.folder) } }
+    }
+
+    private mutating func copy(_ n: Node) -> Node {
+        let new = newID()
+        switch n {
+        case .tab(let old):
+            guard let t = tabs[old] else { return .tab(new) }
+            tabs[new] = Tab(id: new, url: t.pinnedURL ?? t.url, title: t.title, lastActive: Self.now())
+            tabs[new]?.customTitle = t.customTitle
+            return .tab(new)
+        case .folder(_, let name, let open, let children):
+            return .folder(id: new, name: name, open: open, children: children.map { copy($0) })
+        }
+    }
+
+    /// Puts a tab on one side of the active one. Dropped on a page that's already in a pair, it takes that page's place. A
+    /// saved tab from another space stays there and a copy opens here (the desktop's `split_copies_pinned`).
     public mutating func place(_ id: TabID, leading: Bool) {
+        var id = id
         guard tabs[id] != nil, let a = spaces[activeSpace].active else { return }
         let pair = split(containing: a) ?? [a]
         var stays = leading ? pair.last! : pair.first!
         if stays == id { stays = leading ? pair.first! : pair.last! }
         guard stays != id else { return }
-        if let p = place(of: id), p.section != .favorites, p.space != activeSpace { move(id, to: .today, in: activeSpace) }
+        if let p = place(of: id), p.section != .favorites, p.space != activeSpace {
+            if p.section == .today { move(id, to: .today, in: activeSpace) } else {
+                let t = tabs[id]!
+                id = open(t.url, title: t.title, in: activeSpace, activate: false)
+                tabs[id]?.customTitle = t.customTitle
+            }
+        }
         if leading { makeSplit(id, stays) } else { makeSplit(stays, id) }
         activate(id)
     }

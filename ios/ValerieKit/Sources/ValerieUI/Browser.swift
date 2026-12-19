@@ -215,8 +215,8 @@ import WebKit
         store.write(nil, "devices.json")
     }
 
-    func published(_ file: DeviceTabs) {
-        state.published(file)
+    func sending(_ file: DeviceTabs) {
+        state.sending(file)
         save()
     }
 
@@ -340,8 +340,23 @@ import WebKit
     }
 
     func move(_ id: TabID, to section: TabPlace, in space: Int? = nil) {
-        edit { s in s.move(id, to: section, in: space ?? s.place(of: id)?.space ?? s.activeSpace) }
+        move(id) { s in s.move(id, to: section, in: space ?? s.place(of: id)?.space ?? s.activeSpace) }
         Haptic.tap(config.mobile.haptics)
+    }
+
+    /// Moves a tab or folder, and says so when that isn't all it did: a saved tab put in Today is no longer saved on any
+    /// device, and one put in Mobile is a copy.
+    func move(_ id: TabID, _ change: (inout BrowserState) -> Void) {
+        let was = state.spot(of: id), count = state.tabs.count
+        edit(change)
+        guard let was, state.spaces.indices.contains(was.space) else { return }
+        if !state.isSaved(id) {
+            say("No longer saved, on any device", action: ("Undo", { [weak self] in
+                withAnimation(Motion.move) { self?.edit { $0.move(id, to: was.section, in: was.space, at: was.index, folder: was.folder) } }
+            }))
+        } else if state.tabs.count > count {
+            say("Copied. The original stays in \(was.section == .favorites ? "your favorites" : state.spaces[was.space].name)")
+        }
     }
 
     func startPrivate() {
@@ -480,7 +495,7 @@ import WebKit
         case .copyLink: if let id = activeTab, let t = state.tabs[id] { copy(t.url) }
         case .sidebar: if canSplit { toggleSidebar() } else { showTabs(!drawerOpen) }
         case .pin:
-            if let id = activeTab, !isPrivate(id), let p = state.place(of: id) { move(id, to: p.section == .pinned || p.section == .favorites ? .today : .pinned) }
+            if let id = activeTab, !isPrivate(id), let p = state.place(of: id) { move(id, to: p.section == .pinned ? .today : .pinned) }
         case .reload: activePage?.reload()
         case .back: activePage?.web.goBack()
         case .forward: activePage?.web.goForward()
