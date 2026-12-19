@@ -282,6 +282,10 @@ struct PhoneEdits {
         lost.reconcile(with: .standard)
         pin("Maps", &edited)
         remove("News", &edited)
+        // It was about to send another tab under the same number when the backup was made.
+        var same = backup
+        pin("Maps", &same)
+        _ = sync(&same, [start], answered: false)
         let newer = mac([node("Mail"), node("News"), node("Quick")], modified: 2_000)
         var removed = phone(after: start)
         let before = removed
@@ -294,6 +298,8 @@ struct PhoneEdits {
             // Whether the removal went up after the backup can't be told, so that tab stays.
             Case(name: "also with a tab saved and one removed that the backup hadn't sent", mac: has, phone: sync(&edited, [start], own: sent),
                  expected: mac([node("Mail"), node("Maps"), node("News"), node("Trip")], modified: 1_002)),
+            Case(name: "also when the backup had used that number for something else", mac: has, phone: sync(&same, [start], own: sent),
+                 expected: mac([node("Mail"), node("News"), node("Maps"), node("Trip")], modified: 1_002)),
             Case(name: "nor one that lost everything it had saved", mac: has, phone: sync(&lost, [start], own: sent), expected: has),
             Case(name: "and it adds the tab to a newer list that never had it", mac: newer, phone: sync(&late, [newer], own: sent),
                  expected: mac([node("Mail"), node("News"), node("Trip"), node("Quick")], modified: 2_001)),
@@ -573,9 +579,10 @@ struct PhoneEdits {
         var forgotten = Set<String>()
         /// Whether the tab may have left this device the way it did.
         func fair(_ t: String) -> Bool {
+            if removed.contains(t) { return true }
             guard let l = ledger.last[t], !l.whys.contains(.dropped), !l.whys.contains(.mistaken) else { return false }
             let whys = ["Personal", "Work", "favorites"].compactMap { ledger.at[l.who]?[$0]?.why[t] }
-            if removed.contains(t) || whys.contains(.removedOnPhone) || whys.contains(.removedOnMac) { return true }
+            if whys.contains(.removedOnPhone) || whys.contains(.removedOnMac) { return true }
             // From here on nobody removed it. Two Macs may overwrite each other's lists, but the phone has no part in it.
             // It took the phone's old list without the tab, and then it must have had it in the new one, unless that was taken out on a Mac.
             return macs.count > 1 && (!l.whys.contains(.movedOnPhone) || whys.contains(.movedOnMac))

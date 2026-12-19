@@ -87,6 +87,12 @@ public struct Elsewhere: Codable, Sendable, Equatable {
         reserve(last)
     }
 
+    /// Whether this list from the phone's own file is one that this phone doesn't remember sending: it has a higher number,
+    /// or the same one as another list that it was about to send before it was restored.
+    func isUnknown(_ copy: SavedCopy) -> Bool {
+        copy.modified > lastSent || sent[copy.modified].map { !$0.isEmpty && $0 != copy.hash } ?? false
+    }
+
     private mutating func reserve(_ number: Int) { if number > lastSent { sent[number] = "" } }
 
     /// The newest copy is now `copy`, and this phone's list made from it has the number `modified`.
@@ -96,7 +102,7 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     /// still has the tab may come from someone who saved it again. When more went up than this phone remembers doing, it's
     /// back from an old backup, and every removal it knows of is an old one.
     mutating func uploaded(_ copy: SavedCopy, mine: SavedCopy) {
-        let unknown = copy.modified > lastSent
+        let unknown = isUnknown(copy)
         reserve(copy.modified)
         guard let synced, copy.modified > synced.modified, copy.modified >= from else { return }
         let has = unknown ? [:] : copy.addresses, have = mine.addresses

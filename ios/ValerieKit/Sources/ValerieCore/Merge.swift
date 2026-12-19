@@ -196,13 +196,14 @@ extension BrowserState {
         }
         // This phone sent more than it remembers: it's back from an older backup, or lost what it had saved. Then its own file
         // counts like another device's, or what it saved since would go away everywhere.
-        let mineThere = (own?.spaces ?? []).filter { s in s.modified > sharedSpace(named: s.name).map { spaces[$0].elsewhere.lastSent } ?? 0 }
-        let favoritesThere = own.flatMap { $0.favorites_modified > favoritesElsewhere.lastSent ? $0 : nil }
-        let mobileThere = own?.mobile.flatMap { m in m.modified > spaces.first { $0.kind == .mobile }?.elsewhere.lastSent ?? .max ? m : nil }
+        func copy(_ s: SyncedSpace) -> SavedCopy { SavedCopy(pinned: s.tree, kept: s.kept, modified: s.modified) }
+        func favoriteList(of d: DeviceTabs) -> SavedCopy { SavedCopy(pinned: d.favorites, modified: d.favorites_modified) }
+        let mineThere = (own?.spaces ?? []).filter { s in (sharedSpace(named: s.name).map { spaces[$0].elsewhere } ?? Elsewhere()).isUnknown(copy(s)) }
+        let favoritesThere = own.map(favoriteList(of:)).flatMap { favoritesElsewhere.isUnknown($0) ? $0 : nil }
+        let mobileThere = own?.mobile.map(copy).flatMap { m in spaces.first { $0.kind == .mobile }?.elsewhere.isUnknown(m) == true ? m : nil }
         if let own { uploaded(own) }
         var removed = followSpaces(devices), names: [String] = []
         let all = devices.flatMap { d in d.spaces.map { (device: d.id, space: $0) } }
-        func copy(_ s: SyncedSpace) -> SavedCopy { SavedCopy(pinned: s.tree, kept: s.kept, modified: s.modified) }
         /// What other devices have in each list: newer copies that lost to one that's newer still, then the newest.
         var others: [(space: Int?, list: SavedCopy)] = []
         func passed(_ copies: [DeviceCopy], _ e: Elsewhere, _ space: Int?) {
@@ -228,10 +229,10 @@ extension BrowserState {
             removed += take(copies, in: i)
         }
         let mobiles = devices.compactMap { d in d.mobile.flatMap { $0.modified > 0 ? DeviceCopy(device: d.id, list: copy($0)) : nil } }
-            + [mobileThere].compactMap { $0.map { DeviceCopy(device: "", list: copy($0), own: true) } }
+            + [mobileThere].compactMap { $0.map { DeviceCopy(device: "", list: $0, own: true) } }
         if let i = spaces.firstIndex(where: { $0.kind == .mobile }) { removed += take(mobiles, in: i) }
-        let favs = devices.map { DeviceCopy(device: $0.id, list: SavedCopy(pinned: $0.favorites, modified: $0.favorites_modified)) }
-            + [favoritesThere].compactMap { $0.map { DeviceCopy(device: "", list: SavedCopy(pinned: $0.favorites, modified: $0.favorites_modified), own: true) } }
+        let favs = devices.map { DeviceCopy(device: $0.id, list: favoriteList(of: $0)) }
+            + [favoritesThere].compactMap { $0.map { DeviceCopy(device: "", list: $0, own: true) } }
         passed(favs, favoritesElsewhere, nil)
         if let out = Self.settle(savedFavorites, own: !favorites.isEmpty, &favoritesElsewhere, favs) {
             var pool = pooled(favorites)
