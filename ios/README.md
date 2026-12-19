@@ -34,10 +34,13 @@ Nothing has been uploaded yet, and nothing is until someone runs the last line h
 1. **The app record.** In [App Store Connect](https://appstoreconnect.apple.com/apps): Apps, +, New App, iOS, bundle ID `dev.valerie.browser`,
    any SKU, and a name. Names are unique across the whole App Store, so "Valerie" may be taken; the name under the icon
    on the phone stays "Valerie" whatever you pick.
-2. **Archive**: `ios/scripts/testflight.sh archive`. The build number is the number of commits, so it goes up by itself.
+2. **Archive**: `ios/scripts/testflight.sh archive [commit]`. It builds a clean copy of that commit (HEAD if you name none),
+   not the folder, so unfinished edits stay out. The build number is the number of commits, so it goes up by itself.
+   Xcode's compile cache makes a build after a small change take seconds, not a minute.
 3. **Upload**: `ios/scripts/testflight.sh upload --yes-upload`. The build is for testers on your own team only
    (`testFlightInternalTestingOnly`), so Apple doesn't review it first. The first time, Xcode asks Apple for a distribution
    certificate that Apple keeps ("cloud-managed"), because this Mac has none of its own.
+   `ios/scripts/testflight.sh ship --yes-upload [commit]` does steps 2 and 3 in one go and says how long each took.
 4. **The encryption question.** Valerie encrypts synced tabs with libsodium's XChaCha20-Poly1305 and Argon2id, which are
    published, standard methods but not the ones built into iOS. The owner answered App Store Connect's questions for build
    757 on 2026-12-19 ("standard encryption algorithms"), and Apple recorded that the app uses no non-exempt encryption.
