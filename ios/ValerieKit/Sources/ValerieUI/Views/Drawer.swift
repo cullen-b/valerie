@@ -149,6 +149,8 @@ struct SpaceSwitcher: View {
                 }
                 .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal).modifier(Centred())
                 .onAppear { reader.scrollTo(browser.space.key) }
+                // Also when it gets wider or narrower, as when an iPhone Duo unfolds.
+                .onGeometryChange(for: CGFloat.self, of: \.size.width) { _ in reader.scrollTo(browser.space.key) }
                 .onChange(of: browser.state.activeSpace) { withAnimation { reader.scrollTo(browser.space.key) } }
             }
             Button {

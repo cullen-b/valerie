@@ -4,15 +4,16 @@ import UniformTypeIdentifiers
 import ValerieCore
 
 extension UTType {
-    /// A tab or folder on its way to another place in Valerie. Other apps get the link instead.
+    /// A tab or folder on its way to another place in Valerie.
     static let valerieTab = UTType(exportedAs: "dev.valerie.tab")
     static let valerieSpace = UTType(exportedAs: "dev.valerie.space")
 }
 
 extension Browser {
     func dragItem(for id: TabID) -> UIDragItem {
-        // As text: an iPad opens Safari beside Valerie when a link comes near the screen's edge, where the sidebar is.
-        let p = state.tabs[id].map { NSItemProvider(object: $0.url as NSString) } ?? NSItemProvider()
+        // Nothing for other apps: an iPad opens Safari beside Valerie when an address, even as text, comes near the
+        // screen's edge, where the sidebar is.
+        let p = NSItemProvider()
         p.suggestedName = state.tabs[id]?.displayTitle
         p.registerDataRepresentation(forTypeIdentifier: UTType.valerieTab.identifier, visibility: .ownProcess) { done in
             done(Data(), nil)
