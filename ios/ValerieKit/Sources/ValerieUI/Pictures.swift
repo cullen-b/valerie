@@ -87,14 +87,14 @@ import WebKit
         Task {
             if let i = await Task.detached(priority: .userInitiated, operation: { UIImage(contentsOfFile: file.path)?.preparingForDisplay() }).value {
                 images[site] = i
-            } else if let scheme = URL(string: url)?.scheme, scheme.hasPrefix("http"), let host = URL(string: url)?.host() {
-                let base = "\(scheme)://\(host)"
-                for path in ["/apple-touch-icon.png", "/favicon.ico"] {
-                    guard let u = URL(string: base + path), let i = await Self.fetch(u, session) else { continue }
+            } else if let front = Routing.frontPage(url) {
+                for name in ["apple-touch-icon.png", "favicon.ico"] {
+                    guard let i = await Self.fetch(front.appending(path: name), session) else { continue }
                     set(i, site, save: true)
                     return
                 }
-                if let u = URL(string: url), let i = await Self.fromHTML(u, session) { set(i, site, save: true) }
+                // Never the address itself: it can be another device's tab, or a link that works only once.
+                if let i = await Self.fromHTML(front, session) { set(i, site, save: true) }
             }
         }
         return nil

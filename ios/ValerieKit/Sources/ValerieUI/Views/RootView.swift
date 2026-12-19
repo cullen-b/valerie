@@ -175,7 +175,7 @@ private struct Stage: View {
             }
             if !l.sidebarShows { 
                 // Its own for each edge, so it never flies across when the bar moves.
-                Drawer(edge: l.barEdge, safe: window.safe, size: size).id(l.barEdge).zIndex(1).transition(.identity)
+                Drawer(open: browser.drawerOpen, pull: browser.drawerPull, edge: l.barEdge, safe: window.safe, size: size).id(l.barEdge).zIndex(1).transition(.identity)
             }
             if let h = l.handle {
                 Capsule().fill(look.text.opacity(0.28)).frame(width: 4, height: 40)

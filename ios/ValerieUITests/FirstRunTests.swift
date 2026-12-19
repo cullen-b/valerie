@@ -76,6 +76,21 @@ import XCTest
         shot("first-two-repos")
     }
 
+    /// A save that fails is tried again by itself, as the message says.
+    func testTriesAgainByItself() throws {
+        try begin("flaky")
+        paste(token("flaky"))
+        let field = app.secureTextFields["Passphrase"]
+        if field.waitForExistence(timeout: 10) {
+            field.tap()
+            field.typeText("correct horse battery staple\n")
+        }
+        says("Valerie tries again later")
+        shot("first-failed")
+        until("it never tried again", 40) { !self.app.buttons["Use Another Token"].exists && (self.app.buttons["Start Browsing"].exists || self.app.buttons["Done"].exists) }
+        shot("first-tried-again")
+    }
+
     func testTheTokenPageOpens() throws {
         try begin("page")
         app.buttons["Make a Token on GitHub"].tap()

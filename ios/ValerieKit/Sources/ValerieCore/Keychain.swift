@@ -29,11 +29,17 @@ public struct Keychain: SecretStore {
         SecItemDelete(item(service, account, synced: false) as CFDictionary)
         if synced { SecItemDelete(item(service, account, synced: true) as CFDictionary) }
         guard let value else { return }
-        var add = item(service, account, synced: synced)
-        add[kSecAttrLabel] = service
-        add[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
-        add[kSecValueData] = Data(value.utf8)
+        let add = item(service, account, synced: synced).merging([kSecAttrLabel: service, kSecAttrAccessible: Self.access(synced: synced), kSecValueData: Data(value.utf8)]) { $1 }
         let status = SecItemAdd(add as CFDictionary, nil)
         if status != errSecSuccess { Log.line("keychain", "saving \(service) failed (\(status))") }
+    }
+
+    /// What isn't for iCloud Keychain doesn't leave in a backup either.
+    static func access(synced: Bool) -> CFString { synced ? kSecAttrAccessibleAfterFirstUnlock : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }
+
+    /// The first version let backups take what it had saved for this device only.
+    public func keepOutOfBackups(_ service: String, _ account: String) {
+        let status = SecItemUpdate(item(service, account, synced: false) as CFDictionary, [kSecAttrAccessible: Self.access(synced: false)] as CFDictionary)
+        if status != errSecSuccess, status != errSecItemNotFound { Log.line("keychain", "changing \(service) failed (\(status))") }
     }
 }

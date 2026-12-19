@@ -47,6 +47,18 @@ extension Node {
     }
 }
 
+extension Elsewhere {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        synced = try c.decodeIfPresent(SavedCopy.self, forKey: .synced)
+        sent = try c.get(.sent, [:])
+        seen = try c.get(.seen, [:])
+        from = try c.get(.from, 0)
+        delivered = try c.get(.delivered, [:])
+    }
+}
+
 extension Space {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -65,7 +77,7 @@ extension Space {
     }
 
     /// Nothing to compare with: the next sync adds this list to the others' instead of taking away what's missing here.
-    mutating func forgetSync() { elsewhere = Elsewhere() }
+    mutating func forgetSync() { elsewhere.forget() }
 }
 
 extension ClosedTab {
@@ -99,7 +111,7 @@ extension BrowserState {
         func whole(_ s: Space) -> Bool { Self.ids(in: s.pinned + s.kept).allSatisfy { tabs[$0] != nil } }
         for i in spaces.indices where !whole(spaces[i]) { spaces[i].forgetSync() }
         if let m = hiddenMobile, !whole(m) { hiddenMobile?.forgetSync() }
-        if !c.contains(.favorites) || !favorites.allSatisfy({ tabs[$0] != nil }) { favoritesElsewhere = Elsewhere() }
+        if !c.contains(.favorites) || !favorites.allSatisfy({ tabs[$0] != nil }) { favoritesElsewhere.forget() }
     }
 }
 

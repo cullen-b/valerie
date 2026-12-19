@@ -64,6 +64,13 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     public var sent: [Int: String] = [:]
     /// Which tabs each device had while this phone had them too, by address. A tab that this phone takes out leaves it.
     public var seen: [String: [String: Int]] = [:]
+    /// The number this phone's list had when `synced` came in; what it sent with a lower one was made from an older copy.
+    public var from = 0
+    /// How many of each address in `synced` this phone took out and has sent its list without.
+    public var delivered: [String: Int] = [:]
+
+    enum CodingKeys: CodingKey { case synced, sent, seen, from, delivered }
+    public init() {}
 
     var lastSent: Int { sent.keys.max() ?? 0 }
 
@@ -73,9 +80,35 @@ public struct Elsewhere: Codable, Sendable, Equatable {
         sent = sent.filter { $0.key >= synced?.modified ?? 0 || $0.key == last }
     }
 
+    /// Nothing to compare with from here on. The last number stays taken, because a device may hold an older list under it.
+    mutating func forget() {
+        let last = lastSent
+        self = Elsewhere()
+        reserve(last)
+    }
+
+    private mutating func reserve(_ number: Int) { if number > lastSent { sent[number] = "" } }
+
+    /// The newest copy is now `copy`, and this phone's list made from it has the number `modified`.
+    mutating func take(_ copy: SavedCopy, from modified: Int) { (synced, from, delivered) = (copy, modified, [:]) }
+
+    /// This phone's list went up as `copy`. A removal in it was said once, and isn't repeated after that: a newer list that
+    /// still has the tab may come from someone who saved it again. When more went up than this phone remembers doing, it's
+    /// back from an old backup, and every removal it knows of is an old one.
+    mutating func uploaded(_ copy: SavedCopy, mine: SavedCopy) {
+        reserve(copy.modified)
+        guard let synced, copy.modified > synced.modified, copy.modified >= from else { return }
+        let has = copy.modified > mine.modified ? [:] : copy.addresses, have = mine.addresses
+        for (url, n) in synced.addresses {
+            let out = n - max(has[url] ?? 0, have[url] ?? 0)
+            if out > 0 { delivered[url] = max(out, delivered[url] ?? 0) }
+        }
+    }
+
     /// The last copy, without the tabs that `best` lacks although nobody removed them as far as this phone can tell. Those
     /// count as added here, so they're added again. A device can only have removed what it was seen to have; one that
-    /// was asleep when the tab was saved never had it, and its newer list says nothing about it.
+    /// was asleep when the tab was saved never had it, and its newer list says nothing about it. Tabs whose removal was
+    /// delivered are left out too, so that they come back with a newer list that has them.
     func agreed(with best: SavedCopy, _ copies: [DeviceCopy]) -> SavedCopy {
         guard let synced else { return SavedCopy() }
         let news = copies.filter { $0.list.modified > synced.modified }.map { (had: seen[$0.device] ?? [:], has: $0.list.addresses) }
@@ -85,16 +118,17 @@ public struct Elsewhere: Codable, Sendable, Equatable {
             let removed = news.filter { $0.has[url] ?? 0 < n }.map { ($0.had[url] ?? 0) - ($0.has[url] ?? 0) }.min() ?? 0
             keep[url] = min(n, (there[url] ?? 0) + max(0, removed))
         }
+        for (url, out) in delivered { if let n = synced.addresses[url] { keep[url] = min(keep[url] ?? 0, n - out) } }
         return keep == synced.addresses ? synced : synced.keeping(keep, folders: Outline(best).folderNames)
     }
 
-    /// Notes what each device has of `mine`. One with a lower number than this phone's last edit (`edit`) may still be about
-    /// to take an earlier edit from here, so what it has now proves nothing new.
-    mutating func notice(_ copies: [DeviceCopy], mine: SavedCopy, edit: Int) {
+    /// Notes what each device has of `mine`. One with a lower number than `upTo`, the newest list there or sent from here, may
+    /// have taken another list since or be about to, so what its file says proves nothing new.
+    mutating func notice(_ copies: [DeviceCopy], mine: SavedCopy, upTo: Int) {
         let have = mine.addresses
         for c in copies {
             let has = Self.both(c.list.addresses, have)
-            seen[c.device] = c.list.modified >= edit ? has : Self.both(has, seen[c.device] ?? [:])
+            seen[c.device] = c.list.modified >= upTo ? has : Self.both(has, seen[c.device] ?? [:])
         }
     }
 

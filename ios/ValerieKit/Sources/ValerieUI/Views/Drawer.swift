@@ -6,6 +6,9 @@ import ValerieCore
 /// The space's tabs, pulled out from the bar: from the bottom, or from the side when that's where the bar is. The sheet
 /// is only as tall as what's in it, and stays under your finger the whole way.
 struct Drawer: View {
+    // Handed in: read here, SwiftUI can draw the old value when a tab switch changes it too, and never ask again.
+    var open: Bool
+    var pull: CGFloat?
     var edge: StageLayout.Edge
     var safe: StageLayout.Insets
     var size: CGSize
@@ -28,8 +31,8 @@ struct Drawer: View {
     }
 
     var body: some View {
-        let open = browser.drawerOpen, shows = open || browser.drawerPull != nil, extent = extent
-        let visible = browser.drawerPull ?? (open ? extent : 0), part = min(1, max(0, visible / extent))
+        let shows = open || pull != nil, extent = extent
+        let visible = pull ?? (open ? extent : 0), part = min(1, max(0, visible / extent))
         ZStack {
             Color.black.opacity((look.light ? 0.22 : 0.42) * part).allowsHitTesting(false).accessibilityHidden(true)
             if open {
@@ -85,10 +88,10 @@ struct Drawer: View {
         Capsule().fill(look.text.opacity(0.24)).frame(width: side ? 5 : 36, height: side ? 36 : 5)
             .padding(side ? .horizontal : .vertical, 8)
             .frame(maxWidth: side ? 20 : .infinity, maxHeight: side ? 120 : 44, alignment: side ? .center : .top)
-            .contentShape(Rectangle()).gesture(pull).accessibilityHidden(true)
+            .contentShape(Rectangle()).gesture(pulling).accessibilityHidden(true)
     }
 
-    private var pull: some Gesture {
+    private var pulling: some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { browser.drawerPull = extent - outwards($0.translation) }
             .onEnded { browser.releaseDrawer(speed: -outwards($0.velocity)) }

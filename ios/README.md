@@ -68,8 +68,9 @@ finger in whatever shape the device has; run them on an iPhone, an iPad and an i
 `FirstRunTests` signs in to a pretend GitHub, `ValerieUITests/github-stub.py`, whose address goes in `TEST_RUNNER_GITHUB`.
 
 Debug builds read these environment variables: `VALERIE_PROFILE` (its own data), `VALERIE_FRESH` (start empty),
-`VALERIE_WELCOMED` (skip the first screens), `VALERIE_OPEN` (addresses to open, with spaces between them), `VALERIE_SYNC_FOLDER` (sync through a folder instead of GitHub)
-and `VALERIE_GITHUB_API` (another address for GitHub's API).
+`VALERIE_WELCOMED` (skip the first screens), `VALERIE_OPEN` (addresses to open, with spaces between them),
+`VALERIE_UNDO_STAYS` (seconds that a message with a button stays), `VALERIE_SYNC_FOLDER` (sync through a folder instead of
+GitHub) and `VALERIE_GITHUB_API` (another address for GitHub's API).
 
 ## What's where
 
@@ -94,21 +95,33 @@ and `VALERIE_GITHUB_API` (another address for GitHub's API).
   (`ValerieCore/Replay.swift`), and numbers its edit one above that list instead of using the time. An edit made on a
   computer in the meantime is then always the newer one. Until the phone has seen another device's list of a space, it
   sends its own with 0, which never replaces anything.
-- **An edit made on the phone stays pending until another device's list shows it**, however long that takes; no time limit
-  is involved. A saved tab that's missing from a newer list counts as removed only if the device that sent the list was
-  seen to have had the tab. Otherwise the phone adds it again. So in doubt a removed tab can come back once, but it isn't
-  lost. Every saved tab that a sync does take away goes in the phone's list of closed tabs, where it can be reopened.
+- **A tab saved or moved on the phone stays pending until another device's list shows it**, however long that takes; no
+  time limit is involved. A removal is only pending until it has gone up once. If a newer list from another device still
+  has the tab after that, the tab comes back on the phone, because someone may have saved it again. So a tab that was
+  moved on the phone while a computer changed its old list can show up in both places. What has gone up is read from the
+  phone's own file in the repo, so this also holds when an answer got lost or the phone was restored from an old backup.
+- **A saved tab that's missing from a newer list** counts as removed only if the device that sent the list was seen to have
+  had the tab while it was up to date with the others. Otherwise the phone adds it again. So in doubt a removed tab can
+  come back once, but it isn't lost. Every saved tab that a sync does take away goes in the phone's list of closed tabs,
+  where it can be reopened.
 - **Spaces follow the computers.** A space that the settings no longer name, and that the computer that synced last no longer
   has, goes away on the phone too. If it was renamed, its tabs and pending edits move to the new name. If it was deleted,
   its tabs can be reopened. The phone never sends saved tabs for a space that the settings dropped.
+- **Stop Syncing cuts the link**: the phone forgets what the other devices had. Connecting again, to the same repo too, joins
+  the lists as the first sync did, so nothing that was removed in between goes away on a computer. "Use Another Token"
+  only swaps the token, and sync goes on where it was, unless the app closes before there's a new one.
+- **A sync that fails is tried again** while the app is in front: after 15 seconds, then each time twice as long, up to 5
+  minutes. When only you can fix it (a token that's refused or can't save), it waits for you.
 - **Closing and removing** are different things, as on the computer. Closing a pinned, kept or favorite tab (also when a page
   or a download does it) puts its page away and leaves the tab where it is. "Close and Remove from Sidebar", "Unpin",
-  "Delete Folder and Its Tabs" and moving it to Today take one out, and they do so on every device. Moving it to Today
-  says so and offers Undo. Showing a saved tab beside the page leaves it saved, and moving one to the Mobile space, which
-  computers don't get, makes a copy.
+  "Delete Folder and Its Tabs" and moving it to Today take one out, and they do so on every device. Each says so and
+  offers Undo, which puts the tab back in its place with the address it was saved with. Showing a saved tab beside the page
+  leaves it saved. Moving one to a space that computers don't get (Mobile) or that none of them shows yet makes a copy.
 - **What's kept on the phone**: its files open only after the first unlock since it started. Other devices' tabs
   (`devices.json`) and the downloaded sync files stay out of backups, and Stop Syncing deletes them. The sync key goes to
-  iCloud Keychain unless `passwords.icloud_keychain` is false. Only text in the shape of a GitHub token is ever sent to
+  iCloud Keychain unless `passwords.icloud_keychain` is false. The GitHub token, and a key that isn't for iCloud, never leave
+  the device, not in a backup either. Site icons come from a site's front page and its usual icon files; the full address
+  of a tab is never fetched for one. Only text in the shape of a GitHub token is ever sent to
   GitHub, and a token that worked is cleared from the clipboard after Paste.
 - **Saved state** (`ValerieCore/Saved.swift`) is read field by field, so a new field needs a line there with its standard
   value. A file that can't be read is set aside as `<name>.unreadable-<time>`, never overwritten.

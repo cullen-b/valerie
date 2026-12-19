@@ -20,12 +20,13 @@ import XCTest
         return folder.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }?.filter { !$0.lastPathComponent.hasPrefix("0123456789ab") } ?? []
     }
 
-    func launch(_ profile: String, fresh: Bool = true, welcomed: Bool = true, synced: Bool = true, open: [String] = [], arguments: [String] = []) throws {
+    func launch(_ profile: String, fresh: Bool = true, welcomed: Bool = true, synced: Bool = true, open: [String] = [], undoStays: Int? = nil, arguments: [String] = []) throws {
         app = XCUIApplication()
         app.launchEnvironment["VALERIE_PROFILE"] = profile
         if fresh { app.launchEnvironment["VALERIE_FRESH"] = "1" }
         if welcomed { app.launchEnvironment["VALERIE_WELCOMED"] = "1" }
         if !open.isEmpty { app.launchEnvironment["VALERIE_OPEN"] = open.joined(separator: " ") }
+        if let undoStays { app.launchEnvironment["VALERIE_UNDO_STAYS"] = String(undoStays) }
         if synced {
             guard let folder = env["SYNC"] else { throw XCTSkip("no demo sync folder") }
             app.launchEnvironment["VALERIE_SYNC_FOLDER"] = folder

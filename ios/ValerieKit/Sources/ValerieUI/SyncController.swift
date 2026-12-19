@@ -17,6 +17,7 @@ import ValerieCore
     @ObservationIgnored private var waiting: Task<Void, Never>?
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private let folder: URL?
+    @ObservationIgnored private var failures = 0
 
     private static let account = "github"
 
@@ -39,6 +40,9 @@ import ValerieCore
         } else {
             nil
         }
+        keychain.keepOutOfBackups(Keychain.githubService, Self.account)
+        // Signed out and not back in before the app closed: that's the same as having stopped.
+        if folder == nil, browser.device.repo == nil, !browser.store.waitsForUnlock { browser.forgetSync() }
         engine = backend.map { SyncEngine(backend: $0, secrets: keychain, deviceID: browser.device.id) }
         status = engine == nil ? .off : .idle
     }
@@ -56,7 +60,14 @@ import ValerieCore
         await run()
     }
 
+    /// Stops syncing. Connecting again, to the same repo too, is like the first time.
     func disconnect() {
+        signOut()
+        browser.forgetSync()
+    }
+
+    /// Makes room for another token. With the same repo, sync goes on where it was.
+    func signOut() {
         keychain.set(Keychain.githubService, Self.account, nil, synced: false)
         browser.device.repo = nil
         waiting?.cancel()
@@ -107,19 +118,27 @@ import ValerieCore
             // Turned off, or moved to another repo, while this was on its way.
             guard engine === self.engine else { return }
             keyFile = found.keyFile
-            browser.applied(config: found.config, devices: found.devices, from: place, locked: found.locked)
+            browser.applied(config: found.config, devices: found.devices, own: found.own, from: place, locked: found.locked)
             guard !found.locked else { return status = .locked }
             let me = browser.state.deviceTabs(name: deviceName, id: browser.device.id)
             browser.sending(me)
-            try await engine.publish(me, after: found, encrypted: browser.config.syncEncrypted)
+            let published = try await engine.publish(me, after: found, encrypted: browser.config.syncEncrypted)
+            guard engine === self.engine else { return }
+            if published != .withheld { browser.uploaded(me) }
             browser.device.lastSync = BrowserState.now()
+            failures = 0
             status = .idle
         } catch is CancellationError {
             status = .idle
         } catch {
+            guard engine === self.engine else { return }
             let words = (error as? SyncProblem)?.errorDescription ?? "Couldn’t sync. Valerie will try again."
-            Log.line("sync", "failed: \(error)")
+            failures += 1
+            let wait = SyncProblem.retry(after: error, failures: failures)
+            Log.line("sync", "failed: \(error)\(wait.map { ", trying again in \(Int($0)) s" } ?? "")")
             status = .failed(words)
+            // Out of sight the system stops the app, and coming back syncs anyway.
+            if let wait, UIApplication.shared.applicationState != .background { soon(after: wait) }
         }
     }
 }

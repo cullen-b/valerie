@@ -172,7 +172,7 @@ struct SyncForm: View {
         case .failed(let words):
             Text(verbatim: words).font(.headline).fixedSize(horizontal: false, vertical: true)
             WideButton("Try Again", prominent: true) { Task { await browser.sync.run(); if browser.sync.status == .idle { done() } } }
-            WideButton("Use Another Token") { browser.sync.disconnect() }
+            WideButton("Use Another Token") { browser.sync.signOut() }
         default:
             Label { Text(verbatim: browser.sync.repo ?? "") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(look.accentText) }.font(.headline)
             WideButton("Done", prominent: true) { done() }

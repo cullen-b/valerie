@@ -343,8 +343,13 @@ public struct BrowserState: Codable, Sendable, Equatable {
     /// after the item has been taken out of its old place. A saved one that goes to a space which computers don't have
     /// (Mobile) is copied there, because moving it would take it off them.
     public mutating func move(_ id: TabID, to section: TabPlace, in space: Int, at index: Int? = nil, folder: TabID? = nil) {
+        move(id, to: section, in: space, at: index, folder: folder, node: .tab(id))
+    }
+
+    /// `node` is what `id` stands for when it isn't in any list.
+    private mutating func move(_ id: TabID, to section: TabPlace, in space: Int, at index: Int?, folder: TabID?, node: Node) {
         guard spaces.indices.contains(space) else { return }
-        var id = id, node = Node.tab(id)
+        var id = id, node = node
         for s in spaces { if let n = Self.find(id, in: s.pinned) ?? Self.find(id, in: s.kept) { node = n } }
         if copies(id, to: section, in: space) {
             node = copy(node)
@@ -379,19 +384,46 @@ public struct BrowserState: Codable, Sendable, Equatable {
         }
     }
 
-    /// Whether moving this there makes a copy and leaves the saved one where it is.
+    /// Whether moving this there makes a copy and leaves the saved one where it is: computers don't get that space, or have
+    /// the list it's in now and don't show that space yet.
     public func copies(_ id: TabID, to section: TabPlace, in space: Int) -> Bool {
         func reachesComputers(_ i: Int) -> Bool { spaces[i].kind == .shared && spaces[i].inSettings != false }
         guard section != .favorites, let p = place(of: id), p.section != .today else { return false }
-        return p.section == .favorites ? !reachesComputers(space) : p.space != space && reachesComputers(p.space) && !reachesComputers(space)
+        let favorite = p.section == .favorites, there = (favorite ? favoritesElsewhere : spaces[p.space].elsewhere).synced != nil
+        guard favorite || (p.space != space && reachesComputers(p.space)) else { return false }
+        return !reachesComputers(space) || (there && spaces[space].elsewhere.synced == nil)
     }
 
-    /// Where a saved tab or folder is, to put it back there.
-    public func spot(of id: TabID) -> (space: Int, section: TabPlace, index: Int, folder: TabID?)? {
+    /// A saved tab, or a folder with its tabs, as it was and where it was.
+    public struct Saved: Sendable {
+        public let section: TabPlace
+        public let space: String
+        let node: Node
+        let tabs: [Tab]
+        let index: Int
+        let folder: TabID?
+    }
+
+    /// What `putBack` needs to undo whatever happens to this next; nil when it isn't saved.
+    public func saved(_ id: TabID) -> Saved? {
         guard let p = place(of: id), p.section != .today else { return nil }
-        if p.section == .favorites { return favorites.firstIndex(of: id).map { (p.space, .favorites, $0, nil) } }
-        let home = Self.parent(of: id, in: p.section == .pinned ? spaces[p.space].pinned : spaces[p.space].kept)
-        return home.flatMap { h in h.children.firstIndex { $0.id == id }.map { (p.space, p.section, $0, h.folder) } }
+        var node = Node.tab(id), index = favorites.firstIndex(of: id), folder: TabID?
+        if p.section != .favorites, let home = Self.parent(of: id, in: p.section == .pinned ? spaces[p.space].pinned : spaces[p.space].kept) {
+            index = home.children.firstIndex { $0.id == id }
+            folder = home.folder
+            node = home.children[index!]
+        }
+        return index.map { Saved(section: p.section, space: spaces[p.space].name, node: node, tabs: Self.ids(in: [node]).compactMap { tabs[$0] }, index: $0, folder: folder) }
+    }
+
+    /// Undoes a removal, or a move to Today: the same tabs, saved with the same addresses, in the same place.
+    public mutating func putBack(_ was: Saved) {
+        guard let space = spaces.firstIndex(where: { $0.name == was.space && $0.kind != .private }) ?? (was.section == .favorites ? activeSpace : nil) else { return }
+        for old in was.tabs {
+            if tabs[old.id] == nil { tabs[old.id] = old } else { tabs[old.id]?.pinnedURL = old.pinnedURL }
+            closed.removeAll { $0.id == old.id }
+        }
+        move(was.node.id, to: was.section, in: space, at: was.index, folder: was.folder, node: was.node)
     }
 
     private mutating func copy(_ n: Node) -> Node {

@@ -36,7 +36,7 @@ struct RoundTripTests {
         let engine = SyncEngine(backend: backend, secrets: secrets, deviceID: "ba9876543210")
         var reading = try await engine.read()
         #expect(reading.locked && reading.devices.isEmpty)
-        #expect(try await !engine.publish(samplePhone().deviceTabs(name: "Phone", id: "ba9876543210"), after: reading, encrypted: true), "nothing goes up without the key")
+        #expect(try await engine.publish(samplePhone().deviceTabs(name: "Phone", id: "ba9876543210"), after: reading, encrypted: true) == .withheld, "nothing goes up without the key")
         await #expect(throws: CryptError.wrongPassphrase) { try await engine.unlock(reading.keyFile!, passphrase: "not it, not it", iCloud: true) }
         let here = MemorySecrets()
         try await SyncEngine(backend: backend, secrets: here, deviceID: "aa").unlock(reading.keyFile!, passphrase: passphrase, iCloud: AppConfig(yaml: "passwords: {icloud_keychain: false}").iCloudKeychain)
@@ -63,7 +63,7 @@ struct RoundTripTests {
         let changed = phone.trackChanges()
         #expect(changed)
         let me = phone.deviceTabs(name: "Phone", id: "ba9876543210", now: 1_765_009_000)
-        #expect(try await again.publish(me, after: reading, encrypted: true))
+        #expect(try await again.publish(me, after: reading, encrypted: true) == .written && reading.own == nil)
         let raw = try Data(contentsOf: folder.appending(path: "devices/ba9876543210.json.enc"))
         #expect(raw.prefix(4) == Data("VLR1".utf8) && !raw.contains(Data("pinned-on-phone".utf8)))
 
@@ -71,15 +71,29 @@ struct RoundTripTests {
         reading = try await again.read()
         var later = me
         later.updated += 500
-        #expect(try await !again.publish(later, after: reading, encrypted: true))
+        #expect(try await again.publish(later, after: reading, encrypted: true) == .unchanged && reading.own == me)
 
-        // The Mac's side of it, with the merge rules both apps share.
-        let mac = SyncEngine(backend: backend, secrets: secrets, deviceID: "0123456789ab")
-        let seen = try await mac.read()
-        var desktop = state(try json(DeviceTabs.self, "rust-device.json").spaces)
-        desktop.applyRemote(seen.devices)
-        #expect(desktop.spaces.map(\.name) == ["Personal"])
-        #expect(BrowserState.ids(in: desktop.spaces[0].pinned).count == 3)
+        // The Mac opens it and takes it by its own rule.
+        let seen = try await SyncEngine(backend: backend, secrets: secrets, deviceID: "0123456789ab").read()
+        var mac = PhoneEdits.Mac(try json(DeviceTabs.self, "rust-device.json"))
+        mac.apply(seen.devices)
+        #expect(mac.file.spaces.map(\.name) == ["Personal"] && PhoneEdits.titles(mac.file.spaces[0].tree) == ["Mail", "News", "Pinned"])
+    }
+
+    @Test func triesAgainUnlessOnlyYouCanFixIt() {
+        for p in [SyncProblem.signedOut, .notFound, .readOnly] { #expect(SyncProblem.retry(after: p, failures: 1) == nil) }
+        #expect([1, 2, 3, 99].map { SyncProblem.retry(after: SyncProblem.offline, failures: $0) } == [15, 30, 60, 300])
+        #expect(SyncProblem.retry(after: URLError(.timedOut), failures: 1) == 15 && SyncProblem.retry(after: SyncProblem.rateLimited, failures: 1) == 300)
+    }
+
+    @Test func onlyWhatIsForICloudLeavesTheDevice() {
+        #expect(Keychain.access(synced: false) == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly && Keychain.access(synced: true) == kSecAttrAccessibleAfterFirstUnlock)
+    }
+
+    @Test func iconsAskForTheFrontPage() {
+        #expect(Routing.frontPage("https://me:pw@shop.example.com:8443/reset/once?token=abc#x")?.absoluteString == "https://shop.example.com:8443/")
+        #expect(Routing.frontPage("http://a.com")?.appending(path: "favicon.ico").absoluteString == "http://a.com/favicon.ico")
+        #expect(Routing.frontPage("file:///etc/hosts") == nil && Routing.frontPage("about:blank") == nil)
     }
 
     @Test func readableRepo() async throws {
@@ -90,8 +104,9 @@ struct RoundTripTests {
         let r = try await engine.read()
         #expect(!r.locked && r.devices.count == 1)
         let me = samplePhone().deviceTabs(name: "P", id: "aa")
-        #expect(try await !engine.publish(me, after: r, encrypted: true), "encryption is on but has no passphrase yet")
-        #expect(try await engine.publish(me, after: r, encrypted: false))
+        #expect(try await engine.publish(me, after: r, encrypted: true) == .withheld, "encryption is on but has no passphrase yet")
+        #expect(try await engine.publish(me, after: r, encrypted: false) == .written)
+        #expect(try await engine.read().own == me)
     }
 }
 

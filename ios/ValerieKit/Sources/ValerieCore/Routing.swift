@@ -97,6 +97,14 @@ public enum Routing {
         return parts[0][..<q] + (query.isEmpty ? "" : "?" + query) + (parts.count > 1 ? "#" + parts[1] : "")
     }
 
+    /// The front page of the site, without anything else that was in the address.
+    public static func frontPage(_ url: String) -> URL? {
+        guard let c = URLComponents(string: url), let scheme = c.scheme?.lowercased(), ["http", "https"].contains(scheme), c.host?.isEmpty == false else { return nil }
+        var front = URLComponents()
+        (front.scheme, front.host, front.port, front.path) = (scheme, c.host, c.port, "/")
+        return front.url
+    }
+
     /// The site as people know it: the host without "www.".
     public static func site(_ url: String) -> String {
         let host = URLComponents(string: url)?.host ?? ""

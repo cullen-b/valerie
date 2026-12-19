@@ -142,14 +142,15 @@ extension BrowserState {
     /// What a list becomes now that other devices have these `copies` of it; nil when there's nothing new in them. An edit
     /// made here stays pending until the newest copy shows it: what's missing there is added again, and what's
     /// still there is taken out again, however long the other devices sleep.
+    /// Except a removal that was delivered: that's done, so it doesn't undo what someone saved since.
     private static func settle(_ mine: SavedCopy, own: Bool, _ known: inout Elsewhere, _ copies: [DeviceCopy]) -> SavedCopy? {
         guard let best = newest(copies.map(\.list)) else { return nil }
         let last = known.synced
         var out: SavedCopy?
         if known.sent[best.modified] == best.hash, best.modified > last?.modified ?? 0 {
             // Another device took what this phone sent. That's a receipt, not news: anything done here since is still on its way.
-            known.synced = best
-            known.notice(copies, mine: mine, edit: mine.modified)
+            known.take(best, from: best.modified)
+            known.notice(copies, mine: mine, upTo: mine.modified)
             known.addedAgain(mine, to: best)
             return nil
         }
@@ -158,10 +159,10 @@ extension BrowserState {
             var new = (last == nil ? own : base.hash != mine.hash) ? Outline.replay(mine, since: base, onto: best) : best
             // A device may have taken something else from here under a number above `best`, and it ignores lower ones.
             if new.hash != best.hash || best.modified < known.lastSent { new.modified = max(best.modified, known.lastSent) + 1 }
-            known.synced = best
+            known.take(best, from: new.modified)
             out = new
         }
-        known.notice(copies, mine: out ?? mine, edit: last == nil ? 0 : mine.modified)
+        known.notice(copies, mine: out ?? mine, upTo: max(best.modified, last == nil ? known.lastSent : mine.modified))
         if let out { known.addedAgain(out, to: best) }
         return out
     }
@@ -175,16 +176,15 @@ extension BrowserState {
 
     /// Takes what changed on other devices, and repeats on it what changed here. Meeting a repo for the first time is the
     /// same with nothing to compare to: this phone's tabs join the ones that are there. Saved tabs that went away can be
-    /// reopened. Returns the tabs that are gone.
+    /// reopened. `own` is this phone's own file as it was found there. Returns the tabs that are gone.
     @discardableResult
-    public mutating func applyRemote(_ devices: [DeviceTabs], from repo: String = "") -> [TabID] {
+    public mutating func applyRemote(_ devices: [DeviceTabs], own: DeviceTabs? = nil, from repo: String = "") -> [TabID] {
         trackChanges()
         if syncedWith != repo {
-            for i in spaces.indices { spaces[i].forgetSync() }
-            hiddenMobile?.forgetSync()
-            favoritesElsewhere = Elsewhere()
+            forgetSync()
             syncedWith = repo
         }
+        if let own { uploaded(own) }
         var removed = followSpaces(devices), names: [String] = []
         let all = devices.flatMap { d in d.spaces.map { (device: d.id, space: $0) } }
         func copy(_ s: SyncedSpace) -> SavedCopy { SavedCopy(pinned: s.tree, kept: s.kept, modified: s.modified) }
@@ -242,6 +242,15 @@ extension BrowserState {
         return removed
     }
 
+    /// Sync was turned off, or starts with another repo: what was removed here in the meantime stays here, and the next sync
+    /// joins this phone's tabs with the others' as the first one did.
+    public mutating func forgetSync() {
+        for i in spaces.indices { spaces[i].forgetSync() }
+        hiddenMobile?.forgetSync()
+        favoritesElsewhere.forget()
+        syncedWith = nil
+    }
+
     /// Every saved tab with the space it's in; nil for the favorites.
     private var savedTabs: [(tab: Tab, space: Int?)] {
         spaces.indices.flatMap { i in Self.ids(in: spaces[i].pinned + spaces[i].kept).compactMap { id in tabs[id].map { ($0, i) } } }
@@ -293,11 +302,16 @@ extension BrowserState {
     }
 
     /// Notes what's about to go up, so that an edit made after this gets a number of its own.
-    public mutating func sending(_ file: DeviceTabs) {
+    public mutating func sending(_ file: DeviceTabs) { forEachList(in: file) { e, copy, _ in e.sending(copy) } }
+
+    /// Notes what did go up.
+    public mutating func uploaded(_ file: DeviceTabs) { forEachList(in: file) { e, copy, mine in e.uploaded(copy, mine: mine) } }
+
+    private mutating func forEachList(in file: DeviceTabs, _ f: (inout Elsewhere, _ copy: SavedCopy, _ mine: SavedCopy) -> Void) {
         func copy(_ s: SyncedSpace) -> SavedCopy { SavedCopy(pinned: s.tree, kept: s.kept, modified: s.modified) }
-        for s in file.spaces { if let i = sharedSpace(named: s.name) { spaces[i].elsewhere.sending(copy(s)) } }
-        if let m = file.mobile, let i = spaces.firstIndex(where: { $0.kind == .mobile }) { spaces[i].elsewhere.sending(copy(m)) }
-        favoritesElsewhere.sending(SavedCopy(pinned: file.favorites, modified: file.favorites_modified))
+        for s in file.spaces { if let i = sharedSpace(named: s.name) { f(&spaces[i].elsewhere, copy(s), saved(in: i)) } }
+        if let m = file.mobile, let i = spaces.firstIndex(where: { $0.kind == .mobile }) { f(&spaces[i].elsewhere, copy(m), saved(in: i)) }
+        f(&favoritesElsewhere, SavedCopy(pinned: file.favorites, modified: file.favorites_modified), savedFavorites)
     }
 
     /// This phone's own device file. The Mobile space's saved sites go in `mobile`; its open tabs are listed under

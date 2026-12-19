@@ -111,6 +111,26 @@ struct StateTests {
         #expect(!archived.contains(a), "never the one on screen")
     }
 
+    /// Undo gives back the same tabs, saved with the address they had, in the same place.
+    @Test func undoPutsSavedTabsBack() {
+        var s = PhoneEdits.phone(after: PhoneEdits.mac([node("Mail"), .folder(name: "Reading", children: [node("News"), node("Blog")])], modified: 1_000, favorites: [node("Music"), node("Radio")], favoritesModified: 900))
+        for t in ["News", "Music", "Mail"] { s.tabs[PhoneEdits.id(t, s)]?.url = "https://browsed-away.example.com/" }
+        s.trackChanges()
+        let before = s, folder = s.spaces[0].pinned[1].id
+        for x in [PhoneEdits.id("News", s), PhoneEdits.id("Music", s), PhoneEdits.id("Mail", s), folder] {
+            for toToday in [true, false] where !(toToday && x == folder) {
+                s = before
+                let was = s.saved(x)!
+                if toToday { s.move(x, to: .today, in: 0) } else { s.remove(x) }
+                s.trackChanges()
+                #expect(!s.isSaved(x) && s.tabs[x]?.pinnedURL == nil)
+                s.putBack(was)
+                s.trackChanges()
+                #expect(s.spaces.map(\.pinned) == before.spaces.map(\.pinned) && s.favorites == before.favorites && s.tabs == before.tabs && s.closed.isEmpty && s.spaces[0].today.isEmpty)
+            }
+        }
+    }
+
     @Test func privateTabsAreNeverSavedOrSynced() {
         var s = samplePhone()
         s.spaces.append(Space(name: "Private", kind: .private))

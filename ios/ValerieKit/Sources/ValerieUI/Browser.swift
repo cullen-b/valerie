@@ -181,11 +181,12 @@ import WebKit
     }
 
     private func saveNow() {
+        saving?.cancel()
         store.save(state.withoutPrivateTabs, "state.json")
         store.save(history, "history.json")
     }
 
-    func applied(config yaml: String?, devices: [DeviceTabs], from repo: String, locked: Bool) {
+    func applied(config yaml: String?, devices: [DeviceTabs], own: DeviceTabs?, from repo: String, locked: Bool) {
         if let yaml, yaml != store.text("config.yaml") {
             store.write(Data(yaml.utf8), "config.yaml")
             let next = AppConfig(yaml: yaml)
@@ -201,7 +202,7 @@ import WebKit
         // Without the key there's nothing to read yet, which isn't the same as nothing being there.
         guard !locked else { return }
         var s = state
-        let gone = s.applyRemote(devices, from: repo)
+        let gone = s.applyRemote(devices, own: own, from: repo)
         if s != state {
             state = s
             save()
@@ -215,8 +216,20 @@ import WebKit
         store.write(nil, "devices.json")
     }
 
+    /// On disk before it goes up: the app may be stopped before the answer comes.
     func sending(_ file: DeviceTabs) {
         state.sending(file)
+        saveNow()
+    }
+
+    func uploaded(_ file: DeviceTabs) {
+        state.uploaded(file)
+        save()
+    }
+
+    func forgetSync() {
+        guard state.syncedWith != nil else { return }
+        state.forgetSync()
         save()
     }
 
@@ -315,11 +328,16 @@ import WebKit
 
     /// Takes a saved tab, or a folder with its tabs, out of the list here and on your other devices.
     func remove(_ id: TabID) {
-        let before = Set(state.tabs.keys)
+        let before = Set(state.tabs.keys), was = state.saved(id)
         edit { $0.remove(id) }
         before.subtracting(state.tabs.keys).forEach(forget)
         Haptic.tap(config.mobile.haptics, .soft)
         arrived()
+        if let was { sayNotSaved(was) }
+    }
+
+    private func sayNotSaved(_ was: BrowserState.Saved) {
+        say("No longer saved, on any device", action: ("Undo", { [weak self] in withAnimation(Motion.move) { self?.edit { $0.putBack(was) } } }))
     }
 
     func clearToday(in i: Int) {
@@ -347,15 +365,13 @@ import WebKit
     /// Moves a tab or folder, and says so when that isn't all it did: a saved tab put in Today is no longer saved on any
     /// device, and one put in Mobile is a copy.
     func move(_ id: TabID, _ change: (inout BrowserState) -> Void) {
-        let was = state.spot(of: id), count = state.tabs.count
+        let was = state.saved(id), count = state.tabs.count
         edit(change)
-        guard let was, state.spaces.indices.contains(was.space) else { return }
+        guard let was else { return }
         if !state.isSaved(id) {
-            say("No longer saved, on any device", action: ("Undo", { [weak self] in
-                withAnimation(Motion.move) { self?.edit { $0.move(id, to: was.section, in: was.space, at: was.index, folder: was.folder) } }
-            }))
+            sayNotSaved(was)
         } else if state.tabs.count > count {
-            say("Copied. The original stays in \(was.section == .favorites ? "your favorites" : state.spaces[was.space].name)")
+            say("Copied. The original stays in \(was.section == .favorites ? "your favorites" : was.space)")
         }
     }
 
@@ -649,12 +665,17 @@ import WebKit
     /// Everything on disk before the system may stop the app.
     public func willLeave() async {
         pages.values.forEach { $0.save() }
+        saveEverything()
         for id in visible {
             guard let p = pages[id] else { continue }
             let image = await withCheckedContinuation { done in p.picture { done.resume(returning: $0) } }
             if let image { pictures.keep(image, for: id, save: !isPrivate(id)) }
         }
-        saving?.cancel()
+        saveEverything()
+    }
+
+    /// Doesn't return before it's all on disk.
+    public func saveEverything() {
         saveNow()
         store.flush()
     }
@@ -662,7 +683,7 @@ import WebKit
     /// The background refresh: one sync, without touching the screen.
     public func syncInBackground() async {
         await sync.run()
-        store.flush()
+        saveEverything()
     }
 
     func clearEverything() async {
@@ -688,12 +709,15 @@ import WebKit
         say("Copied")
     }
 
+    /// Seconds that a message with a button stays. Tests on iOS 27 need it longer.
+    @ObservationIgnored public var undoStays = 4.5
+
     func say(_ text: String, action: (label: String, run: () -> Void)? = nil) {
         toast = Toast(text: text, label: action?.label, run: action?.run ?? {})
         UIAccessibility.post(notification: .announcement, argument: text)
         toastEnds?.cancel()
         toastEnds = Task {
-            try? await Task.sleep(for: .seconds(action == nil ? 2.2 : 4.5))
+            try? await Task.sleep(for: .seconds(action == nil ? 2.2 : undoStays))
             if !Task.isCancelled { toast = nil }
         }
     }

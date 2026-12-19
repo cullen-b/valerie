@@ -33,6 +33,7 @@ struct ValerieApp: App {
         let browser = Browser(folder: folder, syncFolder: sync, githubClientID: Bundle.main.object(forInfoDictionaryKey: "ValerieGitHubClientID") as? String ?? "")
         #if DEBUG
         if env["VALERIE_WELCOMED"] != nil { browser.skipWelcome() }
+        if let s = env["VALERIE_UNDO_STAYS"].flatMap(Double.init) { browser.undoStays = s }
         browser.openForTests(env["VALERIE_OPEN"]?.components(separatedBy: " ") ?? [])
         #endif
         return browser
@@ -41,16 +42,26 @@ struct ValerieApp: App {
     /// Saves pages and sends a last sync while the system still lets the app run.
     private func leave() {
         Self.plan()
-        let app = UIApplication.shared
-        // The system calls back if time runs out before the work is done.
-        let work = Task {
+        let time = ExtraTime()
+        time.id = UIApplication.shared.beginBackgroundTask {
+            // Time is up: what's here is saved, and the sync goes on when you're back.
+            browser.saveEverything()
+            time.end()
+        }
+        Task {
             await browser.willLeave()
             await browser.syncInBackground()
+            time.end()
         }
-        let time = app.beginBackgroundTask { work.cancel() }
-        Task {
-            await work.value
-            app.endBackgroundTask(time)
+    }
+
+    /// One for each time you leave the app: the system stops an app that doesn't give every one of them back.
+    @MainActor private final class ExtraTime {
+        var id = UIBackgroundTaskIdentifier.invalid
+
+        func end() {
+            if id != .invalid { UIApplication.shared.endBackgroundTask(id) }
+            id = .invalid
         }
     }
 

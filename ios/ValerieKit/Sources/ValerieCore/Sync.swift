@@ -24,6 +24,15 @@ public enum SyncProblem: Error, Equatable, LocalizedError {
         case .server(let code): "GitHub had a problem (\(code)). Valerie tries again later."
         }
     }
+
+    /// How many seconds to wait before another try by itself, longer after each failure in a row; nil when only you can fix it.
+    public static func retry(after error: any Error, failures: Int) -> Double? {
+        switch error as? SyncProblem {
+        case .signedOut, .notFound, .readOnly: nil
+        case .rateLimited: 300
+        default: min(300, 15 * pow(2, Double(max(0, min(failures, 10) - 1))))
+        }
+    }
 }
 
 /// A folder laid out like the sync repo, for tests.
@@ -67,7 +76,14 @@ public struct SyncReading: Sendable {
     /// The repo is encrypted and this phone doesn't have the passphrase yet.
     public var locked: Bool { keyFile != nil && key == nil }
     var mine: Data?
+    /// This phone's own file as it's there now.
+    public var own: DeviceTabs? {
+        mine.flatMap { m in [m, key.flatMap { try? Data(Crypt.open($0, m)) }].lazy.compactMap { $0.flatMap { try? JSONDecoder().decode(DeviceTabs.self, from: $0) } }.first }
+    }
 }
+
+/// What became of a file that was ready to go up. It's only in the repo with `written` and `unchanged`.
+public enum Published: Sendable { case written, unchanged, withheld }
 
 /// Reads other devices' files and writes this phone's own. All of it runs off the main thread.
 public actor SyncEngine {
@@ -126,7 +142,7 @@ public actor SyncEngine {
 
     /// Writes this phone's file when its tabs changed since what's in the repo (`updated` alone doesn't count).
     @discardableResult
-    public func publish(_ me: DeviceTabs, after reading: SyncReading, encrypted: Bool) async throws -> Bool {
+    public func publish(_ me: DeviceTabs, after reading: SyncReading, encrypted: Bool) async throws -> Published {
         let path = "devices/\(deviceID).json", encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         func same(_ old: Data?) -> Bool {
@@ -137,12 +153,14 @@ public actor SyncEngine {
         let message = "Sync from \(me.device)"
         if encrypted {
             // Without the key nothing is written: tabs never go up readable while encryption is on.
-            guard let key = reading.key, !same(reading.mine.flatMap { try? Data(Crypt.open(key, $0)) }) else { return false }
+            guard let key = reading.key else { return .withheld }
+            guard !same(reading.mine.flatMap { try? Data(Crypt.open(key, $0)) }) else { return .unchanged }
             try await backend.write(path + ".enc", Data(Crypt.seal(key, encoder.encode(me))), message: message)
         } else {
-            guard reading.keyFile == nil, !same(reading.mine) else { return false }
+            guard reading.keyFile == nil else { return .withheld }
+            guard !same(reading.mine) else { return .unchanged }
             try await backend.write(path, encoder.encode(me), message: message)
         }
-        return true
+        return .written
     }
 }

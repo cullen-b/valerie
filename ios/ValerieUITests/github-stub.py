@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Pretends to be the part of GitHub's API that sync uses, with a folder as the repo: github-stub.py <folder> <port>.
-Tokens are github_pat_<name> with underscores up to the length of a real one. The names: "good" works, "readonly" can't save, "norepos" reaches nothing, "two" reaches two repos, anything else is refused."""
+Tokens are github_pat_<name> with underscores up to the length of a real one. The names: "good" works, "readonly" can't save, "flaky" fails to save the first time, "norepos" reaches nothing, "two" reaches two repos, anything else is refused."""
 import base64, hashlib, json, pathlib, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 root, repo = pathlib.Path(sys.argv[1]), "/repos/someone/valerie-sync"
+failed = []
 sha = lambda data: hashlib.sha1(data).hexdigest()
 
 
@@ -21,7 +22,7 @@ class GitHub(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path, token = self.path.split("?")[0], self.token()
-        if token not in ("good", "readonly", "norepos", "two"):
+        if token not in ("good", "readonly", "flaky", "norepos", "two"):
             return self.reply(401, {})
         files = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
         devices = [{"path": n[8:], "type": "blob", "sha": sha(d)} for n, d in files.items() if n.startswith("devices/")]
@@ -43,7 +44,10 @@ class GitHub(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if self.token() != "good":
+        if self.token() == "flaky" and not failed:
+            failed.append(True)
+            return self.reply(500, {})
+        if self.token() not in ("good", "flaky"):
             return self.reply(403, {})
         file = root / self.path.removeprefix(f"{repo}/contents/")
         data = base64.b64decode(body["content"])

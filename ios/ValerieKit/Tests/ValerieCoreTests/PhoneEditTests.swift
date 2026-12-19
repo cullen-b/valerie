@@ -20,10 +20,12 @@ struct PhoneEdits {
         return s
     }
 
-    static func sync(_ s: inout BrowserState, _ devices: [DeviceTabs], repo: String = "me/valerie-sync") -> DeviceTabs {
-        s.applyRemote(devices, from: repo)
+    /// `answered` is off when the phone never hears whether its file arrived; `own` is what it then finds there of its own.
+    static func sync(_ s: inout BrowserState, _ devices: [DeviceTabs], own: DeviceTabs? = nil, repo: String = "me/valerie-sync", answered: Bool = true) -> DeviceTabs {
+        s.applyRemote(devices, own: own, from: repo)
         let file = s.deviceTabs(name: "Phone", id: "phone", now: 1)
         s.sending(file)
+        if answered { s.uploaded(file) }
         return file
     }
 
@@ -157,6 +159,50 @@ struct PhoneEdits {
         // Which one can't be told apart, but three of the four stay.
         out.append(Case(name: "removing one of several copies takes away one", mac: more, phone: sync(&p, [more]),
                         expected: mac([node("Mail"), .folder(name: "F", children: [])], kept: [node("Mail"), node("Mail")], modified: 2_001)))
+
+        // The phone removes a tab, a folder with its tabs and a favorite, sends that, and sleeps. The Mac takes it, and then
+        // someone saves them there again: that's the newer decision.
+        let again = mac([node("Mail"), reading, node("News")], kept: [node("Docs")], modified: 5_000, favorites: [node("Music")], favoritesModified: 5_000)
+        p = phone(after: start)
+        let backup = p
+        p.remove(p.spaces[0].pinned[1].id)
+        remove("Music", &p)
+        var unanswered = p
+        let without = sync(&p, [start])
+        let took = mac([node("Mail")], kept: [node("Docs")], modified: 1_001, favoritesModified: 901)
+        out.append(Case(name: "a folder and a favorite are removed on the phone", mac: start, phone: without, expected: took))
+        out.append(Case(name: "a removal that went up isn't repeated when the Mac saves the tabs again", mac: again, phone: sync(&p, [again]), expected: again))
+        _ = sync(&unanswered, [start], answered: false)
+        out.append(Case(name: "nor when the phone never heard that it went up", mac: again, phone: sync(&unanswered, [again], own: without), expected: again))
+        // Back from a backup in which the removal was only just made, long after it went up and the tabs were saved again.
+        var restored = backup
+        remove("News", &restored)
+        out.append(Case(name: "nor after the phone is restored from an old backup", mac: again, phone: sync(&restored, [again], own: sync(&p, [again])), expected: again))
+        // One that never went up still counts, and so does a second one after the first came back.
+        p = phone(after: start)
+        remove("News", &p)
+        out.append(Case(name: "a removal that never went up is made on the Mac's newer list", mac: again, phone: sync(&p, [again]),
+                        expected: mac([node("Mail"), .folder(name: "Reading", children: [node("Blog")]), node("News")], kept: [node("Docs")], modified: 5_001, favorites: [node("Music")], favoritesModified: 5_000)))
+
+        // Stop Syncing, remove and add things, and connect to the same repo again.
+        p = phone(after: start)
+        p.forgetSync()
+        remove("News", &p)
+        remove("Music", &p)
+        pin("Trip", &p)
+        let unplugged = p
+        out.append(Case(name: "what was removed while sync was off stays on the Mac after connecting again", mac: start, phone: sync(&p, [start], own: without),
+                        expected: mac([node("Mail"), .folder(name: "Reading", children: [node("News"), node("Blog")]), node("Trip")], kept: [node("Docs")], modified: 1_002, favorites: [node("Music")], favoritesModified: 902)))
+        p = unplugged
+        out.append(Case(name: "also when the Mac has changed since", mac: five, phone: sync(&p, [five]),
+                        expected: mac([node("One"), node("Mail"), node("Two"), .folder(name: "Reading", children: [node("News"), node("Three"), node("Blog")]), node("Trip"), node("Four")],
+                                      kept: [node("Docs"), node("Five")], modified: 2_001, favorites: five.favorites, favoritesModified: 2_100)))
+
+        // A space that no computer shows yet: the tab stays where computers have it, and a copy waits in the new space.
+        p = phone(after: start)
+        p.move(id("News", p), to: .pinned, in: workSpace(p))
+        p.trackChanges()
+        out.append(Case(name: "a tab moved to a space that the Mac doesn't have yet stays in its list", mac: start, phone: sync(&p, [start]), expected: start))
 
         // Spaces renamed and deleted on the Mac. The phone had an edit in the renamed one that wasn't sent yet.
         let garden = [node("Rose"), node("Tulip")]
@@ -386,12 +432,26 @@ struct PhoneEdits {
         p.reconcile(with: .standard)
 
         /// Tabs that someone removed, knowing no other copy; that had several copies; that a Mac moved between lists.
+        var unsent: [String: Set<String>] = [:], savedAt: [String: [String: (step: Int, clock: Int)]] = [:], sentAt = 0, joins = false
         var removed = Set<String>(), removedCopies: [String: Int] = [:], carried = Set<String>(), made = Set<String>(), onPhone = Set<String>(), reopenable = Set<String>()
         func all(_ d: DeviceTabs) -> [String] { Self.titles(d.spaces.flatMap { $0.tree + $0.kept } + d.favorites) }
+        /// The lists that computers get, by name.
+        func lists(_ d: DeviceTabs) -> [String: [String]] { Dictionary(uniqueKeysWithValues: d.spaces.map { ($0.name, Self.titles($0.tree + $0.kept)) } + [("favorites", Self.titles(d.favorites))]) }
+        func lists(_ s: BrowserState) -> [String: [String]] {
+            Dictionary(uniqueKeysWithValues: s.spaces.filter { $0.kind == .shared }.map { ($0.name, Self.titles(s.syncTree($0.pinned) + s.syncTree($0.kept))) } + [("favorites", Self.titles(s.syncTree(s.favorites.map(Node.tab))))])
+        }
         func all(_ s: BrowserState) -> [String] { Self.titles(s.spaces.filter { $0.kind == .shared }.flatMap { s.syncTree($0.pinned) + s.syncTree($0.kept) } + s.syncTree(s.favorites.map(Node.tab))) }
         func took(_ t: String, _ left: [String]) {
             removedCopies[t, default: 0] += 1
             if !left.contains(t) || removedCopies[t]! > 1 { removed.insert(t) }
+        }
+        /// Saved anew: from here on it counts again, unless there's still an older copy anywhere that its removal has yet to
+        /// reach, or the phone is about to send that it removed it.
+        func saved(_ t: String, on mac: String, knownTo: Bool) {
+            guard !knownTo, !all(p).contains(t), !repo.values.contains(where: { all($0).contains(t) }), !macs.contains(where: { $0.file.id != mac && all($0.file).contains(t) }), !unsent.values.contains(where: { $0.contains(t) }) else { return }
+            removed.remove(t)
+            removedCopies[t] = nil
+            onPhone.remove(t)
         }
         func check(_ what: String) {
             let here = Set(all(p)), has = macs.reduce(here) { $0.union(all($1.file)) }
@@ -406,15 +466,40 @@ struct PhoneEdits {
                 reopenable.insert(t)
             }
         }
-        func syncPhone() { repo["phone"] = Self.sync(&p, repo.filter { $0.key != "phone" }.values.sorted { $0.updated > $1.updated }) }
+        /// One time in ten nothing goes up, and one in ten it does but the phone never hears so.
+        func syncPhone(_ luck: Int = 9) {
+            let others = repo.filter { $0.key != "phone" }.values.sorted { $0.updated > $1.updated }
+            let file = Self.sync(&p, others, own: repo["phone"], answered: luck > 1), here = lists(p)
+            for list in ["Personal", "Work", "favorites"] {
+                func number(_ d: DeviceTabs) -> Int { list == "favorites" ? d.favorites_modified : d.spaces.first { $0.name == list }?.modified ?? 0 }
+                var newest = others[0]
+                for d in others where number(d) >= number(newest) { newest = d }
+                // The phone never removes what a Mac saved after the phone last sent that list, or anything when it connects anew.
+                for t in lists(newest)[list] ?? [] where joins || savedAt[list]?[t].map({ $0.step > sentAt && $0.clock <= number(newest) }) == true {
+                    #expect(unsent[list]?.contains(t) == true || here[list]!.contains(t), "seed \(seed), step \(count): the phone took \(t) out of \(list)")
+                }
+            }
+            joins = false
+            guard luck > 0 else { return }
+            (repo["phone"], sentAt, unsent) = (file, count, [:])
+        }
         func editMac(_ m: Int) {
+            let before = lists(macs[m].file)
+            defer {
+                for (list, now) in lists(macs[m].file) {
+                    for t in Set(now) where now.filter({ $0 == t }).count > before[list]!.filter({ $0 == t }).count {
+                        savedAt[list, default: [:]][t] = (count, clock)
+                        saved(t, on: macs[m].file.id, knownTo: before.values.contains { $0.contains(t) })
+                    }
+                }
+            }
             let i = roll(2), name = macs[m].file.spaces[i].name
             func tabs(_ i: Int) -> [String] { Self.titles(macs[m].file.spaces[i].tree + macs[m].file.spaces[i].kept) }
             func take(_ t: String, _ i: Int) {
                 (macs[m].file.spaces[i].tree, macs[m].file.spaces[i].kept) = (Self.dropping(t, macs[m].file.spaces[i].tree), Self.dropping(t, macs[m].file.spaces[i].kept))
                 macs[m].edited.insert(macs[m].file.spaces[i].name)
             }
-            let new = roll(8) == 0 ? all(macs[m].file).randomElement(using: &dice) ?? "T\(count)" : "T\(count)"
+            let new = [all(macs[m].file), removed.sorted()][safe: roll(8)]?.randomElement(using: &dice) ?? "T\(count)"
             switch roll(9) {
             case 0, 1, 2:
                 macs[m].file.spaces[i].tree.insert(node(new), at: roll(macs[m].file.spaces[i].tree.count + 1))
@@ -444,12 +529,18 @@ struct PhoneEdits {
             }
         }
         func editPhone() {
+            let before = lists(p)
+            defer {
+                for (list, now) in lists(p) { for t in Set(before[list]!) where now.filter({ $0 == t }).count < before[list]!.filter({ $0 == t }).count {
+                    unsent[list, default: []].insert(t)
+                } }
+            }
             let i = p.sharedSpace(named: roll(2) == 0 ? "Personal" : "Work")!
             let rows = BrowserState.ids(in: p.spaces[i].pinned + p.spaces[i].kept), folders = p.spaces[i].pinned.filter { if case .folder = $0 { true } else { false } }.map(\.id)
             let saved = rows + p.favorites
             switch roll(10) {
             case 0, 1, 2:
-                let t = roll(8) == 0 ? all(p).randomElement(using: &dice) ?? "T\(count)" : "T\(count)"
+                let t = [all(p), removed.sorted()][safe: roll(8)]?.randomElement(using: &dice) ?? "T\(count)"
                 p.move(p.open("https://\(t.lowercased()).example.com/", title: t, in: i), to: [.pinned, .kept, .favorites][roll(3)], in: i)
             case 3: if let x = saved.randomElement(using: &dice) { p.close(x) }
             case 4:
@@ -479,12 +570,16 @@ struct PhoneEdits {
             case 15: macs[m].stamp(clock)
             case 16: sleeps[m] = clock + 3_600
             case 17 where roll(4) == 0:
-                // Stopped syncing for a while, with the app closed, and then connected to the same repo again.
+                // Stopped syncing for a while, with the app closed, and then connected to the same repo again; half the time
+                // only with another token, which changes nothing.
+                let stops = roll(2) == 0
+                if stops { p.forgetSync() }
                 for _ in 0..<3 { editPhone() }
+                if stops { (unsent, joins) = ([:], true) }
                 p = try! JSONDecoder().decode(BrowserState.self, from: JSONEncoder().encode(p))
                 p.reconcile(with: .standard)
                 syncPhone()
-            default: syncPhone()
+            default: syncPhone(roll(10))
             }
             check("step \(count)")
         }
@@ -505,4 +600,8 @@ struct PhoneEdits {
             #expect(p.syncTree(p.favorites.map(Node.tab)) == m.file.favorites, "seed \(seed): the same favorites")
         }
     }
+}
+
+private extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }

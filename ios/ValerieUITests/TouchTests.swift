@@ -5,12 +5,22 @@ import XCTest
 @MainActor final class TouchTests: Walk {
     private let tabs = ["https://alpha.example.com/", "https://bravo.example.com/", "https://charlie.example.com/"]
 
-    private func start(_ profile: String, open: [String]? = nil) throws {
-        try launch(profile, open: open ?? tabs)
+    private func start(_ profile: String, open: [String]? = nil, undoStays: Int? = nil) throws {
+        try launch(profile, open: open ?? tabs, undoStays: undoStays)
         settle(1.5)
         openTabs()
         wait(app.buttons["Wikipedia"])
         settle(0.8)
+    }
+
+    /// Going to a tab closes the list, every time: it once stayed open for good after a few taps.
+    func testGoingToTabs() throws {
+        try start("going")
+        for i in 0..<12 {
+            openTabs()
+            row(i % 2 == 0 ? "Swift" : "bravo").tap()
+            until("the list stayed open (tap \(i + 1))", 3) { !self.sheetOpen }
+        }
     }
 
     func testReorderTabs() throws {
@@ -79,6 +89,25 @@ import XCTest
         carry(row("charlie"), to: app.buttons["Swift"].at(0.5, 0.05))
         until("charlie isn’t kept") { self.row("charlie").frame.maxY <= self.app.buttons["Swift"].frame.minY + 2 }
         shot("pinned")
+    }
+
+    /// Taking a kept tab or a whole folder out can be undone. Undo stays longer here: on iOS 27 the test tool waits a minute
+    /// around each menu.
+    func testUndoRemoving() throws {
+        try start("undo", undoStays: 150)
+        for (name, action) in [("Swift", "Close and Remove from Sidebar"), ("Trips", "Delete Folder and Its Tabs")] {
+            let y = row(name).frame.minY
+            row(name).press(forDuration: 1)
+            wait(app.buttons[action])
+            app.buttons[action].tap()
+            wait(app.staticTexts["No longer saved, on any device"], 3)
+            check(!row(name).exists, "\(name) is still there")
+            shot("undo-\(name)")
+            app.buttons["Undo"].tap()
+            until("Undo didn’t bring \(name) back") { self.row(name).exists && abs(self.row(name).frame.minY - y) < 2 }
+        }
+        row("Trips").tap()
+        wait(row("Kyoto"))
     }
 
     /// Putting a kept tab in Today says what that means, and can be undone.
