@@ -6,6 +6,21 @@ public struct GitHubAPI: Sendable {
     let token: String
     let session: URLSession
 
+    static var address: String {
+        #if DEBUG
+        if let stub = ProcessInfo.processInfo.environment["VALERIE_GITHUB_API"] { return stub }
+        #endif
+        return "https://api.github.com"
+    }
+
+    /// GitHub's page for a new token, filled in as far as it allows: which repo is the one thing left to choose there.
+    public static func newTokenPage(name: String) -> URL {
+        var c = URLComponents(string: "https://github.com/settings/personal-access-tokens/new")!
+        c.queryItems = [.init(name: "name", value: String(name.prefix(40))), .init(name: "description", value: "Lets Valerie sync spaces and tabs"),
+                        .init(name: "expires_in", value: "366"), .init(name: "contents", value: "write")]
+        return c.url!
+    }
+
     public init(token: String, session: URLSession = GitHubAPI.defaultSession) { (self.token, self.session) = (token, session) }
 
     public static let defaultSession: URLSession = {
@@ -16,7 +31,7 @@ public struct GitHubAPI: Sendable {
     }()
 
     func send(_ method: String, _ path: String, accept: String = "application/vnd.github+json", etag: String? = nil, body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
-        var r = URLRequest(url: URL(string: "https://api.github.com" + path)!)
+        var r = URLRequest(url: URL(string: Self.address + path)!)
         r.httpMethod = method
         r.httpBody = body
         r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -138,7 +153,10 @@ public actor GitHubSyncBackend: SyncBackend {
                 head = nil
                 return
             }
-            guard r.statusCode == 409 || r.statusCode == 422 else { throw GitHubAPI.problem(r) }
+            guard r.statusCode == 409 || r.statusCode == 422 else {
+                let problem = GitHubAPI.problem(r)
+                throw problem == .notFound ? .readOnly : problem // it was read a moment ago
+            }
             // The file or the branch moved meanwhile: look up this phone's own file again and retry.
             try await Task.sleep(for: .milliseconds(150 * attempt * attempt))
             let (found, f) = try await api.send("GET", "/repos/\(repo)/contents/\(path)?ref=\(branch)")

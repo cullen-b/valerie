@@ -3,6 +3,27 @@
 A native browser (Swift, SwiftUI, WebKit) with the spaces, tabs and themes you have in Valerie on your computer. It
 runs on iOS 17 and later. It's built with the iOS 27.1 SDK, and everything newer than iOS 17 is behind an availability check.
 
+## On your phone tomorrow
+
+1. Connect the iPhone to this Mac with a cable and unlock it. If it asks, tap **Trust** and type its passcode.
+2. Turn on Developer Mode, once per phone: Settings, Privacy & Security, Developer Mode (at the bottom). The phone restarts;
+   unlock it and tap **Turn On**. If the switch isn't there yet, do step 3 first: iOS shows it after a Mac with Xcode has talked to the phone.
+3. In the Terminal on this Mac:
+
+   ```sh
+   ~/code/valerie/ios/scripts/install-on-phone.sh
+   ```
+
+   It builds Valerie, adds the phone to the developer team if it's new, installs the app and opens it. If something is
+   missing, it says what in one sentence; fix that and run it again.
+4. On the phone, tap **Sync With My Computer**, then **Make a Token on GitHub**. Safari opens GitHub's page with everything
+   filled in but one thing: under Repository access, choose **Only select repositories** and pick `valerie-sync`. Tap
+   **Generate token** and copy it.
+5. Go back to Valerie and tap **Paste**. If the phone asks for your sync passphrase, type the one from your computer, once.
+   It doesn't ask when the key has already arrived through iCloud Keychain.
+
+To get a newer version later, do step 3 again. Your tabs and sign-in stay.
+
 ## Build and run
 
 Open `Valerie.xcodeproj` in Xcode 27.1 or later and run the `Valerie` scheme, or:
@@ -12,7 +33,8 @@ cd ios
 xcodebuild -project Valerie.xcodeproj -scheme Valerie -destination 'platform=iOS Simulator,name=iPhone 17e' build
 ```
 
-On a device, Xcode has to be signed in to team 69JL3L3WVB (Xcode, Settings, Accounts).
+Builds for a real device are signed automatically by team 69JL3L3WVB, which this Mac is already set up for. Another Mac
+needs an account of that team in Xcode (Settings, Accounts). `scripts/install-on-phone.sh --build` only builds, so that the next install is quick.
 
 ## Test
 
@@ -25,9 +47,11 @@ TEST_RUNNER_SHOTS=/some/folder TEST_RUNNER_SYNC=/demo/folder xcodebuild test -pr
 The UI tests (`ValerieUITests`) walk through the app on real pages and save a screenshot of each stop. `SYNC` is a
 folder laid out like the sync repo (`config.yaml`, `devices/<id>.json`). `TouchTests` drags and swipes with a pretend
 finger in whatever shape the device has; run them on an iPhone, an iPad and an iPhone Duo, closed and open.
+`FirstRunTests` signs in to a pretend GitHub, `ValerieUITests/github-stub.py`, whose address goes in `TEST_RUNNER_GITHUB`.
 
 Debug builds read these environment variables: `VALERIE_PROFILE` (its own data), `VALERIE_FRESH` (start empty),
-`VALERIE_WELCOMED` (skip the first screens), `VALERIE_OPEN` (addresses to open, with spaces between them) and `VALERIE_SYNC_FOLDER` (sync through a folder instead of GitHub).
+`VALERIE_WELCOMED` (skip the first screens), `VALERIE_OPEN` (addresses to open, with spaces between them), `VALERIE_SYNC_FOLDER` (sync through a folder instead of GitHub)
+and `VALERIE_GITHUB_API` (another address for GitHub's API).
 
 ## What's where
 
@@ -37,7 +61,7 @@ Debug builds read these environment variables: `VALERIE_PROFILE` (its own data),
 | `ValerieKit/Sources/ValerieUI` | The interface and the web views |
 | `Valerie`, `Config` | The app target: launch, background refresh, icon, Info.plist, build settings |
 | `fixtures` | Files that both the phone's tests and `src/ios_compat.rs` read, so neither side can change a format alone |
-| `scripts` | `generate-defaults.py`, `build-blocklist.sh`, `make-icon.sh` |
+| `scripts` | `install-on-phone.sh`, `generate-defaults.py`, `build-blocklist.sh`, `make-icon.sh` |
 | `screenshots` | What the app looks like on each device |
 
 - **Settings** come from the synced `config.yaml` on top of `config/default.yaml`. After changing a default that the

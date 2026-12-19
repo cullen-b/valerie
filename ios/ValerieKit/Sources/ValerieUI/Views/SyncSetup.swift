@@ -35,11 +35,10 @@ struct SyncForm: View {
     @ViewBuilder private var signIn: some View {
         if let repos {
             Text("Which repo does your computer sync with?").font(.headline)
-            if repos.isEmpty { Text("This token can’t reach any repos. Give it access to your sync repo and try again.").font(.subheadline).foregroundStyle(look.dim) }
             ScrollView {
                 VStack(spacing: 8) {
                     ForEach(repos) { r in
-                        Button { connect(r) } label: {
+                        Button { Task { await connect(r) } } label: {
                             HStack {
                                 Image(systemName: r.private ? "lock" : "book.closed").frame(width: 24)
                                 Text(verbatim: r.full_name).lineLimit(1).truncationMode(.middle)
@@ -66,11 +65,32 @@ struct SyncForm: View {
                 WideButton("Sign In With GitHub", prominent: true, busy: busy) { Task { await deviceFlow() } }
                 Text("Or paste a token").font(.footnote).foregroundStyle(look.dim)
             }
-            SecureField("GitHub token", text: $token).textContentType(.password).submitLabel(.go).onSubmit { Task { await check() } }
-                .padding(.horizontal, 16).frame(minHeight: 50).background(look.tile, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            Text("Make one on GitHub under Settings, Developer settings, Fine-grained tokens. Give it your sync repo with “Contents: Read and write”. It stays in this phone’s keychain.")
-                .font(.footnote).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
-            WideButton("Continue", prominent: browser.sync.githubClientID.isEmpty, busy: busy) { Task { await check() } }.disabled(token.isEmpty)
+            tokenSteps
+        }
+    }
+
+    @ViewBuilder private var tokenSteps: some View {
+        let typed = !token.isEmpty
+        WideButton("Make a Token on GitHub", prominent: browser.sync.githubClientID.isEmpty && !typed) {
+            openURL(GitHubAPI.newTokenPage(name: "Valerie on \(UIDevice.current.localizedModel), \(Date.now.formatted(.dateTime.day().month().hour(.twoDigits(amPM: .omitted)).minute()))"))
+        }
+        Text("On that page, under Repository access, choose **Only select repositories** and pick your sync repo (Valerie names it valerie-sync). Then make the token, copy it and come back.")
+            .font(.subheadline).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 8) {
+            SecureField("GitHub token", text: $token).textContentType(.password).submitLabel(.go).onSubmit { Task { await check() } }.frame(minHeight: 52)
+            if busy {
+                ProgressView().frame(width: 52)
+            } else if !typed {
+                PasteButton(payloadType: String.self) { found in
+                    guard let first = found.first else { return }
+                    Task { @MainActor in token = first; await check() }
+                }
+                .buttonBorderShape(.capsule).controlSize(.large).tint(look.tint)
+            }
+        }
+        .padding(.leading, 16).padding(.trailing, 5).background(look.tile, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        if typed {
+            WideButton("Continue", prominent: true, busy: busy) { Task { await check() } }
         }
     }
 
@@ -82,7 +102,7 @@ struct SyncForm: View {
             let c = try await flow.start()
             (code, busy) = (c, false)
             token = try await flow.token(for: c)
-            repos = try await browser.sync.repos(token: token)
+            await check()
         } catch { say(error) }
     }
 
@@ -91,20 +111,28 @@ struct SyncForm: View {
         defer { busy = false }
         token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            repos = try await browser.sync.repos(token: token)
+            let found = try await browser.sync.repos(token: token)
             problem = nil
-        } catch { say(error) }
+            if found.isEmpty {
+                token = ""
+                problem = String(localized: "This token can’t open any private repo. Make one that can open your sync repo.")
+            } else if found.count == 1 || found.filter({ $0.full_name.hasSuffix("/valerie-sync") }).count == 1 {
+                await connect(found[0])
+            } else {
+                repos = found
+            }
+        } catch {
+            token = ""
+            say(error)
+        }
     }
 
-    private func connect(_ r: GitHubAPI.Repo) {
+    private func connect(_ r: GitHubAPI.Repo) async {
         busy = true
-        Task {
-            await browser.sync.connect(token: token, repo: r.full_name)
-            token = ""
-            busy = false
-            if case .failed(let words) = browser.sync.status { problem = words }
-            if browser.sync.status == .idle { done() }
-        }
+        defer { busy = false }
+        await browser.sync.connect(token: token, repo: r.full_name)
+        (token, repos) = ("", nil)
+        if browser.sync.status == .idle { done() }
     }
 
     private func say(_ error: any Error) { problem = (error as? SyncProblem)?.errorDescription ?? String(localized: "GitHub didn’t accept that. Check the token and try again.") }
@@ -121,14 +149,22 @@ struct SyncForm: View {
 
     private func tryPassphrase() {
         Task {
-            if await browser.sync.unlock(passphrase) { passphrase = ""; problem = nil; done() } else { problem = String(localized: "That’s not the passphrase. Check it on your computer, in Valerie’s sync settings.") }
+            if await browser.sync.unlock(passphrase) { passphrase = ""; problem = nil; if browser.sync.status == .idle { done() } } else { problem = String(localized: "That’s not the passphrase. Check it on your computer, in Valerie’s sync settings.") }
         }
     }
 
     @ViewBuilder private var connected: some View {
-        Label { Text(verbatim: browser.sync.repo ?? "") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(look.accentText) }.font(.headline)
-        if case .failed(let words) = browser.sync.status { Text(verbatim: words).font(.subheadline).foregroundStyle(look.dim) }
-        WideButton("Done", prominent: true) { done() }
+        switch browser.sync.status {
+        case .working:
+            HStack(spacing: 12) { ProgressView(); Text("Getting your spaces and tabs…").font(.headline) }.frame(minHeight: 52)
+        case .failed(let words):
+            Text(verbatim: words).font(.headline).fixedSize(horizontal: false, vertical: true)
+            WideButton("Try Again", prominent: true) { Task { await browser.sync.run(); if browser.sync.status == .idle { done() } } }
+            WideButton("Use Another Token") { browser.sync.disconnect() }
+        default:
+            Label { Text(verbatim: browser.sync.repo ?? "") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(look.accentText) }.font(.headline)
+            WideButton("Done", prominent: true) { done() }
+        }
     }
 }
 

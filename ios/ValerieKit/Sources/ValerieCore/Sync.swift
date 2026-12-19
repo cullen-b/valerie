@@ -11,12 +11,13 @@ public protocol SyncBackend: Sendable {
 }
 
 public enum SyncProblem: Error, Equatable, LocalizedError {
-    case signedOut, notFound, offline, busy, rateLimited, server(Int)
+    case signedOut, notFound, readOnly, offline, busy, rateLimited, server(Int)
 
     public var errorDescription: String? {
         switch self {
         case .signedOut: "GitHub didn't accept this sign-in. Sign in again."
         case .notFound: "That repo can't be opened with this sign-in."
+        case .readOnly: "This token can read your sync repo but not save to it. Make one with “Contents: Read and write”."
         case .offline: "You're offline. Valerie syncs when you're back."
         case .busy: "Another device was syncing. Valerie tries again soon."
         case .rateLimited: "GitHub asked Valerie to slow down. It tries again later."
