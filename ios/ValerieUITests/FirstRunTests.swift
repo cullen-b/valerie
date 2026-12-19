@@ -52,7 +52,7 @@ import XCTest
         shot("first-tabs")
     }
 
-    func testATokenThatCannotSave() throws {
+    func testTokenThatCannotSave() throws {
         try begin("readonly")
         paste("readonly")
         let field = app.secureTextFields["Passphrase"]

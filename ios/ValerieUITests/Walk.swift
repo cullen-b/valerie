@@ -92,7 +92,7 @@ import XCTest
     }
 
     /// Picks something up with a short press, carries it, and lets go after `hold` seconds. Held longer, its menu opens.
-    func carry(_ a: XCUIElement, to b: XCUICoordinate, hold: Double = 0.6) { drag(a.middle, b, press: 0.65, speed: 260, hold: hold) }
+    func carry(_ a: XCUIElement, to b: XCUICoordinate, hold: Double = 0.6) { drag(a.middle, b, press: 0.6, speed: 260, hold: hold) }
 }
 
 extension XCUIElement {

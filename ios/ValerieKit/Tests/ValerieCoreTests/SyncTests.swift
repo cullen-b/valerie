@@ -200,5 +200,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             StubProtocol.answer = { _, _ in (code, headers, Data()) }
             await #expect(throws: want) { _ = try await self.backend.read() }
         }
+        StubProtocol.answer = { _, _ in (403, [:], Data()) }
+        await #expect(throws: SyncProblem.readOnly) { try await self.backend.write("devices/me.json.enc", Data([1]), message: "m") }
     }
 }
