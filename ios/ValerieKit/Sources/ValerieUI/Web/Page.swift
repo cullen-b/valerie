@@ -50,6 +50,7 @@ struct PageProblem: Equatable {
     @ObservationIgnored private var asked: URL?
     @ObservationIgnored var downloads: [WKDownload: URL] = [:]
     @ObservationIgnored let began = ContinuousClock.now
+    @ObservationIgnored private var swipes: PageSwipes?
 
     private(set) var progress = 0.0
     private(set) var loading = false
@@ -86,6 +87,7 @@ struct PageProblem: Equatable {
         web.scrollView.refreshControl = pull
         setRules()
         watch()
+        swipes = PageSwipes(self)
     }
 
     private func watch() {

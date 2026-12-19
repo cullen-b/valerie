@@ -32,7 +32,13 @@ import WebKit
     /// Goes up when the sheet or the sidebar has stopped moving.
     var listsStopped = 0
     /// How many points of the tabs sheet show while a finger holds it; nil when it rests.
-    var drawerPull: CGFloat?
+    var drawerPull: CGFloat? {
+        didSet { if drawerSwipe.moved(past: drawerPull.map { ($0 > drawerExtent * 0.5) != drawerOpen } ?? false) { feel(.threshold) } }
+    }
+    @ObservationIgnored private var drawerSwipe = Crossing()
+    @ObservationIgnored private var sidebarSwipe = Crossing()
+    @ObservationIgnored private var spaceSwipe = Crossing()
+    @ObservationIgnored private var spaceEnd = Crossing()
     /// How tall (or wide, at the side) the sheet is when it's open.
     @ObservationIgnored var drawerExtent: CGFloat = 400
     /// How much of the sidebar shows while it moves, from 0 to 1; nil when it rests.
@@ -477,7 +483,7 @@ import WebKit
     func releaseDrawer(speed: CGFloat) {
         guard let pull = drawerPull else { return }
         let open = pull + speed * 0.18 > drawerExtent * 0.5
-        if open != drawerOpen { Haptic.tap(config.mobile.haptics) }
+        if drawerSwipe.ended(acts: open != drawerOpen) { feel(.threshold) }
         showTabs(open)
     }
 
@@ -485,7 +491,7 @@ import WebKit
     func slideSidebar(to shown: Bool) {
         sidebarMove += 1
         let move = sidebarMove
-        if sidebarPull == nil { sidebarPull = sidebarShown ? 1 : 0 }
+        if sidebarPull == nil { sidebarPull = sidebarShown ? 1 : 0 } else if sidebarSwipe.ended(acts: shown != sidebarShown) { feel(.threshold) }
         device.sidebar[shape] = shown
         Task {
             withAnimation(UIAccessibility.isReduceMotionEnabled ? Motion.fade : Motion.move) { sidebarPull = shown ? 1 : 0 } completion: { [self] in
@@ -497,13 +503,27 @@ import WebKit
 
     func toggleSidebar() {
         showTabs(false)
-        Haptic.tap(config.mobile.haptics)
+        feel(.snap)
         slideSidebar(to: !sidebarShown)
     }
 
     func pullSidebar(_ fraction: CGFloat) {
         sidebarMove += 1
         sidebarPull = fraction
+        if sidebarSwipe.moved(past: (fraction > 0.5) != sidebarShown) { feel(.threshold) }
+    }
+
+    /// A finger moved the spaces `by` of one: a tick at `point`, where letting go changes space, and a bump where there are no more.
+    func feelSpaces(_ by: Double, point: Double) {
+        let more = state.spaces.indices.contains(state.activeSpace + (by > 0 ? 1 : -1))
+        if spaceSwipe.moved(past: more && abs(by) > point) { feel(.threshold) }
+        if spaceEnd.moved(past: !more && abs(by) > 0.08) { feel(.edge) }
+    }
+
+    /// The finger let go of the spaces, and they go on to another one, or would if there were more.
+    func feelSpacesEnd(goes: Bool, changes: Bool) {
+        if spaceSwipe.ended(acts: changes) { feel(.threshold) }
+        if spaceEnd.ended(acts: goes && !changes) { feel(.edge) }
     }
 
     // MARK: keyboard shortcuts

@@ -180,9 +180,6 @@ enum Haptic {
         if level.plays(f) { (impact(f) ?? result).prepare() }
     }
 
-    /// The older call, for places that don't name what they mean yet.
-    static func tap(_ level: HapticLevel, _ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) { play(style == .medium ? .lift : .snap, level) }
-
     #if DEBUG
     /// Nobody can feel a simulator, so tests read what was played from the file in VALERIE_HAPTICS, one per line.
     private static let log = ProcessInfo.processInfo.environment["VALERIE_HAPTICS"].map { URL(filePath: $0) }

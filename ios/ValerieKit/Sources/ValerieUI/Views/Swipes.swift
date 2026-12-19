@@ -4,13 +4,16 @@ import ValerieCore
 
 extension Browser {
     /// Moves the whole app `by` spaces from the one you're in, as a finger does: one space at most, with a soft stop at the ends.
-    func pullSpaces(_ by: Double) { between = spacePosition(by) }
+    func pullSpaces(_ by: Double) {
+        between = spacePosition(by)
+        feelSpaces(by, point: 0.42)
+    }
 
     /// The finger let go `by` spaces away and was heading for `heading`: on to the next one after a clear move or a flick, or back.
     func releaseSpaces(_ by: Double, heading: Double) {
         let goes = abs(by) > 0.42 || (abs(by) > 0.14 && by * heading > 0 && abs(heading) > 0.6)
         let here = state.activeSpace, next = min(max(goes ? here + (by > 0 ? 1 : -1) : here, 0), state.spaces.count - 1)
-        if next != here { feel(.snap) }
+        feelSpacesEnd(goes: goes, changes: next != here)
         withAnimation(Motion.space) { between = Double(next) } completion: { [self] in
             var t = Transaction()
             t.disablesAnimations = true
@@ -54,6 +57,7 @@ struct BarSwipes: ViewModifier {
                     let w = abs(v.translation.width), h = abs(v.translation.height)
                     axis = upright ? (h > w * 1.3 ? .vertical : .horizontal) : w > h * 1.3 ? .horizontal : .vertical
                     start = browser.sidebarPull ?? (browser.sidebarShown ? 1 : 0)
+                    browser.feelSoon(.threshold)
                 }
                 var t = Transaction()
                 t.disablesAnimations = true
@@ -67,7 +71,6 @@ struct BarSwipes: ViewModifier {
                     case .tabs: browser.releaseDrawer(speed: inwards(v.velocity))
                     case .sidebar(let width):
                         let shown = start + (inwards(v.translation) + inwards(v.velocity) * 0.18) / width > 0.5
-                        if shown != browser.sidebarShown { browser.feel(.snap) }
                         browser.slideSidebar(to: shown)
                     case .nothing: break
                     }

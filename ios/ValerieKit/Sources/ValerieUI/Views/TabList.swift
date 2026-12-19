@@ -26,6 +26,8 @@ final class TabList: UICollectionView {
     /// In the sheet at the bottom, pulling the list down past its top takes the sheet along.
     private let sheet: Bool
     private var pulledFrom: CGFloat?
+    /// Where a drag would land now, and whether inside what's there.
+    private var hovered: (IndexPath, Bool)?
     private let pullToSync = UIRefreshControl()
     var heightChanged: () -> Void = {}
 
@@ -48,7 +50,7 @@ final class TabList: UICollectionView {
         _ = swiper
         pullToSync.addAction(UIAction { [weak self] _ in
             Task {
-                await self?.browser.sync.run()
+                await self?.browser.sync.runByHand()
                 self?.pullToSync.endRefreshing()
             }
         }, for: .valueChanged)
@@ -178,7 +180,11 @@ extension TabList: UICollectionViewDelegate {
             return browser.showTabs(false)
         }
         guard let id = id(at: path) else { return }
-        if let open = row(at: path)?.folderOpen { return browser.edit { $0.setFolder(id, open: !open) } }
+        if let open = row(at: path)?.folderOpen {
+            // Under a drag, it sprang open by itself.
+            if browser.dragging != nil { browser.feel(.snap) }
+            return browser.edit { $0.setFolder(id, open: !open) }
+        }
         if browser.state.favorites.contains(id), browser.state.activeSpace != space { browser.go(toSpace: space) }
         browser.go(to: id)
         browser.showTabs(false)
@@ -250,7 +256,13 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     }
 
     func collectionView(_ view: UICollectionView, dropSessionDidUpdate session: UIDropSession, withDestinationIndexPath path: IndexPath?) -> UICollectionViewDropProposal {
-        let id = dragged(in: session), how: UIDropOperation = id == nil ? .copy : .move
+        let id = dragged(in: session), p = proposal(session, path, of: id)
+        feelPlace(path, p, of: id)
+        return p
+    }
+
+    private func proposal(_ session: UIDropSession, _ path: IndexPath?, of id: TabID?) -> UICollectionViewDropProposal {
+        let how: UIDropOperation = id == nil ? .copy : .move
         guard let path, let section = source.sectionIdentifier(for: path.section) else { return UICollectionViewDropProposal(operation: how, intent: .unspecified) }
         if section == .pinZone || section == .keepZone { return UICollectionViewDropProposal(operation: how, intent: .insertIntoDestinationIndexPath) }
         // Folders are saved things: they have no place among the tiles or in Today.
@@ -285,8 +297,19 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
         } else if let target {
             coordinator.drop(item, to: UIDragPreviewTarget(container: self, center: target.center, transform: CGAffineTransform(scaleX: 0.2, y: 0.2)))
         }
-        Haptic.tap(browser.config.mobile.haptics)
+        browser.feel(.drop)
     }
+
+    /// A tick for every row a drag passes and every folder it enters, but not where it was picked up.
+    private func feelPlace(_ path: IndexPath?, _ p: UICollectionViewDropProposal, of id: TabID?) {
+        guard let path, p.operation != .cancel else { return hovered = nil }
+        let into = p.intent == .insertIntoDestinationIndexPath
+        if let h = hovered { if h != (path, into) { browser.feel(.snap) } } else if id.flatMap({ self.path(of: $0) }) != path { browser.feel(.snap) }
+        hovered = (path, into)
+    }
+
+    func collectionView(_ view: UICollectionView, dropSessionDidExit session: UIDropSession) { hovered = nil }
+    func collectionView(_ view: UICollectionView, dropSessionDidEnd session: UIDropSession) { hovered = nil }
 
     private func path(of id: TabID) -> IndexPath? {
         source.indexPath(for: .tile(id)) ?? source.snapshot().itemIdentifiers.first { if case .row(let r) = $0 { r.id == id } else { false } }.flatMap { source.indexPath(for: $0) }
@@ -565,6 +588,7 @@ struct SpacePager: UIViewRepresentable {
         func scrollViewDidScroll(_ s: UIScrollView) {
             if isTracking || isDragging || isDecelerating {
                 browser.between = position
+                browser.feelSpaces(position - Double(active), point: 0.5)
             } else if !travelling, laidOut == bounds.size, abs(contentOffset.x - offset(for: active)) > 0.5 {
                 // The system scrolls sideways by itself when a tab is carried near the side; only a finger changes space.
                 contentOffset.x = offset(for: active)
@@ -581,7 +605,7 @@ struct SpacePager: UIViewRepresentable {
 
         private func settle() {
             let i = min(max(Int(position.rounded()), 0), max(0, lists.count - 1))
-            if i != active { Haptic.tap(browser.config.mobile.haptics) }
+            browser.feelSpacesEnd(goes: i != active, changes: i != active)
             active = i
             browser.finishSwipe(to: i)
             refreshPlaces()

@@ -25,7 +25,7 @@ extension Browser {
     }
 
     func dragBegan(_ id: TabID, fromPage: Bool) {
-        Haptic.tap(config.mobile.haptics, .medium)
+        feel(.lift)
         (dragging, draggedFromPage) = (id, fromPage)
     }
 
@@ -71,6 +71,7 @@ struct SpaceDrop: DropDelegate {
 
     func dropEntered(info: DropInfo) {
         withAnimation(Motion.move) { over = index }
+        if !isSpace(info) || moving != index { browser.feel(.snap) }
         if !isSpace(info) { timer.start(0.6) { browser.go(toSpace: index) } }
     }
 
@@ -88,8 +89,9 @@ struct SpaceDrop: DropDelegate {
             guard let from = moving else { return false }
             moving = nil
             withAnimation(Motion.move) { browser.edit { $0.moveSpace(from: from, to: index) } }
-            Haptic.tap(browser.config.mobile.haptics)
+            browser.feel(.drop)
         } else if let id = browser.dragging {
+            browser.feel(.drop)
             browser.leaveSplitIfDraggedOut(id)
             guard let place = browser.state.place(of: id), place.space != index || place.section == .favorites else { return true }
             withAnimation(Motion.move) { browser.move(id, to: place.section == .favorites ? .pinned : place.section, in: index) }
@@ -108,13 +110,18 @@ struct BarDrop: DropDelegate {
     var timer: HoverTimer
     var showTabs: @MainActor () -> Void
 
-    func dropEntered(info: DropInfo) { timer.start(0.4, showTabs) }
+    func dropEntered(info: DropInfo) {
+        timer.start(0.4) {
+            browser.feel(.snap)
+            showTabs()
+        }
+    }
     func dropExited(info: DropInfo) { timer.stop() }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: browser.dragging == nil ? .copy : .move) }
 
     func performDrop(info: DropInfo) -> Bool {
         timer.stop()
-        if let id = browser.dragging { browser.leaveSplitIfDraggedOut(id) } else { browser.take(info.itemProviders(for: [.url, .plainText])) { browser.open($0) } }
+        if let id = browser.dragging { browser.feel(.drop); browser.leaveSplitIfDraggedOut(id) } else { browser.take(info.itemProviders(for: [.url, .plainText])) { browser.open($0) } }
         return true
     }
 }
@@ -151,7 +158,11 @@ struct SplitDrop: View {
 
         func dropUpdated(info: DropInfo) -> DropProposal? {
             let side = (info.location.x < width / 2) != mirrored
-            if leading != side { withAnimation(Motion.space) { leading = side } }
+            if leading != side {
+                // Picked up from the page itself, it's over a side right away.
+                if leading != nil || !browser.draggedFromPage { browser.feel(.snap) }
+                withAnimation(Motion.space) { leading = side }
+            }
             return DropProposal(operation: .move)
         }
 
@@ -297,11 +308,11 @@ struct SidebarPull: UIViewRepresentable {
             case .began:
                 start = browser.sidebarPull ?? (browser.sidebarShown ? 1 : 0)
                 browser.showTabs(false)
+                browser.feelSoon(.threshold)
                 browser.pullSidebar(start)
             case .changed: browser.pullSidebar(min(1, max(0, start + dx)))
             case .ended:
                 let shown = min(1, max(0, start + dx)) + pan.velocity(in: window).x * sign / travel * 0.18 > 0.5
-                if shown != browser.sidebarShown { Haptic.tap(browser.config.mobile.haptics) }
                 browser.slideSidebar(to: shown)
             case .cancelled, .failed: browser.slideSidebar(to: browser.sidebarShown)
             default: break

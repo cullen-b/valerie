@@ -66,6 +66,7 @@ private struct Divider: View {
     @Environment(\.look) private var look
     @Environment(\.layoutDirection) private var direction
     @State private var began: Double?
+    @State private var swipe = Crossing()
 
     var body: some View {
         Capsule().fill(look.text.opacity(began == nil ? 0.35 : 0.8)).frame(width: 5, height: began == nil ? 44 : 60)
@@ -76,7 +77,9 @@ private struct Divider: View {
                 .onChanged { v in
                     let from = began ?? first / room
                     began = from
-                    share = min(1, max(0, from + step(v.translation.width)))
+                    let at = from + step(v.translation.width)
+                    share = min(1, max(0, at))
+                    if swipe.moved(past: ends(at)) { browser.feel(.threshold) }
                 }
                 .onEnded { v in finish((began ?? 0.5) + step(v.translation.width), speed: step(v.velocity.width)) })
             .onTapGesture(count: 2) { settle(0.5) }
@@ -86,21 +89,24 @@ private struct Divider: View {
 
     private func step(_ dx: CGFloat) -> Double { Double((direction == .leftToRight ? dx : -dx) / room) }
 
+    /// So far over that only one page stays.
+    private func ends(_ at: Double) -> Bool { at < 0.16 || at > 0.84 }
+
     private func finish(_ at: Double, speed: Double) {
         began = nil
         let end = at + speed * 0.12
-        if end < 0.16 || end > 0.84 {
+        if swipe.ended(acts: ends(end)) { browser.feel(.threshold) }
+        if ends(end) {
             let stays = end < 0.16 ? pair[1] : pair[0]
             browser.endSplit(stays, showing: stays)
-            share = nil
-            return Haptic.tap(browser.config.mobile.haptics)
+            return share = nil
         }
         settle(abs(at - 0.5) < 0.03 ? 0.5 : min(0.75, max(0.25, at)))
     }
 
     private func settle(_ to: Double) {
         withAnimation(Motion.move) { (browser.device.splitShare, share) = (to, nil) }
-        Haptic.tap(browser.config.mobile.haptics, .soft)
+        browser.feel(.snap)
     }
 }
 

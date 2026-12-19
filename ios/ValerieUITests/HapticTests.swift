@@ -220,8 +220,19 @@ import XCTest
         print("FELT reordering: \(got)")
         XCTAssertEqual(got.first, "lift")
         XCTAssertEqual(got.last, "drop")
-        XCTAssertEqual(got.filter { $0 == "snap" }.count, 2, "one for each row it passed: \(got)")
-        XCTAssertEqual(got.count, 4)
+        let passed = ["bravo", "charlie"].filter { row($0).frame.midY < row("alpha").frame.midY }
+        check(!passed.isEmpty, "it didn’t move")
+        XCTAssertEqual(Array(got.dropFirst().dropLast()), passed.map { _ in "snap" }, "one for each row it passed: \(passed)")
+    }
+
+    func testTiles() throws {
+        try begin(open: [], space: "Mobile")
+        let tiles = app.buttons.matching(identifier: "tile")
+        until("no tiles", 20) { tiles.count > 3 }
+        let got = feel { carry(tiles.element(boundBy: 0), to: tiles.element(boundBy: 2).middle) }
+        print("FELT moving a tile: \(got)")
+        XCTAssertEqual([got.first, got.last], ["lift", "drop"])
+        XCTAssertTrue((1...2).contains(got.count - 2) && got.dropFirst().dropLast().allSatisfy { $0 == "snap" }, "one for each place it passed: \(got)")
     }
 
     func testIntoAFolder() throws {

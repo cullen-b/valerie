@@ -226,7 +226,7 @@ struct PageMenu: View {
         if let id = browser.activeTab, let tab = browser.state.tabs[id], let page = browser.activePage {
             Button("Copy Link", systemImage: "doc.on.doc") { browser.copy(tab.url) }
             Button("Share…", systemImage: "square.and.arrow.up") { page.share() }
-            Button("Find on Page", systemImage: "doc.text.magnifyingglass") { page.web.findInteraction?.presentFindNavigator(showingReplace: false) }
+            Button("Find on Page", systemImage: "doc.text.magnifyingglass") { page.find() }
             if page.canGoForward { Button("Forward", systemImage: "chevron.forward") { page.web.goForward() } }
             Button("Reload", systemImage: "arrow.clockwise") { page.reload() }
             Toggle("Desktop Site", systemImage: "desktopcomputer", isOn: Binding(get: { tab.desktopSite }, set: { browser.setDesktopSite($0, for: id) }))

@@ -145,6 +145,7 @@ private struct Arrange: DropDelegate {
               let to = BrowserState.tileSlot(at: p, in: grid, columns: columns, count: now.count, mirrored: UIView.userInterfaceLayoutDirection(for: .unspecified) == .rightToLeft), to != from else { return DropProposal(operation: .move) }
         now.remove(at: from)
         now.insert(id, at: to)
+        browser.feel(.snap)
         withAnimation(Motion.move) { order = now }
         return DropProposal(operation: .move)
     }
@@ -156,8 +157,8 @@ private struct Arrange: DropDelegate {
         withAnimation(Motion.move) {
             if overBin {
                 browser.remove(id)
-            } else if now != browser.state.tiles(in: space) {
-                browser.edit { $0.move(id, before: at + 1 < now.count ? now[at + 1] : nil, in: .pinned, space: space) }
+            } else {
+                if now != browser.state.tiles(in: space) { browser.edit { $0.move(id, before: at + 1 < now.count ? now[at + 1] : nil, in: .pinned, space: space) } }
                 browser.feel(.drop)
             }
             (order, overBin) = (nil, false)
