@@ -117,6 +117,34 @@ pub struct MobileBarConfig {
     pub hide_on_scroll: bool,
 }
 
+/// Valerie on iPhone and iPad (ios/): the phone reads these from the synced file; here they're only checked.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileConfig {
+    pub space: MobileSpaceConfig,
+    pub bar: MobileBarConfig,
+    pub haptics: bool,
+    pub live_tabs: u32,
+    pub from_other_devices: bool,
+    pub search_suggestions: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileSpaceConfig {
+    pub enabled: bool,
+    pub name: String,
+    pub icon: String,
+    pub theme: ThemeRef,
+    pub position: String,
+    pub archive_after_hours: f64,
+    pub sites: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileBarConfig {
+    pub position: String,
+    pub hide_on_scroll: bool,
+}
+
 /// The Task Manager page: what each tab and Valerie's helper processes cost (`src/task_manager.rs`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskManagerConfig {

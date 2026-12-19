@@ -101,6 +101,51 @@ struct LayoutTests {
         #expect(find(.nextSpace).contains("truetruefalsefalseright"))
     }
 
+    @Test func theSidebarButtonNeverMovesAndThePageResizesOnce() {
+        for size in [CGSize(width: 1210, height: 834), CGSize(width: 951, height: 669), CGSize(width: 669, height: 951)] {
+            func at(_ f: CGFloat, sliding: Bool = false) -> StageLayout { StageLayout(W(size: size, safe: .init(top: 24, bottom: 20), regular: true, sidebar: f, sliding: sliding)) }
+            #expect(at(0).toggle == at(1).toggle && at(1).toggle == at(0.4, sliding: true).toggle)
+            let widths = Set(stride(from: 0, through: 1, by: 0.1).map { at($0, sliding: true).page.width })
+            #expect(widths == [at(0).page.width], "the page slides at full width under your finger")
+            #expect(at(1).page.width < at(0).page.width && at(0.3, sliding: true).page.minX < at(0.6, sliding: true).page.minX)
+            #expect(at(0.5, sliding: true).handle!.midX > at(0.2, sliding: true).handle!.midX && at(0).handle!.width >= 44)
+        }
+    }
+
+    @Test func movingWithoutDragging() {
+        var s = samplePhone()
+        let a = s.open("https://a.com", in: 0), b = s.open("https://b.com", in: 0, onTop: false)
+        let before = s.spaces[0].today
+        #expect(before.first == a && before.last == b)
+        let stuck = s.nudge(a, by: -1), moved = s.nudge(a, by: 1)
+        #expect(!stuck && moved && s.spaces[0].today.firstIndex(of: a) == 1)
+        let folder = s.newFolder("F", in: 0)
+        s.move(a, to: .kept, in: 0, folder: folder)
+        s.move(b, to: .kept, in: 0, folder: folder)
+        let inside = s.nudge(b, by: -1)
+        #expect(inside && BrowserState.ids(in: s.spaces[0].kept) == [b, a])
+    }
+
+    @Test func yourOwnOrderOfSpaces() {
+        var s = samplePhone()
+        s.activeSpace = 3
+        s.moveSpace(from: 3, to: 0)
+        #expect(s.spaces.map(\.name) == ["Mobile", "Personal", "School", "Work"] && s.activeSpace == 0)
+        s.reconcile(with: AppConfig(yaml: "spaces: [{name: Work}, {name: Garden}, {name: Personal}, {name: School}]"))
+        #expect(s.spaces.map(\.name) == ["Mobile", "Personal", "School", "Work", "Garden"], "a new space goes next to its neighbour")
+        s.spaces.append(Space(name: "Private", kind: .private))
+        s.moveSpace(from: 5, to: 0)
+        #expect(s.spaces.last?.kind == .private)
+    }
+
+    @Test func shortcutsComeFromTheSettings() {
+        let c = AppConfig(yaml: #"keybindings: { "CmdOrCtrl+S": null, "CmdOrCtrl+B": toggle_sidebar, "CmdOrCtrl+K CmdOrCtrl+S": sync, "Ctrl+9": {cmd: switch_space, index: 8} }"#)
+        func find(_ r: Shortcut.Command) -> [String] { c.shortcuts.filter { $0.runs == r }.map(\.id) }
+        #expect(find(.sidebar) == ["truefalsefalsefalseb"] && find(.space(8)).count == 1 && find(.sync).count == 1)
+        #expect(find(.newTab) == ["truefalsefalsefalset"] && find(.address) == ["truefalsefalsefalsel"] && find(.lastTab).count == 1)
+        #expect(find(.nextSpace).contains("truetruefalsefalseright"))
+    }
+
     @Test func rowsAndDrops() {
         var s = samplePhone()
         let folder = s.newFolder("Trips", in: 0)

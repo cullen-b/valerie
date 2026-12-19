@@ -180,6 +180,15 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !(1..=20).contains(&c.mobile.live_tabs) {
                 problems.push(format!("mobile: live_tabs is {}; use a number from 1 to 20", c.mobile.live_tabs));
             }
+            if !["first", "last"].contains(&c.mobile.space.position.as_str()) {
+                problems.push(format!("mobile: space.position is {:?}; use first or last", c.mobile.space.position));
+            }
+            if !["auto", "bottom"].contains(&c.mobile.bar.position.as_str()) {
+                problems.push(format!("mobile: bar.position is {:?}; use auto or bottom", c.mobile.bar.position));
+            }
+            if !(1..=20).contains(&c.mobile.live_tabs) {
+                problems.push(format!("mobile: live_tabs is {}; use a number from 1 to 20", c.mobile.live_tabs));
+            }
             if !["site", "tab"].contains(&c.tabs.zoom.as_str()) {
                 problems.push(format!("tabs: zoom is {:?}; use site or tab", c.tabs.zoom));
             }

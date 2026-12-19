@@ -105,6 +105,54 @@ private struct Divider: View {
     }
 }
 
+/// Between two pages: drag it to share the width, all the way over to be left with one page.
+private struct Divider: View {
+    var room: CGFloat
+    var first: CGFloat
+    var pair: [TabID]
+    @Binding var share: Double?
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+    @Environment(\.layoutDirection) private var direction
+    @State private var began: Double?
+
+    var body: some View {
+        Capsule().fill(look.text.opacity(began == nil ? 0.35 : 0.8)).frame(width: 5, height: began == nil ? 44 : 60)
+            .frame(width: 44, height: 112).contentShape(Rectangle())
+            .contentShape(.hoverEffect, Capsule()).hoverEffect(.lift)
+            .animation(Motion.fade, value: began)
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .onChanged { v in
+                    let from = began ?? first / room
+                    began = from
+                    share = min(1, max(0, from + step(v.translation.width)))
+                }
+                .onEnded { v in finish((began ?? 0.5) + step(v.translation.width), speed: step(v.velocity.width)) })
+            .onTapGesture(count: 2) { settle(0.5) }
+            .accessibilityElement().accessibilityLabel("Divider").accessibilityIdentifier("divider").accessibilityValue("\(Int(first / room * 100))%")
+            .accessibilityAdjustableAction { settle(min(0.8, max(0.2, first / room + ($0 == .increment ? 0.1 : -0.1)))) }
+    }
+
+    private func step(_ dx: CGFloat) -> Double { Double((direction == .leftToRight ? dx : -dx) / room) }
+
+    private func finish(_ at: Double, speed: Double) {
+        began = nil
+        let end = at + speed * 0.12
+        if end < 0.16 || end > 0.84 {
+            let stays = end < 0.16 ? pair[1] : pair[0]
+            browser.endSplit(stays, showing: stays)
+            share = nil
+            return Haptic.tap(browser.config.mobile.haptics)
+        }
+        settle(abs(at - 0.5) < 0.03 ? 0.5 : min(0.75, max(0.25, at)))
+    }
+
+    private func settle(_ to: Double) {
+        withAnimation(Motion.move) { (browser.device.splitShare, share) = (to, nil) }
+        Haptic.tap(browser.config.mobile.haptics, .soft)
+    }
+}
+
 /// Offsets that follow the reading direction.
 struct Slide: ViewModifier {
     var x: CGFloat

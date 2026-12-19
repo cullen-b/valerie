@@ -1,0 +1,10 @@
+# acb: begin (managed by acb; edit .acbrules instead)
+.env
+.env.*
+*.env
+!.env.example
+*.pem
+*.key
+id_rsa*
+!/assets/release-signing.pem
+# acb: end
