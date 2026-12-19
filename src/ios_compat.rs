@@ -107,30 +107,86 @@ struct PhoneEdit {
     expected: DeviceTabs,
 }
 
-/// The files the phone sends after edits made while it was offline, closed tabs, or a new sign-in (PhoneEditTests.swift
-/// writes them): none of them may cost this Mac a saved tab that nobody removed.
+/// What `s` would send, as far as merging looks at it.
+fn lists(s: &State) -> Vec<(String, Vec<SyncNode>, Vec<SyncNode>, u64)> {
+    let mut v: Vec<_> = s.spaces.iter().map(|x| (x.name.clone(), s.sync_tree(&x.pinned), s.sync_tree(&x.kept), x.pinned_modified)).collect();
+    v.push(("favorites".into(), s.favorites_tree(), vec![], s.favorites_modified));
+    v
+}
+
+fn lists_of(d: &DeviceTabs) -> Vec<(String, Vec<SyncNode>, Vec<SyncNode>, u64)> {
+    let mut v: Vec<_> = d.spaces.iter().map(|x| (x.name.clone(), x.tree.clone(), x.kept.clone(), x.modified)).collect();
+    v.push(("favorites".into(), d.favorites.clone(), vec![], d.favorites_modified));
+    v
+}
+
+/// This Mac with the lists in `d`: put in through apply_remote, then set back to the times the Mac had (it skips 0).
+fn mac(d: &DeviceTabs) -> State {
+    let mut seed = d.clone();
+    seed.favorites_modified = u64::MAX;
+    let mut s = State::default();
+    for x in &mut seed.spaces {
+        x.modified = u64::MAX;
+        s.spaces.push(Space { name: x.name.clone(), ..Default::default() });
+    }
+    s.apply_remote(&[seed]);
+    for (x, was) in s.spaces.iter_mut().zip(&d.spaces) {
+        x.pinned_modified = was.modified;
+    }
+    s.favorites_modified = d.favorites_modified;
+    assert_eq!(lists(&s), lists_of(d));
+    s
+}
+
+/// The files the phone sends after edits made while it was offline, closed tabs, moves between spaces, spaces renamed or
+/// deleted here, or a new sign-in (PhoneEditTests.swift writes them): none of them may cost this Mac a saved tab that
+/// nobody removed.
 #[test]
 fn keeps_saved_tabs_when_the_phone_edits() {
     let cases: Vec<PhoneEdit> = json("phone-edits.json");
-    assert!(cases.len() >= 14);
+    assert!(cases.len() >= 20);
     for c in cases {
-        // Every tree and time is put in through apply_remote, then set back to the time the Mac had (it skips 0).
-        let mut seed = c.mac.clone();
-        seed.spaces[0].modified = u64::MAX;
-        seed.favorites_modified = u64::MAX;
-        let mut s = State::default();
-        s.spaces.push(Space { name: "Personal".into(), ..Default::default() });
-        s.apply_remote(&[seed]);
-        s.spaces[0].pinned_modified = c.mac.spaces[0].modified;
-        s.favorites_modified = c.mac.favorites_modified;
-        let trees = |s: &State| (s.sync_tree(&s.spaces[0].pinned), s.sync_tree(&s.spaces[0].kept), s.spaces[0].pinned_modified, s.favorites_tree(), s.favorites_modified);
-        let want = |d: &DeviceTabs| (d.spaces[0].tree.clone(), d.spaces[0].kept.clone(), d.spaces[0].modified, d.favorites.clone(), d.favorites_modified);
-        assert_eq!(trees(&s), want(&c.mac), "{}: before", c.name);
+        let mut s = mac(&c.mac);
         s.apply_remote(std::slice::from_ref(&c.phone));
-        assert_eq!(trees(&s), want(&c.expected), "{}", c.name);
-        assert_eq!(s.spaces.len(), 1, "{}", c.name);
+        assert_eq!(lists(&s), lists_of(&c.expected), "{}", c.name);
         assert!(!s.track_changes(), "{}: taking the phone's list isn't an edit of the Mac's own", c.name);
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PhoneMove {
+    start: DeviceTabs,
+    phone_moves: DeviceTabs,
+    mac_edits: DeviceTabs,
+    mac_after: DeviceTabs,
+    phone_repeats: DeviceTabs,
+    end: DeviceTabs,
+}
+
+/// The phone moves a tab from Work to Personal while this Mac sleeps. The Mac wakes and pins something in Personal before its
+/// first sync, so it takes the phone's Work without the tab and keeps its own Personal. The phone then sends the tab again.
+#[test]
+fn a_move_on_the_phone_survives_a_mac_that_slept() {
+    let mut m: PhoneMove = json("phone-move.json");
+    let mut s = mac(&m.start);
+    let quick = s.add_tab(0, "https://quick.example.com/", false);
+    s.tabs.get_mut(&quick).unwrap().title = "Quick".into();
+    s.pin(quick);
+    assert!(s.track_changes());
+    // The Mac stamps its edit with its own clock; the phone's files were made for the time in the fixture.
+    let (stamp, then) = (s.spaces[0].pinned_modified, m.mac_edits.spaces[0].modified);
+    assert!(stamp > then);
+    for d in [&mut m.mac_edits, &mut m.mac_after, &mut m.phone_repeats, &mut m.end] {
+        for x in d.spaces.iter_mut().filter(|x| x.modified >= then) {
+            x.modified = x.modified - then + stamp;
+        }
+    }
+    assert_eq!(lists(&s), lists_of(&m.mac_edits));
+    s.apply_remote(std::slice::from_ref(&m.phone_moves));
+    assert_eq!(lists(&s), lists_of(&m.mac_after), "for now the tab is only on the phone");
+    s.apply_remote(std::slice::from_ref(&m.phone_repeats));
+    assert_eq!(lists(&s), lists_of(&m.end));
 }
 
 #[derive(Deserialize)]
