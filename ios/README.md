@@ -35,9 +35,12 @@ Nothing has been uploaded yet, and nothing is until someone runs the last line h
 3. **Upload**: `ios/scripts/testflight.sh upload --yes-upload`. The build is for testers on your own team only
    (`testFlightInternalTestingOnly`), so Apple doesn't review it first. The first time, Xcode asks Apple for a distribution
    certificate that Apple keeps ("cloud-managed"), because this Mac has none of its own.
-4. **The encryption question.** App Store Connect asks it for each build before anyone can install it. Valerie encrypts synced
-   tabs with libsodium's XChaCha20-Poly1305 and Argon2id, which are published, standard methods but not the ones built
-   into iOS. The answer is a legal statement, so it's the account owner's to make, and no setting here answers it in advance.
+4. **The encryption question.** Valerie encrypts synced tabs with libsodium's XChaCha20-Poly1305 and Argon2id, which are
+   published, standard methods but not the ones built into iOS. The owner answered App Store Connect's questions for build
+   757 on 2026-12-19 ("standard encryption algorithms"), and Apple recorded that the app uses no non-exempt encryption.
+   `ITSAppUsesNonExemptEncryption` in `Config/Info.plist` carries that answer, so later builds aren't asked. It is a legal
+   statement by the account owner: ask them before changing it, and again if the app's encryption changes or it is to be
+   sold in France.
 5. **The tester.** In the app's TestFlight tab, make an internal group with your Apple account in it, then install TestFlight on the phone.
 
 ## Build and run
