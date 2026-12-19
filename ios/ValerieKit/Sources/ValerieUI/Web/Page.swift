@@ -1,0 +1,402 @@
+#if canImport(UIKit)
+import Observation
+import ValerieCore
+import WebKit
+
+/// Why a page couldn't be shown, in words for people.
+struct PageProblem: Equatable {
+    var title: String
+    var detail: String
+    var url: String
+
+    init?(_ e: NSError, url: String) {
+        // Stopped by the person, turned into a download, or handed to another app: not failures.
+        if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return nil }
+        if e.domain == "WebKitErrorDomain", [102, 204, 104].contains(e.code) { return nil }
+        self.url = (e.userInfo[NSURLErrorFailingURLStringErrorKey] as? String) ?? url
+        let site = Routing.site(self.url).isEmpty ? self.url : Routing.site(self.url)
+        switch e.code {
+        case NSURLErrorNotConnectedToInternet, NSURLErrorDataNotAllowed, NSURLErrorInternationalRoamingOff:
+            (title, detail) = ("You’re offline", "Connect to Wi‑Fi or turn on mobile data, then try again.")
+        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+            (title, detail) = ("Can’t find \(site)", "Check the address for typos. If it’s right, the site may be down.")
+        case NSURLErrorTimedOut:
+            (title, detail) = ("\(site) took too long", "The site may be busy, or your connection may be slow.")
+        case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost:
+            (title, detail) = ("Can’t reach \(site)", "The site isn’t answering right now.")
+        case NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateHasUnknownRoot,
+             NSURLErrorServerCertificateNotYetValid, NSURLErrorSecureConnectionFailed, NSURLErrorClientCertificateRejected:
+            (title, detail) = ("\(site) isn’t secure", "Its certificate can’t be trusted, so someone could read or change what you send. Valerie didn’t open it.")
+        case NSURLErrorAppTransportSecurityRequiresSecureConnection:
+            (title, detail) = ("\(site) isn’t secure", "This address only works without encryption.")
+        default:
+            (title, detail) = ("This page didn’t open", e.localizedDescription)
+        }
+    }
+}
+
+/// One loaded tab: its web view and what the interface shows about it. A Page owns its web view for as long as it
+/// lives, so moving between layouts or sizes never reloads anything.
+@Observable final class Page: NSObject {
+    let id: TabID
+    @ObservationIgnored let web: WKWebView
+    @ObservationIgnored weak var browser: Browser?
+    @ObservationIgnored private var watching: [NSKeyValueObservation] = []
+    @ObservationIgnored private var scrolled: CGFloat = 0
+    @ObservationIgnored private var lastY: CGFloat = 0
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var rulesOn = false
+    @ObservationIgnored private var asked: URL?
+    @ObservationIgnored var downloads: [WKDownload: URL] = [:]
+    @ObservationIgnored let began = ContinuousClock.now
+
+    private(set) var progress = 0.0
+    private(set) var loading = false
+    private(set) var canGoBack = false
+    private(set) var canGoForward = false
+    private(set) var secure = true
+    private(set) var problem: PageProblem?
+    /// The page has drawn something, so its saved picture can go.
+    private(set) var painted = false
+    var barHidden = false
+
+    init(id: TabID, web: WKWebView, browser: Browser) {
+        (self.id, self.web, self.browser) = (id, web, browser)
+        super.init()
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.allowsBackForwardNavigationGestures = true
+        web.isFindInteractionEnabled = true
+        web.isInspectable = true
+        web.scrollView.contentInsetAdjustmentBehavior = .always
+        let pull = UIRefreshControl()
+        pull.addAction(UIAction { [weak self, weak pull] _ in
+            self?.reload()
+            pull?.endRefreshing()
+        }, for: .valueChanged)
+        web.scrollView.refreshControl = pull
+        setRules()
+        watch()
+    }
+
+    private func watch() {
+        func on<T>(_ key: KeyPath<WKWebView, T>, _ change: @escaping @MainActor (Page, WKWebView) -> Void) {
+            watching.append(web.observe(key) { [weak self] web, _ in
+                MainActor.assumeIsolated { if let self { change(self, web) } }
+            })
+        }
+        on(\.estimatedProgress) { $0.progress = $1.estimatedProgress }
+        on(\.isLoading) { $0.loading = $1.isLoading }
+        on(\.canGoBack) { $0.canGoBack = $1.canGoBack }
+        on(\.canGoForward) { $0.canGoForward = $1.canGoForward }
+        on(\.hasOnlySecureContent) { $0.secure = $1.hasOnlySecureContent }
+        on(\.title) { p, _ in p.report() }
+        on(\.url) { p, _ in p.report() }
+        watching.append(web.scrollView.observe(\.contentOffset) { [weak self] s, _ in
+            MainActor.assumeIsolated { self?.scroll(s) }
+        })
+    }
+
+    /// Down hides the bar, up brings it back, and it's always there at both ends of a page.
+    private func scroll(_ s: UIScrollView) {
+        let y = s.contentOffset.y + s.adjustedContentInset.top
+        defer { lastY = y }
+        let end = s.contentSize.height + s.adjustedContentInset.top + s.adjustedContentInset.bottom - s.bounds.height
+        guard browser?.config.mobile.hideBarOnScroll == true, end > 240, y > 24, y < end - 24 else {
+            if barHidden { barHidden = false }
+            scrolled = 0
+            return
+        }
+        guard s.isDragging || s.isDecelerating else { return }
+        let d = y - lastY
+        scrolled = d * scrolled < 0 ? d : scrolled + d
+        if scrolled > 28, !barHidden { barHidden = true }
+        if scrolled < -18, barHidden { barHidden = false }
+    }
+
+    private func report() {
+        guard let url = web.url?.absoluteString, url.hasPrefix("http") else { return }
+        browser?.pageChanged(id, url: url, title: web.title ?? "")
+    }
+
+    // MARK: loading
+
+    /// Brings back a page that was put away, or opens it fresh. The saved state is read off the main thread.
+    func start(_ url: String, saved: @escaping @Sendable () -> Data?) {
+        Task {
+            if let data = await Task.detached(operation: saved).value {
+                web.interactionState = data
+                if web.url != nil { return }
+            }
+            load(url)
+        }
+    }
+
+    func load(_ url: String) {
+        guard let u = URL(string: url) ?? URL(string: url.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? "") else {
+            Log.line("page", "an address couldn't be read")
+            return
+        }
+        problem = nil
+        web.load(URLRequest(url: u))
+    }
+
+    func reload() {
+        if let p = problem { return load(p.url) }
+        if web.url == nil, let url = browser?.state.tabs[id]?.url { return load(url) }
+        web.reload()
+    }
+
+    func setRules(for host: String? = nil) {
+        guard let browser else { return }
+        let allowed = browser.config.blockingAllowed.contains { a in host.map { $0 == a || $0.hasSuffix("." + a) } ?? false }
+        let want = browser.config.blockAds && !allowed
+        guard let rules = browser.engine.rules, want != rulesOn else { return }
+        rulesOn = want
+        if want { web.configuration.userContentController.add(rules) } else { web.configuration.userContentController.remove(rules) }
+    }
+
+    /// Saves where this tab is, so it can come back after it's put away or the app closes.
+    func saveSoon() {
+        saving?.cancel()
+        saving = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { self?.save() }
+        }
+    }
+
+    func save() {
+        guard let browser, !browser.isPrivate(id), problem == nil, web.url != nil else { return }
+        browser.store.write(web.interactionState as? Data, "tabs/\(id).state")
+    }
+
+    func picture() async -> UIImage? {
+        guard painted, problem == nil, web.bounds.width > 0, web.window != nil else { return nil }
+        let c = WKSnapshotConfiguration()
+        c.afterScreenUpdates = false
+        return try? await web.takeSnapshot(configuration: c)
+    }
+
+    private func paintedSoon() {
+        guard !painted else { return }
+        Task {
+            // Two frames of the new document, so the saved picture never gives way to a blank page.
+            _ = try? await web.callAsyncJavaScript("await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))", contentWorld: .defaultClient)
+            painted = true
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            painted = true
+        }
+    }
+}
+
+// MARK: - Navigation
+
+extension Page: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        guard let browser, let url = action.request.url else { return decisionHandler(.cancel, preferences) }
+        if browser.state.tabs[id]?.desktopSite == true { preferences.preferredContentMode = .desktop }
+        if action.shouldPerformDownload { return decisionHandler(.download, preferences) }
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard ["http", "https", "about", "data", "blob", "file", "javascript"].contains(scheme) else {
+            decisionHandler(.cancel, preferences)
+            return openElsewhere(url, tapped: action.navigationType == .linkActivated)
+        }
+        guard action.targetFrame?.isMainFrame == true else { return decisionHandler(.allow, preferences) }
+        if browser.config.stripTracking, scheme.hasPrefix("http"), (action.request.httpMethod ?? "GET") == "GET",
+           [.linkActivated, .other].contains(action.navigationType) {
+            let clean = Routing.stripTracking(url.absoluteString, params: browser.config.trackingParams)
+            if clean != url.absoluteString, let u = URL(string: clean), asked != u {
+                asked = u
+                decisionHandler(.cancel, preferences)
+                web.load(URLRequest(url: u))
+                return
+            }
+        }
+        setRules(for: url.host())
+        decisionHandler(.allow, preferences)
+    }
+
+    private func openElsewhere(_ url: URL, tapped: Bool) {
+        func go() {
+            UIApplication.shared.open(url) { [weak self] ok in
+                if !ok { self?.browser?.say("No app on this device opens that link") }
+            }
+        }
+        if tapped { return go() }
+        // A page that jumps to another app on its own has to ask first.
+        let site = Routing.site(web.url?.absoluteString ?? "")
+        let ask = UIAlertController(title: "Leave Valerie?", message: "\(site.isEmpty ? "This page" : site) wants to open another app.", preferredStyle: .alert)
+        ask.addAction(UIAlertAction(title: "Stay Here", style: .cancel))
+        ask.addAction(UIAlertAction(title: "Open App", style: .default) { _ in go() })
+        present(ask)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        decisionHandler(response.canShowMIMEType && !disposition.hasPrefix("attachment") ? .allow : .download)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        problem = nil
+        barHidden = false
+        paintedSoon()
+        report()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        saveSoon()
+        browser?.pageFinished(self)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { fail(error) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { fail(error) }
+
+    private func fail(_ error: any Error) {
+        guard let p = PageProblem(error as NSError, url: browser?.state.tabs[id]?.url ?? "") else { return }
+        problem = p
+        painted = true
+        barHidden = false
+        Log.line("page", "a page didn't load: \((error as NSError).domain) \((error as NSError).code)")
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Log.line("page", "the system closed a page to free memory")
+        if webView.window != nil { webView.reload() } else { browser?.putAway(id) }
+    }
+
+    func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let method = challenge.protectionSpace.authenticationMethod
+        guard [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM].contains(method), challenge.previousFailureCount < 3 else {
+            return (.performDefaultHandling, nil)
+        }
+        let ask = UIAlertController(title: "Sign in to \(challenge.protectionSpace.host)", message: nil, preferredStyle: .alert)
+        ask.addTextField { $0.placeholder = "User name"; $0.textContentType = .username; $0.autocapitalizationType = .none }
+        ask.addTextField { $0.placeholder = "Password"; $0.textContentType = .password; $0.isSecureTextEntry = true }
+        return await withCheckedContinuation { done in
+            ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done.resume(returning: (.cancelAuthenticationChallenge, nil)) })
+            ask.addAction(UIAlertAction(title: "Sign In", style: .default) { _ in
+                done.resume(returning: (.useCredential, URLCredential(user: ask.textFields?[0].text ?? "", password: ask.textFields?[1].text ?? "", persistence: .forSession)))
+            })
+            if !present(ask) { done.resume(returning: (.cancelAuthenticationChallenge, nil)) }
+        }
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { hold(download) }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { hold(download) }
+
+    private func hold(_ download: WKDownload) {
+        download.delegate = self
+        browser?.holdDownload(of: self)
+    }
+}
+
+// MARK: - Windows, dialogs and menus
+
+extension Page: WKUIDelegate {
+    @discardableResult private func present(_ c: UIViewController) -> Bool {
+        guard var top = web.window?.rootViewController else { return false }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        top.present(c, animated: true)
+        return true
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        browser?.openWindow(from: id, configuration: configuration, url: action.request.url?.absoluteString ?? "about:blank")
+    }
+
+    func webViewDidClose(_ webView: WKWebView) { browser?.close(id) }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
+        let a = UIAlertController(title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
+        await withCheckedContinuation { done in
+            a.addAction(UIAlertAction(title: "OK", style: .default) { _ in done.resume() })
+            if !present(a) { done.resume() }
+        }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
+        let a = UIAlertController(title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
+        return await withCheckedContinuation { done in
+            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done.resume(returning: false) })
+            a.addAction(UIAlertAction(title: "OK", style: .default) { _ in done.resume(returning: true) })
+            if !present(a) { done.resume(returning: false) }
+        }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo) async -> String? {
+        let a = UIAlertController(title: frame.securityOrigin.host, message: prompt, preferredStyle: .alert)
+        a.addTextField { $0.text = defaultText }
+        return await withCheckedContinuation { done in
+            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done.resume(returning: nil) })
+            a.addAction(UIAlertAction(title: "OK", style: .default) { _ in done.resume(returning: a.textFields?.first?.text ?? "") })
+            if !present(a) { done.resume(returning: nil) }
+        }
+    }
+
+    func webView(_ webView: WKWebView, contextMenuConfigurationForElement element: WKContextMenuElementInfo, completionHandler: @escaping @MainActor (UIContextMenuConfiguration?) -> Void) {
+        guard let url = element.linkURL, url.scheme?.hasPrefix("http") == true, let browser else { return completionHandler(nil) }
+        completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in self?.linkMenu(url, browser) })
+    }
+
+    private func linkMenu(_ url: URL, _ browser: Browser) -> UIMenu {
+        let link = url.absoluteString
+        func item(_ title: String, _ symbol: String, _ run: @escaping @MainActor () -> Void) -> UIAction {
+            UIAction(title: title, image: UIImage(systemName: symbol)) { _ in run() }
+        }
+        let here = browser.state.place(of: id)?.space ?? browser.state.activeSpace
+        let others = browser.state.spaces.indices.filter { $0 != here }.map { i in
+            UIAction(title: browser.state.spaces[i].name) { _ in browser.open(link, in: i) }
+        }
+        var top: [UIMenuElement] = [item("Open in New Tab", "plus.square.on.square") { browser.open(link, in: here, after: self.id) },
+                   item("Open in Background", "square.stack") { browser.open(link, in: here, after: self.id, activate: false) }]
+        if browser.canSplit { top.append(item("Open Beside This Page", "rectangle.split.2x1") { browser.openBeside(link, of: self.id) }) }
+        if !others.isEmpty { top.append(UIMenu(title: "Open in Another Space", image: UIImage(systemName: "square.on.circle"), children: others)) }
+        let share = [item("Copy Link", "doc.on.doc") { browser.copy(link) },
+                     item("Share…", "square.and.arrow.up") { self.present(Page.shareSheet([url], from: self.web)) }]
+        return UIMenu(title: Routing.site(link), children: [UIMenu(options: .displayInline, children: top), UIMenu(options: .displayInline, children: share)])
+    }
+
+    static func shareSheet(_ items: [Any], from view: UIView) -> UIActivityViewController {
+        let c = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        c.popoverPresentationController?.sourceView = view
+        c.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 60, width: 1, height: 1)
+        return c
+    }
+
+    func share() {
+        if let url = web.url { present(Page.shareSheet([url], from: web)) }
+    }
+}
+
+// MARK: - Downloads
+
+extension Page: WKDownloadDelegate {
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
+        let folder = URL.documentsDirectory, name = suggestedFilename.replacingOccurrences(of: "/", with: "-") as NSString
+        var file = folder.appending(path: name as String), n = 2
+        while FileManager.default.fileExists(atPath: file.path) {
+            file = folder.appending(path: "\(name.deletingPathExtension) \(n)" + (name.pathExtension.isEmpty ? "" : "." + name.pathExtension))
+            n += 1
+        }
+        downloads[download] = file
+        browser?.say("Downloading \(file.lastPathComponent)")
+        return file
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let file = downloads.removeValue(forKey: download) else { return }
+        browser?.letGo(of: self)
+        browser?.say("Saved \(file.lastPathComponent) to Files", action: ("Open", { [weak browser] in browser?.preview = file }))
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        let file = downloads.removeValue(forKey: download)
+        browser?.letGo(of: self)
+        browser?.say("Couldn’t download \(file?.lastPathComponent ?? "that file")")
+        Log.line("download", "failed: \((error as NSError).domain) \((error as NSError).code)")
+    }
+}
+#endif

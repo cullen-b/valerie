@@ -1,0 +1,91 @@
+import Foundation
+
+/// The device file's shapes (src/sync.rs). Missing fields read as empty, as serde's defaults do on the desktop.
+public struct SyncedTab: Codable, Sendable, Equatable, Hashable {
+    public var title: String
+    public var url: String
+    public init(title: String, url: String) { (self.title, self.url) = (title, url) }
+}
+
+public indirect enum SyncNode: Codable, Sendable, Equatable {
+    case tab(title: String, url: String, customTitle: String?)
+    case folder(name: String, children: [SyncNode])
+
+    private enum Key: String, CodingKey { case type, title, url, custom_title, name, children }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        switch try c.decode(String.self, forKey: .type) {
+        case "folder":
+            self = .folder(name: try c.decode(String.self, forKey: .name), children: try c.decode([SyncNode].self, forKey: .children))
+        default:
+            self = .tab(title: try c.decode(String.self, forKey: .title), url: try c.decode(String.self, forKey: .url),
+                        customTitle: try c.decodeIfPresent(String.self, forKey: .custom_title))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        switch self {
+        case .tab(let title, let url, let custom):
+            try c.encode("tab", forKey: .type)
+            try c.encode(title, forKey: .title)
+            try c.encode(url, forKey: .url)
+            try c.encode(custom, forKey: .custom_title)
+        case .folder(let name, let children):
+            try c.encode("folder", forKey: .type)
+            try c.encode(name, forKey: .name)
+            try c.encode(children, forKey: .children)
+        }
+    }
+}
+
+public struct SyncedSpace: Codable, Sendable, Equatable {
+    public var name: String
+    public var pinned: [SyncedTab]
+    public var tabs: [SyncedTab]
+    public var tree: [SyncNode]
+    public var kept: [SyncNode]
+    public var modified: Int
+
+    public init(name: String, pinned: [SyncedTab] = [], tabs: [SyncedTab] = [], tree: [SyncNode] = [], kept: [SyncNode] = [], modified: Int = 0) {
+        (self.name, self.pinned, self.tabs, self.tree, self.kept, self.modified) = (name, pinned, tabs, tree, kept, modified)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        pinned = try c.decodeIfPresent([SyncedTab].self, forKey: .pinned) ?? []
+        tabs = try c.decodeIfPresent([SyncedTab].self, forKey: .tabs) ?? []
+        tree = try c.decodeIfPresent([SyncNode].self, forKey: .tree) ?? []
+        kept = try c.decodeIfPresent([SyncNode].self, forKey: .kept) ?? []
+        modified = try c.decodeIfPresent(Int.self, forKey: .modified) ?? 0
+    }
+}
+
+public struct DeviceTabs: Codable, Sendable, Equatable {
+    public var device: String
+    public var id: String
+    public var updated: Int
+    public var spaces: [SyncedSpace]
+    public var favorites: [SyncNode]
+    public var favorites_modified: Int
+    /// The Mobile space's saved sites. Only phones write and read it; the desktop skips fields it doesn't know.
+    public var mobile: SyncedSpace?
+
+    public init(device: String, id: String, updated: Int, spaces: [SyncedSpace], favorites: [SyncNode] = [], favoritesModified: Int = 0, mobile: SyncedSpace? = nil) {
+        (self.device, self.id, self.updated, self.spaces) = (device, id, updated, spaces)
+        (self.favorites, favorites_modified, self.mobile) = (favorites, favoritesModified, mobile)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        device = try c.decode(String.self, forKey: .device)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        updated = try c.decodeIfPresent(Int.self, forKey: .updated) ?? 0
+        spaces = try c.decode([SyncedSpace].self, forKey: .spaces)
+        favorites = try c.decodeIfPresent([SyncNode].self, forKey: .favorites) ?? []
+        favorites_modified = try c.decodeIfPresent(Int.self, forKey: .favorites_modified) ?? 0
+        mobile = (try? c.decodeIfPresent(SyncedSpace.self, forKey: .mobile)) ?? nil
+    }
+}

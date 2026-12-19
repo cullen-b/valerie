@@ -8,7 +8,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "site/**", ".github/workflows/pages.yml"]
+    paths-ignore: ["**.md", "site/**", "ios/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
     inputs:
       skip_macos26_smoke:

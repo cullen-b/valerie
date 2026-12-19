@@ -1,0 +1,146 @@
+import Foundation
+
+public enum ThemeRef: Sendable, Equatable {
+    case named(String)
+    case inline(Theme)
+}
+
+public struct SpaceConfig: Sendable, Equatable {
+    public var name: String
+    public var profile: String?
+    public var theme: ThemeRef?
+    public var icon: String?
+    var settings: YAMLValue = .null
+}
+
+public struct Route: Sendable, Equatable {
+    public var pattern: String
+    public var space: String
+    public init(pattern: String, space: String) { (self.pattern, self.space) = (pattern, space) }
+}
+
+/// The `mobile:` section: settings the phone reads and the desktop ignores.
+public struct MobileConfig: Sendable, Equatable {
+    public enum Position: String, Sendable { case first, last }
+    public enum Bar: String, Sendable { case auto, bottom }
+    public var spaceEnabled = true
+    public var spaceName = "Mobile"
+    public var spaceIcon = "●"
+    public var spaceTheme: ThemeRef? = .named("rose")
+    public var spacePosition = Position.last
+    public var spaceArchiveAfterHours = 6.0
+    public var spaceSites: [String] = []
+    public var bar = Bar.auto
+    public var hideBarOnScroll = true
+    public var haptics = true
+    public var liveTabs = 4
+    public var fromOtherDevices = true
+    public var searchSuggestions = true
+}
+
+/// Valerie's settings as the phone uses them: the shared defaults with the synced config.yaml on top.
+public struct AppConfig: Sendable, Equatable {
+    public private(set) var raw: YAMLValue
+    public private(set) var searchEngine: String
+    public private(set) var newTabURL: String
+    public private(set) var startPage: String
+    public private(set) var archiveAfterHours: Double
+    public private(set) var stripTracking: Bool
+    public private(set) var trackingParams: [String]
+    public private(set) var spaces: [SpaceConfig]
+    public private(set) var routes: [Route]
+    public private(set) var themes: [String: Theme]
+    public private(set) var blockAds: Bool
+    public private(set) var blockingAllowed: [String]
+    public private(set) var syncEncrypted: Bool
+    public private(set) var syncDelaySeconds: Double
+    public private(set) var mobile: MobileConfig
+
+    public static let standard = AppConfig(yaml: "")
+
+    private static let base = (try? YAMLValue(yaml: Defaults.yaml)) ?? .map([:])
+
+    /// A file that can't be read at all leaves the defaults in place: a typo made on the Mac must not break the phone.
+    public init(yaml: String) {
+        let user: YAMLValue
+        do { user = try YAMLValue(yaml: yaml) } catch {
+            Log.line("config", "couldn't read the synced settings, using the defaults: \(error)")
+            user = .null
+        }
+        self.init(raw: user.map == nil ? Self.base : Self.base.merging(user))
+    }
+
+    init(raw: YAMLValue) {
+        let d = Self.base
+        func pick<T>(_ path: [String], _ get: (YAMLValue) -> T?) -> T? {
+            get(path.reduce(raw) { $0[$1] }) ?? get(path.reduce(d) { $0[$1] })
+        }
+        self.raw = raw
+        searchEngine = pick(["search_engine"]) { $0.string.flatMap { $0.contains("%s") ? $0 : nil } } ?? "https://www.google.com/search?q=%s"
+        newTabURL = pick(["new_tab_url"], \.string) ?? ""
+        startPage = pick(["start_page"], \.string) ?? "logo"
+        archiveAfterHours = max(0, pick(["tabs", "archive_after_hours"], \.double) ?? 24)
+        stripTracking = pick(["privacy", "strip_tracking"], \.bool) ?? true
+        trackingParams = pick(["privacy", "tracking_params"], \.strings) ?? []
+        blockAds = pick(["content_blocking", "enabled"], \.bool) ?? true
+        blockingAllowed = pick(["content_blocking", "allow"], \.strings) ?? []
+        syncEncrypted = pick(["sync", "encrypt"], \.bool) ?? true
+        syncDelaySeconds = max(1, pick(["sync", "delay_seconds"], \.double) ?? 10)
+
+        var themes: [String: Theme] = [:]
+        for (name, t) in raw["themes"].map ?? [:] { themes[name] = Theme(t) }
+        self.themes = themes
+
+        func themeRef(_ y: YAMLValue) -> ThemeRef? { y.string.map(ThemeRef.named) ?? Theme(y).map(ThemeRef.inline) }
+        func spaceList(_ y: YAMLValue) -> [SpaceConfig] {
+            var seen = Set<String>()
+            return (y.list ?? []).compactMap { s in
+                guard let name = s["name"].string, !name.isEmpty, seen.insert(name).inserted else { return nil }
+                return SpaceConfig(name: name, profile: s["profile"].string, theme: themeRef(s["theme"]), icon: s["icon"].string, settings: s["settings"])
+            }
+        }
+        let configured = spaceList(raw["spaces"])
+        spaces = configured.isEmpty ? spaceList(d["spaces"]) : configured
+        routes = (raw["routes"].list ?? []).compactMap { r in
+            guard let m = r["match"].string, let s = r["space"].string else { return nil }
+            return Route(pattern: m, space: s)
+        }
+
+        var m = MobileConfig()
+        m.spaceEnabled = pick(["mobile", "space", "enabled"], \.bool) ?? m.spaceEnabled
+        m.spaceName = pick(["mobile", "space", "name"]) { $0.string.flatMap { $0.isEmpty ? nil : $0 } } ?? m.spaceName
+        m.spaceIcon = pick(["mobile", "space", "icon"], \.string) ?? m.spaceIcon
+        m.spaceTheme = pick(["mobile", "space", "theme"], themeRef) ?? m.spaceTheme
+        m.spacePosition = pick(["mobile", "space", "position"]) { $0.string.flatMap(MobileConfig.Position.init) } ?? m.spacePosition
+        m.spaceArchiveAfterHours = max(0, pick(["mobile", "space", "archive_after_hours"], \.double) ?? m.spaceArchiveAfterHours)
+        m.spaceSites = pick(["mobile", "space", "sites"], \.strings) ?? []
+        m.bar = pick(["mobile", "bar", "position"]) { $0.string.flatMap(MobileConfig.Bar.init) } ?? m.bar
+        m.hideBarOnScroll = pick(["mobile", "bar", "hide_on_scroll"], \.bool) ?? m.hideBarOnScroll
+        m.haptics = pick(["mobile", "haptics"], \.bool) ?? m.haptics
+        m.liveTabs = min(20, max(1, Int(pick(["mobile", "live_tabs"], \.double) ?? Double(m.liveTabs))))
+        m.fromOtherDevices = pick(["mobile", "from_other_devices"], \.bool) ?? m.fromOtherDevices
+        m.searchSuggestions = pick(["mobile", "search_suggestions"], \.bool) ?? m.searchSuggestions
+        mobile = m
+    }
+
+    /// These settings with one space's own `settings` on top (`Config::for_space` on the desktop).
+    public func forSpace(_ name: String) -> AppConfig {
+        guard let over = spaces.first(where: { $0.name == name })?.settings, over.map != nil else { return self }
+        return AppConfig(raw: raw.merging(over))
+    }
+
+    public func theme(_ ref: ThemeRef?) -> Theme {
+        switch ref {
+        case .inline(let t): t
+        case .named(let n): themes[n] ?? Theme.preset(n) ?? .midnight
+        case nil: .midnight
+        }
+    }
+
+    /// The look of the space at `index` (`theme_for` on the desktop): its own, else the next preset in turn.
+    public func theme(forSpace name: String, at index: Int) -> Theme {
+        if let ref = spaces.first(where: { $0.name == name })?.theme { return theme(ref) }
+        let names = Defaults.presets.map(\.name) + themes.keys.sorted()
+        return theme(.named(names[index % names.count]))
+    }
+}

@@ -1,0 +1,167 @@
+import Foundation
+import Testing
+@testable import ValerieCore
+
+struct ConfigTests {
+    @Test func standardSettings() {
+        let c = AppConfig.standard
+        #expect(c.spaces.map(\.name) == ["Personal", "School", "Work"])
+        #expect(c.spaces[0].icon == "✦")
+        #expect(c.theme(forSpace: "School", at: 1).accent == RGB(hex: "#5fd39a"))
+        #expect(c.mobile.spaceIcon == "●" && c.mobile.spaceSites.count == 6 && c.mobile.liveTabs == 4)
+        #expect(c.trackingParams.contains("utm_*"))
+        #expect(c.searchEngine.contains("%s"))
+    }
+
+    @Test func syncedSettingsWinAndOddOnesAreIgnored() {
+        let c = AppConfig(yaml: """
+        spaces: [{"name":"Home","icon":"⌂","theme":{"mode":"light","background":["#e8e8e8","#d6d6d6"],"accent":"#6b6b6b","foreground":"#1f1f1f"},
+                  "settings":{"search_engine":"https://kagi.com/search?q=%s","tabs":{"archive_after_hours":2}}},
+                 {"name":"Two","theme":"mine"},{"name":"Home"},{"icon":"?"},{"name":"on"}]
+        themes: { mine: { background: ["#102030"], accent: "#fff" } }
+        some_future_key: { deep: [1, 2] }
+        tabs: { archive_after_hours: "soon" }
+        mobile: { space: { name: "", position: middle, theme: mine }, live_tabs: 900, haptics: no thanks }
+        routes: [{ match: "a.com", space: Home }, { nonsense: 1 }]
+        """)
+        #expect(c.spaces.map(\.name) == ["Home", "Two", "on"])
+        #expect(c.theme(forSpace: "Home", at: 0).light)
+        #expect(c.theme(forSpace: "Two", at: 1).bg2 == RGB(hex: "#102030"))
+        #expect(c.archiveAfterHours == 24 && c.forSpace("Home").archiveAfterHours == 2)
+        #expect(c.forSpace("Home").searchEngine.contains("kagi") && c.forSpace("Two").searchEngine.contains("google"))
+        #expect(c.mobile.spaceName == "Mobile" && c.mobile.spacePosition == .last && c.mobile.liveTabs == 20 && c.mobile.haptics)
+        #expect(c.routes == [Route(pattern: "a.com", space: "Home")])
+        #expect(AppConfig(yaml: "spaces: [oops").spaces.count == 3)
+        #expect(AppConfig(yaml: "just words").spaces.count == 3)
+    }
+}
+
+struct StateTests {
+    @Test func spacesFollowTheSettings() {
+        var s = samplePhone()
+        #expect(s.spaces.map(\.name) == ["Personal", "School", "Work", "Mobile"])
+        #expect(s.spaces[3].pinned.count == 6)
+        s.reconcile(with: AppConfig(yaml: "spaces: [{name: Work}, {name: New}]\nmobile: {space: {position: first, name: Pocket}}"))
+        // School was empty and goes; Personal holds tabs and stays.
+        #expect(s.spaces.map(\.name) == ["Pocket", "Work", "New", "Personal"])
+        #expect(s.spaces[s.activeSpace].kind == .mobile)
+        s.reconcile(with: AppConfig(yaml: "mobile: {space: {enabled: false}}"))
+        #expect(!s.spaces.contains { $0.kind == .mobile })
+        s.reconcile(with: .standard)
+        #expect(s.spaces.last?.pinned.count == 6 && s.spaces.last?.today.count == 1)
+    }
+
+    @Test func movingAndFolders() {
+        var s = samplePhone()
+        let folder = s.newFolder("Reading", in: 0), a = s.open("https://a.com", in: 0), b = s.open("https://b.com", in: 0)
+        s.move(a, to: .kept, in: 0, folder: folder)
+        s.move(b, to: .kept, in: 0, at: 0, folder: folder)
+        #expect(BrowserState.ids(in: s.spaces[0].kept) == [b, a])
+        s.setFolder(folder, open: false)
+        #expect(BrowserState.ids(in: s.spaces[0].kept, onlyOpen: true).isEmpty)
+        s.move(folder, to: .pinned, in: 1)
+        #expect(BrowserState.ids(in: s.spaces[1].pinned) == [b, a] && s.spaces[0].kept.isEmpty)
+        s.move(folder, to: .today, in: 0)
+        #expect(BrowserState.ids(in: s.spaces[1].pinned) == [b, a], "a folder can't be a Today tab")
+        s.rename(a, to: " Alpha ")
+        #expect(s.tabs[a]?.displayTitle == "Alpha")
+        s.close(folder)
+        #expect(s.tabs[a] == nil && s.closed.count == 2)
+    }
+
+    @Test func closingReopeningAndArchiving() {
+        var s = samplePhone()
+        let a = s.open("https://a.com", title: "A", in: 0), b = s.open("https://b.com", title: "B", in: 0)
+        s.tabs[a]?.lastActive = 100
+        s.close(b)
+        #expect(s.spaces[0].active != b && s.closed.first?.tab.title == "B")
+        let again = s.reopenClosed()!
+        #expect(s.tabs[again]?.url == "https://b.com" && s.spaces[0].active == again)
+        let mobile = s.spaces.firstIndex { $0.kind == .mobile }!
+        let m = s.spaces[mobile].today[0], now = BrowserState.now()
+        s.tabs[m]?.lastActive = now - 7 * 3600
+        s.tabs[a]?.lastActive = now - 7 * 3600
+        var archived = s.archiveOldTabs(config: .standard, now: now)
+        #expect(archived == [m], "Mobile tabs go sooner")
+        s.activate(a)
+        s.tabs[a]?.lastActive = 0
+        archived = s.archiveOldTabs(config: .standard, now: now)
+        #expect(!archived.contains(a), "never the one on screen")
+    }
+
+    @Test func privateTabsAreNeverSavedOrSynced() {
+        var s = samplePhone()
+        s.spaces.append(Space(name: "Private", kind: .private))
+        s.open("https://secret.example.com/", in: s.spaces.count - 1)
+        let saved = String(decoding: try! JSONEncoder().encode(s.withoutPrivateTabs), as: UTF8.self)
+        let sent = String(decoding: try! JSONEncoder().encode(s.deviceTabs(name: "x", id: "y")), as: UTF8.self)
+        #expect(!saved.contains("secret.example.com") && !sent.contains("secret.example.com") && !sent.contains("Private"))
+        s.close(s.spaces.last!.today[0])
+        #expect(!s.closed.contains { $0.tab.url.contains("secret") })
+    }
+
+    @Test func onlyRealEditsCount() {
+        var s = samplePhone()
+        let t = s.spaces[0].pinnedModified
+        let pinned = BrowserState.ids(in: s.spaces[0].pinned)[0]
+        s.tabs[pinned]?.title = "Another title"
+        s.tabs[pinned]?.url = "https://elsewhere.example.com/"
+        var changed = s.trackChanges(now: t + 10)
+        #expect(!changed && s.spaces[0].pinnedModified == t)
+        s.rename(pinned, to: "Mine")
+        changed = s.trackChanges(now: t + 10)
+        #expect(changed && s.spaces[0].pinnedModified == t + 10)
+    }
+
+    @Test func twoPhonesShareTheMobileSpace() {
+        let a = samplePhone()
+        var b = BrowserState()
+        b.reconcile(with: .standard)
+        b.trackChanges(now: 1)
+        var edited = a
+        let site = edited.open("https://tile.example.com/", in: 3)
+        edited.move(site, to: .pinned, in: 3, at: 0)
+        edited.trackChanges(now: 1_765_001_000)
+        b.applyRemote([a.deviceTabs(name: "a", id: "a"), edited.deviceTabs(name: "c", id: "c")])
+        #expect(b.syncTree(b.spaces[3].pinned) == edited.syncTree(edited.spaces[3].pinned) && b.spaces[3].pinned.count == 7)
+    }
+
+    @Test func aNewPhoneJoinsInsteadOfReplacing() {
+        var phone = samplePhone()
+        let mac = DeviceTabs(device: "Mac", id: "m", updated: 9, spaces: [SyncedSpace(name: "Personal", tree: [node("Mail"), node("New")], kept: [node("Docs")], modified: 50)])
+        phone.joinRemote([mac])
+        #expect(phone.syncTree(phone.spaces[0].pinned).count == 2, "the same site isn't added twice")
+        var other = samplePhone()
+        other.joinRemote([DeviceTabs(device: "Mac", id: "m", updated: 9, spaces: [SyncedSpace(name: "Personal", tree: [node("Mail")], modified: 50)])])
+        #expect(BrowserState.ids(in: other.spaces[0].pinned).compactMap { other.tabs[$0]?.url } == ["https://mail.example.com/", "https://new.example.com/"])
+        #expect(other.spaces[0].pinnedModified > 50, "and the Mac takes the joined list")
+    }
+}
+
+struct CommandBarTests {
+    @Test func bestMatchesFirst() {
+        let items = [CommandItem(kind: .history, title: "GitHub", url: "https://github.com/", visits: 40), CommandItem(kind: .tab(1), title: "Pull requests", url: "https://github.com/pulls"),
+                     CommandItem(kind: .synced(device: "Mac"), title: "GitHub", url: "https://github.com/"), CommandItem(kind: .saved(2), title: "Mail", url: "https://mail.example.com/")]
+        let r = CommandSearch(items).results(for: "git")
+        #expect(r.map(\.kind) == [.go(isAddress: false), .history, .tab(1)])
+        #expect(CommandSearch(items).results(for: "github.com").first?.kind == .go(isAddress: true))
+        #expect(CommandSearch(items).results(for: "").count == 4)
+    }
+
+    @Test func suggestionsComeFromYourEngine() {
+        #expect(Suggestions.endpoint(for: "https://www.google.com/search?q=%s", query: "a b")?.absoluteString == "https://suggestqueries.google.com/complete/search?client=firefox&q=a+b")
+        #expect(Suggestions.endpoint(for: "https://example.com/?q=%s", query: "a") == nil)
+        #expect(Suggestions.parse(Data(#"["a",["a one","a two"],[]]"#.utf8)) == ["a one", "a two"])
+    }
+
+    @Test func historyCountsVisits() {
+        var h = History()
+        h.visit("https://a.com", title: "", now: 100)
+        h.visit("https://a.com", title: "A", now: 101)
+        h.visit("https://b.com", title: "B", now: 200)
+        h.visit("https://a.com", title: "", now: 900)
+        #expect(h.entries.map(\.url) == ["https://a.com", "https://b.com"] && h.entries[0].visits == 2 && h.entries[0].title == "A")
+        h.visit("about:blank", title: "", now: 1)
+        #expect(h.entries.count == 2)
+    }
+}

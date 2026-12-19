@@ -1,0 +1,60 @@
+{
+  "device": "Test Mac",
+  "id": "0123456789ab",
+  "updated": 1,
+  "spaces": [
+    {
+      "name": "Personal",
+      "pinned": [
+        {
+          "title": "Mail",
+          "url": "https://mail.example.com/"
+        }
+      ],
+      "tabs": [
+        {
+          "title": "Ünïcode — ☕",
+          "url": "https://example.com/?q=a+b#c"
+        }
+      ],
+      "tree": [
+        {
+          "type": "tab",
+          "title": "Mail",
+          "url": "https://mail.example.com/",
+          "custom_title": null
+        },
+        {
+          "type": "folder",
+          "name": "Reading",
+          "children": [
+            {
+              "type": "tab",
+              "title": "News",
+              "url": "https://news.example.com/",
+              "custom_title": null
+            }
+          ]
+        }
+      ],
+      "kept": [
+        {
+          "type": "tab",
+          "title": "Docs",
+          "url": "https://docs.example.com/",
+          "custom_title": "My docs"
+        }
+      ],
+      "modified": 1765000000
+    }
+  ],
+  "favorites": [
+    {
+      "type": "tab",
+      "title": "Fav",
+      "url": "https://fav.example.com/",
+      "custom_title": null
+    }
+  ],
+  "favorites_modified": 1765000001
+}

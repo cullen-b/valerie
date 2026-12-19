@@ -1,0 +1,189 @@
+import CryptoKit
+import Foundation
+
+/// The few GitHub calls sync needs. The token only ever goes in the Authorization header.
+public struct GitHubAPI: Sendable {
+    let token: String
+    let session: URLSession
+
+    public init(token: String, session: URLSession = GitHubAPI.defaultSession) { (self.token, self.session) = (token, session) }
+
+    public static let defaultSession: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 20
+        c.urlCache = nil
+        return URLSession(configuration: c)
+    }()
+
+    func send(_ method: String, _ path: String, accept: String = "application/vnd.github+json", etag: String? = nil, body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
+        var r = URLRequest(url: URL(string: "https://api.github.com" + path)!)
+        r.httpMethod = method
+        r.httpBody = body
+        r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        r.setValue(accept, forHTTPHeaderField: "Accept")
+        r.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        r.setValue("Valerie", forHTTPHeaderField: "User-Agent")
+        if let etag { r.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        do {
+            let (data, response) = try await session.data(for: r)
+            return (data, response as! HTTPURLResponse)
+        } catch let e as URLError where e.code != .cancelled {
+            throw SyncProblem.offline
+        }
+    }
+
+    static func problem(_ response: HTTPURLResponse) -> SyncProblem {
+        switch response.statusCode {
+        case 401: .signedOut
+        case 403 where response.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0" || response.value(forHTTPHeaderField: "retry-after") != nil, 429: .rateLimited
+        case 403, 404: .notFound
+        case 409, 422: .busy
+        default: .server(response.statusCode)
+        }
+    }
+
+    func get(_ path: String, accept: String = "application/vnd.github+json") async throws -> Data {
+        let (data, r) = try await send("GET", path, accept: accept)
+        guard r.statusCode == 200 else { throw Self.problem(r) }
+        return data
+    }
+
+    public struct Repo: Decodable, Sendable, Identifiable, Hashable {
+        public var full_name: String
+        public var `private`: Bool
+        public var id: String { full_name }
+    }
+
+    /// Private repos this sign-in can open, the one named like a sync repo first.
+    public func repos() async throws -> [Repo] {
+        let all = try JSONDecoder().decode([Repo].self, from: await get("/user/repos?per_page=100&sort=pushed"))
+        return all.filter(\.private).sorted { a, b in a.full_name.hasSuffix("/valerie-sync") && !b.full_name.hasSuffix("/valerie-sync") }
+    }
+}
+
+/// Sync through the desktop's private GitHub repo. Only files whose SHA changed are downloaded.
+public actor GitHubSyncBackend: SyncBackend {
+    private struct Entry: Codable { var path: String; var type: String; var sha: String }
+    private struct Tree: Codable { var tree: [Entry] }
+
+    private let api: GitHubAPI
+    private let repo: String
+    private let branch: String
+    private let cache: URL
+    private var head: (etag: String, tree: Tree)?
+    private var shas: [String: String] = [:]
+
+    /// - Parameter repo: "owner/name".
+    public init(api: GitHubAPI, repo: String, branch: String = "main", cache: URL) {
+        (self.api, self.repo, self.branch, self.cache) = (api, repo, branch, cache)
+        try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+    }
+
+    public func read() async throws -> SyncFiles {
+        let root = try await headTree()
+        var wanted = root.tree.filter { $0.type == "blob" && ["config.yaml", Crypt.keyFileName].contains($0.path) }
+        if let devices = root.tree.first(where: { $0.path == "devices" && $0.type == "tree" }) {
+            let sub = try JSONDecoder().decode(Tree.self, from: await cached(devices.sha) { try await self.api.get("/repos/\(self.repo)/git/trees/\(devices.sha)") })
+            wanted += sub.tree.filter { $0.type == "blob" && !$0.path.hasSuffix(".passwords.enc") }.map { Entry(path: "devices/" + $0.path, type: $0.type, sha: $0.sha) }
+        }
+        var out: SyncFiles = [:]
+        shas = [:]
+        try await withThrowingTaskGroup(of: (String, Data).self) { group in
+            for e in wanted {
+                shas[e.path] = e.sha
+                group.addTask {
+                    (e.path, try await self.cached(e.sha) { try await self.api.get("/repos/\(self.repo)/git/blobs/\(e.sha)", accept: "application/vnd.github.raw+json") })
+                }
+            }
+            for try await (path, data) in group { out[path] = data }
+        }
+        dropCache(keeping: Set(wanted.map(\.sha) + root.tree.filter { $0.path == "devices" }.map(\.sha)))
+        return out
+    }
+
+    /// The branch as it is right now: the desktop sometimes replaces the repo's history, so nothing is assumed.
+    private func headTree() async throws -> Tree {
+        let (data, r) = try await api.send("GET", "/repos/\(repo)/git/trees/\(branch)", etag: head?.etag)
+        if r.statusCode == 304, let head { return head.tree }
+        guard r.statusCode == 200 else { throw GitHubAPI.problem(r) }
+        let tree = try JSONDecoder().decode(Tree.self, from: data)
+        head = r.value(forHTTPHeaderField: "ETag").map { ($0, tree) }
+        return tree
+    }
+
+    // Git objects never change under a SHA, so a saved copy is always right.
+    private func cached(_ sha: String, _ fetch: @Sendable () async throws -> Data) async throws -> Data {
+        let file = cache.appending(path: sha)
+        if let d = try? Data(contentsOf: file) { return d }
+        let d = try await fetch()
+        try? d.write(to: file, options: .atomic)
+        return d
+    }
+
+    private func dropCache(keeping: Set<String>) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: cache.path)) ?? [] where !keeping.contains(name) {
+            try? FileManager.default.removeItem(at: cache.appending(path: name))
+        }
+    }
+
+    public func write(_ path: String, _ data: Data, message: String) async throws {
+        struct Body: Encodable { var message, content, branch: String; var sha: String? }
+        struct Found: Decodable { var sha: String }
+        struct Put: Decodable { var content: Found }
+        for attempt in 1...4 {
+            let body = try JSONEncoder().encode(Body(message: message, content: data.base64EncodedString(), branch: branch, sha: shas[path]))
+            let (reply, r) = try await api.send("PUT", "/repos/\(repo)/contents/\(path)", body: body)
+            if r.statusCode == 200 || r.statusCode == 201 {
+                shas[path] = (try? JSONDecoder().decode(Put.self, from: reply))?.content.sha
+                head = nil
+                return
+            }
+            guard r.statusCode == 409 || r.statusCode == 422 else { throw GitHubAPI.problem(r) }
+            // The file or the branch moved meanwhile: look up this phone's own file again and retry.
+            try await Task.sleep(for: .milliseconds(150 * attempt * attempt))
+            let (found, f) = try await api.send("GET", "/repos/\(repo)/contents/\(path)?ref=\(branch)")
+            shas[path] = f.statusCode == 200 ? try JSONDecoder().decode(Found.self, from: found).sha : nil
+        }
+        throw SyncProblem.busy
+    }
+}
+
+/// GitHub's device flow: show a code, wait while the person approves Valerie in a browser.
+public struct GitHubDeviceFlow: Sendable {
+    public struct Code: Decodable, Sendable { public var user_code, verification_uri: String; var device_code: String; var interval: Int?; var expires_in: Int? }
+    private struct Reply: Decodable { var access_token: String?; var error: String? }
+    let clientID: String
+    let session: URLSession
+
+    public init(clientID: String, session: URLSession = GitHubAPI.defaultSession) { (self.clientID, self.session) = (clientID, session) }
+
+    private func post<T: Decodable>(_ url: String, _ form: [(String, String)]) async throws -> T {
+        var r = URLRequest(url: URL(string: url)!)
+        r.httpMethod = "POST"
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        r.httpBody = Data(form.map { "\($0)=\(Routing.formEncode($1))" }.joined(separator: "&").utf8)
+        do { return try JSONDecoder().decode(T.self, from: try await session.data(for: r).0) } catch is URLError { throw SyncProblem.offline }
+    }
+
+    public func start() async throws -> Code {
+        try await post("https://github.com/login/device/code", [("client_id", clientID), ("scope", "repo")])
+    }
+
+    public func token(for code: Code) async throws -> String {
+        var wait = code.interval ?? 5
+        let deadline = Date(timeIntervalSinceNow: Double(code.expires_in ?? 900))
+        while Date() < deadline {
+            try await Task.sleep(for: .seconds(wait))
+            let r: Reply = try await post("https://github.com/login/oauth/access_token", [
+                ("client_id", clientID), ("device_code", code.device_code), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ])
+            if let t = r.access_token { return t }
+            switch r.error {
+            case "authorization_pending": continue
+            case "slow_down": wait += 5
+            default: throw SyncProblem.signedOut
+            }
+        }
+        throw SyncProblem.signedOut
+    }
+}

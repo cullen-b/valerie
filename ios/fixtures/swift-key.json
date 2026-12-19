@@ -1,0 +1,9 @@
+{
+  "check" : "564c52315be517158b56940c0cfdba203cdbb3dad4b5994ebb131c0c9e01b1944dd659005682b44400a162c5888c7c94b5f4ab1a76c40cf2e3a2fa88",
+  "kdf" : "argon2id",
+  "m_kib" : 65536,
+  "p" : 1,
+  "salt" : "2b158b5aeb0028f78c231399cd303f24",
+  "t" : 3,
+  "version" : 1
+}

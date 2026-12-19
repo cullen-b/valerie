@@ -1,0 +1,146 @@
+import CryptoKit
+import Foundation
+
+/// The files sync reads, by path: `config.yaml`, `sync-key.json` and everything in `devices/`.
+public typealias SyncFiles = [String: Data]
+
+/// Where synced files live. GitHub today; a CloudKit one can be added without touching the engine.
+public protocol SyncBackend: Sendable {
+    func read() async throws -> SyncFiles
+    func write(_ path: String, _ data: Data, message: String) async throws
+}
+
+public enum SyncProblem: Error, Equatable, LocalizedError {
+    case signedOut, notFound, offline, busy, rateLimited, server(Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .signedOut: "GitHub didn't accept this sign-in. Sign in again."
+        case .notFound: "That repo can't be opened with this sign-in."
+        case .offline: "You're offline. Valerie syncs when you're back."
+        case .busy: "Another device was syncing. Valerie tries again soon."
+        case .rateLimited: "GitHub asked Valerie to slow down. It tries again later."
+        case .server(let code): "GitHub had a problem (\(code)). Valerie tries again later."
+        }
+    }
+}
+
+/// A folder laid out like the sync repo, for tests.
+public struct FolderSyncBackend: SyncBackend {
+    let folder: URL
+    public init(folder: URL) { self.folder = folder }
+
+    public func read() async throws -> SyncFiles {
+        var out: SyncFiles = [:]
+        for name in ["config.yaml", Crypt.keyFileName] { out[name] = try? Data(contentsOf: folder.appending(path: name)) }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "devices").path)) ?? [] {
+            out["devices/" + name] = try? Data(contentsOf: folder.appending(path: "devices/" + name))
+        }
+        return out
+    }
+
+    public func write(_ path: String, _ data: Data, message: String) async throws {
+        let file = folder.appending(path: path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: file, options: .atomic)
+    }
+}
+
+/// Secrets by service and account, as the desktop names them.
+public protocol SecretStore: Sendable {
+    func get(_ service: String, _ account: String) -> String?
+    func set(_ service: String, _ account: String, _ value: String?, synced: Bool)
+}
+
+extension Crypt {
+    public static let keyFileName = "sync-key.json"
+    public static let keyService = "Valerie sync key"
+}
+
+/// What one look at the repo found.
+public struct SyncReading: Sendable {
+    public var config: String?
+    public var keyFile: Crypt.KeyFile?
+    public var key: Crypt.Key?
+    public var devices: [DeviceTabs] = []
+    /// The repo is encrypted and this phone doesn't have the passphrase yet.
+    public var locked: Bool { keyFile != nil && key == nil }
+    var mine: Data?
+}
+
+/// Reads other devices' files and writes this phone's own. All of it runs off the main thread.
+public actor SyncEngine {
+    private let backend: any SyncBackend
+    private let secrets: any SecretStore
+    public let deviceID: String
+    private var known: Crypt.Key?
+
+    public init(backend: any SyncBackend, secrets: any SecretStore, deviceID: String) {
+        (self.backend, self.secrets, self.deviceID) = (backend, secrets, deviceID)
+    }
+
+    public func read() async throws -> SyncReading {
+        let files = try await backend.read()
+        var out = SyncReading()
+        out.config = files["config.yaml"].map { String(decoding: $0, as: UTF8.self) }
+        out.keyFile = files[Crypt.keyFileName].flatMap { try? JSONDecoder().decode(Crypt.KeyFile.self, from: $0) }
+        if let kf = out.keyFile { out.key = key(for: kf) }
+        for (path, data) in files.sorted(by: { $0.key < $1.key }) where path.hasPrefix("devices/") {
+            let name = path.dropFirst("devices/".count)
+            let plain: Data?
+            if name.hasSuffix(".passwords.enc") {
+                continue
+            } else if name.hasSuffix(".json.enc") {
+                if name == "\(deviceID).json.enc" { out.mine = data; continue }
+                plain = out.key.flatMap { try? Data(Crypt.open($0, data)) }
+                if plain == nil, out.key != nil { Log.line("sync", "couldn't decrypt another device's tabs (written with an older passphrase?)") }
+            } else if name.hasSuffix(".json") {
+                if name == "\(deviceID).json" { out.mine = data; continue }
+                plain = data
+            } else {
+                continue
+            }
+            guard let plain else { continue }
+            do { out.devices.append(try JSONDecoder().decode(DeviceTabs.self, from: plain)) } catch {
+                Log.line("sync", "another device's tabs file has a shape this version doesn't know")
+            }
+        }
+        out.devices.sort { $0.updated > $1.updated }
+        return out
+    }
+
+    private func key(for kf: Crypt.KeyFile) -> Crypt.Key? {
+        if let k = known, Crypt.fits(kf, k) { return k }
+        known = secrets.get(Crypt.keyService, kf.salt).flatMap(Crypt.unhex).flatMap { Crypt.fits(kf, $0) ? $0 : nil }
+        return known
+    }
+
+    /// Typed once: the key then lives in iCloud Keychain, where the desktop keeps it too.
+    public func unlock(_ kf: Crypt.KeyFile, passphrase: String) throws {
+        let key = try Crypt.unlock(kf, passphrase: passphrase)
+        known = key
+        secrets.set(Crypt.keyService, kf.salt, Crypt.hex(key), synced: true)
+    }
+
+    /// Writes this phone's file when its tabs changed since what's in the repo (`updated` alone doesn't count).
+    @discardableResult
+    public func publish(_ me: DeviceTabs, after reading: SyncReading, encrypted: Bool) async throws -> Bool {
+        let path = "devices/\(deviceID).json", encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        func same(_ old: Data?) -> Bool {
+            guard var was = old.flatMap({ try? JSONDecoder().decode(DeviceTabs.self, from: $0) }) else { return false }
+            was.updated = me.updated
+            return was == me
+        }
+        let message = "Sync from \(me.device)"
+        if encrypted {
+            // Without the key nothing is written: tabs never go up readable while encryption is on.
+            guard let key = reading.key, !same(reading.mine.flatMap { try? Data(Crypt.open(key, $0)) }) else { return false }
+            try await backend.write(path + ".enc", Data(Crypt.seal(key, encoder.encode(me))), message: message)
+        } else {
+            guard reading.keyFile == nil, !same(reading.mine) else { return false }
+            try await backend.write(path, encoder.encode(me), message: message)
+        }
+        return true
+    }
+}

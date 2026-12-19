@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>ValerieGitHubClientID</key>
+	<string>$(VALERIE_GITHUB_CLIENT_ID)</string>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>dev.valerie.browser.sync</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+		<string>fetch</string>
+	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Valerie uses the camera to scan QR codes, and lets websites use it when you allow them to.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Valerie uses the microphone for voice search, and lets websites use it when you allow them to.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Valerie turns what you say into a search.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Websites such as maps can ask for your location. Each site asks you first.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Valerie saves pictures from websites to your photos when you ask it to.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Websites can use Face ID to sign you in.</string>
+</dict>
+</plist>

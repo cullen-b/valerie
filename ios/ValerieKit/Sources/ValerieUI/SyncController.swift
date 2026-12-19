@@ -1,0 +1,123 @@
+#if canImport(UIKit)
+import Observation
+import SwiftUI
+import ValerieCore
+
+/// Decides when to sync and tells the interface how it went. The work itself happens in `SyncEngine`, off the main thread.
+@Observable final class SyncController {
+    enum Status: Equatable { case off, idle, working, locked, failed(String) }
+
+    private(set) var status = Status.off
+    private(set) var unlocking = false
+    let githubClientID: String
+    @ObservationIgnored private unowned let browser: Browser
+    @ObservationIgnored private let keychain = Keychain()
+    @ObservationIgnored private var engine: SyncEngine?
+    @ObservationIgnored private var keyFile: Crypt.KeyFile?
+    @ObservationIgnored private var waiting: Task<Void, Never>?
+    @ObservationIgnored private var running: Task<Void, Never>?
+    @ObservationIgnored private let folder: URL?
+
+    private static let account = "github"
+
+    init(browser: Browser, folder: URL?, githubClientID: String) {
+        (self.browser, self.folder, self.githubClientID) = (browser, folder, githubClientID)
+        connectIfPossible()
+    }
+
+    var repo: String? { folder?.lastPathComponent ?? browser.device.repo }
+    var isOn: Bool { engine != nil }
+    var deviceName: String { browser.device.name.isEmpty ? UIDevice.current.name : browser.device.name }
+
+    private func connectIfPossible() {
+        let backend: (any SyncBackend)? = if let folder {
+            FolderSyncBackend(folder: folder)
+        } else if let repo = browser.device.repo, let token = keychain.get(Keychain.githubService, Self.account) {
+            GitHubSyncBackend(api: GitHubAPI(token: token), repo: repo, cache: browser.store.folder.appending(path: "sync"))
+        } else {
+            nil
+        }
+        engine = backend.map { SyncEngine(backend: $0, secrets: keychain, deviceID: browser.device.id) }
+        status = engine == nil ? .off : .idle
+    }
+
+    /// The token is checked by listing the repos it can reach, the one Valerie makes first.
+    func repos(token: String) async throws -> [GitHubAPI.Repo] {
+        try await GitHubAPI(token: token).repos().sorted { a, _ in a.full_name.hasSuffix("/valerie-sync") }
+    }
+
+    func connect(token: String, repo: String) async {
+        keychain.set(Keychain.githubService, Self.account, token, synced: false)
+        browser.device.repo = repo
+        browser.device.joined = false
+        connectIfPossible()
+        await run()
+    }
+
+    func disconnect() {
+        keychain.set(Keychain.githubService, Self.account, nil, synced: false)
+        browser.device.repo = nil
+        browser.device.joined = false
+        waiting?.cancel()
+        engine = nil
+        status = .off
+        try? FileManager.default.removeItem(at: browser.store.folder.appending(path: "sync"))
+    }
+
+    func unlock(_ passphrase: String) async -> Bool {
+        guard let engine, let keyFile else { return false }
+        unlocking = true
+        defer { unlocking = false }
+        do { try await engine.unlock(keyFile, passphrase: passphrase) } catch {
+            Log.line("sync", "unlocking failed: \(error)")
+            return false
+        }
+        await run()
+        return true
+    }
+
+    /// A change here goes out after the delay in the settings, once you've stopped changing things.
+    func changed() { if engine != nil { soon(after: browser.config.syncDelaySeconds) } }
+
+    func soon(after seconds: Double) {
+        guard engine != nil else { return }
+        waiting?.cancel()
+        waiting = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { await run() }
+        }
+    }
+
+    /// One look at the repo, then this phone's own file if it changed. Calls that overlap share a run.
+    func run() async {
+        if let running { return await running.value }
+        guard let engine else { return }
+        let task = Task { await once(engine) }
+        running = task
+        await task.value
+        running = nil
+    }
+
+    private func once(_ engine: SyncEngine) async {
+        status = .working
+        do {
+            let found = try await engine.read()
+            keyFile = found.keyFile
+            let first = !browser.device.joined
+            browser.applied(config: found.config, devices: found.devices, joins: first && !found.locked)
+            guard !found.locked else { return status = .locked }
+            if first { browser.device.joined = true }
+            let me = browser.state.deviceTabs(name: deviceName, id: browser.device.id)
+            try await engine.publish(me, after: found, encrypted: browser.config.syncEncrypted)
+            browser.device.lastSync = BrowserState.now()
+            status = .idle
+        } catch is CancellationError {
+            status = .idle
+        } catch {
+            let words = (error as? SyncProblem)?.errorDescription ?? "Couldn’t sync. Valerie will try again."
+            Log.line("sync", "failed: \(error)")
+            status = .failed(words)
+        }
+    }
+}
+#endif

@@ -1,0 +1,147 @@
+import Foundation
+
+public struct HistoryEntry: Codable, Sendable, Equatable {
+    public var url: String
+    public var title: String
+    public var visits: Int
+    public var last: Int
+    public init(url: String, title: String, visits: Int = 1, last: Int) { (self.url, self.title, self.visits, self.last) = (url, title, visits, last) }
+}
+
+/// Pages visited on this phone, newest first. The desktop doesn't sync history, so neither does the phone.
+public struct History: Codable, Sendable, Equatable {
+    public private(set) var entries: [HistoryEntry] = []
+    public init() {}
+
+    public mutating func visit(_ url: String, title: String, now: Int = BrowserState.now()) {
+        guard url.hasPrefix("http") else { return }
+        var e = HistoryEntry(url: url, title: title, last: now)
+        if let i = entries.prefix(3000).firstIndex(where: { $0.url == url }) {
+            let old = entries.remove(at: i)
+            // A reload or a title that arrives late is the same visit.
+            e.visits = old.visits + (now - old.last > 30 ? 1 : 0)
+            if title.isEmpty { e.title = old.title }
+        }
+        entries.insert(e, at: 0)
+        if entries.count > 5000 { entries.removeLast(entries.count - 5000) }
+    }
+
+    public mutating func clear() { entries = [] }
+}
+
+/// One row of the command bar.
+public struct CommandItem: Sendable, Identifiable, Equatable {
+    public enum Kind: Sendable, Equatable { case go(isAddress: Bool), tab(TabID), saved(TabID), history, synced(device: String), suggestion, closed(TabID) }
+    public var kind: Kind
+    public var title: String
+    public var url: String
+    public var detail: String
+    var visits = 0
+
+    public var id: String {
+        switch kind {
+        case .go: "go"
+        case .tab(let t), .saved(let t): "tab\(t)"
+        case .suggestion: "suggest:" + title
+        case .synced(let d): "synced:\(d):\(url)"
+        case .history: "history:" + url
+        case .closed(let t): "closed\(t)"
+        }
+    }
+
+    public init(kind: Kind, title: String, url: String, detail: String = "", visits: Int = 0) {
+        (self.kind, self.title, self.url, self.detail, self.visits) = (kind, title, url, detail, visits)
+    }
+}
+
+/// Matching and ranking, ported from ui/palette.html so the phone's bar feels like the desktop's.
+public struct CommandSearch: Sendable {
+    private struct Entry: Sendable { var item: CommandItem; var title: [UInt8]; var url: [UInt8]; var weight: Int }
+    private let entries: [Entry]
+
+    public init(_ items: [CommandItem]) {
+        entries = items.map { i in
+            let boost = i.visits > 0 ? min(Int(log2(Double(i.visits + 1)) * 3), 15) : 0
+            return Entry(item: i, title: Array(i.title.lowercased().utf8), url: Array(i.url.lowercased().utf8), weight: Self.weight(i.kind) + boost)
+        }
+    }
+
+    static func weight(_ k: CommandItem.Kind) -> Int {
+        switch k {
+        case .go: 0
+        case .tab: 30
+        case .saved: 26
+        case .history: 8
+        case .synced: 6
+        case .closed: 4
+        case .suggestion: 0
+        }
+    }
+
+    private static func separator(_ c: UInt8) -> Bool { !(48...57 ~= c || 97...122 ~= c || c >= 128) }
+
+    /// Rewards whole matches and word starts; a looser in-order match scores low; nil when it doesn't match.
+    static func score(_ needle: [UInt8], _ hay: [UInt8]) -> Int? {
+        if needle.isEmpty { return 0 }
+        if hay.count >= needle.count {
+            for i in 0...(hay.count - needle.count) where hay[i] == needle[0] && hay[i..<i + needle.count].elementsEqual(needle) {
+                return 100 - min(i, 40) + (i == 0 || separator(hay[i - 1]) ? 30 : 0)
+            }
+        }
+        // Loose matches of one or two letters are noise on a phone-sized list.
+        guard needle.count > 2 else { return nil }
+        var s = 0, at = 0, run = 0
+        for c in needle {
+            guard let i = hay[at...].firstIndex(of: c) else { return nil }
+            run = i == at ? run + 1 : 0
+            s += 1 + run * 2 + (i == 0 || separator(hay[i - 1]) ? 3 : 0)
+            at = i + 1
+        }
+        return s
+    }
+
+    /// What you typed first, then the best matches, one row per page.
+    public func results(for text: String, limit: Int = 24) -> [CommandItem] {
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return Array(entries.prefix(8).map(\.item)) }
+        let needle = Array(raw.lowercased().utf8)
+        var hits: [(Int, Entry)] = []
+        for e in entries {
+            let best = max(Self.score(needle, e.title) ?? -1, (Self.score(needle, e.url) ?? -100) - 5)
+            if best >= 0 { hits.append((best + e.weight, e)) }
+        }
+        hits.sort { $0.0 > $1.0 }
+        var seen = Set<String>(), out = [CommandItem(kind: .go(isAddress: Routing.isAddress(raw)), title: raw, url: "")]
+        for (_, e) in hits where seen.insert(e.item.url).inserted {
+            out.append(e.item)
+            if out.count == limit { break }
+        }
+        return out
+    }
+}
+
+/// Search suggestions from the search engine you use. Nothing is asked in private tabs or while typing an address.
+public enum Suggestions {
+    static func endpoint(for searchEngine: String, query: String) -> URL? {
+        let q = Routing.formEncode(query), host = Routing.site(searchEngine.replacingOccurrences(of: "%s", with: ""))
+        let url: String? = if host.hasPrefix("google.") { "https://suggestqueries.google.com/complete/search?client=firefox&q=\(q)" }
+            else if host == "duckduckgo.com" { "https://duckduckgo.com/ac/?type=list&q=\(q)" }
+            else if host == "bing.com" { "https://api.bing.com/osjson.aspx?query=\(q)" }
+            else if host == "kagi.com" { "https://kagi.com/api/autosuggest?q=\(q)" }
+            else if host == "search.brave.com" { "https://search.brave.com/api/suggest?q=\(q)" }
+            else { nil }
+        return url.flatMap(URL.init(string:))
+    }
+
+    static func parse(_ data: Data) -> [String] {
+        let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
+        let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [Any]
+        return (json?.dropFirst().first as? [Any])?.compactMap { $0 as? String } ?? []
+    }
+
+    public static func fetch(_ query: String, searchEngine: String, session: URLSession = GitHubAPI.defaultSession) async -> [String] {
+        guard query.count > 1, !Routing.isAddress(query), let url = endpoint(for: searchEngine, query: query) else { return [] }
+        guard let (data, _) = try? await session.data(from: url) else { return [] }
+        return Array(parse(data).filter { $0.lowercased() != query.lowercased() }.prefix(4))
+    }
+}

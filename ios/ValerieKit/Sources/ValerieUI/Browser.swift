@@ -1,0 +1,508 @@
+#if canImport(UIKit)
+import Observation
+import SwiftUI
+import ValerieCore
+import WebKit
+
+/// The app's model: the tabs and spaces, the pages that are loaded, and what's open on top of them.
+@Observable public final class Browser {
+    enum Sheet: Identifiable, Equatable {
+        case settings, sync, scanner, voice
+        var id: Self { self }
+    }
+
+    struct Toast: Equatable {
+        var id = UUID()
+        var text: String
+        var label: String?
+        var run: () -> Void = {}
+        static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
+    }
+
+    private(set) var state: BrowserState
+    private(set) var config: AppConfig
+    private(set) var history: History
+    /// Other devices' tabs as last read, so they're there before the first sync of the day.
+    private(set) var devices: [DeviceTabs]
+    var device: DeviceSettings { didSet { if device != oldValue { store.save(device, "device.json") } } }
+
+    var sheet: Sheet?
+    var commandBar: CommandBarMode?
+    var drawerOpen = false
+    var sidebarShown = true { didSet { UserDefaults.standard.set(sidebarShown, forKey: "sidebar") } }
+    var preview: URL?
+    var renaming: TabID?
+    private(set) var toast: Toast?
+    /// Where the swipe between spaces is, as a fraction of the space list (1.5 = halfway from the second to the third).
+    var between: Double?
+    /// Set by the layout: whether two pages fit side by side.
+    var canSplit = false
+
+    @ObservationIgnored let store: Store
+    @ObservationIgnored let engine = Engine()
+    @ObservationIgnored let icons: IconStore
+    @ObservationIgnored let pictures: PictureStore
+    @ObservationIgnored private(set) var sync: SyncController!
+    @ObservationIgnored private var pages: [TabID: Page] = [:]
+    /// Loaded tabs, the one used last at the end.
+    @ObservationIgnored private var recent: [TabID] = []
+    @ObservationIgnored private var downloading: [Page] = []
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var toastEnds: Task<Void, Never>?
+    @ObservationIgnored private var switched: (id: TabID, at: ContinuousClock.Instant, live: Bool)?
+
+    public init(folder: URL, syncFolder: URL? = nil, githubClientID: String = "") {
+        let store = Store(folder: folder)
+        self.store = store
+        config = AppConfig(yaml: store.text("config.yaml") ?? "")
+        state = store.load("state.json", standard: BrowserState())
+        history = store.load("history.json", standard: History())
+        devices = store.load([DeviceTabs].self, "devices.json") ?? []
+        device = store.load("device.json", standard: DeviceSettings())
+        icons = IconStore(folder: folder.appending(path: "icons"))
+        pictures = PictureStore(folder: folder.appending(path: "tabs"))
+        if UserDefaults.standard.object(forKey: "sidebar") != nil { sidebarShown = UserDefaults.standard.bool(forKey: "sidebar") }
+        state.reconcile(with: config)
+        _ = state.archiveOldTabs(config: config)
+        state.trackChanges()
+        store.save(device, "device.json")
+        sync = SyncController(browser: self, folder: syncFolder, githubClientID: githubClientID)
+        if let id = activeTab { pictures.loadNow(id) }
+        engine.rulesReady = { [weak self] in self?.pages.values.forEach { $0.setRules() } }
+        Task { await engine.loadRules() }
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.trimPages(to: 1) }
+        }
+    }
+
+    // MARK: looking things up
+
+    var space: Space { state.spaces[state.activeSpace] }
+    var activeTab: TabID? { space.active }
+    var activePage: Page? { activeTab.flatMap { pages[$0] } }
+    func isPrivate(_ id: TabID) -> Bool { state.spaces.contains { $0.kind == .private && $0.today.contains(id) } }
+
+    func theme(at i: Int) -> Theme {
+        guard state.spaces.indices.contains(i) else { return .midnight }
+        let s = state.spaces[i]
+        return switch s.kind {
+        case .mobile: config.theme(config.mobile.spaceTheme)
+        case .private: .privateTabs
+        case .shared: config.theme(forSpace: s.name, at: i)
+        }
+    }
+
+    func icon(at i: Int) -> String {
+        guard state.spaces.indices.contains(i) else { return "" }
+        let s = state.spaces[i]
+        return switch s.kind {
+        case .mobile: config.mobile.spaceIcon
+        case .private: "◐"
+        case .shared: config.spaces.first { $0.name == s.name }?.icon ?? ""
+        }
+    }
+
+    /// The look on screen right now, part-way between two spaces during a swipe.
+    var look: Theme {
+        guard let b = between else { return theme(at: state.activeSpace) }
+        let p = min(max(b, 0), Double(state.spaces.count - 1)), i = Int(p)
+        return p == Double(i) ? theme(at: i) : theme(at: i).mixed(with: theme(at: i + 1), p - Double(i))
+    }
+
+    /// The tabs on screen: the active one, with its split partner when there's room for two.
+    var visible: [TabID] {
+        guard let id = activeTab else { return [] }
+        return canSplit ? state.split(containing: id) ?? [id] : [id]
+    }
+
+    var searchEngine: String {
+        device.searchEngine.contains("%s") ? device.searchEngine : config.forSpace(space.name).searchEngine
+    }
+
+    var fromOtherDevices: [(device: String, tab: SyncedTab)] {
+        guard config.mobile.fromOtherDevices else { return [] }
+        var seen = Set<String>()
+        return devices.sorted { $0.updated > $1.updated }.flatMap { d in
+            d.spaces.flatMap(\.tabs).filter { $0.url.hasPrefix("http") && seen.insert($0.url).inserted }.map { (d.device, $0) }
+        }
+    }
+
+    // MARK: changing things
+
+    /// Every change to tabs goes through here: it's saved shortly after and sent to your other devices.
+    func edit(_ change: (inout BrowserState) -> Void) {
+        var s = state
+        change(&s)
+        guard s != state else { return }
+        s.trackChanges()
+        state = s
+        save()
+        sync.changed()
+    }
+
+    private func save() {
+        saving?.cancel()
+        saving = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { saveNow() }
+        }
+    }
+
+    private func saveNow() {
+        store.save(state.withoutPrivateTabs, "state.json")
+        store.save(history, "history.json")
+    }
+
+    func applied(config yaml: String?, devices: [DeviceTabs], joins: Bool) {
+        if let yaml, yaml != store.text("config.yaml") {
+            store.write(Data(yaml.utf8), "config.yaml")
+            let next = AppConfig(yaml: yaml)
+            if next != config {
+                config = next
+                withAnimation(Motion.move) { edit { $0.reconcile(with: next) } }
+            }
+        }
+        if devices != self.devices {
+            self.devices = devices
+            store.save(devices, "devices.json")
+        }
+        var s = state, gone: [TabID] = []
+        s.trackChanges()
+        gone = joins ? s.joinRemote(devices) : s.applyRemote(devices)
+        if s != state {
+            state = s
+            save()
+        }
+        gone.forEach(forget)
+    }
+
+    @discardableResult
+    func open(_ url: String, title: String = "", in space: Int? = nil, after: TabID? = nil, activate: Bool = true) -> TabID {
+        var new = 0
+        if activate { leave() }
+        edit { new = $0.open(url, title: title, in: space ?? $0.activeSpace, after: after, activate: activate) }
+        if activate { arrived() } else { say("Opened in the background", action: ("Show", { [weak self] in self?.go(to: new) })) }
+        return new
+    }
+
+    /// What the command bar does with what you typed: in this tab, or a new one.
+    func go(_ text: String, newTab: Bool) {
+        let url = Routing.resolve(text, searchEngine: searchEngine)
+        let routed = space.kind == .shared ? Routing.route(config.routes, url: url).flatMap { state.sharedSpace(named: $0) } : nil
+        if !newTab, routed ?? state.activeSpace == state.activeSpace, let id = activeTab {
+            page(id).load(url)
+        } else {
+            open(url, in: routed)
+        }
+    }
+
+    func go(to id: TabID) {
+        guard id != activeTab else { return }
+        leave()
+        edit { $0.activate(id) }
+        arrived()
+    }
+
+    func go(toSpace i: Int) {
+        guard state.spaces.indices.contains(i), i != state.activeSpace else { return }
+        leave()
+        edit { $0.activeSpace = i }
+        Haptic.tap(config.mobile.haptics)
+        arrived()
+    }
+
+    /// The end of a swipe between spaces: the page already slid into place, so this only makes it official.
+    func finishSwipe(to i: Int) {
+        if i != state.activeSpace, state.spaces.indices.contains(i) {
+            leave()
+            edit { $0.activeSpace = i }
+            arrived()
+        }
+        between = nil
+    }
+
+    /// The start page (or the Mobile launcher) of a space.
+    func home() {
+        guard activeTab != nil else { return }
+        leave()
+        edit { $0.spaces[$0.activeSpace].active = nil }
+    }
+
+    /// Keeps a picture of the page you're leaving, to show at once when you come back.
+    private func leave() {
+        activePage?.barHidden = false
+        for id in visible { if let p = pages[id] { keepPicture(of: p) } }
+    }
+
+    private func keepPicture(of p: Page) {
+        Task {
+            if let image = await p.picture() { pictures.keep(image, for: p.id, save: !isPrivate(p.id)) }
+        }
+    }
+
+    private func arrived() {
+        guard let id = activeTab else { return }
+        switched = (id, .now, pages[id] != nil)
+    }
+
+    /// Called when a tab's first frame is up, to keep an eye on how long switching takes.
+    func shown(_ id: TabID) {
+        guard let s = switched, s.id == id else { return }
+        switched = nil
+        Log.line("speed", "tab switch \((ContinuousClock.now - s.at).milliseconds) ms (\(s.live ? "loaded" : "from its picture"))")
+    }
+
+    func close(_ id: TabID) {
+        let gone = state.folderName(id) == nil ? [id] : state.spaces.flatMap { s in
+            [BrowserState.find(id, in: s.pinned), BrowserState.find(id, in: s.kept)].compactMap { $0 }.flatMap { BrowserState.ids(in: [$0]) }
+        }
+        edit { $0.close(id) }
+        gone.forEach(forget)
+        Haptic.tap(config.mobile.haptics, .soft)
+        endPrivateIfEmpty()
+        arrived()
+    }
+
+    func clearToday(in i: Int) {
+        let gone = state.spaces[i].today
+        edit { s in gone.forEach { s.close($0) } }
+        gone.forEach(forget)
+        Haptic.tap(config.mobile.haptics, .soft)
+        guard !gone.isEmpty, state.spaces.indices.contains(i), state.spaces[i].kind != .private else { return endPrivateIfEmpty() }
+        say(gone.count == 1 ? "Closed 1 tab" : "Closed \(gone.count) tabs", action: ("Undo", { [weak self] in
+            self?.edit { s in gone.reversed().forEach { s.reopenClosed($0) } }
+        }))
+    }
+
+    func reopen(_ id: TabID? = nil) {
+        leave()
+        edit { $0.reopenClosed(id) }
+        arrived()
+    }
+
+    func move(_ id: TabID, to section: TabPlace, in space: Int? = nil) {
+        edit { s in s.move(id, to: section, in: space ?? s.place(of: id)?.space ?? s.activeSpace) }
+        Haptic.tap(config.mobile.haptics)
+    }
+
+    func startPrivate() {
+        if let i = state.spaces.firstIndex(where: { $0.kind == .private }) { return go(toSpace: i) }
+        leave()
+        edit { s in
+            s.spaces.append(Space(name: "Private", kind: .private))
+            s.activeSpace = s.spaces.count - 1
+        }
+        Haptic.tap(config.mobile.haptics)
+    }
+
+    func endPrivate() {
+        guard let i = state.spaces.firstIndex(where: { $0.kind == .private }) else { return }
+        let gone = state.spaces[i].today
+        edit { s in
+            gone.forEach { s.close($0) }
+            s.spaces.remove(at: i)
+            s.activeSpace = min(s.activeSpace, s.spaces.count - 1)
+        }
+        gone.forEach(forget)
+        engine.forgetPrivate()
+    }
+
+    private func endPrivateIfEmpty() {
+        if let i = state.spaces.firstIndex(where: { $0.kind == .private }), state.spaces[i].today.isEmpty { endPrivate() }
+    }
+
+    func openBeside(_ url: String, of id: TabID) {
+        guard let place = state.place(of: id) else { return }
+        edit { s in
+            let new = s.open(url, in: place.space, after: id, activate: false)
+            s.makeSplit(id, new)
+            s.activate(id)
+        }
+    }
+
+    func split(with other: TabID) {
+        guard let id = activeTab, id != other else { return }
+        edit { $0.makeSplit(id, other) }
+    }
+
+    // MARK: pages
+
+    /// The loaded page for a tab, made (and filled from its saved state) if it isn't there.
+    func page(_ id: TabID) -> Page {
+        if let p = pages[id] {
+            if recent.last != id {
+                recent.removeAll { $0 == id }
+                recent.append(id)
+            }
+            return p
+        }
+        let began = ContinuousClock.now
+        let space = state.place(of: id).map { state.spaces[$0.space] } ?? self.space
+        let data = space.kind == .private ? engine.privateDataStore() : engine.store(profile: profile(of: space))
+        let p = Page(id: id, web: WKWebView(frame: .zero, configuration: engine.configuration(store: data)), browser: self)
+        add(p)
+        let file = store
+        p.start(state.tabs[id]?.url ?? "about:blank") { file.data("tabs/\(id).state") }
+        Log.line("speed", "made a page in \((ContinuousClock.now - began).milliseconds) ms")
+        return p
+    }
+
+    /// The Mobile space uses the first space's logins, so you don't sign in to the same sites twice.
+    private func profile(of s: Space) -> String {
+        let c = config.spaces.first { $0.name == s.name && s.kind == .shared } ?? config.spaces.first
+        return c?.profile ?? c?.name ?? "Personal"
+    }
+
+    private func add(_ p: Page) {
+        pages[p.id] = p
+        recent.removeAll { $0 == p.id }
+        recent.append(p.id)
+        Task { trimPages(to: config.mobile.liveTabs) }
+    }
+
+    /// Puts away the pages used longest ago, except what's on screen or playing.
+    private func trimPages(to count: Int) {
+        let onScreen = Set(visible)
+        var extra = pages.count - max(count, onScreen.count)
+        Task {
+            for id in recent where extra > 0 && !onScreen.contains(id) {
+                guard let p = pages[id], p.downloads.isEmpty else { continue }
+                if await p.web.requestMediaPlaybackState() == .playing { continue }
+                putAway(id)
+                extra -= 1
+            }
+        }
+    }
+
+    func putAway(_ id: TabID) {
+        guard let p = pages[id], !visible.contains(id) else { return }
+        p.save()
+        pages[id] = nil
+        recent.removeAll { $0 == id }
+    }
+
+    private func forget(_ id: TabID) {
+        guard state.tabs[id] == nil else { return }
+        pages[id]?.web.stopLoading()
+        pages[id] = nil
+        recent.removeAll { $0 == id }
+        store.write(nil, "tabs/\(id).state")
+        pictures.drop(id)
+    }
+
+    func openWindow(from opener: TabID, configuration: WKWebViewConfiguration, url: String) -> WKWebView {
+        leave()
+        var new = 0
+        edit { s in new = s.open(url, in: s.place(of: opener)?.space ?? s.activeSpace, after: opener) }
+        let p = Page(id: new, web: WKWebView(frame: .zero, configuration: configuration), browser: self)
+        add(p)
+        return p.web
+    }
+
+    /// A download goes on after its tab closes, and a tab that was only opened to download closes itself.
+    func holdDownload(of p: Page) {
+        downloading.append(p)
+        if p.web.url == nil || p.web.url?.absoluteString == "about:blank", !p.canGoBack, state.tabs[p.id] != nil { close(p.id) }
+    }
+
+    func letGo(of p: Page) { if p.downloads.isEmpty { downloading.removeAll { $0 === p } } }
+
+    func pageChanged(_ id: TabID, url: String, title: String) {
+        guard let t = state.tabs[id], t.url != url || (!title.isEmpty && t.title != title) else { return }
+        edit { s in
+            if s.tabs[id]?.url != url, title.isEmpty { s.tabs[id]?.title = "" }
+            s.tabs[id]?.url = url
+            if !title.isEmpty { s.tabs[id]?.title = title }
+        }
+        if !isPrivate(id) { history.visit(url, title: title) }
+    }
+
+    func pageFinished(_ p: Page) {
+        guard let url = p.web.url?.absoluteString else { return }
+        let hidden = isPrivate(p.id)
+        Task {
+            await icons.learn(from: p.web, url: url, save: !hidden)
+            if visible.contains(p.id) { keepPicture(of: p) }
+        }
+    }
+
+    func setDesktopSite(_ on: Bool, for id: TabID) {
+        edit { $0.tabs[id]?.desktopSite = on }
+        pages[id]?.reload()
+    }
+
+    // MARK: the app's life
+
+    /// For test runs that start past the first-launch screens.
+    public func skipWelcome() { device.welcomed = true }
+
+    public func becameActive() {
+        var gone: [TabID] = []
+        edit { s in
+            if let id = s.spaces[s.activeSpace].active { s.tabs[id]?.lastActive = BrowserState.now() }
+            gone = s.archiveOldTabs(config: config)
+        }
+        gone.forEach(forget)
+        store.dropPages(keeping: Set(state.tabs.keys))
+        sync.soon(after: 0.3)
+    }
+
+    /// Everything on disk before the system may stop the app.
+    public func willLeave() async {
+        pages.values.forEach { $0.save() }
+        for id in visible {
+            if let p = pages[id], let image = await p.picture() { pictures.keep(image, for: id, save: !isPrivate(id)) }
+        }
+        saving?.cancel()
+        saveNow()
+        store.flush()
+    }
+
+    /// The background refresh: one sync, without touching the screen.
+    public func syncInBackground() async {
+        await sync.run()
+        store.flush()
+    }
+
+    func clearEverything() async {
+        pages.removeAll()
+        recent.removeAll()
+        edit { s in
+            s.closed = []
+            for i in s.spaces.indices { s.spaces[i].active = nil }
+        }
+        history.clear()
+        saveNow()
+        store.dropPages(keeping: [])
+        pictures.clear()
+        icons.clear()
+        await engine.clearWebsiteData()
+        say("History and website data cleared")
+    }
+
+    // MARK: small things
+
+    func copy(_ text: String) {
+        UIPasteboard.general.string = text
+        say("Copied")
+    }
+
+    func say(_ text: String, action: (label: String, run: () -> Void)? = nil) {
+        toast = Toast(text: text, label: action?.label, run: action?.run ?? {})
+        UIAccessibility.post(notification: .announcement, argument: text)
+        toastEnds?.cancel()
+        toastEnds = Task {
+            try? await Task.sleep(for: .seconds(action == nil ? 2.2 : 4.5))
+            if !Task.isCancelled { toast = nil }
+        }
+    }
+
+    func dismissToast() { toast = nil }
+}
+
+enum CommandBarMode: Equatable { case thisTab, newTab }
+
+extension Duration {
+    var milliseconds: Int { Int(components.seconds * 1000 + components.attoseconds / 1_000_000_000_000_000) }
+}
+#endif

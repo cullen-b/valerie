@@ -1,0 +1,363 @@
+import Foundation
+
+public typealias TabID = Int
+
+public struct Tab: Codable, Sendable, Equatable, Identifiable {
+    public var id: TabID
+    public var url: String
+    public var title = ""
+    public var customTitle: String?
+    /// Where a pinned or kept tab "lives" even after you browse away inside it; this is what syncs.
+    public var pinnedURL: String?
+    public var lastActive = 0
+    public var desktopSite = false
+
+    public init(id: TabID, url: String, title: String = "", lastActive: Int = 0) {
+        (self.id, self.url, self.title, self.lastActive) = (id, url, title, lastActive)
+    }
+
+    public var displayTitle: String {
+        if let c = customTitle, !c.isEmpty { return c }
+        if !title.isEmpty { return title }
+        let site = Routing.site(url)
+        return site.isEmpty ? url : site
+    }
+}
+
+public indirect enum Node: Codable, Sendable, Equatable, Identifiable {
+    case tab(TabID)
+    case folder(id: TabID, name: String, open: Bool, children: [Node])
+
+    public var id: TabID {
+        switch self { case .tab(let id): id; case .folder(let id, _, _, _): id }
+    }
+}
+
+public enum TabPlace: String, Codable, Sendable { case favorites, pinned, kept, today }
+
+public struct Space: Codable, Sendable, Equatable {
+    public enum Kind: String, Codable, Sendable { case shared, mobile, `private` }
+    public var name: String
+    public var kind = Kind.shared
+    public var pinned: [Node] = []
+    public var kept: [Node] = []
+    public var today: [TabID] = []
+    public var active: TabID?
+    /// Tabs shown side by side, left to right, as on the desktop.
+    public var splits: [[TabID]] = []
+    /// Last edit of the pinned and kept trees (0 = never edited here, so it never overrides another device).
+    public var pinnedModified = 0
+    public var pinnedHash: String?
+
+    public init(name: String, kind: Kind = .shared) { (self.name, self.kind) = (name, kind) }
+
+    var isEmpty: Bool { pinned.isEmpty && kept.isEmpty && today.isEmpty }
+}
+
+public struct ClosedTab: Codable, Sendable, Equatable, Identifiable {
+    public var id: TabID { tab.id }
+    public var tab: Tab
+    public var space: String
+    public var closedAt: Int
+}
+
+/// Everything the phone remembers about its tabs. A plain value: merging and saving can happen anywhere.
+public struct BrowserState: Codable, Sendable, Equatable {
+    public var tabs: [TabID: Tab] = [:]
+    public var spaces: [Space] = []
+    public var activeSpace = 0
+    public var nextID = 0
+    public var favorites: [TabID] = []
+    public var favoritesModified = 0
+    public var favoritesHash: String?
+    /// Closed and archived tabs, newest first.
+    public var closed: [ClosedTab] = []
+    /// The Mobile space while `mobile.space.enabled` is off, so turning it back on brings its sites back.
+    public var hiddenMobile: Space?
+
+    public init() {}
+
+    public static func now() -> Int { Int(Date().timeIntervalSince1970) }
+
+    public mutating func newID() -> TabID {
+        nextID += 1
+        return nextID
+    }
+
+    public static func ids(in nodes: [Node], onlyOpen: Bool = false) -> [TabID] {
+        nodes.flatMap { n -> [TabID] in
+            switch n {
+            case .tab(let id): [id]
+            case .folder(_, _, let open, let children): onlyOpen && !open ? [] : ids(in: children, onlyOpen: onlyOpen)
+            }
+        }
+    }
+
+    // MARK: spaces
+
+    /// The configured spaces in their order (`reconcile_spaces`), then spaces with tabs that the settings no longer
+    /// name, plus the phone-only Mobile space.
+    public mutating func reconcile(with config: AppConfig) {
+        let active = spaces.indices.contains(activeSpace) ? spaces[activeSpace] : nil
+        var old = spaces, out: [Space] = []
+        for sc in config.spaces {
+            if let i = old.firstIndex(where: { $0.kind == .shared && $0.name == sc.name }) {
+                out.append(old.remove(at: i))
+            } else {
+                out.append(Space(name: sc.name))
+            }
+        }
+        out += old.filter { $0.kind == .shared && !$0.isEmpty }
+        let mobile = old.first { $0.kind == .mobile } ?? hiddenMobile
+        hiddenMobile = nil
+        if config.mobile.spaceEnabled {
+            var m = mobile ?? newMobileSpace(config)
+            m.name = config.mobile.spaceName
+            out.insert(m, at: config.mobile.spacePosition == .first ? 0 : out.count)
+        } else {
+            hiddenMobile = mobile
+        }
+        out += old.filter { $0.kind == .private }
+        spaces = out
+        activeSpace = active.flatMap { a in out.firstIndex { $0.kind == a.kind && ($0.kind != .shared || $0.name == a.name) } } ?? 0
+        dropUnusedTabs()
+    }
+
+    private mutating func newMobileSpace(_ config: AppConfig) -> Space {
+        var m = Space(name: config.mobile.spaceName, kind: .mobile)
+        for site in config.mobile.spaceSites {
+            let id = newID()
+            tabs[id] = Tab(id: id, url: Routing.resolve(site, searchEngine: config.searchEngine))
+            m.pinned.append(.tab(id))
+        }
+        return m
+    }
+
+    mutating func dropUnusedTabs() {
+        var live = Set(favorites)
+        for s in spaces + [hiddenMobile].compactMap({ $0 }) {
+            live.formUnion(Self.ids(in: s.pinned) + Self.ids(in: s.kept) + s.today)
+        }
+        tabs = tabs.filter { live.contains($0.key) }
+    }
+
+    /// Spaces the desktop knows, by name ignoring case (`space_index`); the Mobile and private spaces never match.
+    public func sharedSpace(named name: String) -> Int? {
+        spaces.firstIndex { $0.kind == .shared && $0.name.lowercased() == name.lowercased() }
+    }
+
+    public func place(of id: TabID) -> (space: Int, section: TabPlace)? {
+        if favorites.contains(id) { return (activeSpace, .favorites) }
+        for (i, s) in spaces.enumerated() {
+            if s.today.contains(id) { return (i, .today) }
+            if Self.find(id, in: s.pinned) != nil { return (i, .pinned) }
+            if Self.find(id, in: s.kept) != nil { return (i, .kept) }
+        }
+        return nil
+    }
+
+    // MARK: tabs
+
+    @discardableResult
+    public mutating func open(_ url: String, title: String = "", in space: Int, after opener: TabID? = nil, activate: Bool = true) -> TabID {
+        let id = newID()
+        tabs[id] = Tab(id: id, url: url, title: title, lastActive: Self.now())
+        let at = opener.flatMap { spaces[space].today.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        spaces[space].today.insert(id, at: at)
+        if activate {
+            activeSpace = space
+            spaces[space].active = id
+        }
+        return id
+    }
+
+    public mutating func activate(_ id: TabID) {
+        guard let p = place(of: id) else { return }
+        activeSpace = p.space
+        spaces[p.space].active = id
+        tabs[id]?.lastActive = Self.now()
+    }
+
+    static func removing(_ id: TabID, from nodes: [Node]) -> [Node] {
+        nodes.compactMap { n in
+            if n.id == id { return nil }
+            if case .folder(let f, let name, let open, let children) = n {
+                return .folder(id: f, name: name, open: open, children: removing(id, from: children))
+            }
+            return n
+        }
+    }
+
+    public static func find(_ id: TabID, in nodes: [Node]) -> Node? {
+        for n in nodes {
+            if n.id == id { return n }
+            if case .folder(_, _, _, let c) = n, let hit = find(id, in: c) { return hit }
+        }
+        return nil
+    }
+
+    static func edit(_ id: TabID, in nodes: [Node], _ change: (Node) -> Node) -> [Node] {
+        nodes.map { n in
+            if n.id == id { return change(n) }
+            if case .folder(let f, let name, let open, let c) = n { return .folder(id: f, name: name, open: open, children: edit(id, in: c, change)) }
+            return n
+        }
+    }
+
+    private mutating func detach(_ id: TabID) {
+        favorites.removeAll { $0 == id }
+        for i in spaces.indices {
+            spaces[i].today.removeAll { $0 == id }
+            spaces[i].pinned = Self.removing(id, from: spaces[i].pinned)
+            spaces[i].kept = Self.removing(id, from: spaces[i].kept)
+        }
+    }
+
+    /// Takes a tab (or a whole folder) away. Closed tabs can be reopened; private ones are forgotten.
+    public mutating func close(_ id: TabID) {
+        for i in spaces.indices {
+            let saved = Self.find(id, in: spaces[i].pinned) ?? Self.find(id, in: spaces[i].kept)
+            let gone = saved.map { Self.ids(in: [$0]) } ?? (spaces[i].today.contains(id) || spaces[i].active == id ? [id] : [])
+            for t in gone {
+                if spaces[i].active == t {
+                    let rest = spaces[i].today.filter { !gone.contains($0) }
+                    spaces[i].active = rest.max { (tabs[$0]?.lastActive ?? 0) < (tabs[$1]?.lastActive ?? 0) }
+                }
+                spaces[i].splits.removeAll { $0.contains(t) }
+                if spaces[i].kind != .private, let tab = tabs[t] { remember(tab, space: spaces[i].name) }
+            }
+        }
+        detach(id)
+        dropUnusedTabs()
+    }
+
+    private mutating func remember(_ tab: Tab, space: String) {
+        guard tab.url.hasPrefix("http") else { return }
+        closed.removeAll { $0.tab.url == tab.url }
+        closed.insert(ClosedTab(tab: tab, space: space, closedAt: Self.now()), at: 0)
+        if closed.count > 300 { closed.removeLast(closed.count - 300) }
+    }
+
+    @discardableResult
+    public mutating func reopenClosed(_ id: TabID? = nil) -> TabID? {
+        guard let i = id == nil ? closed.indices.first : closed.firstIndex(where: { $0.id == id }) else { return nil }
+        let c = closed.remove(at: i)
+        let space = spaces.firstIndex { $0.name == c.space && $0.kind != .private } ?? activeSpace
+        let new = open(c.tab.url, title: c.tab.title, in: space)
+        tabs[new]?.customTitle = c.tab.customTitle
+        return new
+    }
+
+    /// A saved tab remembers the address it was saved with.
+    mutating func pinAddress(_ id: TabID) {
+        guard var tab = tabs[id], tab.pinnedURL == nil else { return }
+        tab.pinnedURL = tab.url
+        tabs[id] = tab
+    }
+
+    /// Moves a tab or folder to a place in a section. `index` counts within the section's top level (or the folder),
+    /// after the item has been taken out of its old place.
+    public mutating func move(_ id: TabID, to section: TabPlace, in space: Int, at index: Int? = nil, folder: TabID? = nil) {
+        var node = Node.tab(id)
+        for s in spaces { if let n = Self.find(id, in: s.pinned) ?? Self.find(id, in: s.kept) { node = n } }
+        if case .folder = node {
+            guard section == .pinned || section == .kept, folder.map({ Self.find($0, in: [node]) == nil }) ?? true else { return }
+        }
+        let wasActive = spaces.firstIndex { $0.active == id }
+        detach(id)
+        func put<T>(_ x: T, _ list: inout [T]) { list.insert(x, at: min(max(0, index ?? list.count), list.count)) }
+        func putNode(_ list: inout [Node]) {
+            guard let f = folder else { return put(node, &list) }
+            list = Self.edit(f, in: list) { n in
+                guard case .folder(let i, let name, let open, var c) = n else { return n }
+                put(node, &c)
+                return .folder(id: i, name: name, open: open, children: c)
+            }
+        }
+        switch section {
+        case .favorites: put(id, &favorites)
+        case .today: spaces[space].today.insert(id, at: min(max(0, index ?? 0), spaces[space].today.count))
+        case .pinned: putNode(&spaces[space].pinned)
+        case .kept: putNode(&spaces[space].kept)
+        }
+        if section == .today { tabs[id]?.pinnedURL = nil } else { pinAddress(id) }
+        if let w = wasActive, w != space, section != .favorites {
+            spaces[w].active = nil
+            spaces[w].splits.removeAll { $0.contains(id) }
+        }
+    }
+
+    public mutating func setFolder(_ id: TabID, open: Bool) {
+        editNode(id) { n in
+            guard case .folder(let i, let name, _, let c) = n else { return n }
+            return .folder(id: i, name: name, open: open, children: c)
+        }
+    }
+
+    public mutating func rename(_ id: TabID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if tabs[id] != nil {
+            tabs[id]?.customTitle = name.isEmpty ? nil : name
+        } else if !name.isEmpty {
+            editNode(id) { n in
+                guard case .folder(let i, _, let open, let c) = n else { return n }
+                return .folder(id: i, name: name, open: open, children: c)
+            }
+        }
+    }
+
+    private mutating func editNode(_ id: TabID, _ change: (Node) -> Node) {
+        for i in spaces.indices {
+            spaces[i].pinned = Self.edit(id, in: spaces[i].pinned, change)
+            spaces[i].kept = Self.edit(id, in: spaces[i].kept, change)
+        }
+    }
+
+    @discardableResult
+    public mutating func newFolder(_ name: String, in space: Int) -> TabID {
+        let id = newID()
+        spaces[space].kept.append(.folder(id: id, name: name, open: true, children: []))
+        return id
+    }
+
+    /// Today tabs not used for this long close, except the one on screen. Returns what went away.
+    public mutating func archiveOldTabs(config: AppConfig, now: Int = now()) -> [TabID] {
+        var gone: [TabID] = []
+        for (i, s) in spaces.enumerated() where s.kind != .private {
+            let hours = s.kind == .mobile ? config.mobile.spaceArchiveAfterHours : config.forSpace(s.name).archiveAfterHours
+            guard hours > 0 else { continue }
+            gone += s.today.filter { id in
+                !(i == activeSpace && s.active == id) && now - (tabs[id]?.lastActive ?? now) >= Int(hours * 3600)
+            }
+        }
+        gone.forEach { close($0) }
+        return gone
+    }
+
+    // MARK: split view
+
+    public func split(containing id: TabID) -> [TabID]? {
+        for s in spaces { if let hit = s.splits.first(where: { $0.contains(id) }) { return hit } }
+        return nil
+    }
+
+    public mutating func makeSplit(_ a: TabID, _ b: TabID) {
+        guard a != b, let p = place(of: a) else { return }
+        spaces[p.space].splits.removeAll { $0.contains(a) || $0.contains(b) }
+        spaces[p.space].splits.append([a, b])
+    }
+
+    public mutating func endSplit(_ id: TabID) {
+        for i in spaces.indices { spaces[i].splits.removeAll { $0.contains(id) } }
+    }
+
+    /// What's written to disk: private tabs never are.
+    public var withoutPrivateTabs: BrowserState {
+        guard spaces.contains(where: { $0.kind == .private }) else { return self }
+        var s = self
+        s.spaces.removeAll { $0.kind == .private }
+        s.activeSpace = min(activeSpace, max(0, s.spaces.count - 1))
+        s.dropUnusedTabs()
+        return s
+    }
+}

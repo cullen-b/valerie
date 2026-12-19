@@ -1,0 +1,935 @@
+[
+ {
+  "name": "a newer edit replaces pinned and kept",
+  "local": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [
+     {
+      "type": "tab",
+      "title": "B",
+      "url": "https://b.example.com/",
+      "custom_title": null
+     }
+    ],
+    "modified": 10
+   }
+  ],
+  "devices": [
+   {
+    "device": "mac",
+    "id": "mac",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "Personal",
+      "pinned": [],
+      "tabs": [],
+      "tree": [
+       {
+        "type": "tab",
+        "title": "C",
+        "url": "https://c.example.com/",
+        "custom_title": null
+       },
+       {
+        "type": "folder",
+        "name": "Dir",
+        "children": [
+         {
+          "type": "tab",
+          "title": "A",
+          "url": "https://a.example.com/",
+          "custom_title": null
+         }
+        ]
+       }
+      ],
+      "kept": [],
+      "modified": 20
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0
+   }
+  ],
+  "expected": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "C",
+      "url": "https://c.example.com/",
+      "custom_title": null
+     },
+     {
+      "type": "folder",
+      "name": "Dir",
+      "children": [
+       {
+        "type": "tab",
+        "title": "A",
+        "url": "https://a.example.com/",
+        "custom_title": null
+       }
+      ]
+     }
+    ],
+    "kept": [],
+    "modified": 20
+   }
+  ]
+ },
+ {
+  "name": "an older edit changes nothing",
+  "local": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [
+     {
+      "type": "tab",
+      "title": "B",
+      "url": "https://b.example.com/",
+      "custom_title": null
+     }
+    ],
+    "modified": 30
+   }
+  ],
+  "devices": [
+   {
+    "device": "mac",
+    "id": "mac",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "Personal",
+      "pinned": [],
+      "tabs": [],
+      "tree": [
+       {
+        "type": "tab",
+        "title": "C",
+        "url": "https://c.example.com/",
+        "custom_title": null
+       }
+      ],
+      "kept": [],
+      "modified": 20
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0
+   }
+  ],
+  "expected": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [
+     {
+      "type": "tab",
+      "title": "B",
+      "url": "https://b.example.com/",
+      "custom_title": null
+     }
+    ],
+    "modified": 30
+   }
+  ]
+ },
+ {
+  "name": "an equal time changes nothing",
+  "local": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 20
+   }
+  ],
+  "devices": [
+   {
+    "device": "mac",
+    "id": "mac",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "Personal",
+      "pinned": [],
+      "tabs": [],
+      "tree": [
+       {
+        "type": "tab",
+        "title": "C",
+        "url": "https://c.example.com/",
+        "custom_title": null
+       }
+      ],
+      "kept": [],
+      "modified": 20
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0
+   }
+  ],
+  "expected": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 20
+   }
+  ]
+ },
+ {
+  "name": "never edited never overrides",
+  "local": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 10
+   }
+  ],
+  "devices": [
+   {
+    "device": "mac",
+    "id": "mac",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "Personal",
+      "pinned": [],
+      "tabs": [],
+      "tree": [
+       {
+        "type": "tab",
+        "title": "C",
+        "url": "https://c.example.com/",
+        "custom_title": null
+       }
+      ],
+      "kept": [],
+      "modified": 0
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0
+   }
+  ],
+  "expected": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 10
+   }
+  ]
+ },
+ {
+  "name": "the newest of several devices wins",
+  "local": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [],
+    "kept": [],
+    "modified": 0
+   }
+  ],
+  "devices": [
+   {
+    "device": "a",
+    "id": "a",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "Personal",
+      "pinned": [],
+      "tabs": [],
+      "tree": [
+       {
+        "type": "tab",
+        "title": "A",
+        "url": "https://a.example.com/",
+        "custom_title": null
+       }
+      ],
+      "kept": [],
+      "modified": 20
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0
+   },
+   {
+    "device": "b",
+    "id": "b",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "Personal",
+      "pinned": [],
+      "tabs": [],
+      "tree": [
+       {
+        "type": "tab",
+        "title": "B",
+        "url": "https://b.example.com/",
+        "custom_title": "Bee"
+       }
+      ],
+      "kept": [
+       {
+        "type": "tab",
+        "title": "K",
+        "url": "https://k.example.com/",
+        "custom_title": null
+       }
+      ],
+      "modified": 40
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0
+   },
+   {
+    "device": "c",
+    "id": "c",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "Personal",
+      "pinned": [],
+      "tabs": [],
+      "tree": [
+       {
+        "type": "tab",
+        "title": "C",
+        "url": "https://c.example.com/",
+        "custom_title": null
+       }
+      ],
+      "kept": [],
+      "modified": 30
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0
+   }
+  ],
+  "expected": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "B",
+      "url": "https://b.example.com/",
+      "custom_title": "Bee"
+     }
+    ],
+    "kept": [
+     {
+      "type": "tab",
+      "title": "K",
+      "url": "https://k.example.com/",
+      "custom_title": null
+     }
+    ],
+    "modified": 40
+   }
+  ]
+ },
+ {
+  "name": "on a tie the later device wins",
+  "local": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [],
+    "kept": [],
+    "modified": 0
+   }
+  ],
+  "devices": [
+   {
+    "device": "a",
+    "id": "a",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "Personal",
+      "pinned": [],
+      "tabs": [],
+      "tree": [
+       {
+        "type": "tab",
+        "title": "A",
+        "url": "https://a.example.com/",
+        "custom_title": null
+       }
+      ],
+      "kept": [],
+      "modified": 20
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0
+   },
+   {
+    "device": "b",
+    "id": "b",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "Personal",
+      "pinned": [],
+      "tabs": [],
+      "tree": [
+       {
+        "type": "tab",
+        "title": "B",
+        "url": "https://b.example.com/",
+        "custom_title": null
+       }
+      ],
+      "kept": [],
+      "modified": 20
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0
+   }
+  ],
+  "expected": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "B",
+      "url": "https://b.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 20
+   }
+  ]
+ },
+ {
+  "name": "an unknown space with pinned tabs is created",
+  "local": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 10
+   }
+  ],
+  "devices": [
+   {
+    "device": "mac",
+    "id": "mac",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "New",
+      "pinned": [],
+      "tabs": [],
+      "tree": [
+       {
+        "type": "tab",
+        "title": "N",
+        "url": "https://n.example.com/",
+        "custom_title": null
+       }
+      ],
+      "kept": [],
+      "modified": 5
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0
+   }
+  ],
+  "expected": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 10
+   },
+   {
+    "name": "New",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "N",
+      "url": "https://n.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 5
+   }
+  ]
+ },
+ {
+  "name": "an unknown space with only kept tabs is not",
+  "local": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 10
+   }
+  ],
+  "devices": [
+   {
+    "device": "mac",
+    "id": "mac",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "New",
+      "pinned": [],
+      "tabs": [],
+      "tree": [],
+      "kept": [
+       {
+        "type": "tab",
+        "title": "N",
+        "url": "https://n.example.com/",
+        "custom_title": null
+       }
+      ],
+      "modified": 5
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0
+   }
+  ],
+  "expected": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 10
+   }
+  ]
+ },
+ {
+  "name": "a phone's Mobile space never becomes a space",
+  "local": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 10
+   }
+  ],
+  "devices": [
+   {
+    "device": "phone",
+    "id": "phone",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "Personal",
+      "pinned": [],
+      "tabs": [],
+      "tree": [
+       {
+        "type": "tab",
+        "title": "A",
+        "url": "https://a.example.com/",
+        "custom_title": null
+       },
+       {
+        "type": "tab",
+        "title": "B",
+        "url": "https://b.example.com/",
+        "custom_title": null
+       }
+      ],
+      "kept": [],
+      "modified": 11
+     },
+     {
+      "name": "Mobile",
+      "pinned": [],
+      "tabs": [
+       {
+        "title": "x",
+        "url": "https://x.example.com/"
+       }
+      ],
+      "tree": [],
+      "kept": [],
+      "modified": 0
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0,
+    "mobile": {
+     "name": "Mobile",
+     "pinned": [],
+     "tabs": [],
+     "tree": [
+      {
+       "type": "tab",
+       "title": "M",
+       "url": "https://m.example.com/",
+       "custom_title": null
+      }
+     ],
+     "kept": [],
+     "modified": 99
+    }
+   }
+  ],
+  "expected": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     },
+     {
+      "type": "tab",
+      "title": "B",
+      "url": "https://b.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 11
+   }
+  ]
+ },
+ {
+  "name": "space names ignore case",
+  "local": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 10
+   }
+  ],
+  "devices": [
+   {
+    "device": "mac",
+    "id": "mac",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "personal",
+      "pinned": [],
+      "tabs": [],
+      "tree": [
+       {
+        "type": "tab",
+        "title": "C",
+        "url": "https://c.example.com/",
+        "custom_title": null
+       }
+      ],
+      "kept": [],
+      "modified": 20
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0
+   }
+  ],
+  "expected": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "C",
+      "url": "https://c.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [],
+    "modified": 20
+   }
+  ]
+ },
+ {
+  "name": "an emptied tree empties ours",
+  "local": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [
+     {
+      "type": "tab",
+      "title": "A",
+      "url": "https://a.example.com/",
+      "custom_title": null
+     }
+    ],
+    "kept": [
+     {
+      "type": "tab",
+      "title": "B",
+      "url": "https://b.example.com/",
+      "custom_title": null
+     }
+    ],
+    "modified": 10
+   }
+  ],
+  "devices": [
+   {
+    "device": "mac",
+    "id": "mac",
+    "updated": 1,
+    "spaces": [
+     {
+      "name": "Personal",
+      "pinned": [],
+      "tabs": [],
+      "tree": [],
+      "kept": [],
+      "modified": 20
+     }
+    ],
+    "favorites": [],
+    "favorites_modified": 0
+   }
+  ],
+  "expected": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [],
+    "kept": [],
+    "modified": 20
+   }
+  ]
+ },
+ {
+  "name": "the newest favorites win",
+  "local": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [],
+    "kept": [],
+    "modified": 0
+   }
+  ],
+  "devices": [
+   {
+    "device": "a",
+    "id": "a",
+    "updated": 1,
+    "spaces": [],
+    "favorites": [
+     {
+      "type": "tab",
+      "title": "F",
+      "url": "https://f.example.com/",
+      "custom_title": null
+     }
+    ],
+    "favorites_modified": 3
+   },
+   {
+    "device": "b",
+    "id": "b",
+    "updated": 1,
+    "spaces": [],
+    "favorites": [
+     {
+      "type": "tab",
+      "title": "G",
+      "url": "https://g.example.com/",
+      "custom_title": null
+     },
+     {
+      "type": "tab",
+      "title": "H",
+      "url": "https://h.example.com/",
+      "custom_title": null
+     }
+    ],
+    "favorites_modified": 7
+   }
+  ],
+  "expected": [
+   {
+    "name": "Personal",
+    "pinned": [],
+    "tabs": [],
+    "tree": [],
+    "kept": [],
+    "modified": 0
+   }
+  ],
+  "expected_favorites": [
+   {
+    "type": "tab",
+    "title": "G",
+    "url": "https://g.example.com/",
+    "custom_title": null
+   },
+   {
+    "type": "tab",
+    "title": "H",
+    "url": "https://h.example.com/",
+    "custom_title": null
+   }
+  ]
+ }
+]
