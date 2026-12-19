@@ -21,6 +21,7 @@ SWIFT_VERSION = 6.0
 SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 ENABLE_USER_SCRIPT_SANDBOXING = YES
+ALWAYS_SEARCH_USER_PATHS = NO
 
 // The client ID of Valerie's GitHub app. While it's empty, "Sign In With GitHub" is hidden and only a token works.
 VALERIE_GITHUB_CLIENT_ID =

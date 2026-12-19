@@ -29,7 +29,18 @@ import WebKit
     var sheet: Sheet?
     var commandBar: CommandBarMode?
     var drawerOpen = false
-    var sidebarShown = true { didSet { UserDefaults.standard.set(sidebarShown, forKey: "sidebar") } }
+    /// How many points of the tabs sheet show while a finger holds it; nil when it rests.
+    var drawerPull: CGFloat?
+    /// How tall (or wide, at the side) the sheet is when it's open.
+    @ObservationIgnored var drawerExtent: CGFloat = 400
+    /// How much of the sidebar shows while it moves, from 0 to 1; nil when it rests.
+    var sidebarPull: CGFloat?
+    @ObservationIgnored private var sidebarMove = 0
+    /// Whether the window is "wide" or "tall": each remembers its own choice.
+    var shape = "wide"
+    /// The tab or folder you're dragging, and whether you took it from the page itself instead of a list.
+    var dragging: TabID?
+    var draggedFromPage = false
     var preview: URL?
     var renaming: TabID?
     private(set) var toast: Toast?
@@ -61,7 +72,6 @@ import WebKit
         device = store.load("device.json", standard: DeviceSettings())
         icons = IconStore(folder: folder.appending(path: "icons"))
         pictures = PictureStore(folder: folder.appending(path: "tabs"))
-        if UserDefaults.standard.object(forKey: "sidebar") != nil { sidebarShown = UserDefaults.standard.bool(forKey: "sidebar") }
         state.reconcile(with: config)
         _ = state.archiveOldTabs(config: config)
         state.trackChanges()
@@ -88,7 +98,7 @@ import WebKit
         return switch s.kind {
         case .mobile: config.theme(config.mobile.spaceTheme)
         case .private: .privateTabs
-        case .shared: config.theme(forSpace: s.name, at: i)
+        case .shared: config.theme(forSpace: s.name, at: config.spaces.firstIndex { $0.name == s.name } ?? i)
         }
     }
 
@@ -113,6 +123,14 @@ import WebKit
     var visible: [TabID] {
         guard let id = activeTab else { return [] }
         return canSplit ? state.split(containing: id) ?? [id] : [id]
+    }
+
+    var sidebarShown: Bool { device.sidebar[shape] ?? config.mobile.sidebarStartsShown }
+
+    /// Every tab of the space in the order you see them.
+    var listed: [TabID] {
+        let i = state.activeSpace
+        return (space.kind == .shared ? state.favorites : []) + state.tiles(in: i) + state.savedRows(in: i).filter { $0.folderOpen == nil }.map(\.id) + space.today
     }
 
     var searchEngine: String {
@@ -180,7 +198,7 @@ import WebKit
     func open(_ url: String, title: String = "", in space: Int? = nil, after: TabID? = nil, activate: Bool = true) -> TabID {
         var new = 0
         if activate { leave() }
-        edit { new = $0.open(url, title: title, in: space ?? $0.activeSpace, after: after, activate: activate) }
+        edit { new = $0.open(url, title: title, in: space ?? $0.activeSpace, after: after, onTop: config.newTabsOnTop, activate: activate) }
         if activate { arrived() } else { say("Opened in the background", action: ("Show", { [weak self] in self?.go(to: new) })) }
         return new
     }
@@ -234,10 +252,10 @@ import WebKit
         for id in visible { if let p = pages[id] { keepPicture(of: p) } }
     }
 
+    /// Asked for right away, because the page leaves the screen in this same moment.
     private func keepPicture(of p: Page) {
-        Task {
-            if let image = await p.picture() { pictures.keep(image, for: p.id, save: !isPrivate(p.id)) }
-        }
+        let save = !isPrivate(p.id)
+        p.picture { [pictures] image in if let image { pictures.keep(image, for: p.id, save: save) } }
     }
 
     private func arrived() {
@@ -323,6 +341,119 @@ import WebKit
     func split(with other: TabID) {
         guard let id = activeTab, id != other else { return }
         edit { $0.makeSplit(id, other) }
+    }
+
+    // MARK: dragging and sliding
+
+    /// A tab from a list (or from a page's handle) let go on one side of the page.
+    func drop(_ id: TabID, leading: Bool) {
+        guard state.tabs[id] != nil else { return }
+        guard activeTab != nil else { return go(to: id) }
+        leave()
+        withAnimation(Motion.move) { edit { $0.place(id, leading: leading) } }
+        Haptic.tap(config.mobile.haptics)
+        arrived()
+    }
+
+    func endSplit(_ id: TabID, showing other: TabID? = nil) {
+        guard state.split(containing: id) != nil else { return }
+        leave()
+        withAnimation(Motion.move) {
+            edit { s in
+                s.endSplit(id)
+                if let other { s.activate(other) }
+            }
+        }
+        device.splitShare = 0.5
+        arrived()
+    }
+
+    /// A link or words dropped in from a page or another app.
+    func take(_ items: [NSItemProvider], then use: @escaping @MainActor (String) -> Void) {
+        for p in items {
+            let wanted: NSItemProviderReading.Type = p.canLoadObject(ofClass: NSURL.self) ? NSURL.self : NSString.self
+            guard p.canLoadObject(ofClass: wanted) else { continue }
+            _ = p.loadObject(ofClass: wanted) { [weak self] object, _ in
+                let text = (object as? NSURL)?.absoluteString ?? (object as? NSString) as String? ?? ""
+                Task { @MainActor [weak self] in
+                    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let self, !t.isEmpty else { return }
+                    use(Routing.resolve(String(t.prefix(2000)), searchEngine: self.searchEngine))
+                }
+            }
+        }
+    }
+
+    func showTabs(_ open: Bool) {
+        guard drawerOpen != open || drawerPull != nil else { return }
+        withAnimation(Motion.move) { (drawerOpen, drawerPull) = (open, nil) }
+    }
+
+    /// The finger let go of the sheet: where it was heading decides, so a flick and a slow pull both do what you meant.
+    func releaseDrawer(speed: CGFloat) {
+        guard let pull = drawerPull else { return }
+        let open = pull + speed * 0.18 > drawerExtent * 0.5
+        if open != drawerOpen { Haptic.tap(config.mobile.haptics) }
+        showTabs(open)
+    }
+
+    /// Slides the sidebar the rest of the way. The page keeps its full width until the end, so it lays out once.
+    func slideSidebar(to shown: Bool) {
+        sidebarMove += 1
+        let move = sidebarMove
+        if sidebarPull == nil { sidebarPull = sidebarShown ? 1 : 0 }
+        device.sidebar[shape] = shown
+        Task {
+            withAnimation(UIAccessibility.isReduceMotionEnabled ? Motion.fade : Motion.move) { sidebarPull = shown ? 1 : 0 } completion: { [self] in
+                if move == sidebarMove { sidebarPull = nil }
+            }
+        }
+    }
+
+    func toggleSidebar() {
+        showTabs(false)
+        Haptic.tap(config.mobile.haptics)
+        slideSidebar(to: !sidebarShown)
+    }
+
+    func pullSidebar(_ fraction: CGFloat) {
+        sidebarMove += 1
+        sidebarPull = fraction
+    }
+
+    // MARK: keyboard shortcuts
+
+    func run(_ c: Shortcut.Command) {
+        let list = listed, here = activeTab.flatMap { list.firstIndex(of: $0) }
+        func step(_ by: Int) {
+            guard !list.isEmpty else { return }
+            go(to: list[here.map { ($0 + by + list.count) % list.count } ?? 0])
+        }
+        switch c {
+        case .search, .newTab: commandBar = .newTab
+        case .address: commandBar = activeTab == nil ? .newTab : .thisTab
+        case .closeTab: if let id = activeTab { close(id) }
+        case .reopenTab: reopen()
+        case .privateTab: startPrivate(); commandBar = .newTab
+        case .copyLink: if let id = activeTab, let t = state.tabs[id] { copy(t.url) }
+        case .sidebar: if canSplit { toggleSidebar() } else { showTabs(!drawerOpen) }
+        case .pin:
+            if let id = activeTab, !isPrivate(id), let p = state.place(of: id) { move(id, to: p.section == .pinned || p.section == .favorites ? .today : .pinned) }
+        case .reload: activePage?.reload()
+        case .back: activePage?.web.goBack()
+        case .forward: activePage?.web.goForward()
+        case .find: activePage?.web.findInteraction?.presentFindNavigator(showingReplace: false)
+        case .sync: Task { await sync.run() }
+        case .settings: sheet = .settings
+        case .nextTab: step(1)
+        case .previousTab: step(-1)
+        case .nextSpace: go(toSpace: (state.activeSpace + 1) % state.spaces.count)
+        case .previousSpace: go(toSpace: (state.activeSpace + state.spaces.count - 1) % state.spaces.count)
+        case .endSplit: if let id = activeTab { endSplit(id, showing: id) }
+        case .space(let i): go(toSpace: i)
+        case .tab(let i): if list.indices.contains(i) { go(to: list[i]) }
+        case .lastTab: if let id = list.last { go(to: id) }
+        }
     }
 
     // MARK: pages
@@ -436,6 +567,13 @@ import WebKit
     /// For test runs that start past the first-launch screens.
     public func skipWelcome() { device.welcomed = true }
 
+    /// Tabs a test run starts with: the first is at the top of Today and on screen.
+    public func openForTests(_ urls: [String]) {
+        edit { s in
+            for u in urls.reversed() { s.open(u, in: s.activeSpace) }
+        }
+    }
+
     public func becameActive() {
         var gone: [TabID] = []
         edit { s in
@@ -451,7 +589,9 @@ import WebKit
     public func willLeave() async {
         pages.values.forEach { $0.save() }
         for id in visible {
-            if let p = pages[id], let image = await p.picture() { pictures.keep(image, for: id, save: !isPrivate(id)) }
+            guard let p = pages[id] else { continue }
+            let image = await withCheckedContinuation { done in p.picture { done.resume(returning: $0) } }
+            if let image { pictures.keep(image, for: id, save: !isPrivate(id)) }
         }
         saving?.cancel()
         saveNow()

@@ -1,60 +1,7 @@
 import XCTest
 
 /// Walks through the app the way a person would, on real pages, and keeps a screenshot of each stop.
-///
-///     TEST_RUNNER_SHOTS=<folder> TEST_RUNNER_SYNC=<demo sync folder> xcodebuild test -only-testing:ValerieUITests/TourTests …
-///
-/// Without SYNC, the tests that need another device's tabs are skipped.
-@MainActor final class TourTests: XCTestCase {
-    private var app: XCUIApplication!
-    private let env = ProcessInfo.processInfo.environment
-
-    override func setUp() async throws { continueAfterFailure = false }
-
-    private func launch(_ profile: String, fresh: Bool = true, welcomed: Bool = true, synced: Bool = true, arguments: [String] = []) throws {
-        app = XCUIApplication()
-        app.launchEnvironment["VALERIE_PROFILE"] = profile
-        if fresh { app.launchEnvironment["VALERIE_FRESH"] = "1" }
-        if welcomed { app.launchEnvironment["VALERIE_WELCOMED"] = "1" }
-        if synced {
-            guard let folder = env["SYNC"] else { throw XCTSkip("no demo sync folder") }
-            app.launchEnvironment["VALERIE_SYNC_FOLDER"] = folder
-        }
-        app.launchArguments = arguments
-        app.launch()
-    }
-
-    private func shot(_ name: String) {
-        let s = XCUIScreen.main.screenshot()
-        let a = XCTAttachment(screenshot: s)
-        a.name = name
-        a.lifetime = .keepAlways
-        add(a)
-        if let folder = env["SHOTS"] { try? s.pngRepresentation.write(to: URL(filePath: folder).appending(path: (env["DEVICE"].map { $0 + "-" } ?? "") + name + ".png")) }
-    }
-
-    private func wait(_ e: XCUIElement, _ seconds: Double = 20, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(e.waitForExistence(timeout: seconds), "\(e) never showed up", file: file, line: line)
-    }
-
-    private var wide: Bool { app.buttons["Hide sidebar"].exists }
-    private var bar: XCUIElement { app.otherElements["bar"] }
-
-    private func openTabs() {
-        if wide { return }
-        wait(app.buttons["tabs"])
-        app.buttons["tabs"].tap()
-        wait(app.buttons["New tab"])
-    }
-
-    private func go(_ text: String) {
-        let field = app.textFields["address"]
-        wait(field)
-        field.typeText(text + "\n")
-    }
-
-    private func settle(_ seconds: Double = 1.2) { Thread.sleep(forTimeInterval: seconds) }
-
+@MainActor final class TourTests: Walk {
     func testWelcome() throws {
         try launch("welcome", welcomed: false, synced: false)
         wait(app.buttons["Sync With My Computer"])
@@ -88,9 +35,11 @@ import XCTest
         shot("scrolled")
         web.swipeDown()
         settle(0.6)
-        if !wide {
-            app.buttons["tabs"].tap()
+        if !sidebarShown {
+            openTabs()
+            app.buttons["Trips"].tap()
             wait(app.buttons["Kyoto"])
+            settle(0.5)
             app.buttons["Kyoto"].tap()
             settle(5)
             shot("second-page")
@@ -125,10 +74,10 @@ import XCTest
         shot("tabs-light")
         app.buttons["Mobile"].firstMatch.tap()
         settle(0.8)
-        if !wide { app.buttons["Close"].firstMatch.tap() }
+        if sheetOpen { app.buttons["Close"].firstMatch.tap() }
         settle(3)
         shot("mobile")
-        guard !wide, bar.exists else { return }
+        guard bar.exists else { return }
         bar.swipeRight()
         settle(0.8)
         shot("swiped")
@@ -146,6 +95,36 @@ import XCTest
         openTabs()
         settle(2)
         shot("big-text")
+    }
+
+    /// Switches between tabs and spaces; the app writes how long each switch took to its log, under "speed".
+    func testSpeed() throws {
+        try launch("speed", open: ["https://en.wikipedia.org/wiki/Lisbon", "https://en.wikipedia.org/wiki/Kyoto", "https://en.wikipedia.org/wiki/Swift_(programming_language)"])
+        for name in ["Kyoto", "Swift", "Lisbon", "Kyoto", "Swift", "Lisbon", "Kyoto", "Lisbon"] {
+            openTabs()
+            app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'en.wikipedia.org' OR label CONTAINS[c] %@", name)).allElementsBoundByIndex.last?.tap()
+            settle(2)
+        }
+        for space in ["Work", "Personal", "Work", "Personal"] {
+            openTabs()
+            app.buttons[space].firstMatch.tap()
+            settle(0.8)
+        }
+    }
+
+    /// A phone on its side, and back.
+    func testLandscape() throws {
+        try launch("side", open: ["https://en.wikipedia.org/wiki/Lisbon"])
+        wait(app.webViews.links.firstMatch, 40)
+        settle(2)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        settle(2)
+        shot("landscape")
+        openTabs()
+        settle()
+        shot("landscape-tabs")
+        XCUIDevice.shared.orientation = .portrait
+        settle()
     }
 
     /// A closed app comes back on the page it was on, showing its picture before anything loads.

@@ -101,10 +101,77 @@ enum Defaults {
       bar:
         position: auto
         hide_on_scroll: true
+      sidebar: shown
       haptics: true
       live_tabs: 4
       from_other_devices: true
       search_suggestions: true
     themes: {}
+    keybindings:
+      "CmdOrCtrl+D": open_command_bar
+      "CmdOrCtrl+L": { cmd: open_command_bar, mode: current }
+      "CmdOrCtrl+W": close_tab
+      "CmdOrCtrl+Shift+W": close_window
+      "CmdOrCtrl+Shift+N": new_private_window
+      "CmdOrCtrl+Shift+T": reopen_closed_tab
+      "CmdOrCtrl+Shift+C": copy_url
+      "CmdOrCtrl+S": toggle_sidebar
+      "CmdOrCtrl+Shift+D": toggle_pin
+      "CmdOrCtrl+R": reload
+      "CmdOrCtrl+Shift+R": hard_reload
+      "CmdOrCtrl+[": back
+      "CmdOrCtrl+]": forward
+      "CmdOrCtrl+Alt+Down": next_tab
+      "CmdOrCtrl+Alt+Up": prev_tab
+      "Ctrl+Tab": last_tab
+      "Ctrl+Shift+Tab": prev_tab
+      "CmdOrCtrl+Alt+Right": next_space
+      "CmdOrCtrl+Alt+Left": prev_space
+      "Ctrl+PageDown": next_tab
+      "Ctrl+PageUp": prev_tab
+      "Ctrl+Shift+PageDown": next_space
+      "Ctrl+Shift+PageUp": prev_space
+      "Ctrl+1": { cmd: switch_space, index: 0 }
+      "Ctrl+2": { cmd: switch_space, index: 1 }
+      "Ctrl+3": { cmd: switch_space, index: 2 }
+      "Ctrl+4": { cmd: switch_space, index: 3 }
+      "Ctrl+5": { cmd: switch_space, index: 4 }
+      "CmdOrCtrl+1": { cmd: go_to_tab, index: 0 }
+      "CmdOrCtrl+2": { cmd: go_to_tab, index: 1 }
+      "CmdOrCtrl+3": { cmd: go_to_tab, index: 2 }
+      "CmdOrCtrl+4": { cmd: go_to_tab, index: 3 }
+      "CmdOrCtrl+5": { cmd: go_to_tab, index: 4 }
+      "CmdOrCtrl+6": { cmd: go_to_tab, index: 5 }
+      "CmdOrCtrl+7": { cmd: go_to_tab, index: 6 }
+      "CmdOrCtrl+8": { cmd: go_to_tab, index: 7 }
+      "CmdOrCtrl+9": { cmd: go_to_tab, last: true }
+      "CmdOrCtrl+Shift+]": next_tab
+      "CmdOrCtrl+Shift+[": prev_tab
+      "Ctrl+Shift+Equal": split_view
+      "Ctrl+Shift+Minus": unsplit
+      "Ctrl+Shift+Right": focus_next_pane
+      "CmdOrCtrl+Equal": zoom_in
+      "CmdOrCtrl+Minus": zoom_out
+      "CmdOrCtrl+0": zoom_reset
+      "CmdOrCtrl+Alt+I": dev_tools
+      "CmdOrCtrl+Alt+U": view_source
+      "CmdOrCtrl+O": move_to_main_window
+      "CmdOrCtrl+Shift+O": move_to_little_window
+      "CmdOrCtrl+F": find_in_page
+      "CmdOrCtrl+G": find_next
+      "CmdOrCtrl+Shift+G": find_previous
+      "CmdOrCtrl+Alt+R": reader_view
+      "CmdOrCtrl+Shift+2": capture_page
+      "CmdOrCtrl+Alt+Shift+2": capture_full_page
+      "CmdOrCtrl+Shift+M": toggle_mute
+      "CmdOrCtrl+Shift+V": paste_and_go
+      "CmdOrCtrl+P": print
+      "CmdOrCtrl+J": open_chats
+      "CmdOrCtrl+N": { cmd: new_chat, in_project: true }
+      "Ctrl+Quote": toggle_terminal
+      "CmdOrCtrl+Alt+Shift+C": copy_markdown_link
+      "CmdOrCtrl+Alt+Shift+0": reset_layout
+      "CmdOrCtrl+Comma": open_config
+      "CmdOrCtrl+Shift+Y": sync
     """#
 }

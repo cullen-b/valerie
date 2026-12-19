@@ -77,6 +77,8 @@ struct PressStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !still ? 0.96 : 1)
             .opacity(configuration.isPressed ? 0.75 : 1)
             .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .hoverEffect(.highlight)
     }
 }
 

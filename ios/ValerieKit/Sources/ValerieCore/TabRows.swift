@@ -46,6 +46,34 @@ extension BrowserState {
         return nil
     }
 
+    /// One place up (-1) or down (1) among its neighbours of the same sort, for people who can't or don't want to drag.
+    @discardableResult
+    public mutating func nudge(_ id: TabID, by step: Int) -> Bool {
+        guard let p = place(of: id) else { return false }
+        func next(_ ids: [TabID], _ alike: (TabID) -> Bool = { _ in true }) -> Int? {
+            guard let i = ids.firstIndex(of: id) else { return nil }
+            var j = i + step
+            while ids.indices.contains(j), !alike(ids[j]) { j += step }
+            return ids.indices.contains(j) ? j : nil
+        }
+        switch p.section {
+        case .favorites:
+            guard let j = next(favorites) else { return false }
+            move(id, to: .favorites, in: p.space, at: j)
+        case .today:
+            guard let j = next(spaces[p.space].today) else { return false }
+            move(id, to: .today, in: p.space, at: j)
+        case .pinned, .kept:
+            let tree = p.section == .pinned ? spaces[p.space].pinned : spaces[p.space].kept
+            guard let home = Self.parent(of: id, in: tree) else { return false }
+            // Tiles and folders are drawn apart when they're pinned, so they only trade places with their own kind.
+            let apart = p.section == .pinned && home.folder == nil, isTab = tabs[id] != nil
+            guard let j = next(home.children.map(\.id), { !apart || (tabs[$0] != nil) == isTab }) else { return false }
+            move(id, to: p.section, in: p.space, at: j, folder: home.folder)
+        }
+        return true
+    }
+
     /// Puts `id` right before `other` in the list, or at the end of `section` when `other` is nil.
     public mutating func move(_ id: TabID, before other: TabID?, in section: TabPlace, space: Int) {
         guard id != other else { return }

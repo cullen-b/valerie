@@ -170,11 +170,16 @@ struct PageProblem: Equatable {
         browser.store.write(web.interactionState as? Data, "tabs/\(id).state")
     }
 
-    func picture() async -> UIImage? {
-        guard painted, problem == nil, web.bounds.width > 0, web.window != nil else { return nil }
+    func picture(_ done: @escaping @MainActor (UIImage?) -> Void) {
+        guard painted, problem == nil, web.bounds.width > 0, web.window != nil else { return done(nil) }
         let c = WKSnapshotConfiguration()
         c.afterScreenUpdates = false
-        return try? await web.takeSnapshot(configuration: c)
+        web.takeSnapshot(with: c) { image, _ in done(image) }
+    }
+
+    /// Links can be dragged out of pages on every device; the system leaves this off on a phone.
+    func allowLinkDrags() {
+        for case let d as UIDragInteraction in web.scrollView.subviews.flatMap(\.interactions) where !d.isEnabled { d.isEnabled = true }
     }
 
     private func paintedSoon() {
@@ -242,6 +247,7 @@ extension Page: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         problem = nil
         barHidden = false
+        allowLinkDrags()
         paintedSoon()
         report()
     }

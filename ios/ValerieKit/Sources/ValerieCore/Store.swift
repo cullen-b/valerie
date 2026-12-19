@@ -13,6 +13,10 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     public var joined = false
     public var lastSync: Int?
     public var welcomed = false
+    /// Whether you left the sidebar showing, for a "wide" and a "tall" window; empty = as the settings start it.
+    public var sidebar: [String: Bool] = [:]
+    /// How much of the width the first of two pages side by side gets.
+    public var splitShare = 0.5
     public init() {}
 }
 

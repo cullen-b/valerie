@@ -16,6 +16,7 @@ public struct RootView: View {
             Stage(window: window)
         }
         .ignoresSafeArea(.keyboard)
+        .background { OtherKeys() }
         .overlay { CommandBarLayer() }
         .overlay { if !browser.device.welcomed { Welcome().transition(.opacity) } }
         .environment(browser)
@@ -117,8 +118,9 @@ extension View {
     /// Places a view in a rectangle measured from the leading edge, so right-to-left languages mirror by themselves.
     func placed(_ r: CGRect, in size: CGSize) -> some View {
         frame(width: max(0, r.width), height: max(0, r.height))
-            .padding(.leading, r.minX).padding(.top, r.minY)
+            .padding(.top, r.minY)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .modifier(Slide(x: r.minX))
     }
 }
 
@@ -130,39 +132,69 @@ private struct Stage: View {
     @Environment(\.look) private var look
     @Environment(\.accessibilityReduceMotion) private var still
 
+    /// What the window looks like apart from its size: only a change of this moves things by itself.
+    private struct Arrangement: Equatable {
+        var regular, folded: Bool
+        var barEdge: StageLayout.Edge
+    }
+
     var body: some View {
         let window = {
             var w = window
-            w.sidebar = browser.sidebarShown
+            w.sidebar = browser.sidebarPull ?? (browser.sidebarShown ? 1 : 0)
+            w.sliding = browser.sidebarPull != nil
             if browser.config.mobile.bar == .bottom { w.barEdge = .bottom }
             return w
         }()
-        let l = StageLayout(window), size = window.size
+        let l = StageLayout(window), size = window.size, arrangement = Arrangement(regular: window.regular, folded: window.fold != nil, barEdge: l.barEdge)
+        let pulled = min(1, max(0, (browser.drawerPull ?? (browser.drawerOpen ? browser.drawerExtent : 0)) / browser.drawerExtent))
         ZStack(alignment: .topLeading) {
             Backdrop()
             PageStage(layout: l, width: size.width)
                 .placed(l.page, in: size)
-                .scaleEffect(browser.drawerOpen && !still ? 0.97 : 1, anchor: .top)
+                .scaleEffect(still ? 1 : 1 - 0.03 * pulled, anchor: .top)
+            if l.card, !l.sidebarShows {
+                let shown = browser.visible.map { browser.page($0).web }
+                let before = CGRect(x: 0, y: l.page.minY, width: l.page.minX, height: l.page.height)
+                let after = CGRect(x: l.page.maxX, y: l.page.minY, width: size.width - l.page.maxX, height: l.page.height)
+                PageEdge(page: shown.first).placed(before, in: size).accessibilityHidden(true)
+                PageEdge(page: shown.last).placed(after, in: size).accessibilityHidden(true)
+            }
             if let s = l.sidebar {
-                Sidebar().placed(s, in: size).transition(.move(edge: .leading).combined(with: .opacity))
+                Sidebar(button: l.toggle.map { $0.maxX } ?? 8, below: l.toggle.map { size.height - $0.maxY } ?? max(4, window.safe.bottom - 12))
+                    .placed(s, in: size)
+                    .opacity(l.sidebarShows ? 1 : 0).allowsHitTesting(l.sidebarShows).accessibilityHidden(!l.sidebarShows)
             }
             if let b = l.bar {
                 Bar(edge: l.barEdge)
                     .placed(b, in: size)
                     .offset(y: hidden(l) ? size.height - b.minY + 12 : 0)
                     .animation(Motion.move, value: hidden(l))
-                    .transition(.opacity)
+                    .transition(.opacity.animation(Motion.fade))
+                    .zIndex(l.barEdge == .bottom ? 0 : 2)
             }
-            if l.sidebar == nil { Drawer(bottom: window.safe.bottom, height: size.height - window.safe.top, width: size.width) }
-            ToastView(bottom: toastClearance(l, size))
+            if !l.sidebarShows { 
+                // Its own for each edge, so it never flies across when the bar moves.
+                Drawer(edge: l.barEdge, safe: window.safe, size: size).id(l.barEdge).zIndex(1).transition(.identity)
+            }
+            if let h = l.handle {
+                Capsule().fill(look.text.opacity(0.28)).frame(width: 4, height: 40)
+                    .frame(width: l.sidebarShows ? h.width : 12, height: h.height)
+                    .placed(CGRect(x: h.minX, y: h.minY, width: l.sidebarShows ? h.width : 12, height: h.height), in: size)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                SidebarPull(layout: l, browser: browser).frame(width: 1, height: 1).accessibilityHidden(true)
+            }
+            if let t = l.toggle { SidebarToggle(shown: l.sidebarShows).placed(t, in: size) }
+            ToastView(bottom: toastClearance(l, size)).zIndex(3)
         }
         .frame(width: size.width, height: size.height)
         .ignoresSafeArea()
-        .animation(Motion.move, value: l)
-        .onChange(of: window.regular, initial: true) { _, regular in
-            browser.canSplit = regular
-            if regular { browser.drawerOpen = false }
+        .animation(Motion.move, value: arrangement)
+        .onChange(of: arrangement, initial: true) { _, now in
+            browser.canSplit = now.regular && !now.folded
+            browser.showTabs(false)
         }
+        .onChange(of: size.width > size.height, initial: true) { _, wide in browser.shape = wide ? "wide" : "tall" }
     }
 
     private func hidden(_ l: StageLayout) -> Bool { l.barEdge == .bottom && browser.activePage?.barHidden == true && !browser.drawerOpen }
@@ -186,10 +218,10 @@ struct ToastView: View {
                     Text(t.text).font(.subheadline.weight(.medium)).foregroundStyle(look.text).lineLimit(2)
                     if let label = t.label {
                         Button(label) { t.run(); browser.dismissToast() }.font(.subheadline.weight(.semibold)).foregroundStyle(look.accentText)
-                            .buttonStyle(.press).target(44, 36)
+                            .buttonStyle(.press).target()
                     }
                 }
-                .padding(.horizontal, 18).padding(.vertical, t.label == nil ? 12 : 4)
+                .padding(.horizontal, 18).padding(.vertical, t.label == nil ? 12 : 2)
                 .glass(Capsule(), look: look)
                 .padding(.horizontal, 20).padding(.bottom, bottom)
                 .transition(.move(edge: .bottom).combined(with: .opacity))

@@ -72,6 +72,8 @@ public struct BrowserState: Codable, Sendable, Equatable {
     public var favoritesHash: String?
     /// Closed and archived tabs, newest first.
     public var closed: [ClosedTab] = []
+    /// The order you dragged the spaces into on this device, by name. Empty = the order in the settings.
+    public var order: [String] = []
     /// The Mobile space while `mobile.space.enabled` is off, so turning it back on brings its sites back.
     public var hiddenMobile: Space?
 
@@ -117,10 +119,30 @@ public struct BrowserState: Codable, Sendable, Equatable {
         } else {
             hiddenMobile = mobile
         }
-        out += old.filter { $0.kind == .private }
+        out = arranged(out) + old.filter { $0.kind == .private }
         spaces = out
         activeSpace = active.flatMap { a in out.firstIndex { $0.kind == a.kind && ($0.kind != .shared || $0.name == a.name) } } ?? 0
         dropUnusedTabs()
+    }
+
+    /// Your own order first; a space it doesn't know comes after the one it follows in the settings.
+    private func arranged(_ list: [Space]) -> [Space] {
+        guard !order.isEmpty else { return list }
+        var out = order.compactMap { n in list.first { $0.name == n } }
+        for (i, s) in list.enumerated() where !order.contains(s.name) {
+            let after = i == 0 ? nil : out.firstIndex { $0.name == list[i - 1].name }
+            out.insert(s, at: after.map { $0 + 1 } ?? 0)
+        }
+        return out
+    }
+
+    /// Puts a space somewhere else in the row. The settings file isn't touched, so this is for this device only.
+    public mutating func moveSpace(from a: Int, to b: Int) {
+        guard spaces.indices.contains(a), spaces.indices.contains(b), a != b, spaces[a].kind != .private, spaces[b].kind != .private else { return }
+        let active = spaces[activeSpace].name
+        spaces.insert(spaces.remove(at: a), at: b)
+        activeSpace = spaces.firstIndex { $0.name == active } ?? 0
+        order = spaces.filter { $0.kind != .private }.map(\.name)
     }
 
     private mutating func newMobileSpace(_ config: AppConfig) -> Space {
@@ -159,10 +181,10 @@ public struct BrowserState: Codable, Sendable, Equatable {
     // MARK: tabs
 
     @discardableResult
-    public mutating func open(_ url: String, title: String = "", in space: Int, after opener: TabID? = nil, activate: Bool = true) -> TabID {
+    public mutating func open(_ url: String, title: String = "", in space: Int, after opener: TabID? = nil, onTop: Bool = true, activate: Bool = true) -> TabID {
         let id = newID()
         tabs[id] = Tab(id: id, url: url, title: title, lastActive: Self.now())
-        let at = opener.flatMap { spaces[space].today.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        let at = opener.flatMap { spaces[space].today.firstIndex(of: $0) }.map { $0 + 1 } ?? (onTop ? 0 : spaces[space].today.count)
         spaces[space].today.insert(id, at: at)
         if activate {
             activeSpace = space
@@ -264,6 +286,7 @@ public struct BrowserState: Codable, Sendable, Equatable {
             guard section == .pinned || section == .kept, folder.map({ Self.find($0, in: [node]) == nil }) ?? true else { return }
         }
         let wasActive = spaces.firstIndex { $0.active == id }
+        for i in spaces.indices where i != space { spaces[i].splits.removeAll { $0.contains(id) } }
         detach(id)
         func put<T>(_ x: T, _ list: inout [T]) { list.insert(x, at: min(max(0, index ?? list.count), list.count)) }
         func putNode(_ list: inout [Node]) {
@@ -283,8 +306,19 @@ public struct BrowserState: Codable, Sendable, Equatable {
         if section == .today { tabs[id]?.pinnedURL = nil } else { pinAddress(id) }
         if let w = wasActive, w != space, section != .favorites {
             spaces[w].active = nil
-            spaces[w].splits.removeAll { $0.contains(id) }
         }
+    }
+
+    /// Puts a tab on one side of the active one. Dropped on a page that's already in a pair, it takes that page's place.
+    public mutating func place(_ id: TabID, leading: Bool) {
+        guard tabs[id] != nil, let a = spaces[activeSpace].active else { return }
+        let pair = split(containing: a) ?? [a]
+        var stays = leading ? pair.last! : pair.first!
+        if stays == id { stays = leading ? pair.first! : pair.last! }
+        guard stays != id else { return }
+        if let p = place(of: id), p.section != .favorites, p.space != activeSpace { move(id, to: .today, in: activeSpace) }
+        if leading { makeSplit(id, stays) } else { makeSplit(stays, id) }
+        activate(id)
     }
 
     public mutating func setFolder(_ id: TabID, open: Bool) {
@@ -343,6 +377,7 @@ public struct BrowserState: Codable, Sendable, Equatable {
 
     public mutating func makeSplit(_ a: TabID, _ b: TabID) {
         guard a != b, let p = place(of: a) else { return }
+        for i in spaces.indices where i != p.space { spaces[i].splits.removeAll { $0.contains(a) || $0.contains(b) } }
         spaces[p.space].splits.removeAll { $0.contains(a) || $0.contains(b) }
         spaces[p.space].splits.append([a, b])
     }

@@ -23,10 +23,11 @@ TEST_RUNNER_SHOTS=/some/folder TEST_RUNNER_SYNC=/demo/folder xcodebuild test -pr
 ```
 
 The UI tests (`ValerieUITests`) walk through the app on real pages and save a screenshot of each stop. `SYNC` is a
-folder laid out like the sync repo (`config.yaml`, `devices/<id>.json`).
+folder laid out like the sync repo (`config.yaml`, `devices/<id>.json`). `TouchTests` drags and swipes with a pretend
+finger in whatever shape the device has; run them on an iPhone, an iPad and an iPhone Duo, closed and open.
 
 Debug builds read these environment variables: `VALERIE_PROFILE` (its own data), `VALERIE_FRESH` (start empty),
-`VALERIE_WELCOMED` (skip the first screens) and `VALERIE_SYNC_FOLDER` (sync through a folder instead of GitHub).
+`VALERIE_WELCOMED` (skip the first screens), `VALERIE_OPEN` (addresses to open, with spaces between them) and `VALERIE_SYNC_FOLDER` (sync through a folder instead of GitHub).
 
 ## What's where
 
@@ -49,6 +50,32 @@ Debug builds read these environment variables: `VALERIE_PROFILE` (its own data),
 - **The Mobile space** is in an extra `mobile` field that computers ignore, so it's shared between phones and never
   shows up as a space on a computer. Its open tabs do appear in the computer's command bar.
 - **Logs** are in the app's `Library/Application Support/logs`, for 7 days. They hold failures and timings, never secrets.
+
+## Touch: who gets the finger
+
+Everything that moves follows the finger, can be taken back halfway, and finishes by how far and how fast you went.
+
+| Where the finger starts | What it does | Who gives way |
+| --- | --- | --- |
+| Screen edge, page in view | Back and forward (the system's own swipe) | The sidebar, unless the page has nothing to go back to |
+| The grip at the leading edge, sidebar hidden | Pulls the sidebar in | The page's back swipe, only along the grip's 96 points |
+| The sidebar's inner edge, sidebar shown | Pushes it away | The page's back swipe there: the sidebar is in front |
+| The page | Scrolls and swipes whatever the site made; pulling down at the top reloads | Valerie |
+| The bar, sideways | The next or previous space | The bar's buttons, once the finger moves |
+| The bar, away from the edge | Pulls the tabs out | The same |
+| The sheet's grip | Moves the sheet | Nothing else moves it, so scrolling or dragging a tab never closes it |
+| The list, sideways | The next or previous space | Scrolling wins if you start up or down |
+| A tab, tile, folder, space or link, held still | Lifts it after half a second; held longer, its menu opens | Scrolling wins if you move first |
+
+- **A hidden sidebar** never takes the back swipe from a page that can go back. The button in the lower corner stays in the
+  same place, shown or hidden. Each device remembers the choice, apart for each shape (an open and a closed iPhone Duo are
+  two shapes); `mobile.sidebar` says how it starts.
+- **Drags** are the system's, so a second finger can scroll, change space or open a folder. Hold a tab over a closed folder
+  or a space's icon for a moment and it opens. A tab dropped on one side of the page opens beside it; the divider shares
+  the width, and pushing it all the way over ends the split. Links and text from other apps can be dropped in.
+- **Without dragging**: every tab has "Move to…" in its menu, and VoiceOver has the same moves as actions.
+- **The order of spaces** is this device's own, because the phone never writes `config.yaml`.
+- **Keyboard shortcuts** are the desktop's, from `keybindings` in the synced settings, for the commands the phone has.
 
 ## Next
 

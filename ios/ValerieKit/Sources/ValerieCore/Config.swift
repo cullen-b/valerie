@@ -36,6 +36,7 @@ public struct MobileConfig: Sendable, Equatable {
     public var liveTabs = 4
     public var fromOtherDevices = true
     public var searchSuggestions = true
+    public var sidebarStartsShown = true
 }
 
 /// Valerie's settings as the phone uses them: the shared defaults with the synced config.yaml on top.
@@ -55,6 +56,9 @@ public struct AppConfig: Sendable, Equatable {
     public private(set) var syncEncrypted: Bool
     public private(set) var syncDelaySeconds: Double
     public private(set) var mobile: MobileConfig
+    public private(set) var newTabsOnTop: Bool
+    public private(set) var pinnedHint: Bool
+    public private(set) var shortcuts: [Shortcut]
 
     public static let standard = AppConfig(yaml: "")
 
@@ -86,6 +90,10 @@ public struct AppConfig: Sendable, Equatable {
         blockingAllowed = pick(["content_blocking", "allow"], \.strings) ?? []
         syncEncrypted = pick(["sync", "encrypt"], \.bool) ?? true
         syncDelaySeconds = max(1, pick(["sync", "delay_seconds"], \.double) ?? 10)
+
+        newTabsOnTop = pick(["tabs", "new_tab_position"], \.string) == "top"
+        pinnedHint = raw["sidebar"]["pinned_hint"].bool ?? true
+        shortcuts = Shortcut.all(raw["keybindings"])
 
         var themes: [String: Theme] = [:]
         for (name, t) in raw["themes"].map ?? [:] { themes[name] = Theme(t) }
@@ -120,6 +128,7 @@ public struct AppConfig: Sendable, Equatable {
         m.liveTabs = min(20, max(1, Int(pick(["mobile", "live_tabs"], \.double) ?? Double(m.liveTabs))))
         m.fromOtherDevices = pick(["mobile", "from_other_devices"], \.bool) ?? m.fromOtherDevices
         m.searchSuggestions = pick(["mobile", "search_suggestions"], \.bool) ?? m.searchSuggestions
+        m.sidebarStartsShown = pick(["mobile", "sidebar"]) { $0.string.flatMap { ["shown": true, "hidden": false][$0] } } ?? m.sidebarStartsShown
         mobile = m
     }
 

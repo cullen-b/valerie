@@ -136,7 +136,7 @@ private struct CommandBar: View {
             }
         }
         browser.commandBar = nil
-        browser.drawerOpen = false
+        browser.showTabs(false)
     }
 }
 

@@ -2,7 +2,7 @@
 import SwiftUI
 import ValerieCore
 
-nonisolated enum ListSection: Hashable, Sendable { case title, favorites, pinned, saved, today }
+nonisolated enum ListSection: Hashable, Sendable { case title, favorites, pinned, pinZone, saved, keepZone, today }
 
 nonisolated enum ListItem: Hashable, Sendable {
     case title
@@ -10,6 +10,8 @@ nonisolated enum ListItem: Hashable, Sendable {
     case row(TabRow)
     case divider
     case newTab
+    /// Somewhere to drop while you drag, when there's nothing pinned or kept yet.
+    case zone(TabPlace)
 }
 
 /// One space's tabs: tiles, saved tabs in folders, and today's. A collection view, so long lists scroll at full speed and
@@ -21,11 +23,13 @@ final class TabList: UICollectionView {
     private var source: UICollectionViewDiffableDataSource<ListSection, ListItem>!
     private var watching: NSKeyValueObservation?
     var heightChanged: (CGFloat) -> Void = { _ in }
-    var opened: () -> Void = {}
 
     init(browser: Browser) {
         self.browser = browser
         super.init(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
+        // Rows answer at touch-down, not when the system is sure it isn't a scroll.
+        delaysContentTouches = false
+        isSpringLoaded = true
         backgroundColor = .clear
         alwaysBounceVertical = true
         showsVerticalScrollIndicator = false
@@ -66,14 +70,20 @@ final class TabList: UICollectionView {
             snap.appendSections([.favorites])
             snap.appendItems(s.favorites.map(ListItem.tile))
         }
-        let tiles = s.tiles(in: space), saved = s.savedRows(in: space)
+        let tiles = s.tiles(in: space), saved = s.savedRows(in: space), dragged = kind == .private ? nil : browser.dragging
         if !tiles.isEmpty {
             snap.appendSections([.pinned])
             snap.appendItems(tiles.map(ListItem.tile))
+        } else if let dragged, s.tabs[dragged] != nil {
+            snap.appendSections([.pinZone])
+            snap.appendItems([.zone(.pinned)])
         }
         if !saved.isEmpty {
             snap.appendSections([.saved])
             snap.appendItems(saved.map(ListItem.row))
+        } else if dragged != nil {
+            snap.appendSections([.keepZone])
+            snap.appendItems([.zone(.kept)])
         }
         snap.appendSections([.today])
         snap.appendItems([.divider, .newTab] + s.spaces[space].today.map { .row(TabRow(id: $0, depth: 0, section: .today, folderOpen: nil)) })
@@ -85,11 +95,11 @@ final class TabList: UICollectionView {
     private func makeSource() -> UICollectionViewDiffableDataSource<ListSection, ListItem> {
         let cell = UICollectionView.CellRegistration<UICollectionViewListCell, ListItem> { [weak self] cell, _, item in
             guard let self else { return }
-            let browser = browser, look = look, space = space, opened = { [weak self] in self?.opened() ?? () }
+            let browser = browser, look = look, space = space
             cell.backgroundConfiguration = .clear()
             cell.configurationUpdateHandler = { cell, state in
                 cell.contentConfiguration = UIHostingConfiguration {
-                    ListCell(item: item, space: space, pressed: state.isHighlighted, opened: opened)
+                    ListCell(item: item, space: space, pressed: state.isHighlighted, target: state.cellDropState == .targeted)
                         .environment(browser).environment(\.look, look)
                 }
                 .margins(.all, 0).minSize(width: 0, height: 0)
@@ -158,13 +168,20 @@ extension TabList: UICollectionViewDelegate {
             if browser.state.activeSpace != space { browser.go(toSpace: space) }
             browser.home()
             browser.commandBar = .newTab
-            return opened()
+            return browser.showTabs(false)
         }
         guard let id = id(at: path) else { return }
         if let open = row(at: path)?.folderOpen { return browser.edit { $0.setFolder(id, open: !open) } }
         if browser.state.favorites.contains(id), browser.state.activeSpace != space { browser.go(toSpace: space) }
         browser.go(to: id)
-        opened()
+        browser.showTabs(false)
+    }
+
+    /// Only closed folders open by themselves when a drag waits over them.
+    func collectionView(_ view: UICollectionView, shouldSpringLoadItemAt path: IndexPath, with context: any UISpringLoadedInteractionContext) -> Bool {
+        guard let r = row(at: path), r.folderOpen == false, r.id != browser.dragging else { return false }
+        context.targetView = cellForItem(at: path)
+        return true
     }
 
     func collectionView(_ view: UICollectionView, contextMenuConfigurationForItemsAt paths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
@@ -178,10 +195,24 @@ extension TabList: UICollectionViewDelegate {
 extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     func collectionView(_ view: UICollectionView, itemsForBeginning session: UIDragSession, at path: IndexPath) -> [UIDragItem] {
         guard browser.state.spaces[space].kind != .private, let id = id(at: path) else { return [] }
-        let url = browser.state.tabs[id].flatMap { URL(string: $0.url) }
-        let item = UIDragItem(itemProvider: url.map { NSItemProvider(object: $0 as NSURL) } ?? NSItemProvider())
-        item.localObject = id
-        return [item]
+        return [browser.dragItem(for: id)]
+    }
+
+    func collectionView(_ view: UICollectionView, dragSessionWillBegin session: UIDragSession) {
+        if let id = session.items.first?.localObject as? TabID { browser.dragBegan(id, fromPage: false) }
+    }
+
+    func collectionView(_ view: UICollectionView, dragSessionDidEnd session: UIDragSession) { browser.dragEnded() }
+
+    /// Tabs and folders from Valerie; links and words from pages and other apps.
+    func collectionView(_ view: UICollectionView, canHandle session: UIDropSession) -> Bool {
+        browser.state.spaces[space].kind != .private && (dragged(in: session) != nil || session.canLoadObjects(ofClass: NSURL.self) || session.canLoadObjects(ofClass: NSString.self))
+    }
+
+    private func dragged(in session: UIDropSession) -> TabID? { session.localDragSession?.items.first?.localObject as? TabID }
+
+    func collectionView(_ view: UICollectionView, dropPreviewParametersForItemAt path: IndexPath) -> UIDragPreviewParameters? {
+        self.collectionView(view, dragPreviewParametersForItemAt: path)
     }
 
     func collectionView(_ view: UICollectionView, dragPreviewParametersForItemAt path: IndexPath) -> UIDragPreviewParameters? {
@@ -193,37 +224,66 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     }
 
     func collectionView(_ view: UICollectionView, dropSessionDidUpdate session: UIDropSession, withDestinationIndexPath path: IndexPath?) -> UICollectionViewDropProposal {
-        guard let id = session.localDragSession?.items.first?.localObject as? TabID else { return UICollectionViewDropProposal(operation: .forbidden) }
-        if let path, let r = row(at: path), r.folderOpen != nil, r.id != id, let cell = cellForItem(at: path) {
-            let y = session.location(in: cell).y / max(1, cell.bounds.height)
-            if y > 0.25, y < 0.75 { return UICollectionViewDropProposal(operation: .move, intent: .insertIntoDestinationIndexPath) }
+        let id = dragged(in: session), how: UIDropOperation = id == nil ? .copy : .move
+        guard let path, let section = source.sectionIdentifier(for: path.section) else { return UICollectionViewDropProposal(operation: how, intent: .unspecified) }
+        if section == .pinZone || section == .keepZone { return UICollectionViewDropProposal(operation: how, intent: .insertIntoDestinationIndexPath) }
+        // Folders are saved things: they have no place among the tiles or in Today.
+        if let id, browser.state.tabs[id] == nil, section != .saved, !(section == .today && path.item == 0) { return UICollectionViewDropProposal(operation: .cancel) }
+        if let r = row(at: path), r.folderOpen != nil, r.id != id, let cell = cellForItem(at: path) {
+            // A tab goes into a folder unless you aim right above it, so the folder never slides away from under you.
+            // Folders themselves mostly trade places, and only nest when held over the middle.
+            let y = session.location(in: cell).y / max(1, cell.bounds.height), nests = id.map { browser.state.tabs[$0] == nil } ?? false
+            if y > (nests ? 0.35 : 0.2), y < (nests ? 0.65 : 1.1) { return UICollectionViewDropProposal(operation: how, intent: .insertIntoDestinationIndexPath) }
         }
-        return UICollectionViewDropProposal(operation: .move, intent: .insertAtDestinationIndexPath)
+        return UICollectionViewDropProposal(operation: how, intent: .insertAtDestinationIndexPath)
     }
 
     func collectionView(_ view: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
-        guard let item = coordinator.items.first?.dragItem, let id = item.localObject as? TabID else { return }
         let path = coordinator.destinationIndexPath ?? IndexPath(item: numberOfItems(inSection: numberOfSections - 1), section: numberOfSections - 1)
-        let target = source.itemIdentifier(for: path), section = source.sectionIdentifier(for: path.section) ?? .today, space = space
-        if coordinator.proposal.intent == .insertIntoDestinationIndexPath, case .row(let folder)? = target {
-            browser.edit { $0.move(id, to: folder.section, in: space, folder: folder.id) }
-            return
-        }
-        let from = source.indexPath(for: .tile(id)) ?? source.snapshot().itemIdentifiers.first { if case .row(let r) = $0 { r.id == id } else { false } }.flatMap { source.indexPath(for: $0) }
-        // Dropping further down its own section means "after the row that moved up to make room".
-        var before = path
-        if let from, from.section == path.section, from.item < path.item { before.item += 1 }
-        let other = self.id(at: before)
-        browser.edit { s in
-            switch section {
-            case .title: s.move(id, before: s.tiles(in: space).first, in: .pinned, space: space)
-            case .favorites: s.move(id, before: other, in: .favorites, space: space)
-            case .pinned: s.move(id, before: other, in: .pinned, space: space)
-            case .saved: s.move(id, before: other, in: row(at: before)?.section ?? .kept, space: space)
-            case .today: s.move(id, before: other ?? (path.item <= 2 ? s.spaces[space].today.first { $0 != id } : nil), in: .today, space: space)
+        let into = coordinator.proposal.intent == .insertIntoDestinationIndexPath
+        guard let item = coordinator.items.first?.dragItem, let id = item.localObject as? TabID else {
+            let place = landing(path, into: into, of: nil), space = space
+            return browser.take(coordinator.session.items.map(\.itemProvider)) { [browser] url in
+                let new = browser.open(url, in: space, activate: false)
+                browser.edit { place(&$0, new) }
             }
         }
+        browser.leaveSplitIfDraggedOut(id)
+        let place = landing(path, into: into, of: id), target = into ? cellForItem(at: path) : nil
+        browser.edit { place(&$0, id) }
+        browser.dragEnded()
+        show(space: space, look: look)
+        // The preview glides into the place it now has, or into the folder that took it.
+        if let at = self.path(of: id) {
+            coordinator.drop(item, toItemAt: at)
+        } else if let target {
+            coordinator.drop(item, to: UIDragPreviewTarget(container: self, center: target.center, transform: CGAffineTransform(scaleX: 0.2, y: 0.2)))
+        }
         Haptic.tap(browser.config.mobile.haptics)
+    }
+
+    private func path(of id: TabID) -> IndexPath? {
+        source.indexPath(for: .tile(id)) ?? source.snapshot().itemIdentifiers.first { if case .row(let r) = $0 { r.id == id } else { false } }.flatMap { source.indexPath(for: $0) }
+    }
+
+    /// What dropping at a place in the list means, worked out before anything moves.
+    private func landing(_ path: IndexPath, into: Bool, of id: TabID?) -> (inout BrowserState, TabID) -> Void {
+        let section = source.sectionIdentifier(for: path.section) ?? .today, space = space
+        if into, let folder = row(at: path) { return { $0.move($1, to: folder.section, in: space, folder: folder.id) } }
+        // Dropping further down its own section means "after the row that moved up to make room".
+        var before = path
+        if let from = id.flatMap({ self.path(of: $0) }), from.section == path.section, from.item < path.item { before.item += 1 }
+        let other = self.id(at: before), saved = row(at: before)?.section ?? .kept, atTop = path.item <= 2, aboveToday = path.item == 0
+        return { s, id in
+            switch section {
+            case .title, .pinZone: s.move(id, before: s.tiles(in: space).first, in: .pinned, space: space)
+            case .favorites: s.move(id, before: other, in: .favorites, space: space)
+            case .pinned: s.move(id, before: other, in: .pinned, space: space)
+            case .saved, .keepZone: s.move(id, before: other, in: saved, space: space)
+            case .today where aboveToday: s.move(id, before: nil, in: .kept, space: space)
+            case .today: s.move(id, before: other ?? (atTop ? s.spaces[space].today.first { $0 != id } : nil), in: .today, space: space)
+            }
+        }
     }
 }
 
@@ -233,15 +293,24 @@ private struct ListCell: View {
     var item: ListItem
     var space: Int
     var pressed: Bool
-    var opened: () -> Void
+    /// A drag is over it and would go inside.
+    var target: Bool
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
     var body: some View {
         switch item {
         case .title: title
-        case .tile(let id): Tile(id: id, pressed: pressed)
-        case .row(let r): Row(row: r, pressed: pressed)
+        case .tile(let id): Tile(id: id, pressed: pressed).opacity(browser.dragging == id ? 0.35 : 1).modifier(Moves(id: id))
+        case .row(let r): Row(row: r, pressed: pressed, target: target).opacity(browser.dragging == r.id ? 0.35 : 1).modifier(Moves(id: r.id))
+        case .zone(let place):
+            let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+            Label(place == .pinned ? "Drop to pin" : "Drop to keep", systemImage: place == .pinned ? "pin" : "tray.full")
+                .font(.footnote.weight(.semibold)).foregroundStyle(target ? look.accentText : look.dim)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background { if target { shape.fill(look.active) } }
+                .overlay(shape.strokeBorder(target ? look.accentText : look.dim.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: target ? [] : [5, 4])))
+                .padding(.vertical, 3)
         case .divider: divider
         case .newTab:
             HStack(spacing: 10) {
@@ -273,12 +342,23 @@ private struct ListCell: View {
             Rectangle().fill(look.line).frame(height: 1)
             if !today.isEmpty {
                 Button { withAnimation(Motion.move) { browser.clearToday(in: space) } } label: {
-                    Text("Clear").font(.caption.weight(.semibold)).foregroundStyle(look.dim).target(48, 34)
+                    Text("Clear").font(.caption.weight(.semibold)).foregroundStyle(look.dim).target(52, 44)
                 }
                 .buttonStyle(.press).accessibilityLabel("Close today’s tabs")
             }
         }
-        .padding(.leading, 10).padding(.trailing, 4).frame(minHeight: 34)
+        .padding(.leading, 10).padding(.trailing, 4).frame(minHeight: 44)
+    }
+}
+
+/// VoiceOver's way to do what a drag does; the rest is under "Move to…" in the menu.
+private struct Moves: ViewModifier {
+    var id: TabID
+    @Environment(Browser.self) private var browser
+    func body(content: Content) -> some View {
+        content
+            .accessibilityAction(named: "Move up") { withAnimation(Motion.move) { browser.edit { $0.nudge(id, by: -1) } } }
+            .accessibilityAction(named: "Move down") { withAnimation(Motion.move) { browser.edit { $0.nudge(id, by: 1) } } }
     }
 }
 
@@ -303,6 +383,8 @@ private struct Tile: View {
 private struct Row: View {
     var row: TabRow
     var pressed: Bool
+    var target: Bool
+    @State private var hovered = false
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
@@ -321,7 +403,9 @@ private struct Row: View {
         }
         .font(.subheadline).foregroundStyle(look.text).lineLimit(1)
         .padding(.horizontal, 10).padding(.leading, CGFloat(row.depth) * 18).frame(minHeight: 44)
-        .background { if active { shape.fill(look.active) } else if pressed { shape.fill(look.pressed) } }
+        .background { if active || target { shape.fill(look.active) } else if pressed || hovered { shape.fill(look.pressed) } }
+        .overlay { if target { shape.strokeBorder(look.accentText, lineWidth: 2) } }
+        .onHover { hovered = $0 }
         .padding(.vertical, 1)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
@@ -334,14 +418,12 @@ private struct Row: View {
 /// Every space's list side by side. Dragging sideways moves the whole app towards the next space.
 struct SpacePager: UIViewRepresentable {
     var height: Binding<CGFloat>?
-    var opened: () -> Void = {}
     @Environment(Browser.self) private var browser
 
     func makeUIView(context: Context) -> Pager { Pager(browser: browser) }
 
     func updateUIView(_ pager: Pager, context: Context) {
         let binding = height
-        pager.opened = opened
         pager.heightChanged = { h in
             guard let binding, abs(binding.wrappedValue - h) > 0.5 else { return }
             Task { withAnimation(Motion.move) { binding.wrappedValue = h } }
@@ -354,7 +436,6 @@ struct SpacePager: UIViewRepresentable {
         private var lists: [TabList] = []
         private var active = 0
         private var laidOut = CGSize.zero
-        var opened: () -> Void = {}
         var heightChanged: (CGFloat) -> Void = { _ in }
 
         init(browser: Browser) {
@@ -381,7 +462,6 @@ struct SpacePager: UIViewRepresentable {
             let count = state.spaces.count, changed = active != self.active || lists.count != count
             while lists.count < count {
                 let l = TabList(browser: browser)
-                l.opened = { [weak self] in self?.opened() }
                 lists.append(l)
                 addSubview(l)
             }
@@ -414,7 +494,8 @@ struct SpacePager: UIViewRepresentable {
         }
 
         override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard g === panGestureRecognizer, lists.indices.contains(active) else { return super.gestureRecognizerShouldBegin(g) }
+            // Two fingers on a trackpad always change space; only a finger on a row can close it.
+            guard g === panGestureRecognizer, g.numberOfTouches > 0, lists.indices.contains(active) else { return super.gestureRecognizerShouldBegin(g) }
             let v = panGestureRecognizer.velocity(in: self), closing = mirrored ? v.x > 0 : v.x < 0, list = lists[active]
             if abs(v.x) > abs(v.y), closing, list.rowTakesSwipe(at: g.location(in: list)) { return false }
             return super.gestureRecognizerShouldBegin(g)

@@ -10,6 +10,7 @@ struct ValerieApp: App {
 
     var body: some Scene {
         WindowGroup { RootView(browser) }
+            .commands { ValerieCommands(browser) }
             .onChange(of: phase) { _, now in
                 if now == .background { leave() }
             }
@@ -32,6 +33,7 @@ struct ValerieApp: App {
         let browser = Browser(folder: folder, syncFolder: sync, githubClientID: Bundle.main.object(forInfoDictionaryKey: "ValerieGitHubClientID") as? String ?? "")
         #if DEBUG
         if env["VALERIE_WELCOMED"] != nil { browser.skipWelcome() }
+        browser.openForTests(env["VALERIE_OPEN"]?.components(separatedBy: " ") ?? [])
         #endif
         return browser
     }
