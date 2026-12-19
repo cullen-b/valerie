@@ -35,7 +35,7 @@ struct Drawer: View {
             if open {
                 // Gone at once: fading away, it would still catch a finger that's already back on the bar.
                 Color.clear.contentShape(Rectangle()).onTapGesture { browser.showTabs(false) }
-                    .accessibilityLabel("Close").accessibilityAddTraits(.isButton)
+                    .accessibilityLabel("Close").accessibilityAddTraits(.isButton).accessibilityIdentifier("close-tabs")
                     .transition(.identity)
             }
             if ready || shows {

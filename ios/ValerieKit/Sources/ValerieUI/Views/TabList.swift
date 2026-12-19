@@ -449,6 +449,7 @@ struct SpacePager: UIViewRepresentable {
         private var active = 0
         private var laidOut = CGSize.zero
         private var stops = 0
+        private var travelling = false
         var heightChanged: () -> Void = {}
         var listHeight: CGFloat? { lists.indices.contains(active) ? lists[active].contentSize.height : nil }
 
@@ -489,7 +490,10 @@ struct SpacePager: UIViewRepresentable {
             setNeedsLayout()
             layoutIfNeeded()
             let x = offset(for: active), near = abs(contentOffset.x - x) <= bounds.width * 1.01
-            if abs(contentOffset.x - x) > 0.5 { setContentOffset(CGPoint(x: x, y: 0), animated: window != nil && near && !UIAccessibility.isReduceMotionEnabled) }
+            if abs(contentOffset.x - x) > 0.5 {
+                travelling = window != nil && near && !UIAccessibility.isReduceMotionEnabled
+                setContentOffset(CGPoint(x: x, y: 0), animated: travelling)
+            }
             heightChanged()
         }
 
@@ -525,13 +529,21 @@ struct SpacePager: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ s: UIScrollView) {
-            guard isTracking || isDragging || isDecelerating else { return }
-            browser.between = position
+            if isTracking || isDragging || isDecelerating {
+                browser.between = position
+            } else if !travelling, laidOut == bounds.size, abs(contentOffset.x - offset(for: active)) > 0.5 {
+                // The system scrolls sideways by itself when a tab is carried near the side; only a finger changes space.
+                contentOffset.x = offset(for: active)
+            }
         }
 
         func scrollViewDidEndDragging(_ s: UIScrollView, willDecelerate: Bool) { if !willDecelerate { settle() } }
         func scrollViewDidEndDecelerating(_ s: UIScrollView) { settle() }
-        func scrollViewDidEndScrollingAnimation(_ s: UIScrollView) { refreshPlaces() }
+        func scrollViewWillBeginDragging(_ s: UIScrollView) { travelling = false }
+        func scrollViewDidEndScrollingAnimation(_ s: UIScrollView) {
+            travelling = false
+            refreshPlaces()
+        }
 
         private func settle() {
             let i = min(max(Int(position.rounded()), 0), max(0, lists.count - 1))

@@ -74,7 +74,7 @@ import XCTest
         shot("tabs-light")
         app.buttons["Mobile"].firstMatch.tap()
         settle(0.8)
-        if sheetOpen { app.buttons["Close"].firstMatch.tap() }
+        if sheetOpen { app.buttons["close-tabs"].firstMatch.tap() }
         settle(3)
         shot("mobile")
         guard bar.exists else { return }

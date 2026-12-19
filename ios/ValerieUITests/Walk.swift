@@ -66,7 +66,7 @@ import XCTest
     var toggle: XCUIElement { app.buttons["sidebar-button"] }
     var sidebarShown: Bool { toggle.exists && toggle.label == "Hide sidebar" }
     var bar: XCUIElement { app.otherElements["bar"] }
-    var sheetOpen: Bool { app.buttons["Close"].exists }
+    var sheetOpen: Bool { app.buttons["close-tabs"].exists }
 
     func openTabs() {
         if sidebarShown || sheetOpen { return }

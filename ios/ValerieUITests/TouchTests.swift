@@ -119,7 +119,7 @@ import XCTest
         pull(upright ? 260 : 300, hold: 0.4)
         until("a long pull didn’t open the sheet") { self.sheetOpen }
         check(!app.textFields["address"].exists, "the pull also pressed a button")
-        app.buttons["Close"].firstMatch.coordinate(withNormalizedOffset: upright ? CGVector(dx: 0.03, dy: 0.5) : CGVector(dx: 0.5, dy: 0.15)).tap()
+        app.buttons["close-tabs"].firstMatch.coordinate(withNormalizedOffset: upright ? CGVector(dx: 0.03, dy: 0.5) : CGVector(dx: 0.5, dy: 0.15)).tap()
         until("a tap outside didn’t close the sheet") { !self.sheetOpen }
         // A flick is enough.
         drag(b, b.withOffset(upright ? CGVector(dx: -90, dy: 0) : CGVector(dx: 0, dy: -90)), speed: 1800, hold: 0)
