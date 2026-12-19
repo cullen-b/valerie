@@ -186,7 +186,7 @@ struct PageProblem: Equatable {
         guard !painted else { return }
         Task {
             // Two frames of the new document, so the saved picture never gives way to a blank page.
-            _ = try? await web.callAsyncJavaScript("await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))", contentWorld: .defaultClient)
+            _ = await web.ask("await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
             painted = true
         }
         Task {
@@ -403,6 +403,16 @@ extension Page: WKDownloadDelegate {
         browser?.letGo(of: self)
         browser?.say("Couldn’t download \(file?.lastPathComponent ?? "that file")")
         Log.line("download", "failed: \((error as NSError).domain) \((error as NSError).code)")
+    }
+}
+
+extension WKWebView {
+    /// Runs a script beside the page's own and returns its list of words. WebKit's async version would need a library
+    /// that iOS 18 and older don't have, and the app wouldn't open there.
+    func ask(_ script: String) async -> [String] {
+        await withCheckedContinuation { c in
+            __callAsyncJavaScript(script, arguments: nil, inFrame: nil, in: .defaultClient) { found, _ in c.resume(returning: found as? [String] ?? []) }
+        }
     }
 }
 #endif

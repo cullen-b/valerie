@@ -135,7 +135,7 @@ import WebKit
           .map(l => ({ href: l.href, touch: l.rel.includes("apple"), size: parseInt((l.sizes && l.sizes.value) || "0") || 0 }))
           .sort((a, b) => b.touch - a.touch || Math.min(b.size, 192) - Math.min(a.size, 192)).map(l => l.href).slice(0, 3)
         """
-        let links = (try? await web.callAsyncJavaScript(script, contentWorld: .defaultClient) as? [String]) ?? []
+        let links = await web.ask(script)
         for l in links {
             guard let u = URL(string: l), let i = await Self.fetch(u, session) else { continue }
             return set(i, site, save: save)

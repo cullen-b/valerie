@@ -11,7 +11,8 @@ extension UTType {
 
 extension Browser {
     func dragItem(for id: TabID) -> UIDragItem {
-        let p = state.tabs[id].flatMap { URL(string: $0.url) }.map { NSItemProvider(object: $0 as NSURL) } ?? NSItemProvider()
+        // As text: an iPad opens Safari beside Valerie when a link comes near the screen's edge, where the sidebar is.
+        let p = state.tabs[id].map { NSItemProvider(object: $0.url as NSString) } ?? NSItemProvider()
         p.suggestedName = state.tabs[id]?.displayTitle
         p.registerDataRepresentation(forTypeIdentifier: UTType.valerieTab.identifier, visibility: .ownProcess) { done in
             done(Data(), nil)
