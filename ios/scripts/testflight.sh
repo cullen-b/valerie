@@ -37,7 +37,8 @@ upload)
 <key>testFlightInternalTestingOnly</key><true/>
 </dict></plist>
 PLIST
-    xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist "$BUILD/upload.plist" -exportPath "$BUILD/upload" -allowProvisioningUpdates
+    # The system's own rsync first: Xcode's copy step fails ("Copy failed") when another rsync, such as Homebrew's, answers.
+    PATH="/usr/bin:/bin:/usr/sbin:/sbin" xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist "$BUILD/upload.plist" -exportPath "$BUILD/upload" -allowProvisioningUpdates
     ;;
 *)
     sed -n '2,5s/^# \{0,1\}//p' "$0" >&2
