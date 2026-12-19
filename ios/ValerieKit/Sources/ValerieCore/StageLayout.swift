@@ -4,6 +4,7 @@ import CoreGraphics
 /// the system reports about itself, never at which device this is. x runs from the leading edge.
 public struct StageLayout: Equatable, Sendable {
     public enum Edge: Sendable { case bottom, leading, trailing }
+    public enum Corners: Sendable { case none, top, all }
 
     public struct Insets: Equatable, Sendable {
         public var top, leading, bottom, trailing: CGFloat
@@ -18,7 +19,7 @@ public struct StageLayout: Equatable, Sendable {
         public var regular: Bool
         /// How much of the sidebar shows, from 0 (hidden) to 1.
         public var sidebar: CGFloat
-        /// A finger is moving the sidebar right now: the page slides with it and only takes its new width at the end.
+        /// A finger is moving the sidebar right now: the page only takes its new width at the end.
         public var sliding = false
         /// Where the system docks its own bars right now.
         public var barEdge: Edge
@@ -26,9 +27,18 @@ public struct StageLayout: Equatable, Sendable {
         public var fold: CGRect?
         /// Parts of the screen that the hardware covers.
         public var covered: [CGRect]
+        /// Where the system lets bars stand at a side edge: under the clock and the camera.
+        public var strip: CGRect?
+        /// The controls stand next to that strip, not in it.
+        public var beside = false
+        /// Pages reach the edges of the screen; otherwise they're cards with a margin.
+        public var edgeToEdge = true
+        public var sidebarEdge = Edge.trailing
 
-        public init(size: CGSize, safe: Insets = Insets(), regular: Bool = false, sidebar: CGFloat = 0, sliding: Bool = false, barEdge: Edge = .bottom, fold: CGRect? = nil, covered: [CGRect] = []) {
+        public init(size: CGSize, safe: Insets = Insets(), regular: Bool = false, sidebar: CGFloat = 0, sliding: Bool = false, barEdge: Edge = .bottom, fold: CGRect? = nil,
+                    covered: [CGRect] = [], strip: CGRect? = nil, beside: Bool = false, edgeToEdge: Bool = true, sidebarEdge: Edge = .trailing) {
             (self.size, self.safe, self.regular, self.sidebar, self.sliding, self.barEdge, self.fold, self.covered) = (size, safe, regular, sidebar, sliding, barEdge, fold, covered)
+            (self.strip, self.beside, self.edgeToEdge, self.sidebarEdge) = (strip, beside, edgeToEdge, sidebarEdge)
         }
     }
 
@@ -36,69 +46,52 @@ public struct StageLayout: Equatable, Sendable {
     public static let gap: CGFloat = 8
 
     public private(set) var page: CGRect
-    /// In a regular window the sidebar always has a place; hidden, that place is past the leading edge.
+    public private(set) var corners: Corners
+    /// What the clock, the camera and the controls at the side take from the page's edges. Web pages get the same from the system.
+    public private(set) var inset: Insets
+    /// In a regular window the sidebar always has a place; hidden, that place is past its edge of the screen.
     public private(set) var sidebar: CGRect?
     public private(set) var sidebarShows = false
-    /// The button that hides and shows the sidebar: the same spot in the lower leading corner either way.
+    public private(set) var sidebarEdge: Edge
+    /// The sidebar's background, which runs on to the edge of the screen under the controls there.
+    public private(set) var shade: CGRect?
+    /// The button that hides and shows the sidebar: the same spot in the lower corner either way. Nil when it's in the strip.
     public private(set) var toggle: CGRect?
     /// The grip on the sidebar's edge, to push it away or pull it back.
     public private(set) var handle: CGRect?
     public private(set) var bar: CGRect?
-    public private(set) var barEdge = Edge.bottom
-    /// Whether the page is a card with four round corners, or only its top ones show.
-    public private(set) var card: Bool
+    public private(set) var barEdge: Edge
+    /// How much of the side of the window the controls and the clock there take.
+    public private(set) var strip: CGFloat = 0
+    /// How far past the controls at the side a swipe still counts: to the page on one side, to the edge of the screen on the other.
+    public private(set) var reach = Insets()
     /// How much of the page's bottom the floating bar covers.
     public private(set) var covered: CGFloat = 0
 
     public static func sidebarWidth(_ window: CGFloat) -> CGFloat { min(300, max(236, (window * 0.3).rounded())) }
 
     public init(_ w: Window) {
-        let gap = Self.gap, thick = Self.barThickness
-        let left = w.safe.leading, right = w.size.width - w.safe.trailing
+        let gap = Self.gap, thick = Self.barThickness, full = w.edgeToEdge, size = w.size
         let top = max(w.safe.top, w.regular ? gap : 0)
-        let below = max(10, w.safe.bottom - 12), barY = w.size.height - below - thick
-
-        if w.regular, let fold = w.fold {
-            card = true
-            sidebarShows = true
-            if fold.height >= fold.width {
-                let h = w.size.height - top - gap
-                sidebar = CGRect(x: left, y: top, width: max(0, fold.minX - gap - left), height: h)
-                page = CGRect(x: fold.maxX + gap, y: top, width: max(0, right - gap - fold.maxX - gap), height: h)
-            } else {
-                page = CGRect(x: left + gap, y: top, width: right - left - 2 * gap, height: max(0, fold.minY - gap - top))
-                sidebar = CGRect(x: left, y: fold.maxY + gap, width: right - left, height: max(0, w.size.height - fold.maxY - gap))
-            }
-            return
-        }
-
-        if w.regular {
-            let width = Self.sidebarWidth(w.size.width), f = min(1, max(0, w.sidebar))
-            let resting = f == 1 && !w.sliding
-            card = true
-            sidebarShows = f > 0
-            sidebar = CGRect(x: left - (width + left) * (1 - f), y: top, width: width, height: w.size.height - top)
-            let x = left + gap + (width - gap) * f
-            page = CGRect(x: x, y: top, width: resting ? right - x - gap : right - left - 2 * gap, height: w.size.height - top - gap)
-            toggle = CGRect(x: left + gap, y: barY, width: thick, height: thick)
-            handle = CGRect(x: f > 0 ? x - gap / 2 - 22 : left, y: page.minY + page.height * 0.6 - 48, width: 44, height: 96)
-            if f > 0 || w.sliding { return }
-        } else {
-            card = false
-            page = CGRect(x: left, y: top, width: right - left, height: w.size.height - top)
-        }
+        let below = max(10, w.safe.bottom - 12), barY = size.height - below - thick
+        var left = w.safe.leading, right = size.width - w.safe.trailing
+        var lo = full ? 0 : left, hi = full ? size.width : right
+        barEdge = w.barEdge
+        sidebarEdge = w.sidebarEdge == .leading ? .leading : .trailing
 
         if w.barEdge != .bottom {
-            // The bar gets its own strip beside the page, so it never covers what you read.
-            let strip = thick + 2 * gap, leading = w.barEdge == .leading
-            let y = max(top, gap), bottom = w.size.height - max(gap, w.safe.bottom * 0.6)
-            card = true
-            barEdge = w.barEdge
-            page = CGRect(x: leading ? left + strip : left + gap, y: y, width: right - left - strip - gap, height: bottom - y)
-            var b = CGRect(x: leading ? left + gap : right - strip + gap, y: y, width: thick, height: bottom - y)
-            if let t = toggle {
-                if leading { b.size.height = t.minY - gap - y } else { covered = page.maxY - t.minY + gap }
-                handle?.origin.x = leading ? page.minX - gap / 2 - 22 : left
+            let leading = w.barEdge == .leading, room = leading ? w.safe.leading : w.safe.trailing
+            let y = max(top, gap), bottom = size.height - max(gap, w.safe.bottom * 0.6)
+            var b: CGRect
+            if w.beside || room < thick {
+                // The controls get a strip of their own beside the page, so they never cover what you read.
+                let own = thick + 2 * gap
+                b = CGRect(x: leading ? left + gap : right - own + gap, y: y, width: thick, height: bottom - y)
+                if leading { left += own; lo = left } else { right -= own; hi = right }
+                strip = room + own
+            } else {
+                b = w.strip ?? CGRect(x: leading ? (left - thick) / 2 : (right + size.width - thick) / 2, y: y, width: thick, height: bottom - y)
+                strip = room
             }
             for c in w.covered where c.insetBy(dx: -gap, dy: -gap).intersects(b) {
                 if c.midY < b.midY {
@@ -109,14 +102,87 @@ public struct StageLayout: Equatable, Sendable {
                 }
             }
             bar = b
+            reach = Insets(leading: leading ? b.minX : max(0, b.minX - (size.width - strip)), trailing: leading ? max(0, strip - b.maxX) : size.width - b.maxX)
+        }
+
+        corners = full ? .none : w.regular || w.barEdge != .bottom ? .all : .top
+        if corners == .all { lo += gap; hi -= gap }
+        let y = full ? 0 : w.barEdge == .bottom ? top : max(top, gap), end = corners == .all ? size.height - gap : size.height
+        inset = Insets(top: max(0, w.safe.top - y), leading: max(0, left - lo), bottom: full ? w.safe.bottom : 0, trailing: max(0, hi - right))
+        page = CGRect(x: lo, y: y, width: hi - lo, height: end - y)
+
+        if w.regular, let fold = w.fold {
+            sidebarShows = true
+            let margin = full ? 0 : gap
+            if fold.height >= fold.width {
+                if sidebarEdge == .leading {
+                    sidebar = CGRect(x: left, y: top, width: max(0, fold.minX - gap - left), height: size.height - top)
+                    page.origin.x = fold.maxX + margin
+                    page.size.width = max(0, hi - page.minX)
+                    inset.leading = 0
+                } else {
+                    sidebar = CGRect(x: fold.maxX + gap, y: top, width: max(0, right - fold.maxX - gap), height: size.height - top)
+                    page.size.width = max(0, fold.minX - margin - lo)
+                    inset.trailing = 0
+                }
+            } else {
+                page.size.height = max(0, fold.minY - margin - y)
+                inset.bottom = 0
+                sidebar = CGRect(x: left, y: fold.maxY + gap, width: right - left, height: max(0, size.height - fold.maxY - gap))
+            }
             return
         }
 
+        if w.regular {
+            let width = Self.sidebarWidth(size.width), f = min(1, max(0, w.sidebar)), rests = f == 1 && !w.sliding
+            sidebarShows = f > 0
+            if sidebarEdge == .leading {
+                let s = CGRect(x: (width + left) * f - width, y: top, width: width, height: size.height - top)
+                sidebar = s
+                shade = CGRect(x: 0, y: 0, width: max(0, s.maxX), height: size.height)
+                // The page moves along and keeps its width until the end, so it lays out once.
+                let x = lo + (left + width - lo) * f
+                page = CGRect(x: x, y: y, width: rests ? hi - x : hi - lo, height: end - y)
+                if rests { inset.leading = 0 }
+            } else {
+                let x = size.width - (width + size.width - right) * f
+                sidebar = CGRect(x: x, y: top, width: width, height: size.height - top)
+                shade = CGRect(x: x, y: 0, width: size.width - x, height: size.height)
+                // The sidebar comes in over the page, which starts at the other side and so has nowhere to move.
+                if rests { page.size.width = x - lo; inset.trailing = 0 }
+            }
+            if w.barEdge == .bottom { toggle = CGRect(x: sidebarEdge == .leading ? left + gap : right - gap - thick, y: barY, width: thick, height: thick) }
+            let inner = sidebarEdge == .leading ? sidebar!.maxX : sidebar!.minX
+            handle = CGRect(x: f > 0 ? inner - 22 : sidebarEdge == .leading ? left : right - 44, y: y + (end - y) * 0.6 - 48, width: 44, height: 96)
+            if f > 0 || w.sliding { return }
+        }
+        guard w.barEdge == .bottom else { return }
+
         // Centred, and clear of the sidebar button in its corner.
-        let side = toggle == nil ? 12 : thick + 2 * gap
-        let width = min(right - left - 2 * side, 460)
+        let side = toggle == nil ? 20 : thick + 2 * gap
+        let width = min(right - left - 2 * side, w.regular ? 420 : 380)
         let b = CGRect(x: left + (right - left - width) / 2, y: barY, width: width, height: thick)
         bar = b
         covered = page.maxY - b.minY + gap
+    }
+}
+
+/// What fits in the strip at the side of an iPhone Duo. The rest is one tap further away: in the page's menu, the space's
+/// menu and the tab list.
+public struct StripPlan: Equatable, Sendable {
+    public static let item: CGFloat = 46, space: CGFloat = 40, gap: CGFloat = 10
+    public private(set) var forward = true, newTab = true, allSpaces = true, reload = true
+    public private(set) var height: CGFloat = 0
+
+    public init(height room: CGFloat, spaces: Int, save: Bool = true) {
+        func need() -> CGFloat {
+            let page = 1 + (forward ? 1 : 0) + (reload ? 1 : 0) + (save ? 1 : 0), tabs = 2 + (newTab ? 1 : 0)
+            return CGFloat(page + tabs) * Self.item + (allSpaces ? CGFloat(spaces) * Self.space + 6 : Self.item) + 2 * Self.gap
+        }
+        height = need()
+        for drop in [\StripPlan.forward, \.newTab, \.allSpaces, \.reload] as [WritableKeyPath<StripPlan, Bool>] where height > room {
+            self[keyPath: drop] = false
+            height = need()
+        }
     }
 }

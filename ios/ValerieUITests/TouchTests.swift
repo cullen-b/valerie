@@ -204,16 +204,15 @@ import XCTest
         try launch("barswipe", open: tabs)
         settle(1.5)
         if sidebarShown { toggle.tap(); settle() }
-        let upright = bar.frame.height > bar.frame.width, name = app.buttons.matching(NSPredicate(format: "label ENDSWITH ' space'")).firstMatch
-        let before = name.label
+        let upright = bar.frame.height > bar.frame.width, before = currentSpace
         drag(bar.at(upright ? 0.5 : 0.7, upright ? 0.7 : 0.5), bar.at(upright ? 0.5 : 0.25, upright ? 0.3 : 0.5), speed: 900)
-        until("the space didn’t change") { name.label != before }
+        until("the space didn’t change") { self.currentSpace != before }
         check(!app.textFields["address"].exists, "the swipe also pressed a button")
         // A swipe that comes back changes nothing.
-        let now = name.label
+        let now = currentSpace
         drag(bar.at(0.5, 0.5), bar.at(upright ? 0.5 : 0.56, upright ? 0.56 : 0.5), speed: 200, hold: 0.3)
         settle(0.6)
-        XCTAssertEqual(name.label, now)
+        XCTAssertEqual(currentSpace, now)
     }
 
     /// A page with one link that stays where it is, unlike a real site's.
@@ -252,19 +251,20 @@ import XCTest
         XCTAssertEqual(toggle.frame.midX, spot.midX, accuracy: 1)
         XCTAssertEqual(toggle.frame.midY, spot.midY, accuracy: 1)
         XCTAssertGreaterThan(web.frame.width, page.width + 150)
-        check(app.buttons["tabs"].isHittable, "the bar should be there instead")
+        check(bar.exists, "the controls should be there")
         shot("sidebar-hidden")
 
-        // Pull it back from the grip at the edge, then push it away again.
-        let y = web.frame.minY + web.frame.height * 0.6, edge = page.minX
-        drag(point(6, y), point(90, y), speed: 300, hold: 0.4)
+        // Pull it back from the grip at the edge (or from a Duo's controls), then push it away again.
+        let right = app.windows.firstMatch.frame.width, y = web.frame.minY + web.frame.height * 0.6, edge = page.maxX
+        let from = bar.frame.height > bar.frame.width ? bar.frame.midX : right - 6
+        drag(point(from, y), point(from - 70, y), speed: 300, hold: 0.4)
         settle(0.8)
         check(!sidebarShown, "a short pull that stops should go back")
-        drag(point(6, y), point(edge, y), speed: 500, hold: 0.2)
+        drag(point(from, y), point(from - 240, y), speed: 500, hold: 0.2)
         until("the pull didn’t show the sidebar") { self.sidebarShown }
         settle(0.8)
         XCTAssertEqual(web.frame.width, page.width, accuracy: 2)
-        drag(point(edge + 4, y), point(20, y), speed: 500, hold: 0.2)
+        drag(point(edge - 4, y), point(edge + 220, y), speed: 500, hold: 0.2)
         until("the push didn’t hide the sidebar") { !self.sidebarShown }
 
         // It stays hidden the next time.
@@ -277,7 +277,6 @@ import XCTest
         check(!sidebarShown, "the choice wasn’t kept")
     }
 
-    /// With the sidebar hidden, the page keeps its back swipe; the grip still brings the sidebar.
     /// A flick: the system only goes back when the finger is still moving as it lifts.
     private func swipeBack(_ y: CGFloat) { drag(point(0, y), point(240, y), speed: 2500) }
 
@@ -294,6 +293,33 @@ import XCTest
         check(app.buttons["tabs"].isHittable, "the swipe did something else too")
     }
 
+    /// Again and again, quick and slow: a swipe that only works most of the time is a broken one. Says how each went.
+    func testBackSwipeEveryTime() throws {
+        try launch("backmany", open: [linkPage])
+        if wide { throw XCTSkip("the sidebar's own test covers this") }
+        let first = app.webViews.links["A link to carry"], second = app.webViews.links["IANA-managed Reserved Domains"]
+        wait(first, 40)
+        var went: [String] = []
+        for (n, speed) in [2500.0, 700, 2500, 700, 2500, 700, 2500, 700].enumerated() {
+            first.tap()
+            wait(second, 40)
+            // The page before it has to be one to go back to, and gone from the screen.
+            until("the link didn’t open", 30) { self.app.buttons["Back"].exists && !first.exists }
+            settle(1)
+            let from = Date()
+            drag(point(0, 300), point(speed > 1000 ? 240 : 280, 300), speed: XCUIGestureVelocity(speed))
+            let swiped = Date(), end = swiped.addingTimeInterval(6)
+            while !first.exists, Date() < end { Thread.sleep(forTimeInterval: 0.1) }
+            let ok = first.exists
+            if !ok { shot("stayed-\(n)"); app.buttons["Back"].tap(); wait(first) }
+            went.append("\(Int(speed)): \(ok ? "back" : "stayed"), swipe \(String(format: "%.2f", swiped.timeIntervalSince(from))) s, page after \(String(format: "%.2f", Date().timeIntervalSince(swiped))) s")
+            settle(0.5)
+        }
+        print("BACKSWIPE " + went.joined(separator: " | "))
+        XCTAssertEqual(went.filter { $0.contains("stayed") }, [])
+    }
+
+    /// With the sidebar hidden, the page keeps its own swipes at both edges; the grip still brings the sidebar.
     func testBackSwipeWithSidebarHidden() throws {
         try launch("backswipe", open: [linkPage])
         settle(1.5)
@@ -308,9 +334,16 @@ import XCTest
         swipeBack(web.minY + web.height * 0.25)
         until("the page didn’t go back", 10) { first.exists }
         check(!sidebarShown, "the sidebar took the page’s back swipe")
-        // Nothing to go back to: the whole edge brings the sidebar.
         settle()
-        drag(point(1, web.minY + web.height * 0.25), point(web.minX + 260, web.minY + web.height * 0.25), speed: 500)
+        // On a Duo the controls are at that edge, and Forward is one of them.
+        if bar.frame.height > bar.frame.width { return }
+        let y = web.minY + web.height * 0.25
+        drag(point(web.maxX - 1, y), point(web.maxX - 260, y), speed: 2500)
+        until("the page didn’t go forward", 10) { second.exists }
+        check(!sidebarShown, "the sidebar took the page’s forward swipe")
+        settle()
+        // Nothing to go forward to: the whole edge brings the sidebar.
+        drag(point(web.maxX - 1, y), point(web.maxX - 260, y), speed: 500)
         until("the edge didn’t bring the sidebar") { self.sidebarShown }
     }
 

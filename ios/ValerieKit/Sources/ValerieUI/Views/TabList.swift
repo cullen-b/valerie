@@ -22,10 +22,15 @@ final class TabList: UICollectionView {
     private var look = Theme.midnight
     private var source: UICollectionViewDiffableDataSource<ListSection, ListItem>!
     private var watching: NSKeyValueObservation?
+    private(set) lazy var swiper = RowSwiper(self)
+    /// In the sheet at the bottom, pulling the list down past its top takes the sheet along.
+    private let sheet: Bool
+    private var pulledFrom: CGFloat?
+    private let pullToSync = UIRefreshControl()
     var heightChanged: () -> Void = {}
 
-    init(browser: Browser) {
-        self.browser = browser
+    init(browser: Browser, sheet: Bool) {
+        (self.browser, self.sheet) = (browser, sheet)
         super.init(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
         // Rows answer at touch-down, not when the system is sure it isn't a scroll.
         delaysContentTouches = false
@@ -40,14 +45,13 @@ final class TabList: UICollectionView {
         dragInteractionEnabled = true
         source = makeSource()
         setCollectionViewLayout(makeLayout(), animated: false)
-        let pull = UIRefreshControl()
-        pull.addAction(UIAction { [weak self, weak pull] _ in
+        _ = swiper
+        pullToSync.addAction(UIAction { [weak self] _ in
             Task {
                 await self?.browser.sync.run()
-                pull?.endRefreshing()
+                self?.pullToSync.endRefreshing()
             }
         }, for: .valueChanged)
-        refreshControl = browser.sync.isOn ? pull : nil
         watching = observe(\.contentSize) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.heightChanged() }
         }
@@ -69,7 +73,9 @@ final class TabList: UICollectionView {
         guard browser.state.spaces.indices.contains(space) else { return }
         let moved = space != self.space || look != self.look
         (self.space, self.look) = (space, look)
-        refreshControl?.tintColor = UIColor(look.fg).withAlphaComponent(0.6)
+        pullToSync.tintColor = UIColor(look.fg).withAlphaComponent(0.6)
+        let syncs = browser.sync.isOn && !pullCloses
+        if syncs != (refreshControl != nil) { refreshControl = syncs ? pullToSync : nil }
         let s = browser.state, kind = s.spaces[space].kind
         var snap = NSDiffableDataSourceSnapshot<ListSection, ListItem>()
         snap.appendSections([.title])
@@ -95,6 +101,7 @@ final class TabList: UICollectionView {
         }
         snap.appendSections([.today])
         snap.appendItems([.divider, .newTab] + s.spaces[space].today.map { .row(TabRow(id: $0, depth: 0, section: .today, folderOpen: nil)) })
+        swiper.listChanged(Set(saved.map(\.id) + s.spaces[space].today))
         if moved { snap.reconfigureItems(snap.itemIdentifiers.filter { source.indexPath(for: $0) != nil }) }
         guard moved || snap.itemIdentifiers != source.snapshot().itemIdentifiers || snap.sectionIdentifiers != source.snapshot().sectionIdentifiers else { return }
         source.apply(snap, animatingDifferences: window != nil && !moved && !UIAccessibility.isReduceMotionEnabled)
@@ -108,7 +115,7 @@ final class TabList: UICollectionView {
             cell.configurationUpdateHandler = { cell, state in
                 cell.contentConfiguration = UIHostingConfiguration {
                     ListCell(item: item, space: space, pressed: state.isHighlighted, target: state.cellDropState == .targeted)
-                        .environment(browser).environment(\.look, look)
+                        .environment(browser).environment(self.swiper.row).environment(\.look, look)
                 }
                 .margins(.all, 0).minSize(width: 0, height: 0)
             }
@@ -134,7 +141,6 @@ final class TabList: UICollectionView {
             var list = UICollectionLayoutListConfiguration(appearance: .plain)
             list.backgroundColor = .clear
             list.showsSeparators = false
-            list.trailingSwipeActionsConfigurationProvider = { [weak self] path in self?.swipe(path) }
             let s = NSCollectionLayoutSection.list(using: list, layoutEnvironment: env)
             s.contentInsets = .init(top: 0, leading: 12, bottom: section == .today ? 10 : 0, trailing: 12)
             return s
@@ -149,21 +155,12 @@ final class TabList: UICollectionView {
         switch source.itemIdentifier(for: path) { case .row(let r): r.id; case .tile(let id): id; default: nil }
     }
 
-    private func swipe(_ path: IndexPath) -> UISwipeActionsConfiguration? {
-        guard let row = row(at: path), row.folderOpen == nil, browser.canClose(row.id) else { return nil }
-        let saved = browser.state.isSaved(row.id)
-        let close = UIContextualAction(style: saved ? .normal : .destructive, title: "Close") { [weak self] _, _, done in
-            done(true)
-            self?.browser.close(row.id)
-        }
-        close.image = UIImage(systemName: saved ? "minus" : "xmark")
-        close.backgroundColor = UIColor(look.accent)
-        return UISwipeActionsConfiguration(actions: [close])
-    }
+    /// The open or saved tab at a place in the list; not folders and tiles.
+    func tab(at point: CGPoint) -> TabID? { indexPathForItem(at: point).flatMap { row(at: $0) }.flatMap { $0.folderOpen == nil ? $0.id : nil } }
 
-    /// Whether a sideways swipe starting here belongs to a row (to close it) rather than to the space pager.
-    func rowTakesSwipe(at point: CGPoint) -> Bool {
-        indexPathForItem(at: point).flatMap { row(at: $0) }.map { $0.folderOpen == nil && browser.canClose($0.id) } ?? false
+    /// Whether a sideways swipe starting here belongs to a row rather than to the space pager.
+    func rowTakesSwipe(at point: CGPoint, closing: Bool) -> Bool {
+        tab(at: point).map { swiper.rule(for: $0) }.map { (closing ? $0.close : $0.keep) != .none } ?? false
     }
 }
 
@@ -173,6 +170,7 @@ extension TabList: UICollectionViewDelegate {
 
     func collectionView(_ view: UICollectionView, didSelectItemAt path: IndexPath) {
         deselectItem(at: path, animated: true)
+        if swiper.putBack() { return }
         if source.itemIdentifier(for: path) == .newTab {
             if browser.state.activeSpace != space { browser.go(toSpace: space) }
             browser.home()
@@ -184,6 +182,25 @@ extension TabList: UICollectionViewDelegate {
         if browser.state.favorites.contains(id), browser.state.activeSpace != space { browser.go(toSpace: space) }
         browser.go(to: id)
         browser.showTabs(false)
+    }
+
+    private var pullCloses: Bool { sheet && browser.config.mobile.pullDownCloses }
+
+    func scrollViewWillBeginDragging(_ s: UIScrollView) { swiper.putBack() }
+
+    func scrollViewDidScroll(_ s: UIScrollView) {
+        guard pullCloses, isTracking, browser.drawerOpen, pulledFrom != nil || contentOffset.y < 0 else { return }
+        let y = panGestureRecognizer.translation(in: window).y, from = pulledFrom ?? y + contentOffset.y
+        pulledFrom = y > from ? from : nil
+        browser.drawerPull = y > from ? browser.drawerExtent - (y - from) : nil
+        if y > from, contentOffset.y != 0 { contentOffset.y = 0 }
+    }
+
+    func scrollViewWillEndDragging(_ s: UIScrollView, withVelocity v: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard pulledFrom != nil else { return }
+        pulledFrom = nil
+        targetContentOffset.pointee = .zero
+        browser.releaseDrawer(speed: -panGestureRecognizer.velocity(in: window).y)
     }
 
     /// Only closed folders open by themselves when a drag waits over them.
@@ -399,6 +416,8 @@ private struct Row: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 11, style: .continuous), active = browser.activeTab == row.id, tab = browser.state.tabs[row.id]
+        // Closing a saved tab only puts its page away and the row stays, so an x there would look broken.
+        let closes = row.section == .today && browser.config.mobile.tabCloseButtons, today = browser.state.canKeep(row.id)
         HStack(spacing: 10) {
             if let open = row.folderOpen {
                 Image(systemName: "chevron.forward").font(.system(size: 11, weight: .bold)).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 20)
@@ -412,24 +431,36 @@ private struct Row: View {
         }
         .font(.subheadline).foregroundStyle(look.text).lineLimit(1)
         .padding(.horizontal, 10).padding(.leading, CGFloat(row.depth) * 18).frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(named: "Close") { if row.folderOpen == nil { browser.close(row.id) } }
+        .accessibilityActions { if today { Button("Keep") { browser.keep(row.id) } } }
+        .padding(.trailing, closes ? 36 : 0)
+        .overlay(alignment: .trailing) {
+            if closes {
+                Button { withAnimation(Motion.move) { browser.close(row.id) } } label: {
+                    Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(look.dim).target()
+                }
+                .buttonStyle(.press).accessibilityLabel(Text(verbatim: "Close \(tab?.displayTitle ?? "")")).accessibilityIdentifier("close-tab")
+            }
+        }
         .background { if active || target { shape.fill(look.active) } else if pressed || hovered { shape.fill(look.pressed) } }
         .overlay { if target { shape.strokeBorder(look.accentText, lineWidth: 2) } }
         .onHover { hovered = $0 }
         .padding(.vertical, 1)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction(named: "Close") { if row.folderOpen == nil { browser.close(row.id) } }
+        .modifier(Swipable(id: row.id, saved: row.section != .today))
     }
 }
 
 // MARK: - Paging between spaces
 
-/// Every space's list side by side. Dragging sideways moves the whole app towards the next space.
+/// Every space's list side by side. They follow a swipe on the controls; with `mobile.space_swipe: anywhere`, dragging the
+/// lists themselves does it too.
 struct SpacePager: UIViewRepresentable {
     var height: Binding<CGFloat>?
     @Environment(Browser.self) private var browser
 
-    func makeUIView(context: Context) -> Pager { Pager(browser: browser) }
+    func makeUIView(context: Context) -> Pager { Pager(browser: browser, sheet: height != nil) }
 
     func updateUIView(_ pager: Pager, context: Context) {
         let binding = height
@@ -446,6 +477,7 @@ struct SpacePager: UIViewRepresentable {
 
     final class Pager: UIScrollView, UIScrollViewDelegate {
         private let browser: Browser
+        private let sheet: Bool
         private var lists: [TabList] = []
         private var active = 0
         private var laidOut = CGSize.zero
@@ -454,8 +486,8 @@ struct SpacePager: UIViewRepresentable {
         var heightChanged: () -> Void = {}
         var listHeight: CGFloat? { lists.indices.contains(active) ? lists[active].contentSize.height : nil }
 
-        init(browser: Browser) {
-            self.browser = browser
+        init(browser: Browser, sheet: Bool) {
+            (self.browser, self.sheet) = (browser, sheet)
             super.init(frame: .zero)
             isPagingEnabled = true
             showsHorizontalScrollIndicator = false
@@ -477,7 +509,7 @@ struct SpacePager: UIViewRepresentable {
         func show(_ state: BrowserState, active: Int) {
             let count = state.spaces.count, changed = active != self.active || lists.count != count
             while lists.count < count {
-                let l = TabList(browser: browser)
+                let l = TabList(browser: browser, sheet: sheet)
                 lists.append(l)
                 addSubview(l)
             }
@@ -522,10 +554,11 @@ struct SpacePager: UIViewRepresentable {
         }
 
         override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            // Two fingers on a trackpad always change space; only a finger on a row can close it.
+            // Two fingers on a trackpad always change space.
             guard g === panGestureRecognizer, g.numberOfTouches > 0, lists.indices.contains(active) else { return super.gestureRecognizerShouldBegin(g) }
+            guard browser.config.mobile.swipesSpacesAnywhere else { return false }
             let v = panGestureRecognizer.velocity(in: self), closing = mirrored ? v.x > 0 : v.x < 0, list = lists[active]
-            if abs(v.x) > abs(v.y), closing, list.rowTakesSwipe(at: g.location(in: list)) { return false }
+            if abs(v.x) > abs(v.y), list.rowTakesSwipe(at: g.location(in: list), closing: closing) { return false }
             return super.gestureRecognizerShouldBegin(g)
         }
 

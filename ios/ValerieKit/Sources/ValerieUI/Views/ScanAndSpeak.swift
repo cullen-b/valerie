@@ -16,7 +16,7 @@ struct CodeScanner: View {
             if DataScannerViewController.isSupported, DataScannerViewController.isAvailable {
                 Scanner { text in
                     dismiss()
-                    Haptic.tap(browser.config.mobile.haptics, .medium)
+                    browser.feel(.done)
                     browser.go(text, newTab: true)
                 }
                 .ignoresSafeArea()
@@ -73,14 +73,23 @@ struct VoiceSearch: View {
         .padding(24).frame(maxWidth: .infinity)
         .background(Backdrop().ignoresSafeArea())
         .presentationDetents([.height(320), .large])
-        .task { await listener.start() }
+        .task {
+            await listener.start()
+            browser.feel(listener.listening ? .snap : .failed)
+        }
         .onChange(of: listener.finished) { if listener.finished { finish() } }
-        .onDisappear { listener.stop() }
+        .onDisappear { stop() }
+    }
+
+    private func stop() {
+        guard listener.listening else { return }
+        listener.stop()
+        browser.feel(.snap)
     }
 
     private func finish() {
         let words = listener.words
-        listener.stop()
+        stop()
         dismiss()
         if !words.isEmpty { browser.go(words, newTab: true) }
     }
@@ -106,6 +115,8 @@ struct VoiceSearch: View {
         r.requiresOnDeviceRecognition = speech.supportsOnDeviceRecognition
         do {
             try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement, options: .duckOthers)
+            // Without this, a phone plays no haptics while it records.
+            try AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true)
             try AVAudioSession.sharedInstance().setActive(true, options: .notifyOthersOnDeactivation)
             Self.tap(audio.inputNode, into: r)
             try audio.start()

@@ -9,6 +9,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var clearing = false
     @State private var leaving = false
+    @State private var setup = false
+    @State private var height = PresentationDetent.medium
 
     private static let engines: [(name: String, url: String)] = [
         ("Google", "https://www.google.com/search?q=%s"), ("DuckDuckGo", "https://duckduckgo.com/?q=%s"), ("Bing", "https://www.bing.com/search?q=%s"),
@@ -23,25 +25,38 @@ struct SettingsView: View {
                     if browser.sync.isOn {
                         LabeledContent("Repo") { Text(verbatim: browser.sync.repo ?? "") }
                         LabeledContent("Last synced") { status }
-                        if browser.sync.status == .locked { NavigationLink("Enter Passphrase") { setup } }
-                        Button("Sync Now") { Task { await browser.sync.run() } }.disabled(browser.sync.status == .working)
+                        if browser.sync.status == .locked { row("Enter Passphrase") }
+                        if case .failed = browser.sync.status { row("Fix Sync") }
+                        Button("Sync Now") { Task { await browser.sync.runByHand() } }.disabled(browser.sync.status == .working)
                         Button("Stop Syncing", role: .destructive) { leaving = true }
                     } else {
-                        NavigationLink("Sync With My Computer") { setup }
+                        row("Set Up Sync")
                     }
                 } header: { Text("Sync") } footer: {
-                    Text("Spaces, themes and routes come from Valerie on your computer.")
+                    if browser.sync.isOn {
+                        Text("Spaces, themes and routes come from Valerie on your computer.")
+                    } else {
+                        Text("Brings your spaces, themes and tabs from Valerie on your computer, and keeps them the same.")
+                    }
                 }
                 .listRowBackground(look.tile)
 
-                Section("This phone") {
+                Section("This \(UIDevice.current.localizedModel)") {
                     LabeledContent("Name") { TextField(UIDevice.current.name, text: $browser.device.name).multilineTextAlignment(.trailing) }
                     Picker("Search with", selection: $browser.device.searchEngine) {
-                        Text("Same as computer").tag("")
+                        Text(browser.sync.isOn ? "Same as computer" : "Standard").tag("")
                         ForEach(Self.engines, id: \.url) { Text(verbatim: $0.name).tag($0.url) }
                         if !browser.device.searchEngine.isEmpty, !Self.engines.contains(where: { $0.url == browser.device.searchEngine }) {
                             Text(verbatim: Routing.site(browser.device.searchEngine)).tag(browser.device.searchEngine)
                         }
+                    }
+                }
+                .listRowBackground(look.tile)
+
+                Section {
+                    Button("Take the Tour") {
+                        dismiss()
+                        browser.startTour()
                     }
                 }
                 .listRowBackground(look.tile)
@@ -54,20 +69,31 @@ struct SettingsView: View {
                 .listRowBackground(look.tile)
             }
             .scrollContentBackground(.hidden).background(Backdrop().ignoresSafeArea())
+            .navigationDestination(isPresented: $setup) { SyncPage { dismiss() } }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        .presentationDetents([.medium, .large], selection: $height).presentationDragIndicator(.visible)
+        // The steps, the button and the field all fit at full height.
+        .onChange(of: setup) { if setup { height = .large } }
         .confirmationDialog("Clear history and website data?", isPresented: $clearing, titleVisibility: .visible) {
             Button("Clear", role: .destructive) { Task { dismiss(); await browser.clearEverything() } }
-        } message: { Text("You’ll be signed out of websites on this phone. Your spaces and saved tabs stay.") }
-        .confirmationDialog("Stop syncing this phone?", isPresented: $leaving, titleVisibility: .visible) {
+        } message: { Text("You’ll be signed out of websites on this \(UIDevice.current.localizedModel). Your spaces and saved tabs stay.") }
+        .confirmationDialog("Stop syncing this \(UIDevice.current.localizedModel)?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Stop Syncing", role: .destructive) { browser.sync.disconnect() }
-        } message: { Text("Your tabs stay on this phone and on your other devices.") }
+        } message: { Text("Your tabs stay on this \(UIDevice.current.localizedModel) and on your other devices.") }
     }
 
-    private var setup: some View {
-        ScrollView { SyncForm { dismiss() }.padding(22) }.foregroundStyle(look.text).background(Backdrop().ignoresSafeArea()).navigationTitle("Sync")
+    /// Opens the setup. It isn't a link, because its row goes away while the setup is still open.
+    private func row(_ title: LocalizedStringKey) -> some View {
+        Button { setup = true } label: {
+            HStack {
+                Text(title).foregroundStyle(look.text)
+                Spacer()
+                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(look.dim)
+            }
+            .contentShape(Rectangle())
+        }
     }
 
     @ViewBuilder private var status: some View {

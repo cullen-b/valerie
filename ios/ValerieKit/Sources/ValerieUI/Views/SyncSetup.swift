@@ -2,9 +2,33 @@
 import SwiftUI
 import ValerieCore
 
-/// Connects this phone to the repo your computer syncs through: sign in, pick the repo, then the passphrase if its key
-/// hasn't arrived through iCloud Keychain.
+/// How the setup names each way to sync.
+extension SyncRoute {
+    var title: LocalizedStringKey { switch self { case .gitHub: "Sync Through GitHub" } }
+    var detail: LocalizedStringKey { switch self { case .gitHub: "Brings your spaces and tabs from Valerie on your computer. Needs a free GitHub account." } }
+    var symbol: String { switch self { case .gitHub: "arrow.triangle.2.circlepath" } }
+    @ViewBuilder func form(done: @escaping () -> Void) -> some View { switch self { case .gitHub: GitHubForm(done: done) } }
+}
+
+/// Setting up sync, the same on the first run and later from Settings: which way, when there's more than one, and then
+/// that way's own steps.
 struct SyncForm: View {
+    var done: () -> Void
+    @Environment(Browser.self) private var browser
+    @State private var route = SyncRoute.available.count == 1 ? SyncRoute.available[0] : nil
+
+    var body: some View {
+        if let route = route ?? (browser.sync.isOn ? .gitHub : nil) {
+            route.form(done: done)
+        } else {
+            Choices { ForEach(SyncRoute.available) { r in Choice(r.title, r.detail, symbol: r.symbol) { route = r } } }
+        }
+    }
+}
+
+/// Connects this phone to the repo your computer syncs through: a token, the repo if it opens more than one, then the
+/// passphrase if its key hasn't arrived through iCloud Keychain.
+private struct GitHubForm: View {
     var done: () -> Void
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
@@ -15,6 +39,8 @@ struct SyncForm: View {
     @State private var passphrase = ""
     @State private var busy = false
     @State private var problem: String?
+    @State private var guide = false
+    @State private var pasted: Int?
 
     var body: some View {
         let sync = browser.sync!
@@ -24,10 +50,18 @@ struct SyncForm: View {
             case .locked: unlock
             default: connected
             }
-            if let problem { Text(verbatim: problem).font(.footnote.weight(.medium)).foregroundStyle(look.accentText).fixedSize(horizontal: false, vertical: true) }
+            if let problem {
+                Label { Text(verbatim: problem).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "exclamationmark.circle") }
+                    .font(.subheadline.weight(.medium)).foregroundStyle(look.accentText).accessibilityElement(children: .combine)
+            }
         }
         .disabled(busy)
         .animation(Motion.fade, value: sync.status)
+        .onChange(of: sync.status) { problem = nil }
+        .onChange(of: problem) { if let problem { browser.feel(.failed); UIAccessibility.post(notification: .announcement, argument: problem) } }
+        .sheet(isPresented: $guide, onDismiss: { if pasted != nil { Task { await check() } } }) {
+            GitHubGuide { (token, pasted) = ($0, $1) }.environment(browser).environment(\.look, look).tint(look.tint)
+        }
     }
 
     // MARK: sign in and pick a repo
@@ -52,6 +86,7 @@ struct SyncForm: View {
                 }
             }
             .frame(maxHeight: 260).scrollBounceBehavior(.basedOnSize)
+            WideButton("Use Another Token", action: startOver)
         } else if let code {
             Text("Enter this code on GitHub").font(.headline)
             Text(verbatim: code.user_code).font(.system(.largeTitle, design: .monospaced, weight: .bold)).textSelection(.enabled)
@@ -71,11 +106,22 @@ struct SyncForm: View {
 
     @ViewBuilder private var tokenSteps: some View {
         let typed = !token.isEmpty
-        WideButton("Make a Token on GitHub", prominent: browser.sync.githubClientID.isEmpty && !typed) {
-            openURL(GitHubAPI.newTokenPage(name: "Valerie on \(UIDevice.current.localizedModel), \(Date.now.formatted(.dateTime.day().month().hour(.twoDigits(amPM: .omitted)).minute()))"))
+        Text("A GitHub token is a key that lets this \(UIDevice.current.localizedModel) open the private repo your computer syncs through, and nothing else.")
+            .font(.body).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(TokenStep.allCases, id: \.self) { s in
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    StepNumber(n: s.rawValue + 1)
+                    Text(s.words).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
-        Text("On that page, under Repository access, choose **Only select repositories** and pick your sync repo (Valerie names it valerie-sync). Then make the token, copy it and come back.")
-            .font(.subheadline).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 4)
+        WideButton("Open GitHub", prominent: browser.sync.githubClientID.isEmpty && !typed) {
+            problem = nil
+            guide = true
+        }
         HStack(spacing: 8) {
             SecureField("GitHub token", text: $token).textContentType(.password).submitLabel(.go).onSubmit { Task { await check() } }.frame(minHeight: 52)
             if busy {
@@ -84,16 +130,19 @@ struct SyncForm: View {
                 PasteButton(payloadType: String.self) { found in
                     guard let first = found.first else { return }
                     Task { @MainActor in
-                        token = first
-                        await check(pasted: UIPasteboard.general.changeCount)
+                        (token, pasted) = (first, UIPasteboard.general.changeCount)
+                        await check()
                     }
                 }
-                .buttonBorderShape(.capsule).controlSize(.large).tint(look.tint)
+                .buttonBorderShape(.capsule).controlSize(.large).tint(look.pasteTint)
             }
         }
         .padding(.leading, 16).padding(.trailing, 5).background(look.tile, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         if typed {
             WideButton("Continue", prominent: true, busy: busy) { Task { await check() } }
+        } else if problem == nil {
+            Text("The steps stay on screen while GitHub is open. No valerie-sync there yet? Open Valerie on your computer and choose **Set Up Sync** in its command bar: that makes the repo.")
+                .font(.footnote).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -109,26 +158,25 @@ struct SyncForm: View {
         } catch { say(error) }
     }
 
-    /// - Parameter pasted: the clipboard's counter when the token came from it; while it's the same, it still holds the token.
-    private func check(pasted: Int? = nil) async {
+    private func check() async {
+        // While the clipboard's counter is the same as when you pasted, it still holds the token.
+        let from = pasted
+        pasted = nil
         token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard GitHubAPI.looksLikeToken(token) else {
             token = ""
             return problem = String(localized: "That isn’t a GitHub token: copy the one GitHub shows you after you make it, which starts with github_pat_.")
         }
-        busy = true
+        (busy, problem) = (true, nil)
         defer { busy = false }
         do {
             let found = try await browser.sync.repos(token: token)
-            problem = nil
+            // By its counter, because reading the clipboard would make the system ask you about it.
+            if let from, !found.isEmpty, from == UIPasteboard.general.changeCount { UIPasteboard.general.items = [] }
             if found.isEmpty {
                 token = ""
-                problem = String(localized: "This token can’t open any private repo. Make one that can open your sync repo.")
-                return
-            }
-            // By its counter, because reading the clipboard would make the system ask you about it.
-            if let pasted, pasted == UIPasteboard.general.changeCount { UIPasteboard.general.items = [] }
-            if found.count == 1 || found.filter({ $0.full_name.hasSuffix("/valerie-sync") }).count == 1 {
+                problem = String(localized: "This token can’t open any private repo. Make a new one: under “Repository access”, choose “Only select repositories” and pick valerie-sync.")
+            } else if found.count == 1 || found.filter({ $0.full_name.hasSuffix("/valerie-sync") }).count == 1 {
                 await connect(found[0])
             } else {
                 repos = found
@@ -140,12 +188,27 @@ struct SyncForm: View {
     }
 
     private func connect(_ r: GitHubAPI.Repo) async {
-        busy = true
+        (busy, problem) = (true, nil)
         defer { busy = false }
+        do {
+            switch try await browser.sync.look(at: r.full_name, token: token) {
+            case .valerie: break
+            case .empty:
+                return problem = String(localized: "\(r.full_name) is still empty. Open Valerie on your computer, let it sync once, then continue here.")
+            case .other:
+                if repos == nil { token = "" }
+                return problem = String(localized: "\(r.full_name) isn’t a repo that Valerie syncs with. ") + (repos == nil ? String(localized: "Make a new token and pick valerie-sync. If it isn’t in GitHub’s list, choose Set Up Sync in Valerie’s command bar on your computer first.") : String(localized: "Pick another one."))
+            case .closed:
+                (token, repos) = ("", nil)
+                return problem = String(localized: "This token may not read \(r.full_name). Make a new one, and under “Permissions” set “Contents” to “Read and write”.")
+            }
+        } catch { return say(error) }
         await browser.sync.connect(token: token, repo: r.full_name)
         (token, repos) = ("", nil)
         if browser.sync.status == .idle { done() }
     }
+
+    private func startOver() { (token, repos, problem) = ("", nil, nil) }
 
     private func say(_ error: any Error) { problem = (error as? SyncProblem)?.errorDescription ?? String(localized: "GitHub didn’t accept that. Check the token and try again.") }
 
@@ -161,7 +224,7 @@ struct SyncForm: View {
 
     private func tryPassphrase() {
         Task {
-            if await browser.sync.unlock(passphrase) { passphrase = ""; problem = nil; if browser.sync.status == .idle { done() } } else { problem = String(localized: "That’s not the passphrase. Check it on your computer, in Valerie’s sync settings.") }
+            if await browser.sync.unlock(passphrase) { passphrase = ""; problem = nil; if browser.sync.status == .idle { done() } } else { problem = String(localized: "That’s not the passphrase. Forgot it? Choose Sync Passphrase in Valerie’s command bar on your computer to set a new one.") }
         }
     }
 
@@ -171,12 +234,20 @@ struct SyncForm: View {
             HStack(spacing: 12) { ProgressView(); Text("Getting your spaces and tabs…").font(.headline) }.frame(minHeight: 52)
         case .failed(let words):
             Text(verbatim: words).font(.headline).fixedSize(horizontal: false, vertical: true)
-            WideButton("Try Again", prominent: true) { Task { await browser.sync.run(); if browser.sync.status == .idle { done() } } }
+            WideButton("Try Again", prominent: true) { Task { await browser.sync.runByHand(); if browser.sync.status == .idle { done() } } }
             WideButton("Use Another Token") { browser.sync.signOut() }
         default:
             Label { Text(verbatim: browser.sync.repo ?? "") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(look.accentText) }.font(.headline)
             WideButton("Done", prominent: true) { done() }
         }
+    }
+}
+
+extension Theme {
+    /// The accent, dark enough under white words: iOS ignores taps on a Paste button that's hard to read.
+    var pasteTint: Color {
+        let c = stride(from: 0.0, through: 1, by: 0.05).lazy.map { accent.mixed(with: RGB(r: 0, g: 0, b: 0), $0) }.first { $0.contrast(with: RGB(r: 1, g: 1, b: 1)) >= 4.5 }
+        return Color(c ?? accent)
     }
 }
 
@@ -207,79 +278,27 @@ struct WideButton: View {
     }
 }
 
+/// Setting up sync on its own, from a notice that sync needs you.
 struct SyncSetup: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.look) private var look
 
     var body: some View {
         NavigationStack {
-            ScrollView { SyncForm { dismiss() }.padding(22) }
-                .foregroundStyle(look.text)
-                .background(Backdrop().ignoresSafeArea())
-                .navigationTitle("Sync").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            SyncPage { dismiss() }.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
     }
 }
 
-/// First launch: hello, sync if you like, and you're in. Every step can be skipped.
-struct Welcome: View {
-    @Environment(Browser.self) private var browser
+/// The setup as a page of Settings.
+struct SyncPage: View {
+    var done: () -> Void
     @Environment(\.look) private var look
-    @State private var step = 0
 
     var body: some View {
-        ZStack {
-            Backdrop().ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 0) {
-                Spacer(minLength: 20)
-                switch step {
-                case 0: hello
-                case 1: sync
-                default: ready
-                }
-            }
-            .frame(maxWidth: 460).padding(.horizontal, 26).padding(.bottom, 18)
-            .id(step)
-            .transition(.opacity)
-        }
-        .foregroundStyle(look.text)
-        .animation(Motion.move, value: step)
+        ScrollView { SyncForm(done: done).padding(22).frame(maxWidth: 560).frame(maxWidth: .infinity) }
+            .foregroundStyle(look.text).background(Backdrop().ignoresSafeArea())
+            .navigationTitle("Sync").navigationBarTitleDisplayMode(.inline)
     }
-
-    @ViewBuilder private var hello: some View {
-        Mark(size: 190, ink: look.text, dot: look.tint, draws: true).padding(.leading, -54).padding(.bottom, -6)
-        Wordmark()
-        Text("Your spaces and tabs, now in your hand.").font(.title3).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 34)
-        WideButton("Sync With My Computer", prominent: true) { step = 1 }
-        WideButton("Start Without Sync") { finish() }.padding(.top, 10)
-    }
-
-    @ViewBuilder private var sync: some View {
-        Text("Sync with your computer").font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
-        Text("Valerie keeps your spaces and tabs in a private GitHub repo that only you can open.").font(.body).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 22)
-            .fixedSize(horizontal: false, vertical: true)
-        SyncForm { step = 2 }
-        Button("Not now") { finish() }.font(.body.weight(.medium)).foregroundStyle(look.dim).frame(maxWidth: .infinity, minHeight: 48).buttonStyle(.press).padding(.top, 6)
-    }
-
-    @ViewBuilder private var ready: some View {
-        HStack(spacing: 14) {
-            ForEach(Array(browser.state.spaces.prefix(6).enumerated()), id: \.offset) { i, s in
-                let t = browser.theme(at: i)
-                SpaceIcon(icon: browser.icon(at: i), name: s.name, size: 20).foregroundStyle(t.accentText).frame(width: 46, height: 46)
-                    .background(LinearGradient(colors: [Color(t.bg1), Color(t.bg2)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(look.line))
-            }
-        }
-        .padding(.bottom, 22).accessibilityHidden(true)
-        Text("Your spaces are here").font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
-        Text("Swipe the bar at the bottom to move between them. Pull it up to see your tabs.").font(.body).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 30)
-            .fixedSize(horizontal: false, vertical: true)
-        WideButton("Start Browsing", prominent: true) { finish() }
-    }
-
-    private func finish() { withAnimation(Motion.move) { browser.device.welcomed = true } }
 }
 #endif

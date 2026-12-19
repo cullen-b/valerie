@@ -18,10 +18,13 @@ func state(_ spaces: [SyncedSpace], from devices: [String] = ["seed"]) -> Browse
     return s
 }
 
+/// Mobile after the computer's spaces, so that a test can count on Personal being number 0.
+let mobileLast = AppConfig(yaml: "mobile: {space: {position: last}}")
+
 /// A phone with a pinned edit, an open tab and a Mobile space.
 func samplePhone() -> BrowserState {
     var s = BrowserState()
-    s.reconcile(with: .standard)
+    s.reconcile(with: mobileLast)
     s.trackChanges()
     let pinned = s.open("https://new.example.com/", title: "New", in: 0)
     s.move(pinned, to: .pinned, in: 0)

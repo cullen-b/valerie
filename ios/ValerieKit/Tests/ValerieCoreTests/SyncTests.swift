@@ -54,12 +54,12 @@ struct RoundTripTests {
         phone.reconcile(with: config)
         phone.applyRemote(reading.devices)
         #expect(config.theme(forSpace: "Personal", at: 0).accent == RGB(hex: "#ff9a4c"))
-        #expect(phone.syncTree(phone.spaces[0].pinned) == reading.devices[0].spaces[0].tree)
+        #expect(phone.syncTree(phone.spaces[1].pinned) == reading.devices[0].spaces[0].tree)
         #expect(phone.favorites.count == 1)
 
         // The phone pins a page; its file then carries the newest tree.
-        let page = phone.open("https://pinned-on-phone.example.com/", title: "Pinned", in: 0)
-        phone.move(page, to: .pinned, in: 0)
+        let page = phone.open("https://pinned-on-phone.example.com/", title: "Pinned", in: 1)
+        phone.move(page, to: .pinned, in: 1)
         let changed = phone.trackChanges()
         #expect(changed)
         let me = phone.deviceTabs(name: "Phone", id: "ba9876543210", now: 1_765_009_000)
@@ -218,6 +218,20 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         for t in ["", "hunter2", "my bank password is hunter2", "https://github.com/settings/tokens", "github_pat_", "ghp_short", "correct horse battery staple",
                   "github_pat_" + String(repeating: "a", count: 40) + " and a note", String(repeating: "0af1", count: 10) + "\n" + "x"] {
             #expect(!GitHubAPI.looksLikeToken(t), "\(t)")
+        }
+    }
+
+    @Test func knowsWhichRepoIsValeries() async throws {
+        let api = GitHubAPI(token: "t0ken", session: StubProtocol.session)
+        func tree(_ names: String...) -> Data { try! JSONEncoder().encode(["tree": names.map { ["path": $0] }]) }
+        for (code, body, want) in [(200, tree("README.md", "sync-key.json"), GitHubAPI.Look.valerie), (200, tree("devices"), .valerie), (200, tree("README.md"), .other),
+                                   (404, Data(), .other), (409, Data(), .empty), (403, Data(), .closed)] {
+            StubProtocol.answer = { _, _ in (code, [:], body) }
+            #expect(try await api.look(at: "me/notes") == want)
+        }
+        for (code, headers, want) in [(401, [:], SyncProblem.signedOut), (403, ["retry-after": "60"], .rateLimited)] as [(Int, [String: String], SyncProblem)] {
+            StubProtocol.answer = { _, _ in (code, headers, Data()) }
+            await #expect(throws: want) { _ = try await api.look(at: "me/notes") }
         }
     }
 

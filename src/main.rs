@@ -171,8 +171,23 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["first", "last"].contains(&c.mobile.space.position.as_str()) {
                 problems.push(format!("mobile: space.position is {:?}; use first or last", c.mobile.space.position));
             }
-            if !["auto", "bottom"].contains(&c.mobile.bar.position.as_str()) {
-                problems.push(format!("mobile: bar.position is {:?}; use auto or bottom", c.mobile.bar.position));
+            if !["mobile", "last_used"].contains(&c.mobile.open_in.as_str()) {
+                problems.push(format!("mobile: open_in is {:?}; use mobile or last_used", c.mobile.open_in));
+            }
+            if !["auto", "beside", "bottom"].contains(&c.mobile.bar.position.as_str()) {
+                problems.push(format!("mobile: bar.position is {:?}; use auto, beside or bottom", c.mobile.bar.position));
+            }
+            if !["close", "sync"].contains(&c.mobile.pull_down_list.as_str()) {
+                problems.push(format!("mobile: pull_down_list is {:?}; use close or sync", c.mobile.pull_down_list));
+            }
+            if !["controls", "anywhere"].contains(&c.mobile.space_swipe.as_str()) {
+                problems.push(format!("mobile: space_swipe is {:?}; use controls or anywhere", c.mobile.space_swipe));
+            }
+            if !["right", "left"].contains(&c.mobile.sidebar_side.as_str()) {
+                problems.push(format!("mobile: sidebar_side is {:?}; use right or left", c.mobile.sidebar_side));
+            }
+            if !["full", "light", "off"].contains(&c.mobile.haptics.as_str()) {
+                problems.push(format!("mobile: haptics is {:?}; use full, light or off", c.mobile.haptics));
             }
             if !["shown", "hidden"].contains(&c.mobile.sidebar.as_str()) {
                 problems.push(format!("mobile: sidebar is {:?}; use shown or hidden", c.mobile.sidebar));

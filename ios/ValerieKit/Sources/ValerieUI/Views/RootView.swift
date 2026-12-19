@@ -6,6 +6,8 @@ import ValerieCore
 public struct RootView: View {
     @State private var browser: Browser
     @Environment(\.scenePhase) private var phase
+    /// Light or dark for the clock and the battery while a page is under them; nil when Valerie's own background is.
+    @State private var clock: ColorScheme?
 
     public init(_ browser: Browser) { _browser = State(initialValue: browser) }
 
@@ -13,16 +15,19 @@ public struct RootView: View {
         @Bindable var browser = browser
         let look = browser.look
         WindowReader { window in
-            Stage(window: window)
+            Stage(window: window, clock: $clock)
         }
         .ignoresSafeArea(.keyboard)
         .background { OtherKeys() }
+        .tour(browser)
         .overlay { CommandBarLayer() }
         .overlay { if !browser.device.welcomed { Welcome().transition(.opacity) } }
         .environment(browser)
         .environment(\.look, look)
+        .environment(\.colorScheme, look.scheme)
         .tint(look.tint)
-        .preferredColorScheme(look.scheme)
+        // Only the clock and the battery follow this: they can stand on the page.
+        .preferredColorScheme(clock ?? look.scheme)
         .sheet(item: $browser.sheet) { sheet in
             Group {
                 switch sheet {
@@ -33,6 +38,7 @@ public struct RootView: View {
                 }
             }
             .environment(browser).environment(\.look, look).tint(look.accentText)
+            .preferredColorScheme(look.scheme)
         }
         .quickLookPreview($browser.preview)
         .alert("Rename", isPresented: Binding(get: { browser.renaming != nil }, set: { if !$0 { browser.renaming = nil } }), presenting: browser.renaming) { id in
@@ -90,6 +96,7 @@ private struct FoldAware<Content: View>: View {
     var regular: Bool
     var content: (StageLayout.Window) -> Content
     @Environment(\.toolbarVerticalEdge) private var edge
+    @State private var strip: CGRect?
 
     var body: some View {
         GeometryReader { g in
@@ -99,9 +106,42 @@ private struct FoldAware<Content: View>: View {
                 let move = { (r: CGRect) in r.offsetBy(dx: g.safeAreaInsets.leading, dy: g.safeAreaInsets.top) }
                 w.barEdge = edge.map { $0 == .leading ? .leading : .trailing } ?? .bottom
                 w.fold = g.reservedRegions(kind: .division).first(where: \.isActive).map { move($0.frame) }
+                w.strip = edge == nil ? nil : strip
                 w.covered = g.reservedRegions(kind: .occlusion).filter(\.isActive).map { move($0.frame) }
             }()
-            content(w)
+            content(w).background {
+                if let edge { BarRoom(edge: edge == .leading ? .leading : .trailing) { if strip != $0 { strip = $0 } }.ignoresSafeArea().accessibilityHidden(true) }
+            }
+        }
+    }
+}
+
+/// Asks the system where bars of our thickness may stand at the side: clear of the clock and the camera.
+@available(iOS 27.1, *)
+private struct BarRoom: UIViewRepresentable {
+    var edge: NSDirectionalRectEdge
+    var found: (CGRect) -> Void
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+
+    func updateUIView(_ v: Probe, context: Context) {
+        v.found = found
+        guard v.edge != edge else { return }
+        v.edge = edge
+        v.guide = v.layoutGuide(for: .bar(onEdge: edge, extent: StageLayout.barThickness))
+        v.setNeedsLayout()
+    }
+
+    final class Probe: UIView {
+        var found: (CGRect) -> Void = { _ in }
+        var edge: NSDirectionalRectEdge?
+        var guide: UILayoutGuide?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard var r = guide?.layoutFrame, r.width > 0, r.height > 0 else { return }
+            if effectiveUserInterfaceLayoutDirection == .rightToLeft { r.origin.x = bounds.width - r.maxX }
+            Task { [found] in found(r) }
         }
     }
 }
@@ -128,9 +168,10 @@ extension View {
 /// moves them and never rebuilds a page.
 private struct Stage: View {
     var window: StageLayout.Window
+    @Binding var clock: ColorScheme?
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.layoutDirection) private var direction
 
     /// What the window looks like apart from its size: only a change of this moves things by itself.
     private struct Arrangement: Equatable {
@@ -143,49 +184,68 @@ private struct Stage: View {
             var w = window
             w.sidebar = browser.sidebarPull ?? (browser.sidebarShown ? 1 : 0)
             w.sliding = browser.sidebarPull != nil
-            if browser.config.mobile.bar == .bottom { w.barEdge = .bottom }
+            let m = browser.config.mobile
+            if m.bar == .bottom { w.barEdge = .bottom }
+            (w.beside, w.edgeToEdge) = (m.bar == .beside, m.edgeToEdge)
+            w.sidebarEdge = (m.sidebarSide == .right) == (direction == .leftToRight) ? .trailing : .leading
             return w
         }()
         let l = StageLayout(window), size = window.size, arrangement = Arrangement(regular: window.regular, folded: window.fold != nil, barEdge: l.barEdge)
-        let pulled = min(1, max(0, (browser.drawerPull ?? (browser.drawerOpen ? browser.drawerExtent : 0)) / browser.drawerExtent))
+        let scheme = clockScheme(l)
         ZStack(alignment: .topLeading) {
             Backdrop()
-            PageStage(layout: l, width: size.width)
+            PageStage(layout: l).tourSpot(.page)
                 .placed(l.page, in: size)
-                .scaleEffect(still ? 1 : 1 - 0.03 * pulled, anchor: .top)
-            if l.card, !l.sidebarShows {
+            ClockBand(height: l.inset.top, plain: l.sidebarShows && scheme != nil && scheme != browser.activePage?.scheme)
+                .placed(CGRect(x: l.page.minX, y: 0, width: l.page.width, height: l.inset.top), in: size)
+            if l.corners == .all, !l.sidebarShows {
                 let shown = browser.visible.map { browser.page($0).web }
                 let before = CGRect(x: 0, y: l.page.minY, width: l.page.minX, height: l.page.height)
                 let after = CGRect(x: l.page.maxX, y: l.page.minY, width: size.width - l.page.maxX, height: l.page.height)
                 PageEdge(page: shown.first).placed(before, in: size).accessibilityHidden(true)
                 PageEdge(page: shown.last).placed(after, in: size).accessibilityHidden(true)
             }
+            if let s = l.shade, s.width > 0, l.sidebarShows {
+                // The window's own background again, over the page the sidebar slides in on.
+                Backdrop().mask(alignment: .topLeading) { Color.black.placed(s, in: size) }.allowsHitTesting(false)
+                if l.corners == .none {
+                    Rectangle().fill(look.line).placed(CGRect(x: l.sidebarEdge == .leading ? s.maxX - 0.5 : s.minX, y: 0, width: 0.5, height: size.height), in: size)
+                        .allowsHitTesting(false)
+                }
+            }
             if let s = l.sidebar {
-                Sidebar(button: l.toggle.map { $0.maxX } ?? 8, below: l.toggle.map { size.height - $0.maxY } ?? max(4, window.safe.bottom - 12))
+                Sidebar(layout: l, size: size, safe: window.safe)
                     .placed(s, in: size)
                     .opacity(l.sidebarShows ? 1 : 0).allowsHitTesting(l.sidebarShows).accessibilityHidden(!l.sidebarShows)
             }
             if let b = l.bar {
-                Bar(edge: l.barEdge)
-                    .placed(b, in: size)
-                    .offset(y: hidden(l) ? size.height - b.minY + 12 : 0)
-                    .animation(Motion.move, value: hidden(l))
-                    .transition(.opacity.animation(Motion.fade))
-                    .zIndex(l.barEdge == .bottom ? 0 : 2)
+                Group {
+                    if l.barEdge == .bottom { Bar() } else { Strip(layout: l, folded: window.fold != nil) }
+                }
+                .placed(b, in: size)
+                .modifier(Away(hidden: hidden(l), by: size.height - b.minY + 12))
+                .transition(.opacity.animation(Motion.fade))
+                .zIndex(l.barEdge == .bottom ? 0 : 2)
             }
-            if !l.sidebarShows { 
+            if !l.sidebarShows, l.sidebar == nil || l.barEdge == .bottom {
                 // Its own for each edge, so it never flies across when the bar moves.
-                Drawer(open: browser.drawerOpen, pull: browser.drawerPull, edge: l.barEdge, safe: window.safe, size: size).id(l.barEdge).zIndex(1).transition(.identity)
+                Drawer(open: browser.drawerOpen, pull: browser.drawerPull, layout: l, safe: window.safe, size: size).id(l.barEdge).zIndex(1).transition(.identity)
             }
             if let h = l.handle {
-                Capsule().fill(look.text.opacity(0.28)).frame(width: 4, height: 40)
-                    .frame(width: l.sidebarShows ? h.width : 12, height: h.height)
-                    .placed(CGRect(x: h.minX, y: h.minY, width: l.sidebarShows ? h.width : 12, height: h.height), in: size)
-                    .allowsHitTesting(false).accessibilityHidden(true)
+                if l.sidebarShows || l.strip == 0 {
+                    let w = l.sidebarShows ? h.width : 12
+                    Capsule().fill(look.text.opacity(0.28)).frame(width: 4, height: 40).frame(width: w, height: h.height)
+                        .placed(CGRect(x: l.sidebarEdge == .leading ? h.minX : h.maxX - w, y: h.minY, width: w, height: h.height), in: size)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
                 SidebarPull(layout: l, browser: browser).frame(width: 1, height: 1).accessibilityHidden(true)
             }
-            if let t = l.toggle { SidebarToggle(shown: l.sidebarShows).placed(t, in: size) }
-            ToastView(bottom: toastClearance(l, size)).zIndex(3)
+            if let t = l.toggle {
+                SidebarToggle(shown: l.sidebarShows, edge: l.sidebarEdge, floats: true).tourSpot(.sidebarButton).placed(t, in: size)
+                    .modifier(Away(hidden: !l.sidebarShows && hidden(l), by: size.height - t.minY + 12))
+            }
+            StartPageSwipes(browser: browser, area: l.page).frame(width: 1, height: 1).accessibilityHidden(true)
+            ToastView(bottom: toastClearance(l, size)).padding(l.barEdge == .leading ? .leading : .trailing, l.strip).zIndex(3)
         }
         .frame(width: size.width, height: size.height)
         .ignoresSafeArea()
@@ -194,7 +254,16 @@ private struct Stage: View {
             browser.canSplit = now.regular && !now.folded
             browser.showTabs(false)
         }
+        .onChange(of: scheme, initial: true) { _, now in clock = now }
         .onChange(of: size.width > size.height, initial: true) { _, wide in browser.shape = wide ? "wide" : "tall" }
+    }
+
+    /// Light or dark for the clock when the page is under it; nil when it's Valerie's own background.
+    private func clockScheme(_ l: StageLayout) -> ColorScheme? {
+        guard l.corners == .none, browser.commandBar == nil, browser.between == nil, browser.device.welcomed, let page = browser.activePage, page.problem == nil else { return nil }
+        if l.barEdge != .bottom { return l.strip > 0 && (l.sidebarShows && l.sidebarEdge == l.barEdge || browser.drawerOpen) ? nil : page.scheme }
+        // With the sidebar shown the battery stands on it and the time on the page: one colour has to do for both.
+        return l.sidebarShows ? nil : page.scheme
     }
 
     private func hidden(_ l: StageLayout) -> Bool { l.barEdge == .bottom && browser.activePage?.barHidden == true && !browser.drawerOpen }
@@ -202,6 +271,35 @@ private struct Stage: View {
     private func toastClearance(_ l: StageLayout, _ size: CGSize) -> CGFloat {
         guard let b = l.bar, l.barEdge == .bottom else { return 24 }
         return hidden(l) ? 40 : size.height - b.minY + 12
+    }
+}
+
+/// Out of the way below the screen, and back.
+private struct Away: ViewModifier {
+    var hidden: Bool
+    var by: CGFloat
+    func body(content: Content) -> some View { content.offset(y: hidden ? by : 0).animation(Motion.move, value: hidden) }
+}
+
+/// Behind the clock: the page's own colour, so that you can read the time over whatever scrolls under it.
+private struct ClockBand: View {
+    var height: CGFloat
+    /// Valerie's background instead, when the clock has that colour.
+    var plain: Bool
+    @Environment(Browser.self) private var browser
+
+    var body: some View {
+        if height > 0, let page = browser.activePage, page.problem == nil, browser.between == nil {
+            ZStack {
+                if plain {
+                    Rectangle().fill(browser.look.backdropTop)
+                } else {
+                    let c = Color(page.tone)
+                    LinearGradient(stops: [.init(color: c.opacity(0.96), location: 0), .init(color: c.opacity(0.9), location: 0.7), .init(color: c.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
+                }
+            }
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 }
 

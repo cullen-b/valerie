@@ -16,11 +16,14 @@ runs on iOS 17 and later. It's built with the iOS 27.1 SDK, and everything newer
 
    It builds Valerie, adds the phone to the developer team if it's new, installs the app and opens it. If something is
    missing, it says what in one sentence; fix that and run it again.
-4. On the phone, tap **Sync With My Computer**, then **Make a Token on GitHub**. Safari opens GitHub's page with everything
-   filled in but one thing: under Repository access, choose **Only select repositories** and pick `valerie-sync`. Tap
-   **Generate token** and copy it.
-5. Go back to Valerie and tap **Paste**. If the phone asks for your sync passphrase, type the one from your computer, once.
-   It doesn't ask when the key has already arrived through iCloud Keychain.
+4. On the phone, tap **Sync Through GitHub**, then **Open GitHub**. GitHub opens inside Valerie with the steps under it, and
+   everything is filled in but one thing: under Repository access, choose **Only select repositories** and pick `valerie-sync`.
+   Tap **Generate token** (twice: GitHub asks once more) and copy it. If your passkey does not work in there, the button
+   next to Close opens the page in another browser.
+5. Tap **Paste**. If the phone asks for your sync passphrase, type the one from your computer, once. It does not ask when the
+   key has already arrived through iCloud Keychain.
+
+Without a computer or a GitHub account, tap **Start Without Sync**. Sync can be set up later: Settings, **Set Up Sync**.
 
 To get a newer version later, do step 3 again. Your tabs and sign-in stay.
 
@@ -67,13 +70,17 @@ TEST_RUNNER_SHOTS=/some/folder TEST_RUNNER_SYNC=/demo/folder xcodebuild test -pr
 
 The UI tests (`ValerieUITests`) walk through the app on real pages and save a screenshot of each stop. `SYNC` is a
 folder laid out like the sync repo (`config.yaml`, `devices/<id>.json`). `TouchTests` drags and swipes with a pretend
-finger in whatever shape the device has; run them on an iPhone, an iPad and an iPhone Duo, closed and open.
-`FirstRunTests` signs in to a pretend GitHub, `ValerieUITests/github-stub.py`, whose address goes in `TEST_RUNNER_GITHUB`.
+finger in whatever shape the device has, and `ShapeTests` checks where the pages, the controls and the sidebar are
+and which swipe does what; run them on an iPhone, an iPad and an iPhone Duo, closed and open.
+`FirstRunTests` signs in to a pretend GitHub, `ValerieUITests/github-stub.py`, whose address goes in `TEST_RUNNER_GITHUB`,
+starts without sync, and walks through the tour. With `TEST_RUNNER_SNAP=<folder>` each stop asks for its picture with a
+`<name>.ask` file there, because a closed iPhone Duo’s own screenshots are black.
 
 Debug builds read these environment variables: `VALERIE_PROFILE` (its own data), `VALERIE_FRESH` (start empty),
-`VALERIE_WELCOMED` (skip the first screens), `VALERIE_OPEN` (addresses to open, with spaces between them),
+`VALERIE_WELCOMED` (skip the first screens), `VALERIE_SPACE` (the space to start in; the UI tests use Personal),
+`VALERIE_SETTINGS` (YAML that takes the place of the synced settings), `VALERIE_OPEN` (addresses to open, with spaces between them),
 `VALERIE_UNDO_STAYS` (seconds that a message with a button stays), `VALERIE_SYNC_FOLDER` (sync through a folder instead of
-GitHub) and `VALERIE_GITHUB_API` (another address for GitHub's API).
+GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for GitHub's API and website).
 
 ## What's where
 
@@ -90,6 +97,11 @@ GitHub) and `VALERIE_GITHUB_API` (another address for GitHub's API).
   phone uses, run `scripts/generate-defaults.py` (a test fails until you do). The phone's own settings are under `mobile:`.
 - **Blocking** uses the desktop's default list, [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (ads, trackers
   and malware), compiled by the desktop's own code. `scripts/build-blocklist.sh` refreshes it.
+- **The first run** (`Views/Welcome.swift`) offers each way to sync in `SyncRoute.available` (`ValerieCore/FirstRun.swift`), and
+  starting without. Another way to sync is a case there with its words and its form in `Views/SyncSetup.swift`; with more than
+  one, Settings asks which too. The steps on GitHub follow the page's address only, never what is on the page.
+- **The tour** runs once after the first setup (`mobile.tour`), and again only from Settings. Everything it says is in
+  `ValerieCore/Tour.swift`, by the shape of the device and whether sync is on. It points at views marked with `.tourSpot(…)`.
 - **Sync** reads the repo that the desktop writes and only ever writes this phone's own `devices/<id>.json.enc`. The key
   comes from iCloud Keychain, or from the passphrase typed once. The first sync joins the phone's tabs with the
   computer's instead of replacing them.
@@ -141,24 +153,50 @@ GitHub) and `VALERIE_GITHUB_API` (another address for GitHub's API).
   file details, is for libsodium. Yams and swift-sodium aren't on Apple's list of packages that have to bring their own.
 - **Logs** are in the app's `Library/Application Support/logs`, for 7 days. They hold failures and timings, never secrets.
 
+## Where things are
+
+- **Starting the app opens the Mobile space**, the first in the row, on the page you last had there (`mobile.open_in`,
+  `mobile.space.position`). Coming back to the app while it still runs keeps your place.
+- **Pages reach every edge of the screen** (`mobile.edge_to_edge`). The web view has the whole screen, and the system insets
+  what's in it, so text stays clear of the clock, the camera and the home indicator while the page's background runs on
+  behind them. Behind the clock is a band in the page's own color, and the clock turns dark or light to match it.
+- **An upright iPhone and an iPad** have one bar, centered at the bottom: the space, the page, the save button and the tabs.
+- **An iPhone Duo** has the controls in the strip at the side with its clock and camera, closed and open, with the sidebar shown
+  or hidden. `UIView.LayoutRegion.bar(onEdge:extent:)` (iOS 27.1) says where in that strip an app may put a bar. What doesn't
+  fit goes in this order: Forward, New Tab, the row of all spaces, Reload (`StripPlan`). Each is also in a menu or the list.
+- **The sidebar** of an iPad or an open Duo is at the right (`mobile.sidebar_side`) and slides in over the page.
+
+`StageLayout` decides all of this from sizes and safe areas, and `LayoutTests` checks it for every shape and setting.
+
 ## Touch: who gets the finger
 
 Everything that moves follows the finger, can be taken back halfway, and finishes by how far and how fast you went.
 
 | Where the finger starts | What it does | Who gives way |
 | --- | --- | --- |
-| Screen edge, page in view | Back and forward (the system's own swipe) | The sidebar, unless the page has nothing to go back to |
-| The grip at the leading edge, sidebar hidden | Pulls the sidebar in | The page's back swipe, only along the grip's 96 points |
-| The sidebar's inner edge, sidebar shown | Pushes it away | The page's back swipe there: the sidebar is in front |
-| The page | Scrolls and swipes whatever the site made; pulling down at the top reloads | Valerie |
-| The bar, sideways | The next or previous space | The bar's buttons, once the finger moves |
-| The bar, away from the edge | Pulls the tabs out | The same |
-| The sheet's grip | Moves the sheet | Nothing else moves it, so scrolling or dragging a tab never closes it |
-| The list, sideways | The next or previous space | Scrolling wins if you start up or down |
+| The edge of the screen, page in view | Back and forward (the page's own swipe) | The sidebar, unless the page has nowhere to go that way |
+| The grip at the screen's edge, sidebar hidden | Pulls the sidebar in | The page's forward swipe, only along the grip's 96 points |
+| The sidebar's inner edge, sidebar shown | Pushes it away | The page's swipe there: the sidebar is in front |
+| The page | Scrolls and swipes whatever the site made; pulling down at the top reloads. It never changes space | Valerie |
+| The controls, along them (sideways on the bar, up or down on a Duo) | The next or previous space | Their buttons, once the finger moves |
+| The controls, toward the page | Pulls out the tabs, or the sidebar of an open Duo | The same |
+| The row of spaces under the tabs | Sideways the next or previous space, down closes the sheet | Its buttons |
+| A tab in the list, to the left | Closes it: a short swipe shows the button, a long one does it when you let go | Scrolling, unless you move clearly sideways |
+| A tab in the list, to the right | Keeps it, in the same two ways: a kept tab, or a tile in Mobile | The same |
+| The list in the sheet, pulled down past its top | Moves the sheet, and closes it | Scrolling back to the top comes first |
 | A tab, tile, folder, space or link, held still | Lifts it after half a second; held longer, its menu opens | Scrolling wins if you move first |
 
-- **A hidden sidebar** never takes the back swipe from a page that can go back. The button in the lower corner stays in the
-  same place, shown or hidden. Each device remembers the choice, apart for each shape (an open and a closed iPhone Duo are
+- **Changing space takes a clear move**: 92 points, or a flick of at least 31, in a direction that's mostly along the controls.
+  With `mobile.space_swipe: anywhere` the list and the start pages take that swipe too, where nothing else has it.
+- **A long swipe on a tab** acts from 60% of the way between your finger and the edge of the screen, at least 48 points and at
+  most 42% of the row (`RowSwipe`). So it works from anywhere on the row. The button changes and there's a tap under your finger
+  at that point; going back over it calls it off. A flick (900 points a second) acts too, and a slow short swipe only shows
+  the button. `mobile.swipe_closes` and `mobile.swipe_keeps` turn them off.
+- **The x** (`mobile.tab_close_buttons`) is only on Today's tabs. Closing a saved tab leaves its row where it is, so an x there
+  would look as if it didn't work; swipe it or use its menu to put its page away.
+- **Swiping between tabs** isn't there on purpose: sideways on the controls is for spaces.
+- **A hidden sidebar** never takes a swipe from a page that can use it. The button that shows and hides it stays in the
+  same place. Each device remembers the choice, apart for each shape (an open and a closed iPhone Duo are
   two shapes); `mobile.sidebar` says how it starts.
 - **Drags** are the system's, so a second finger can scroll, change space or open a folder. Hold a tab over a closed folder
   or a space's icon for a moment and it opens. A tab dropped on one side of the page opens beside it; the divider shares
@@ -166,6 +204,44 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
 - **Without dragging**: every tab has "Move to…" in its menu, and VoiceOver has the same moves as actions.
 - **The order of spaces** is this device's own, because the phone never writes `config.yaml`.
 - **Keyboard shortcuts** are the desktop's, from `keybindings` in the synced settings, for the commands the phone has.
+
+## Searching and saving
+
+- **The search field** grows up from the keyboard on a phone, with the best match next to it, and stands near the top with more
+  room. It never touches the keys or the top of the screen: the list of results gives way (`Views/CommandBar.swift`).
+- **Return opens the top hit** (`mobile.search.top_hit`): a saved site, or a front page you visit often, whose address or name
+  begins with what you typed. The rest goes in behind the caret, selected. Delete takes it away, and then Return searches.
+- **Saved sites come first** (`mobile.search.saved_first`): as tiles by the empty field in the Mobile space, and above open tabs
+  as you type.
+- **Paste, Scan and Speak** are in the empty field (`mobile.search.buttons`). Paste is the system's button, and Valerie only asks
+  whether there is text, so iOS shows no notice.
+- **`mobile.search.keyboard_on_open`** brings up the keyboard as soon as the Mobile space's start page opens. It's off, so that
+  the tiles have room.
+- **The bookmark in the bar saves the page** (`mobile.bar.save_button`): in the Mobile space as a tile for exactly this page,
+  elsewhere as a pinned tab. Tapped again, it takes the page out.
+- **Tiles move under your finger**: hold and drag one to another place, or down to Remove. VoiceOver has the same as actions.
+- When the field closes, the log says how quick it was (`speed`, `search: …`). `testSearchSpeed` measures that with a long
+  history, if whoever runs it puts one in `Application Support/Test-speed/history.json`.
+
+## Haptics: what your hand is told
+
+Each feel means one thing everywhere. Code says what happened, `browser.feel(.snap)`, and never picks a vibration itself.
+
+| Kind | Feels like | Means | For example |
+| --- | --- | --- | --- |
+| `snap` | light tick | Something snapped into place | Another space, a tab closed or copied, Undo, the next match, a row passed while dragging |
+| `threshold` | the same tick | From here on, letting go does it | A long swipe on a tab, pulling the tab list, back and forward, the bar |
+| `edge` | soft bump | You're at an end | No more spaces, nothing to go back to, find starts over or finds nothing |
+| `lift`, `drop` | firm tap | Picked up, put down | Tabs, folders, spaces |
+| `done` | success | What you asked for is saved or finished | A saved page, Sync Now, an accepted key, a download |
+| `failed` | error | What you asked for didn't work | The same, when it fails |
+| `heavy` | heavier tap | One action on many things | Clear Today, Close Private Tabs, deleting a folder with its tabs |
+
+- `mobile.haptics` is `full`, `light` (only `threshold`, `done` and `failed`) or `off`. True and false still mean `full` and `off`.
+- One event is one feel. `OneAtATime` drops a second one within 50 ms, unless it's `done` or `failed`. A swipe ticks at its
+  point, or when the finger lifts if a flick never got that far (`Crossing`), and what it then does adds nothing.
+- Nothing is felt while you type or a page loads, or for what Valerie and pages do by themselves.
+- Nobody can feel a simulator. Debug builds write each feel to the file in `VALERIE_HAPTICS`, and `HapticTests` reads it.
 
 ## Next
 

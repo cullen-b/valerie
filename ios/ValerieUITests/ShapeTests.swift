@@ -1,0 +1,305 @@
+import XCTest
+
+/// Where things are and what a swipe does, in whatever shape the device has: upright iPhone, closed and open iPhone Duo, iPad.
+@MainActor final class ShapeTests: Walk {
+    private let tabs = ["https://alpha.example.com/", "https://bravo.example.com/", "https://charlie.example.com/"]
+    private let linkPage = "data:text/html," + ("<meta name=viewport content='width=device-width'><body style='font:28px system-ui;padding:80px 24px;background:#fff'><a href='https://www.iana.org/help/example-domains'>A link to carry</a><p>" + String(repeating: "Words to read. ", count: 60) + "</p>").addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+    private var window: CGRect { app.windows.firstMatch.frame }
+    /// An iPhone Duo's controls stand at the side.
+    private var strip: Bool { bar.exists && bar.frame.height > bar.frame.width }
+
+    private func start(_ profile: String, open: [String]? = nil, settings: String? = nil) throws {
+        try launch(profile, open: open ?? tabs, settings: settings)
+        settle(1.5)
+        openTabs()
+        wait(app.buttons["Wikipedia"])
+        settle(0.8)
+    }
+
+    // MARK: spaces
+
+    func testOpensInMobile() throws {
+        try launch("cold", space: nil)
+        wait(bar.exists ? bar : toggle)
+        settle(2)
+        shot("cold-start")
+        XCTAssertEqual(currentSpace, "Mobile")
+        openTabs()
+        settle(0.6)
+        let mobile = app.buttons["Mobile"].firstMatch.frame, personal = app.buttons["Personal"].firstMatch.frame
+        check(mobile.minX < personal.minX || mobile.minY < personal.minY, "Mobile isn’t the first space")
+        app.buttons["Work"].firstMatch.tap()
+        until("Work didn’t open") { self.currentSpace == "Work" }
+        // Coming back keeps your place; only a start from scratch goes to Mobile.
+        XCUIDevice.shared.press(.home)
+        settle(2)
+        app.activate()
+        settle()
+        XCTAssertEqual(currentSpace, "Work")
+        XCUIDevice.shared.press(.home)
+        settle(2)
+        app.terminate()
+        try launch("cold", fresh: false, space: nil)
+        wait(bar.exists ? bar : toggle)
+        settle()
+        XCTAssertEqual(currentSpace, "Mobile")
+    }
+
+    /// Only the controls and the row of spaces change space.
+    func testSpaceSwipesOnlyOnTheControls() throws {
+        try start("where")
+        let list = app.collectionViews.firstMatch.frame, w = min(120, list.width * 0.5)
+        func swipe(_ a: XCUICoordinate, _ dx: CGFloat) { drag(a, a.withOffset(CGVector(dx: dx, dy: 0)), speed: 1200); settle(0.6) }
+        for (name, spot) in [("a tile", app.buttons["Wikipedia"].middle), ("the Today line", app.buttons["Close today’s tabs"].at(-1, 0.5)), ("a tab", row("alpha").at(0.7, 0.5)), ("a tab", row("alpha").at(0.2, 0.5))] {
+            for dx in [-w, w] {
+                swipe(spot, dx)
+                XCTAssertEqual(currentSpace, "Personal", "swiping \(name) changed the space")
+            }
+        }
+        check(sidebarShown || sheetOpen, "a swipe on the list closed it")
+        if !strip {
+            // Mobile is before it, Work after it.
+            let spaces = app.buttons["Personal"].firstMatch.middle
+            swipe(spaces, -160)
+            until("the row of spaces didn’t change space") { self.currentSpace == "Work" }
+            swipe(spaces, 24)
+            XCTAssertEqual(currentSpace, "Work", "a small move was enough")
+            swipe(spaces, 160)
+            until("the row of spaces didn’t go back") { self.currentSpace == "Personal" }
+        }
+        if sheetOpen { close() }
+        guard bar.exists else { return }
+        func along(_ d: CGFloat) { let m = bar.middle; drag(m, m.withOffset(strip ? CGVector(dx: 0, dy: d) : CGVector(dx: d, dy: 0)), speed: 900); settle(0.7) }
+        along(-130)
+        until("the controls didn’t change space") { self.currentSpace == "Work" }
+        along(130)
+        until("the controls didn’t go back") { self.currentSpace == "Personal" }
+        shot("space-swiped")
+    }
+
+    func testSpaceSwipesAnywhere() throws {
+        try launch("anywhere", synced: false, open: tabs, settings: "mobile: {space_swipe: anywhere}")
+        settle(1.5)
+        openTabs()
+        let line = app.buttons["Close today’s tabs"]
+        wait(line)
+        settle(0.8)
+        let a = line.at(-1, 0.5)
+        drag(a, a.withOffset(CGVector(dx: -120, dy: 0)), speed: 1200)
+        until("the list didn’t change space") { self.currentSpace == "School" }
+    }
+
+    // MARK: a tab's row
+
+    func testCloseButton() throws {
+        try start("x")
+        let x = app.buttons["Close alpha.example.com"], alpha = row("alpha").frame
+        wait(x)
+        check(x.frame.width >= 44 && x.frame.height >= 44 && alpha.height <= 50, "the x is \(x.frame), the row \(alpha)")
+        XCTAssertEqual(app.buttons.matching(identifier: "close-tab").count, 3, "only open tabs have an x")
+        shot("close-buttons")
+        x.tap()
+        until("the x didn’t close it") { !self.row("alpha").exists }
+        check(row("bravo").exists && row("charlie").exists && (sidebarShown || sheetOpen), "the x did something else too")
+        // It's in the list of closed tabs, and the next row's x is where you'd look for it.
+        app.buttons["Close bravo.example.com"].tap()
+        until("the second x didn’t close it") { !self.row("bravo").exists }
+    }
+
+    /// Where a swipe starts with the whole row ahead of it. The row's button is only as wide as its title.
+    private func onRow(_ name: String, closing: Bool) -> CGPoint {
+        let list = app.collectionViews.firstMatch.frame
+        return CGPoint(x: closing ? list.maxX - 70 : list.minX + 40, y: row(name).frame.midY)
+    }
+
+    /// Past the point where letting go does it.
+    private var past: CGFloat { app.collectionViews.firstMatch.frame.width * 0.42 + 40 }
+
+    private func slide(_ name: String, _ dx: CGFloat, hold: Double = 0.1) {
+        let p = onRow(name, closing: dx < 0), a = point(p.x, p.y)
+        drag(a, a.withOffset(CGVector(dx: dx, dy: 0)), speed: 500, hold: hold)
+        settle(0.7)
+    }
+
+    func testSwipeCloses() throws {
+        try start("swipe-close")
+        let shown = app.buttons["swipe-close"], far = -past, x0 = sidebarShown ? toggle.frame : .zero
+        slide("alpha", -60)
+        check(shown.exists && row("alpha").exists, "a short swipe should show the button")
+        shot("swipe-close")
+        // A tap anywhere else puts it back and opens nothing.
+        row("charlie").at(0.4, 0.5).tap()
+        until("the row stayed aside") { !shown.exists }
+        check(sidebarShown || sheetOpen, "the tap that put the row back opened a tab")
+        slide("alpha", -60)
+        shown.tap()
+        until("the button didn’t close it") { !self.row("alpha").exists }
+        slide("bravo", far)
+        until("a long swipe didn’t close it") { !self.row("bravo").exists && !shown.exists }
+        // Out past the point and back again: nothing.
+        let c = onRow("charlie", closing: true)
+        stroke([c, CGPoint(x: c.x + far, y: c.y), CGPoint(x: c.x - 4, y: c.y)])
+        settle(0.7)
+        check(row("charlie").exists && !shown.exists, "dragging back still closed it")
+        XCTAssertEqual(currentSpace, "Personal")
+        if sidebarShown { XCTAssertEqual(toggle.frame, x0, "a swipe on a row moved the sidebar") }
+        check(sidebarShown || sheetOpen, "a swipe on a row closed the list")
+    }
+
+    /// From anywhere on the row: near either edge, and as a flick. A slow short drag only shows the button.
+    func testSwipesFromAnywhere() throws {
+        try start("swipe-far", open: ["alpha", "bravo", "charlie", "delta", "echo"].map { "https://\($0).example.com/" })
+        let today = app.buttons["Close today’s tabs"], r = row("alpha").frame, right = app.buttons["Close alpha.example.com"].frame.maxX
+        func go(_ name: String, from x: CGFloat, by dx: CGFloat, speed: XCUIGestureVelocity, hold: Double) {
+            let a = point(x, row(name).frame.midY)
+            drag(a, a.withOffset(CGVector(dx: dx, dy: 0)), speed: speed, hold: hold)
+            settle(0.7)
+        }
+        // Near the left edge there is little way to the left; near the right one, little to the right.
+        go("alpha", from: r.minX + 70, by: -min(64, r.minX + 64), speed: 400, hold: 0.2)
+        until("a swipe from near the left edge didn’t close it") { !self.row("alpha").exists }
+        go("bravo", from: right - 60, by: min(54, window.width - right + 54), speed: 400, hold: 0.2)
+        until("a swipe from near the right edge didn’t keep it") { self.row("bravo").exists && self.row("bravo").frame.maxY <= today.frame.minY + 4 }
+        go("charlie", from: r.midX, by: -70, speed: 2500, hold: 0)
+        until("a flick didn’t close it") { !self.row("charlie").exists }
+        go("delta", from: r.midX, by: 70, speed: 2500, hold: 0)
+        until("a flick didn’t keep it") { self.row("delta").exists && self.row("delta").frame.maxY <= today.frame.minY + 4 }
+        go("echo", from: r.midX, by: -60, speed: 200, hold: 0.2)
+        check(row("echo").exists && app.buttons["swipe-close"].exists, "a slow short drag should only show the button")
+    }
+
+    func testSwipeKeeps() throws {
+        try start("swipe-keep")
+        let shown = app.buttons["swipe-keep"], far = past, today = app.buttons["Close today’s tabs"]
+        slide("alpha", 60)
+        check(shown.exists, "a short swipe should show the button")
+        shot("swipe-keep")
+        shown.tap()
+        until("the button didn’t keep it") { self.row("alpha").exists && self.row("alpha").frame.maxY <= today.frame.minY + 4 }
+        wait(app.staticTexts["Kept"], 3)
+        let b = onRow("bravo", closing: false)
+        stroke([b, CGPoint(x: b.x + far, y: b.y), CGPoint(x: b.x + 4, y: b.y)])
+        settle(0.7)
+        check(row("bravo").frame.minY > today.frame.minY && !shown.exists, "dragging back still kept it")
+        slide("bravo", far)
+        until("a long swipe didn’t keep it") { self.row("bravo").exists && self.row("bravo").frame.maxY <= today.frame.minY + 4 }
+        app.buttons["Undo"].tap()
+        until("Undo didn’t put it back") { self.row("bravo").frame.minY > today.frame.minY }
+        // A kept tab has nothing more to keep: it holds back and stays.
+        slide("Swift", far)
+        check(!shown.exists && row("Swift").frame.maxY <= today.frame.minY + 4, "keeping a kept tab did something")
+        XCTAssertEqual(currentSpace, "Personal")
+    }
+
+    /// In the Mobile space, what you keep is a tile.
+    func testSwipeKeepsInMobile() throws {
+        try launch("swipe-tile", open: ["https://alpha.example.com/"], space: "Mobile")
+        settle(1.5)
+        openTabs()
+        wait(row("alpha"))
+        settle(0.8)
+        slide("alpha", past)
+        until("it isn’t a tile") { self.row("alpha").exists && self.row("alpha").frame.width < 120 }
+        wait(app.staticTexts["Saved to Mobile"], 3)
+    }
+
+    // MARK: the screen
+
+    func testPagesFillTheScreen() throws {
+        try launch("fill", open: [linkPage])
+        let web = app.webViews.firstMatch, link = app.webViews.links.firstMatch
+        wait(link, 40)
+        settle(1.5)
+        if toggle.exists {
+            if !sidebarShown { toggle.tap(); settle() }
+            shot("fill-sidebar")
+            XCTAssertEqual(web.frame.minX, 0, accuracy: 1)
+            XCTAssertEqual(web.frame.height, window.height, accuracy: 1)
+            let s = app.otherElements["sidebar"].frame
+            check(s.minX >= web.frame.maxX - 2 && s.midX > window.midX, "the sidebar isn’t on the right: \(s)")
+            toggle.tap()
+            settle()
+        }
+        XCTAssertEqual(web.frame.width, window.width, accuracy: 1)
+        XCTAssertEqual(web.frame.height, window.height, accuracy: 1)
+        let text = app.webViews.staticTexts.allElementsBoundByIndex.map(\.frame).reduce(CGRect.null) { $0.union($1) }
+        check(text.minX >= 8 && text.maxX <= window.width - (strip ? 80 : 8), "what you read isn’t clear of the sides: \(text)")
+        shot("fill")
+        if strip {
+            check(bar.frame.minX > window.width - 90 && bar.frame.maxX <= window.width && bar.frame.minY > 60, "the controls aren’t in the Duo’s strip: \(bar.frame)")
+        } else {
+            XCTAssertEqual(bar.frame.midX, window.midX, accuracy: 1)
+            check(bar.frame.maxY < window.height - 8 && bar.frame.minY > window.height - 110, "the bar isn’t at the bottom: \(bar.frame)")
+        }
+    }
+
+    func testStripHasTheControls() throws {
+        try launch("strip", open: [linkPage])
+        wait(app.webViews.links.firstMatch, 40)
+        settle()
+        guard strip else { throw XCTSkip("only an iPhone Duo has a strip") }
+        for shown in toggle.exists ? [true, false] : [false] {
+            if toggle.exists, sidebarShown != shown { toggle.tap(); settle() }
+            let wanted = [bar.buttons["Back"], bar.buttons["Reload"], bar.buttons["save-page"], bar.buttons["search"], bar.buttons["Work"], toggle.exists ? toggle : bar.buttons["tabs"]]
+            for b in wanted { check(b.exists && b.frame.minX > window.width - 84 && b.frame.height >= 38, "not in the strip: \(b)") }
+            let all = wanted.map(\.frame)
+            for (i, a) in all.enumerated() { for b in all[(i + 1)...] { check(!a.insetBy(dx: 1, dy: 1).intersects(b.insetBy(dx: 1, dy: 1)), "controls overlap: \(a) \(b)") } }
+        }
+        // Below the clock the whole strip is the app's, next to the buttons as well.
+        let edge = point(window.width - 5, bar.frame.midY)
+        drag(edge, edge.withOffset(CGVector(dx: 0, dy: -130)), speed: 900)
+        until("a swipe at the very edge didn’t change space") { self.currentSpace == "Work" }
+    }
+
+    func testHomeGestureStaysTheSystems() throws {
+        try launch("home", open: tabs)
+        settle(2)
+        guard bar.exists, !strip else { throw XCTSkip("no bar at the bottom") }
+        drag(point(window.midX, window.height - 2), point(window.midX, window.height * 0.4), speed: 2500)
+        // The Home Screen, or the row of open apps when the finger was slow.
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard"), card = system.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH 'card:dev.valerie'")).firstMatch
+        until("the system’s swipe home didn’t work", 20) { card.exists || self.app.state != .runningForeground }
+        app.activate()
+        settle()
+        check(!sheetOpen, "the swipe home opened the list too")
+    }
+
+    func testPullingTheListDownCloses() throws {
+        try launch("pull", open: (1...24).map { "https://site\($0).example.com/" })
+        settle(1.5)
+        openTabs()
+        guard sheetOpen, !strip else { throw XCTSkip("no sheet at the bottom") }
+        settle(0.6)
+        let list = app.collectionViews.firstMatch, top = point(window.midX, list.frame.minY + 60)
+        drag(top, top.withOffset(CGVector(dx: 0, dy: 60)), speed: 200, hold: 0.5)
+        settle(0.7)
+        check(sheetOpen, "a short pull closed it")
+        // Scrolled down, pulling scrolls back up first.
+        drag(list.at(0.5, 0.8), list.at(0.5, 0.1), speed: 900)
+        settle()
+        drag(top, top.withOffset(CGVector(dx: 0, dy: 90)), speed: 500)
+        settle(0.6)
+        check(sheetOpen, "scrolling up closed it")
+        list.swipeDown(velocity: .fast)
+        settle(1.5)
+        if sheetOpen { drag(top, top.withOffset(CGVector(dx: 0, dy: 300)), speed: 1200) }
+        until("pulling the list down didn’t close it") { !self.sheetOpen }
+    }
+
+    /// The old look is one setting away.
+    func testCardsAndLeftSidebar() throws {
+        try launch("cards", synced: false, open: [linkPage], settings: "mobile: {edge_to_edge: false, sidebar_side: left, bar: {position: beside}}")
+        let web = app.webViews.firstMatch
+        wait(web.links.firstMatch, 40)
+        settle(1.5)
+        shot("cards")
+        check(web.frame.width < window.width || web.frame.minY > 0, "still edge to edge")
+        if toggle.exists, sidebarShown { check(app.otherElements["sidebar"].frame.midX < window.midX, "the sidebar isn’t on the left") }
+    }
+
+    private func close() {
+        app.buttons["close-tabs"].firstMatch.coordinate(withNormalizedOffset: strip ? CGVector(dx: 0.03, dy: 0.5) : CGVector(dx: 0.5, dy: 0.08)).tap()
+        until("the list stayed open") { !self.sheetOpen }
+        settle(0.5)
+    }
+}

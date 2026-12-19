@@ -36,6 +36,11 @@ extension EnvironmentValues {
     @Entry var look = Theme.midnight
 }
 
+extension Theme {
+    /// What the window's background looks like along its top edge.
+    var backdropTop: LinearGradient { LinearGradient(colors: [Color(bg1), Color(bg1.mixed(with: bg2, 0.12))], startPoint: .leading, endPoint: .trailing) }
+}
+
 /// The space's gradient with its accent glowing from the lower corner.
 struct Backdrop: View {
     @Environment(\.look) private var look
@@ -160,8 +165,10 @@ enum Haptic {
         }
     }
 
+    private static var pace = OneAtATime()
+
     static func play(_ f: Feel, _ level: HapticLevel) {
-        guard level.plays(f) else { return }
+        guard level.plays(f), pace.lets(f, at: ProcessInfo.processInfo.systemUptime) else { return }
         if let impact = impact(f) { impact.impactOccurred() } else { result.notificationOccurred(f == .done ? .success : .error) }
         #if DEBUG
         record(f)
@@ -174,7 +181,6 @@ enum Haptic {
     }
 
     /// The older call, for places that don't name what they mean yet.
-    static func tap(_ on: Bool, _ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) { tap(HapticLevel(on), style) }
     static func tap(_ level: HapticLevel, _ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) { play(style == .medium ? .lift : .snap, level) }
 
     #if DEBUG
@@ -191,9 +197,9 @@ enum Haptic {
 
 extension Browser {
     /// Only for what a finger just did, and once for each thing it did.
-    func feel(_ f: Feel) { Haptic.play(f, HapticLevel(config.mobile.haptics)) }
+    func feel(_ f: Feel) { Haptic.play(f, config.mobile.haptics) }
     /// Before a swipe gets to its point.
-    func feelSoon(_ f: Feel) { Haptic.ready(f, HapticLevel(config.mobile.haptics)) }
+    func feelSoon(_ f: Feel) { Haptic.ready(f, config.mobile.haptics) }
 }
 
 /// A space's icon from the settings: an emoji or symbol, or the first letter of its name.

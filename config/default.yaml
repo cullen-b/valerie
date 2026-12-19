@@ -1368,13 +1368,16 @@ triage:
 # Valerie on your iPhone and iPad. The phone reads these from this file once sync is on (it shares everything above that
 # makes sense there too: spaces, themes, search_engine, start_page, routes, tabs.archive_after_hours); computers ignore them.
 mobile:
+  open_in: mobile          # the space Valerie starts in when it was closed. one of: mobile | last_used (coming back while it
+                           # still runs always keeps your place)
+  edge_to_edge: true       # web pages reach every edge of the screen. true | false (false shows them as rounded cards with a margin)
   space:                   # a space that only phones and tablets have, made for one-handed use. Its saved sites sync
                            # between your phones; computers never show it as a space
     enabled: true          # have the Mobile space. true | false (false hides it; its sites come back when it's on again)
     name: Mobile           # what it's called
     icon: "●"              # any emoji or symbol
     theme: rose            # a preset or your own colours, as in `spaces`
-    position: last         # where it sits among your spaces. one of: first | last
+    position: first        # where it sits among your spaces. one of: first | last
     archive_after_hours: 6 # its Today tabs close after this many unused hours (other spaces use tabs.archive_after_hours); 0 = never
     sites:                 # the big tiles it starts with on a new phone; after that, change them on the phone
       - https://mail.google.com
@@ -1383,16 +1386,37 @@ mobile:
       - https://www.youtube.com
       - https://www.reddit.com
       - https://en.wikipedia.org
-  bar:                     # the floating bar with the space, the site and your tabs
-    position: auto         # where it sits. one of: auto (at the bottom; on the side where the phone puts its own buttons there,
-                           # such as an iPhone Duo) | bottom
+  bar:                     # the bar with the space, the site and your tabs
+    position: auto         # where it sits. one of: auto (at the bottom; on an iPhone Duo, in the strip at the side with the clock
+                           # and camera) | beside (as auto, but next to that strip instead of in it) | bottom
     hide_on_scroll: true   # slide it away while you scroll down a page, and back when you scroll up. true | false
+    save_button: true      # a button that saves the page: as a tile in the Mobile space, as a pinned tab elsewhere. true | false
+    reload_button: false   # a reload button in the bar at the bottom too (pulling a page down always reloads it; the strip on an
+                           # iPhone Duo always has the button). true | false
+  pull_down_list: close    # what pulling down does at the top of the tab list on a phone. one of: close | sync
+  space_swipe: controls    # where a sideways swipe changes space. one of: controls (the bar, or the strip on an iPhone Duo, and
+                           # the row of spaces under the tab list) | anywhere (also the tab list and start pages)
+  tab_close_buttons: true  # an x at the end of each open tab in the tab list, to close it. true | false
+  swipe_closes: true       # in the tab list, a long swipe to the left closes the tab as you let go. true | false (false only
+                           # shows the Close button, as a short swipe does)
+  swipe_keeps: true        # in the tab list, swipe a tab to the right to keep it: as a tile in the Mobile space, under the
+                           # pinned tabs elsewhere. true | false
   sidebar: shown           # how the sidebar starts on an iPad or an open iPhone Duo. Once you hide or show it there, that
                            # device remembers your choice. one of: shown | hidden
-  haptics: true            # a light tap when you switch space, pin or close something. true | false
+  sidebar_side: right      # the side of the screen that sidebar is on. one of: right | left
+  haptics: full            # small taps you feel as you use the app. one of: full | light (only when something is saved, finished or
+                           # failed, and at the point of a swipe where letting go does it) | off. true means full, false means off
   live_tabs: 4             # how many pages stay loaded at once, from 1 to 20; older ones come back where you left them
   from_other_devices: true # show tabs open on your other devices ("From your Mac") in the Mobile space and the command bar. true | false
   search_suggestions: true # suggest searches from your search engine as you type (never in private tabs). true | false
+  search:                  # the search field on the phone
+    top_hit: true          # what you type is completed to a saved site, or one you visit often, and Return opens it ("red" opens
+                           # reddit.com). true | false (false always searches for exactly what you typed)
+    saved_first: true      # saved sites come first: as tiles by the field in the Mobile space, and above open tabs as you type. true | false
+    buttons: true          # buttons in the empty field to paste, scan a QR code or speak. true | false
+    keyboard_on_open: false # have the keyboard up as soon as Valerie opens to the Mobile space's start page. true | false (false
+                           # leaves room for its tiles; one tap on the field brings the keyboard)
+  tour: true               # a short tour of the app after the first setup; Settings on the phone can always show it again. true | false
 
 # Your own themes, used by name in `spaces` (same shape as the inline theme above).
 themes: {}

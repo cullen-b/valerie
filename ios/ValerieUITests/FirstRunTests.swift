@@ -1,30 +1,37 @@
 import XCTest
 
-/// The first sign-in, against a pretend GitHub: `github-stub.py <folder> <port>`, with its address in TEST_RUNNER_GITHUB.
+/// The first run: signing in to a pretend GitHub, `github-stub.py <folder> <port>`, with its address in TEST_RUNNER_GITHUB,
+/// and starting without sync. Then the tour, in whatever shape the device has.
 /// The folder holds fixtures/rust-key.json as sync-key.json, so it's encrypted with the passphrase below.
 @MainActor final class FirstRunTests: Walk {
     /// In the shape of GitHub's own tokens, because Valerie sends nothing else there.
     private func token(_ name: String) -> String { "github_pat_" + name + String(repeating: "_", count: 40) }
 
+    /// The button you can see: the system's menus have a Settings and a Paste of their own, which are nowhere on the screen,
+    /// and the form behind GitHub's page has one too. The one in front comes last.
+    private func seen(_ label: String) -> XCUIElement {
+        let screen = app.windows.firstMatch.frame
+        return app.buttons.matching(identifier: label).allElementsBoundByIndex.last { $0.frame.width > 1 && screen.contains($0.frame) } ?? app.buttons[label].firstMatch
+    }
+
     private func paste(_ text: String) {
         UIPasteboard.general.string = text
-        let button = app.buttons["Paste"]
-        wait(button)
-        until("Paste never turned on") { button.isEnabled }
-        button.tap()
+        wait(app.buttons["Paste"].firstMatch)
+        until("Paste never turned on") { self.seen("Paste").isEnabled }
+        seen("Paste").tap()
     }
 
     private func begin(_ profile: String) throws {
         guard let address = env["GITHUB"] else { throw XCTSkip("no pretend GitHub") }
         app = XCUIApplication()
-        app.launchEnvironment = ["VALERIE_PROFILE": profile, "VALERIE_FRESH": "1", "VALERIE_GITHUB_API": address]
+        app.launchEnvironment = ["VALERIE_PROFILE": profile, "VALERIE_FRESH": "1", "VALERIE_GITHUB_API": address, "VALERIE_GITHUB_SITE": address]
         app.launch()
-        wait(app.buttons["Sync With My Computer"], 40)
-        app.buttons["Sync With My Computer"].tap()
-        wait(app.buttons["Make a Token on GitHub"])
+        wait(app.buttons["Sync Through GitHub"], 40)
+        app.buttons["Sync Through GitHub"].tap()
+        wait(app.buttons["Open GitHub"])
     }
 
-    private func says(_ words: String) { wait(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch) }
+    private func says(_ words: String) { wait(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch) }
 
     func testSignInWithAToken() throws {
         try begin("first")
@@ -55,6 +62,8 @@ import XCTest
         settle()
         shot("first-ready")
         app.buttons["Start Browsing"].tap()
+        wait(tourNext)
+        app.buttons["Skip"].tap()
         openTabs()
         settle()
         shot("first-tabs")
@@ -74,6 +83,9 @@ import XCTest
         paste(token("two"))
         wait(app.buttons["someone/settings"])
         shot("first-two-repos")
+        app.buttons["someone/notes"].tap()
+        says("isn’t a repo that Valerie syncs with")
+        check(app.buttons["someone/settings"].exists, "there’s nothing left to pick")
     }
 
     /// A save that fails is tried again by itself, as the message says.
@@ -91,12 +103,172 @@ import XCTest
         shot("first-tried-again")
     }
 
-    func testTheTokenPageOpens() throws {
-        try begin("page")
-        app.buttons["Make a Token on GitHub"].tap()
-        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 20))
-        settle(6)
-        shot("first-github")
+    /// Each of these says what to do about it, and the next token can be pasted right away.
+    func testWrongRepos() throws {
+        try begin("wrong")
+        paste(token("wrong"))
+        says("someone/notes isn’t a repo that Valerie syncs with")
+        shot("first-wrong-repo")
+        paste(token("closed"))
+        says("set “Contents” to “Read and write”")
+        shot("first-no-permission")
+        paste(token("empty"))
+        says("is still empty")
+        shot("first-empty-repo")
+        check(app.buttons["Continue"].exists, "no way on once the computer has synced")
+    }
+
+    /// GitHub's page with the steps under it, from signing in to the pasted token.
+    func testGuideOnGitHub() throws {
+        try begin("guide")
+        app.buttons["Open GitHub"].tap()
+        let step = app.descendants(matching: .any)["github-step"].firstMatch, web = app.webViews.firstMatch
+        func shows(_ words: String) { until("the step isn’t “\(words)”", 20) { step.exists && step.label.contains(words) } }
+        wait(web.buttons["Sign in"], 40)
+        shows("Sign in with the GitHub account")
+        settle()
+        shot("guide-1-sign-in")
+        web.textFields.firstMatch.tap()
+        web.textFields.firstMatch.typeText("someone")
+        web.secureTextFields.firstMatch.tap()
+        web.secureTextFields.firstMatch.typeText("pass\n")
+        wait(web.buttons["Generate token"])
+        shows("Only select repositories")
+        settle()
+        shot("guide-2-repo")
+        app.buttons["Next step"].tap()
+        shows("Generate token")
+        shot("guide-3-generate")
+        web.swipeUp()
+        web.buttons["Generate token"].tap()
+        wait(web.buttons["Copy token"])
+        shows("Copy the new token")
+        UIPasteboard.general.string = "something else"
+        seen("Paste").tap()
+        shows("isn’t a GitHub token")
+        web.buttons["Copy token"].tap()
+        wait(web.buttons["Copied!"])
+        shot("guide-4-copy")
+        seen("Paste").tap()
+        wait(app.secureTextFields["Passphrase"])
+        check(!UIPasteboard.general.hasStrings, "the token is still on the clipboard")
+    }
+
+    /// Closing GitHub halfway leaves the steps and the way without sync.
+    func testChangingYourMind() throws {
+        try begin("mind")
+        app.buttons["Open GitHub"].tap()
+        wait(app.webViews.firstMatch)
+        app.buttons["Close"].tap()
+        wait(app.buttons["Open GitHub"])
+        app.buttons["Back"].tap()
+        wait(app.buttons["Start Without Sync"])
+        app.buttons["Start Without Sync"].tap()
+        wait(tourNext)
+    }
+
+    // MARK: without sync, and the tour
+
+    private var tourNext: XCUIElement { app.buttons["tour-next"] }
+
+    private func openSettings() {
+        openTabs()
+        seen("Settings").tap()
+        wait(app.navigationBars["Settings"])
+        // With sync on there's more above it than fits.
+        if !app.buttons["Take the Tour"].waitForExistence(timeout: 2) { app.collectionViews.containing(.button, identifier: "Sync Now").firstMatch.swipeUp() }
+        wait(app.buttons["Take the Tour"])
+        settle()
+    }
+
+    /// One tap and you're in, the tour runs once, and sync can be set up later the same way.
+    func testWithoutSync() throws {
+        try launch("alone", welcomed: false, synced: false, space: nil)
+        wait(app.buttons["Start Without Sync"], 40)
+        settle()
+        shot("first-choose")
+        app.buttons["Start Without Sync"].tap()
+        walkTheTour("tour")
+        app.terminate()
+        try launch("alone", fresh: false, welcomed: false, synced: false, space: nil)
+        settle(3)
+        check(!tourNext.exists && !app.buttons["Start Without Sync"].exists, "it started over")
+        openSettings()
+        shot("first-settings")
+        app.buttons["Set Up Sync"].tap()
+        wait(app.buttons["Open GitHub"])
+        settle()
+        shot("first-later")
+        app.navigationBars.buttons.firstMatch.tap()
+        wait(app.buttons["Take the Tour"])
+        app.buttons["Take the Tour"].tap()
+        wait(tourNext)
+        app.buttons["Skip"].tap()
+        until("the tour stayed") { !self.tourNext.exists }
+    }
+
+    /// With `mobile.tour: false` you're in right away.
+    func testNoTour() throws {
+        try launch("quiet", welcomed: false, synced: false, settings: "mobile: { tour: false }")
+        wait(app.buttons["Start Without Sync"], 40)
+        app.buttons["Start Without Sync"].tap()
+        until("the first screen stayed") { !self.app.buttons["Start Without Sync"].exists }
+        settle(3)
+        check(!tourNext.exists, "it took the tour anyway")
+    }
+
+    func testLargeText() throws {
+        try launch("large", welcomed: false, synced: false, arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        wait(app.buttons["Start Without Sync"], 40)
+        settle()
+        shot("large-choose")
+        app.buttons["Start Without Sync"].tap()
+        walkTheTour("large")
+    }
+
+    /// With another device's tabs there's a step about them. This space is a light one.
+    func testTourWithSync() throws {
+        try launch("together", space: "Work")
+        openSettings()
+        app.buttons["Take the Tour"].tap()
+        check(walkTheTour("tour-synced").contains { $0.hasPrefix("Open on ") }, "nothing about the other device")
+    }
+
+    @discardableResult private func walkTheTour(_ name: String) -> [String] {
+        var titles: [String] = []
+        wait(tourNext)
+        for i in 1...9 {
+            settle(1.4)
+            shot("\(name)-\(i)")
+            let card = app.otherElements["tour"]
+            titles.append(card.staticTexts.firstMatch.label)
+            check(app.windows.firstMatch.frame.contains(card.frame), "step \(i) is partly off the screen")
+            let last = tourNext.label == "Done"
+            tourNext.tap()
+            if last { break }
+        }
+        until("the tour stayed") { !self.tourNext.exists }
+        XCTAssertGreaterThanOrEqual(titles.count, 4)
+        XCTAssertEqual(Set(titles).count, titles.count)
+        return titles
+    }
+
+    /// What a step shows can be tried right there.
+    func testTryingTheTour() throws {
+        try launch("try", synced: false)
+        openSettings()
+        app.buttons["Take the Tour"].tap()
+        wait(tourNext)
+        settle()
+        tourNext.tap()
+        settle()
+        if bar.exists {
+            if bar.frame.width > bar.frame.height { drag(bar.at(0.7, 0.5), bar.at(0.2, 0.5)) } else { drag(bar.at(0.5, 0.7), bar.at(0.5, 0.3)) }
+        } else {
+            let a = app.buttons["School"].middle
+            drag(a, a.withOffset(CGVector(dx: -110, dy: 0)))
+        }
+        wait(app.images["Done"])
+        shot("tour-tried")
     }
 }

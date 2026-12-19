@@ -101,13 +101,14 @@ struct SpaceDrop: DropDelegate {
     }
 }
 
-/// The floating bar: hold a link over it and your tabs open, let go and it opens as a tab.
+/// The controls: hold a link over them and your tabs open, let go and it opens as a tab.
 struct BarDrop: DropDelegate {
     static let types: [UTType] = [.valerieTab, .url, .plainText]
     var browser: Browser
     var timer: HoverTimer
+    var showTabs: @MainActor () -> Void
 
-    func dropEntered(info: DropInfo) { timer.start(0.4) { browser.showTabs(true) } }
+    func dropEntered(info: DropInfo) { timer.start(0.4, showTabs) }
     func dropExited(info: DropInfo) { timer.stop() }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: browser.dragging == nil ? .copy : .move) }
 
@@ -229,7 +230,7 @@ private struct DragChip: View {
 
 // MARK: - The sidebar's edge
 
-/// Pushes the sidebar away or pulls it back, with the page following your finger. The README says which touches it takes.
+/// Pushes the sidebar away or pulls it back, under your finger all the way. The README says which touches it takes.
 struct SidebarPull: UIViewRepresentable {
     var layout: StageLayout
     var browser: Browser
@@ -264,16 +265,21 @@ struct SidebarPull: UIViewRepresentable {
 
         func detach() { pan.view?.removeGestureRecognizer(pan) }
 
-        private var sign: CGFloat { effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1 }
+        private var mirrored: Bool { effectiveUserInterfaceLayoutDirection == .rightToLeft }
+        private var trailing: Bool { layout?.sidebarEdge == .trailing }
+        /// Which way on the screen brings the sidebar in.
+        private var sign: CGFloat { mirrored == trailing ? 1 : -1 }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard let l = layout, let bar = l.sidebar, let handle = l.handle, let toggle = l.toggle, let window,
+            guard let l = layout, let bar = l.sidebar, let handle = l.handle, let window,
                   browser.sheet == nil, browser.commandBar == nil, !browser.drawerOpen, browser.device.welcomed else { return false }
             var p = touch.location(in: window)
-            if sign < 0 { p.x = window.bounds.width - p.x }
-            guard p.y > l.page.minY, p.y < l.page.maxY, !toggle.contains(p) else { return false }
-            if l.sidebarShows { return p.x > bar.maxX - 12 && p.x < l.page.minX + 22 }
-            return p.x < l.page.minX + 24 && (p.y > handle.minY && p.y < handle.maxY || browser.activePage?.canGoBack != true)
+            if mirrored { p.x = window.bounds.width - p.x }
+            guard p.y > l.page.minY, p.y < l.page.maxY, l.toggle?.contains(p) != true, l.bar?.contains(p) != true else { return false }
+            if l.sidebarShows { return trailing ? p.x > l.page.maxX - 22 && p.x < bar.minX + 12 : p.x > bar.maxX - 12 && p.x < l.page.minX + 22 }
+            // At the edge of the screen the page swipes back or forward, so there the sidebar only takes the grip.
+            let page = browser.activePage, steps = l.strip == 0 && (trailing ? page?.canGoForward : page?.canGoBack) == true
+            return (trailing ? p.x > handle.maxX - 24 : p.x < handle.minX + 24) && (!steps || p.y > handle.minY && p.y < handle.maxY)
         }
 
         override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {

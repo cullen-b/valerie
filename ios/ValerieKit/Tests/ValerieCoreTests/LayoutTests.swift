@@ -5,50 +5,128 @@ import Testing
 struct LayoutTests {
     typealias W = StageLayout.Window
 
-    /// Windows of many shapes: nothing may leave the screen, and nothing the person taps may overlap.
+    static let phone = W(size: CGSize(width: 393, height: 852), safe: .init(top: 59, bottom: 34))
+    static let pad = W(size: CGSize(width: 1210, height: 834), safe: .init(top: 24, bottom: 20), regular: true)
+    /// Closed and open, as the system describes them: the clock and the camera at the side, and a strip for bars below them.
+    static let duoClosed = W(size: CGSize(width: 466, height: 678), safe: .init(trailing: 84), barEdge: .trailing, covered: [CGRect(x: 400, y: 25, width: 37, height: 122)],
+                             strip: CGRect(x: 398, y: 170, width: 52, height: 490))
+    static let duoOpen = W(size: CGSize(width: 951, height: 669), safe: .init(bottom: 20, trailing: 84), regular: true, sidebar: 1, barEdge: .trailing, strip: CGRect(x: 883, y: 100, width: 52, height: 550))
+
+    static func with(_ w: W, _ change: (inout W) -> Void) -> W {
+        var w = w
+        change(&w)
+        return w
+    }
+
+    /// Windows of many shapes, each with every choice there is: nothing may leave the screen, and nothing you tap may overlap.
     @Test(arguments: [
-        W(size: CGSize(width: 375, height: 667), safe: .init(top: 20)),
+        W(size: CGSize(width: 375, height: 667), safe: .init(top: 20)), phone,
         W(size: CGSize(width: 440, height: 956), safe: .init(top: 62, bottom: 34)),
         W(size: CGSize(width: 874, height: 402), safe: .init(leading: 62, bottom: 20, trailing: 62)),
-        W(size: CGSize(width: 466, height: 678), safe: .init(top: 20, bottom: 20, trailing: 40), barEdge: .trailing, covered: [CGRect(x: 420, y: 10, width: 40, height: 40)]),
+        duoClosed, duoOpen, with(duoOpen) { $0.sidebar = 0 }, with(duoOpen) { $0.strip = nil }, with(duoClosed) { $0.strip = nil },
         W(size: CGSize(width: 951, height: 669), safe: .init(top: 24, bottom: 20), regular: true, barEdge: .leading),
         W(size: CGSize(width: 951, height: 669), safe: .init(top: 24, bottom: 20), regular: true, barEdge: .trailing),
         W(size: CGSize(width: 1032, height: 1376), safe: .init(top: 24, bottom: 20), regular: true),
         W(size: CGSize(width: 669, height: 951), safe: .init(top: 24, bottom: 20), regular: true, sidebar: 1),
         W(size: CGSize(width: 951, height: 669), safe: .init(top: 24, bottom: 20), regular: true, sidebar: 1, fold: CGRect(x: 470, y: 0, width: 11, height: 669)),
         W(size: CGSize(width: 669, height: 951), safe: .init(top: 24, bottom: 20), regular: true, fold: CGRect(x: 0, y: 470, width: 669, height: 11)),
-        W(size: CGSize(width: 1376, height: 1032), safe: .init(top: 24, bottom: 20), regular: true, sidebar: 1),
-        W(size: CGSize(width: 320, height: 500), regular: false),
+        pad, with(pad) { $0.sidebar = 1 }, W(size: CGSize(width: 320, height: 500), regular: false),
     ])
-    func everythingFits(_ w: W) {
-        let l = StageLayout(w), screen = CGRect(origin: .zero, size: w.size)
-        #expect(screen.contains(l.page) && l.page.width > 200 && l.page.height > 200)
-        #expect(l.page.minY >= w.safe.top && l.page.minX >= w.safe.leading && l.page.maxX <= w.size.width - w.safe.trailing)
-        #expect(l.sidebarShows != (l.bar != nil), "one set of controls at a time")
-        if let s = l.sidebar {
-            #expect(s.width >= 236 && !s.intersects(l.page))
-            #expect(l.sidebarShows ? screen.contains(s) : s.maxX <= 0, "hidden means all the way out")
+    func everythingFits(_ shape: W) {
+        for (full, side, beside) in [(true, StageLayout.Edge.trailing, false), (true, .leading, false), (false, .trailing, true), (false, .leading, false), (true, .trailing, true)] {
+            let w = Self.with(shape) { ($0.edgeToEdge, $0.sidebarEdge, $0.beside) = (full, side, beside) }
+            let l = StageLayout(w), screen = CGRect(origin: .zero, size: w.size)
+            let clear = CGRect(x: l.page.minX + l.inset.leading, y: l.page.minY + l.inset.top, width: l.page.width - l.inset.leading - l.inset.trailing, height: l.page.height - l.inset.top - l.inset.bottom)
+            #expect(screen.contains(l.page) && clear.width > 200 && clear.height > 200)
+            #expect(clear.minY >= w.safe.top && clear.minX >= w.safe.leading && clear.maxX <= w.size.width - w.safe.trailing, "what you read stays clear of the clock and the camera")
+            if let s = l.sidebar {
+                #expect(s.width >= 236 && !s.intersects(l.page))
+                #expect(l.sidebarShows ? screen.contains(s) : s.maxX <= 0 || s.minX >= w.size.width, "hidden means all the way out")
+                if l.sidebarShows, w.fold == nil { #expect((s.midX > l.page.midX) == (side == .trailing)) }
+            }
+            if let t = l.toggle {
+                #expect(screen.contains(t) && l.bar.map { !$0.intersects(t) } ?? true)
+                #expect(!t.intersects(l.page) || l.covered >= l.page.maxY - t.minY)
+            }
+            #expect(l.bar != nil || l.sidebarShows, "there is always a way to your tabs")
+            if let b = l.bar {
+                #expect(screen.contains(b) && !w.covered.contains { $0.intersects(b) })
+                if l.barEdge == .bottom { #expect(l.covered >= l.page.maxY - b.minY) } else { #expect(!b.intersects(clear) && l.covered == 0 && l.toggle == nil) }
+                if let s = l.sidebar { #expect(!b.intersects(s)) }
+            }
+            if let f = w.fold { #expect(!f.intersects(l.page) && !f.intersects(l.sidebar!)) }
         }
-        if let t = l.toggle {
-            #expect(screen.contains(t) && l.bar.map { !$0.intersects(t) } ?? true)
-            #expect(!t.intersects(l.page) || l.covered >= l.page.maxY - t.minY)
-        }
-        if let b = l.bar {
-            #expect(screen.contains(b) && !w.covered.contains { $0.intersects(b) })
-            if l.barEdge == .bottom { #expect(l.covered >= l.page.maxY - b.minY) } else { #expect(!b.intersects(l.page) && (l.covered == 0 || l.toggle != nil)) }
-        }
-        if let f = w.fold { #expect(!f.intersects(l.page) && !f.intersects(l.sidebar!)) }
     }
 
-    @Test func theSidebarButtonNeverMovesAndThePageResizesOnce() {
+    /// The owner's words: pages go all the way to the edge, above all when the sidebar is away.
+    @Test func pagesReachTheEdges() {
+        for w in [Self.phone, Self.duoClosed, Self.pad, Self.with(Self.duoOpen) { $0.sidebar = 0 }] {
+            #expect(StageLayout(w).page == CGRect(origin: .zero, size: w.size))
+            #expect(StageLayout(Self.with(w) { $0.edgeToEdge = false }).page != CGRect(origin: .zero, size: w.size), "the cards are one setting away")
+        }
+        let open = StageLayout(Self.duoOpen)
+        #expect(open.page.minX == 0 && open.page.minY == 0 && open.page.height == 669 && open.page.maxX == open.shade!.minX && open.shade!.maxX == 951)
+    }
+
+    @Test func theControlsStandInTheStrip() {
+        for w in [Self.duoClosed, Self.duoOpen, Self.with(Self.duoOpen) { $0.sidebar = 0 }] {
+            let l = StageLayout(w), b = l.bar!
+            #expect(b == w.strip, "the same place, with the sidebar shown or hidden")
+            #expect(b.minX - l.reach.leading == w.size.width - 84 && b.maxX + l.reach.trailing == w.size.width, "swipes count from the page to the very edge")
+            #expect(StageLayout(Self.with(w) { $0.beside = true }).bar!.maxX <= w.size.width - 84)
+        }
+        let b = StageLayout(Self.phone).bar!
+        #expect(b.midX == 393 / 2 && b.maxY < 852 - 18)
+    }
+
+    @Test func theStripDropsWhatMattersLeast() {
+        let all = StripPlan(height: 900, spaces: 4), closed = StripPlan(height: 490, spaces: 4), low = StripPlan(height: 260, spaces: 4)
+        #expect(all.forward && all.newTab && all.allSpaces && all.reload)
+        #expect(closed.height <= 490 && !closed.forward && closed.reload)
+        #expect(low.height <= 260 && !low.allSpaces && !low.reload)
+        #expect(StripPlan(height: 490, spaces: 12).height <= 490)
+    }
+
+    @Test(arguments: [StageLayout.Edge.trailing, .leading]) func theSidebarButtonNeverMovesAndThePageResizesOnce(_ side: StageLayout.Edge) {
         for size in [CGSize(width: 1210, height: 834), CGSize(width: 951, height: 669), CGSize(width: 669, height: 951)] {
-            func at(_ f: CGFloat, sliding: Bool = false) -> StageLayout { StageLayout(W(size: size, safe: .init(top: 24, bottom: 20), regular: true, sidebar: f, sliding: sliding)) }
+            func at(_ f: CGFloat, sliding: Bool = false) -> StageLayout {
+                StageLayout(W(size: size, safe: .init(top: 24, bottom: 20), regular: true, sidebar: f, sliding: sliding, sidebarEdge: side))
+            }
             #expect(at(0).toggle == at(1).toggle && at(1).toggle == at(0.4, sliding: true).toggle)
             let widths = Set(stride(from: 0, through: 1, by: 0.1).map { at($0, sliding: true).page.width })
-            #expect(widths == [at(0).page.width], "the page slides at full width under your finger")
-            #expect(at(1).page.width < at(0).page.width && at(0.3, sliding: true).page.minX < at(0.6, sliding: true).page.minX)
-            #expect(at(0.5, sliding: true).handle!.midX > at(0.2, sliding: true).handle!.midX && at(0).handle!.width >= 44)
+            #expect(widths == [at(0).page.width], "the page keeps its full width under your finger")
+            let inner = { (l: StageLayout) in side == .trailing ? size.width - l.sidebar!.minX : l.sidebar!.maxX }
+            #expect(at(1).page.width < at(0).page.width && inner(at(0.3, sliding: true)) < inner(at(0.6, sliding: true)))
+            #expect(abs(at(0.5, sliding: true).handle!.midX - at(0).handle!.midX) > 40 && at(0).handle!.width >= 44)
         }
+    }
+
+    @Test func swipingARow() {
+        let r = RowSwipe(width: 345, close: .full, keep: .full), far = r.far(.close)
+        #expect(r.end(-20, speed: 0) == .back && r.end(-60, speed: 0) == .shows(.close) && r.end(60, speed: 0) == .shows(.keep))
+        #expect(r.end(-far - 1, speed: 0) == .does(.close) && r.end(far + 1, speed: 0) == .does(.keep))
+        #expect(r.armed(-far) == .close && r.armed(-far + 1) == nil && r.offset(-200) == -200)
+        #expect(r.end(-40, speed: -1500) == .does(.close) && r.end(40, speed: 1500) == .does(.keep), "a flick does it too")
+        #expect(r.end(-40, speed: -500) == .shows(.close) && r.end(-8, speed: -1500) != .does(.close))
+        #expect(r.end(-60, speed: 900) == .back && r.end(far + 10, speed: -900) == .back, "thrown back")
+        let only = RowSwipe(width: 345, close: .button, keep: .none)
+        #expect(only.end(-300, speed: -2000) == .shows(.close) && only.armed(-300) == nil && only.offset(-300) > -130)
+        #expect(only.end(300, speed: 900) == .back && only.offset(300) == 18, "nothing there, so it holds back")
+        #expect(RowSwipe(width: 239, close: .full, keep: .none).far(.close) == 120)
+    }
+
+    /// Wherever the finger lands on the row, it gets to the point before the screen ends, and a short move isn't enough.
+    @Test(arguments: [320.0, 375, 390, 430, 466]) func swipesReachFromAnywhere(_ screen: Double) {
+        for x in stride(from: 14.0, through: screen - 14, by: 4) {
+            let r = RowSwipe(width: screen - 24, close: .full, keep: .full, closeRoom: x - 6, keepRoom: screen - x - 6)
+            #expect(r.far(.close) < x && r.far(.keep) < screen - x, "out of reach from \(x)")
+            #expect(r.far(.close) <= max(120, (screen - 24) * 0.42))
+            if x > 60 { #expect(r.far(.close) >= 48 && r.end(-40, speed: 0) == .shows(.close)) }
+        }
+        // With its button showing, a row takes a further swipe, and goes back to its place but not past it.
+        let aside = RowSwipe(width: 366, close: .full, keep: .full, closeRoom: 200, keepRoom: 150, start: -76)
+        #expect(aside.armed(aside.distance(0)) == nil && aside.armed(aside.distance(-60)) == .close && aside.distance(200) == 0)
+        #expect(aside.end(aside.distance(200), speed: 2000) == .back)
     }
 
     @Test func movingWithoutDragging() {

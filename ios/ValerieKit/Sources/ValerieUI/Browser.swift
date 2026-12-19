@@ -45,6 +45,8 @@ import WebKit
     var draggedFromPage = false
     var preview: URL?
     var renaming: TabID?
+    /// The step of the tour on screen; nil when it isn't running.
+    var tour: TourStep.ID?
     private(set) var toast: Toast?
     /// Where the swipe between spaces is, as a fraction of the space list (1.5 = halfway from the second to the third).
     var between: Double?
@@ -95,6 +97,7 @@ import WebKit
         s.reconcile(with: config)
         _ = s.archiveOldTabs(config: config)
         s.trackChanges()
+        if config.mobile.opensInMobile, let i = s.spaces.firstIndex(where: { $0.kind == .mobile }) { s.activeSpace = i }
         state = s
         store.save(device, "device.json")
     }
@@ -239,6 +242,7 @@ import WebKit
         if activate { leave() }
         edit { new = $0.open(url, title: title, in: space ?? $0.activeSpace, after: after, onTop: config.newTabsOnTop, activate: activate) }
         if activate { arrived() } else { say("Opened in the background", action: ("Show", { [weak self] in self?.go(to: new) })) }
+        feel(.snap)
         return new
     }
 
@@ -264,7 +268,7 @@ import WebKit
         guard state.spaces.indices.contains(i), i != state.activeSpace else { return }
         leave()
         edit { $0.activeSpace = i }
-        Haptic.tap(config.mobile.haptics)
+        feel(.snap)
         arrived()
     }
 
@@ -309,13 +313,13 @@ import WebKit
         Log.line("speed", "tab switch \((ContinuousClock.now - s.at).milliseconds) ms (\(s.live ? "loaded" : "from its picture"))")
     }
 
-    /// A saved tab only closes its page; taking it out of the list is `remove`.
-    func close(_ id: TabID) {
+    /// A saved tab only closes its page; taking it out of the list is `remove`. A page that closes itself does so quietly.
+    func close(_ id: TabID, quietly: Bool = false) {
         let home = state.tabs[id]?.pinnedURL, goesHome = config.closedTabGoesHome
         let title = home.flatMap { h in history.entries.first { $0.url == h && !$0.title.isEmpty }?.title }
         edit { $0.close(id, goesHome: goesHome, homeTitle: title) }
         if state.tabs[id] == nil || goesHome { unload(id) } else { putAway(id) }
-        Haptic.tap(config.mobile.haptics, .soft)
+        if !quietly { feel(.snap) }
         endPrivateIfEmpty()
         arrived()
     }
@@ -330,8 +334,9 @@ import WebKit
     func remove(_ id: TabID) {
         let before = Set(state.tabs.keys), was = state.saved(id)
         edit { $0.remove(id) }
-        before.subtracting(state.tabs.keys).forEach(forget)
-        Haptic.tap(config.mobile.haptics, .soft)
+        let gone = before.subtracting(state.tabs.keys)
+        gone.forEach(forget)
+        feel(gone.count > 1 ? .heavy : .snap)
         arrived()
         if let was { sayNotSaved(was) }
     }
@@ -344,7 +349,7 @@ import WebKit
         let gone = state.spaces[i].today
         edit { s in gone.forEach { s.close($0) } }
         gone.forEach(forget)
-        Haptic.tap(config.mobile.haptics, .soft)
+        if !gone.isEmpty { feel(.heavy) }
         guard !gone.isEmpty, state.spaces.indices.contains(i), state.spaces[i].kind != .private else { return endPrivateIfEmpty() }
         say(gone.count == 1 ? "Closed 1 tab" : "Closed \(gone.count) tabs", action: ("Undo", { [weak self] in
             self?.edit { s in gone.reversed().forEach { s.reopenClosed($0) } }
@@ -354,12 +359,13 @@ import WebKit
     func reopen(_ id: TabID? = nil) {
         leave()
         edit { $0.reopenClosed(id) }
+        feel(.snap)
         arrived()
     }
 
     func move(_ id: TabID, to section: TabPlace, in space: Int? = nil) {
         move(id) { s in s.move(id, to: section, in: space ?? s.place(of: id)?.space ?? s.activeSpace) }
-        Haptic.tap(config.mobile.haptics)
+        feel(.snap)
     }
 
     /// Moves a tab or folder, and says so when that isn't all it did: a saved tab put in Today is no longer saved on any
@@ -382,10 +388,15 @@ import WebKit
             s.spaces.append(Space(name: "Private", kind: .private))
             s.activeSpace = s.spaces.count - 1
         }
-        Haptic.tap(config.mobile.haptics)
+        feel(.snap)
     }
 
     func endPrivate() {
+        feel(.heavy)
+        dropPrivate()
+    }
+
+    private func dropPrivate() {
         guard let i = state.spaces.firstIndex(where: { $0.kind == .private }) else { return }
         let gone = state.spaces[i].today
         edit { s in
@@ -398,7 +409,7 @@ import WebKit
     }
 
     private func endPrivateIfEmpty() {
-        if let i = state.spaces.firstIndex(where: { $0.kind == .private }), state.spaces[i].today.isEmpty { endPrivate() }
+        if let i = state.spaces.firstIndex(where: { $0.kind == .private }), state.spaces[i].today.isEmpty { dropPrivate() }
     }
 
     func openBeside(_ url: String, of id: TabID) {
@@ -408,6 +419,7 @@ import WebKit
             s.makeSplit(id, new)
             s.activate(id)
         }
+        feel(.snap)
     }
 
     func split(with other: TabID) {
@@ -423,7 +435,7 @@ import WebKit
         guard activeTab != nil else { return go(to: id) }
         leave()
         withAnimation(Motion.move) { edit { $0.place(id, leading: leading) } }
-        Haptic.tap(config.mobile.haptics)
+        feel(.drop)
         arrived()
     }
 
@@ -515,8 +527,8 @@ import WebKit
         case .reload: activePage?.reload()
         case .back: activePage?.web.goBack()
         case .forward: activePage?.web.goForward()
-        case .find: activePage?.web.findInteraction?.presentFindNavigator(showingReplace: false)
-        case .sync: Task { await sync.run() }
+        case .find: activePage?.find()
+        case .sync: Task { await sync.runByHand() }
         case .settings: sheet = .settings
         case .nextTab: step(1)
         case .previousTab: step(-1)
@@ -610,7 +622,7 @@ import WebKit
     /// A download goes on after its tab closes, and a tab that was only opened to download closes itself.
     func holdDownload(of p: Page) {
         downloading.append(p)
-        if p.web.url == nil || p.web.url?.absoluteString == "about:blank", !p.canGoBack, state.tabs[p.id] != nil { close(p.id) }
+        if p.web.url == nil || p.web.url?.absoluteString == "about:blank", !p.canGoBack, state.tabs[p.id] != nil { close(p.id, quietly: true) }
     }
 
     func letGo(of p: Page) { if p.downloads.isEmpty { downloading.removeAll { $0 === p } } }
@@ -645,8 +657,9 @@ import WebKit
     public func skipWelcome() { device.welcomed = true }
 
     /// Tabs a test run starts with: the first is at the top of Today and on screen.
-    public func openForTests(_ urls: [String]) {
+    public func openForTests(_ urls: [String], in space: String? = nil) {
         edit { s in
+            if let i = s.spaces.firstIndex(where: { $0.name == space }) { s.activeSpace = i }
             for u in urls.reversed() { s.open(u, in: s.activeSpace) }
         }
     }
@@ -699,6 +712,7 @@ import WebKit
         pictures.clear()
         icons.clear()
         await engine.clearWebsiteData()
+        feel(.done)
         say("History and website data cleared")
     }
 
@@ -706,6 +720,7 @@ import WebKit
 
     func copy(_ text: String) {
         UIPasteboard.general.string = text
+        feel(.snap)
         say("Copied")
     }
 
@@ -713,7 +728,10 @@ import WebKit
     @ObservationIgnored public var undoStays = 4.5
 
     func say(_ text: String, action: (label: String, run: () -> Void)? = nil) {
-        toast = Toast(text: text, label: action?.label, run: action?.run ?? {})
+        toast = Toast(text: text, label: action?.label) { [weak self] in
+            if action?.label == "Undo" { self?.feel(.snap) }
+            action?.run()
+        }
         UIAccessibility.post(notification: .announcement, argument: text)
         toastEnds?.cancel()
         toastEnds = Task {

@@ -9,6 +9,7 @@ struct ConfigTests {
         #expect(c.spaces[0].icon == "✦")
         #expect(c.theme(forSpace: "School", at: 1).accent == RGB(hex: "#5fd39a"))
         #expect(c.mobile.spaceIcon == "●" && c.mobile.spaceSites.count == 6 && c.mobile.liveTabs == 4)
+        #expect(c.mobile.opensInMobile && c.mobile.edgeToEdge && c.mobile.sidebarSide == .right && c.mobile.bar == .auto && !c.mobile.swipesSpacesAnywhere)
         #expect(c.trackingParams.contains("utm_*"))
         #expect(c.searchEngine.contains("%s"))
     }
@@ -29,7 +30,7 @@ struct ConfigTests {
         #expect(c.theme(forSpace: "Two", at: 1).bg2 == RGB(hex: "#102030"))
         #expect(c.archiveAfterHours == 24 && c.forSpace("Home").archiveAfterHours == 2)
         #expect(c.forSpace("Home").searchEngine.contains("kagi") && c.forSpace("Two").searchEngine.contains("google"))
-        #expect(c.mobile.spaceName == "Mobile" && c.mobile.spacePosition == .last && c.mobile.liveTabs == 20 && c.mobile.haptics)
+        #expect(c.mobile.spaceName == "Mobile" && c.mobile.spacePosition == .first && c.mobile.liveTabs == 20 && c.mobile.haptics == .full)
         #expect(c.routes == [Route(pattern: "a.com", space: "Home")])
         #expect(AppConfig(yaml: "spaces: [oops").spaces.count == 3)
         #expect(AppConfig(yaml: "just words").spaces.count == 3)
@@ -37,6 +38,32 @@ struct ConfigTests {
 }
 
 struct StateTests {
+    @Test func theMobileSpaceComesFirst() {
+        var s = BrowserState()
+        s.reconcile(with: .standard)
+        #expect(s.spaces.map(\.name) == ["Mobile", "Personal", "School", "Work"])
+        // A phone that had it last gets it first with an update, unless you arranged the spaces yourself.
+        var old = samplePhone()
+        old.reconcile(with: .standard)
+        #expect(old.spaces[0].kind == .mobile)
+        var own = samplePhone()
+        own.moveSpace(from: 0, to: 1)
+        own.reconcile(with: .standard)
+        #expect(own.spaces.map(\.name) == ["School", "Personal", "Work", "Mobile"])
+    }
+
+    @Test func keepingATab() {
+        var s = samplePhone()
+        let a = s.open("https://a.com", in: 0), b = s.open("https://b.com", in: 0, onTop: false), m = s.spaces.count - 1, c = s.open("https://c.com", in: m), before = s
+        let kept = s.keep(b)!
+        #expect(s.place(of: b)! == (0, .kept) && s.place(of: a)! == (0, .today) && !s.canKeep(b) && s.keep(b) == nil)
+        s.undoSave(kept)
+        #expect(s.spaces == before.spaces, "Undo puts it back where it was")
+        #expect(s.keep(c) != nil && s.tiles(in: m).last == c, "in Mobile, what you keep is a tile")
+        s.spaces.append(Space(name: "Private", kind: .private))
+        #expect(!s.canKeep(s.open("https://d.com", in: m + 1)))
+    }
+
     @Test func spacesFollowTheSettings() {
         var s = samplePhone()
         #expect(s.spaces.map(\.name) == ["Personal", "School", "Work", "Mobile"])
@@ -47,7 +74,7 @@ struct StateTests {
         #expect(s.spaces[s.activeSpace].kind == .mobile)
         s.reconcile(with: AppConfig(yaml: "mobile: {space: {enabled: false}}"))
         #expect(!s.spaces.contains { $0.kind == .mobile })
-        s.reconcile(with: .standard)
+        s.reconcile(with: mobileLast)
         #expect(s.spaces.last?.pinned.count == 6 && s.spaces.last?.today.count == 1)
     }
 
@@ -165,7 +192,7 @@ struct StateTests {
     @Test func twoPhonesShareTheMobileSpace() {
         let a = samplePhone()
         var b = BrowserState()
-        b.reconcile(with: .standard)
+        b.reconcile(with: mobileLast)
         b.trackChanges()
         var edited = a
         let site = edited.open("https://tile.example.com/", in: 3)

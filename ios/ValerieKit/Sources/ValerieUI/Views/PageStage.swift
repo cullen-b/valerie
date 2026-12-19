@@ -5,29 +5,27 @@ import ValerieCore
 /// The page area. One page, or two side by side, plus the neighbouring space's page while you swipe between spaces.
 struct PageStage: View {
     var layout: StageLayout
-    var width: CGFloat
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
     var body: some View {
         let shown = browser.visible, here = browser.state.activeSpace
         let moved = browser.between.map { $0 - Double(here) } ?? 0
-        // Beside a sidebar or an upright bar, pages slide within their own card.
-        let width = layout.card ? layout.page.width + StageLayout.gap : width
+        let width = layout.page.width + StageLayout.gap
         let room = layout.page.width - StageLayout.gap
         let first = room * min(0.9, max(0.1, share ?? browser.device.splitShare))
         ZStack {
             HStack(spacing: StageLayout.gap) {
                 if shown.isEmpty {
-                    EmptyStage(space: here, covered: layout.covered).modifier(Card(layout: layout)).transition(.opacity)
+                    EmptyStage(space: here, layout: layout).modifier(Card(corners: layout.corners)).transition(.opacity)
                 } else {
                     ForEach(shown, id: \.self) { id in
                         let w = shown.count == 1 ? layout.page.width : id == shown[0] ? first : room - first
-                        PageSlot(id: id, covered: layout.covered)
+                        PageSlot(id: id, layout: layout)
                             // A page squeezed very thin keeps a readable width and is cut off instead.
                             .frame(width: max(w, min(260, layout.page.width))).frame(width: w, alignment: .leading)
-                            .modifier(Card(layout: layout))
-                            .overlay { if shown.count > 1 { SplitControls(id: id, active: id == browser.activeTab) } }
+                            .modifier(Card(corners: layout.corners))
+                            .overlay { if shown.count > 1 { SplitControls(id: id, active: id == browser.activeTab, outlined: layout.corners == .all, top: layout.inset.top) } }
                     }
                 }
             }
@@ -39,12 +37,12 @@ struct PageStage: View {
             if moved != 0 {
                 let next = here + (moved > 0 ? 1 : -1)
                 if browser.state.spaces.indices.contains(next) {
-                    Neighbour(space: next, covered: layout.covered).modifier(Card(layout: layout))
+                    Neighbour(space: next, layout: layout).modifier(Card(corners: layout.corners))
                         .modifier(Slide(x: ((moved > 0 ? 1 : -1) - moved) * width))
                 }
             }
         }
-        .clipShape(Frame(on: layout.card))
+        .clipShape(Frame(radius: layout.corners == .all ? 16 : layout.sidebar != nil ? 0 : nil))
         .animation(browser.between == nil ? Motion.space : nil, value: here)
     }
 
@@ -52,8 +50,9 @@ struct PageStage: View {
     @State private var share: Double?
 
     private nonisolated struct Frame: Shape {
-        var on: Bool
-        func path(in r: CGRect) -> Path { on ? Path(roundedRect: r, cornerRadius: 16, style: .continuous) : Path(r.insetBy(dx: -4000, dy: -4000)) }
+        /// Nil: nothing is cut off.
+        var radius: CGFloat?
+        func path(in r: CGRect) -> Path { radius.map { Path(roundedRect: r, cornerRadius: $0, style: .continuous) } ?? Path(r.insetBy(dx: -4000, dy: -4000)) }
     }
 }
 
@@ -112,24 +111,24 @@ struct Slide: ViewModifier {
 }
 
 private struct Card: ViewModifier {
-    var layout: StageLayout
+    var corners: StageLayout.Corners
     func body(content: Content) -> some View {
-        let r: CGFloat = 16
-        content.clipShape(UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: layout.card ? r : 0, bottomTrailingRadius: layout.card ? r : 0, topTrailingRadius: r, style: .continuous))
+        let top: CGFloat = corners == .none ? 0 : 16, bottom: CGFloat = corners == .all ? 16 : 0
+        content.clipShape(UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous))
     }
 }
 
 /// The space you're swiping towards: the picture of its page, or its start page.
 private struct Neighbour: View {
     var space: Int
-    var covered: CGFloat
+    var layout: StageLayout
     @Environment(Browser.self) private var browser
 
     var body: some View {
         if let id = browser.state.spaces[space].active {
             Picture(id: id)
         } else {
-            EmptyStage(space: space, covered: covered).environment(\.look, browser.theme(at: space)).allowsHitTesting(false)
+            EmptyStage(space: space, layout: layout).environment(\.look, browser.theme(at: space)).allowsHitTesting(false)
         }
     }
 }
@@ -156,15 +155,15 @@ struct Picture: View {
 
 private struct PageSlot: View {
     var id: TabID
-    var covered: CGFloat
+    var layout: StageLayout
     @Environment(Browser.self) private var browser
 
     var body: some View {
         let page = browser.page(id)
         ZStack {
             if !page.painted { Picture(id: id).transition(.opacity) }
-            PageHost(web: page.web, covered: covered).opacity(page.painted && page.problem == nil ? 1 : 0.011)
-            if let p = page.problem { ProblemView(problem: p, covered: covered) { page.reload() }.transition(.opacity) }
+            PageHost(web: page.web, covered: layout.covered).opacity(page.painted && page.problem == nil ? 1 : 0.011)
+            if let p = page.problem { ProblemView(problem: p, layout: layout) { page.reload() }.transition(.opacity) }
         }
         .animation(.easeOut(duration: 0.12), value: page.painted)
         .onAppear { browser.shown(id) }
@@ -175,14 +174,17 @@ private struct PageSlot: View {
 private struct SplitControls: View {
     var id: TabID
     var active: Bool
+    /// Cards get a line around the page you're using; pages that reach the edges only a tinted handle.
+    var outlined: Bool
+    var top: CGFloat
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @State private var asking = false
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(look.tint, lineWidth: active ? 2 : 0).allowsHitTesting(false)
+        RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(look.tint, lineWidth: active && outlined ? 2 : 0).allowsHitTesting(false)
             .overlay(alignment: .top) {
-                Capsule().fill(look.text.opacity(0.75)).frame(width: 34, height: 5)
+                Capsule().fill(active && !outlined ? look.accentText : look.text.opacity(0.75)).frame(width: 34, height: 5)
                     .padding(.horizontal, 9).padding(.vertical, 6).background(Color(look.bg1).opacity(0.75), in: Capsule())
                     .padding(.top, 5).frame(width: 88, height: 44, alignment: .top)
                     .allowsHitTesting(false)
@@ -195,6 +197,7 @@ private struct SplitControls: View {
                         Button("Swap Sides") { swap() }
                         Button("Close Tab", role: .destructive) { withAnimation(Motion.move) { browser.close(id) } }
                     }
+                    .padding(.top, top)
             }
     }
 
@@ -206,7 +209,7 @@ private struct SplitControls: View {
 
 struct ProblemView: View {
     var problem: PageProblem
-    var covered: CGFloat
+    var layout: StageLayout
     var retry: () -> Void
     @Environment(\.look) private var look
 
@@ -226,27 +229,40 @@ struct ProblemView: View {
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.bottom)
-        .safeAreaPadding(.bottom, covered + 8)
+        .safeAreaPadding(.bottom, layout.covered + 8)
+        .modifier(Clear(layout: layout))
         .background(Backdrop())
+    }
+}
+
+/// Keeps what Valerie draws itself clear of the clock, the camera and the controls at the side. Web pages do so by themselves.
+private struct Clear: ViewModifier {
+    var layout: StageLayout
+    func body(content: Content) -> some View {
+        let i = layout.inset
+        content.safeAreaPadding(EdgeInsets(top: i.top, leading: i.leading, bottom: layout.covered > 0 ? 0 : i.bottom, trailing: i.trailing))
     }
 }
 
 /// What a space shows with no page open: its start page, or the Mobile launcher.
 struct EmptyStage: View {
     var space: Int
-    var covered: CGFloat
+    var layout: StageLayout
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
     var body: some View {
-        let s = browser.state.spaces[space]
+        let s = browser.state.spaces[space], covered = layout.covered
         ZStack {
-            Color.white.opacity(look.light ? 0.28 : 0.03)
-            switch s.kind {
-            case .mobile: Launcher(space: space, covered: covered)
-            case .private: PrivateStart(covered: covered)
-            case .shared: StartPage(space: space, covered: covered)
+            Color.white.opacity(layout.corners == .none ? 0 : look.light ? 0.28 : 0.03)
+            Group {
+                switch s.kind {
+                case .mobile: Launcher(space: space, covered: covered)
+                case .private: PrivateStart(covered: covered)
+                case .shared: StartPage(space: space, covered: covered)
+                }
             }
+            .modifier(Clear(layout: layout))
         }
         .contentShape(Rectangle())
         .onDrop(of: BarDrop.types, isTargeted: nil) { items in

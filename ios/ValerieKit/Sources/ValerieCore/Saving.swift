@@ -64,3 +64,25 @@ extension Routing {
         return c.path.isEmpty || c.path == "/"
     }
 }
+
+extension Tab {
+    /// Where a saved tab lives, also while you're on another page in it.
+    public var savedURL: String { pinnedURL ?? url }
+
+    /// What a saved tab is called on its tile: the site for a front page, the page's own title for one deeper in.
+    public var savedName: String {
+        if let c = customTitle, !c.isEmpty { return c }
+        return Routing.isFrontPage(savedURL) || title.isEmpty || !Routing.samePage(url, savedURL) ? Routing.name(savedURL) : title
+    }
+}
+
+extension BrowserState {
+    /// Which tile's place is under your finger. Beside the grid counts for the nearest one; nil far above or below it.
+    public static func tileSlot(at p: CGPoint, in grid: CGRect, columns: Int, count: Int, mirrored: Bool = false) -> Int? {
+        guard count > 0, columns > 0, grid.width > 0, grid.height > 0, p.y > grid.minY - 60, p.y < grid.maxY + 30 else { return nil }
+        let rows = (count + columns - 1) / columns
+        let x = (p.x - grid.minX) / grid.width, y = (p.y - grid.minY) / grid.height
+        let column = min(columns - 1, max(0, Int((mirrored ? 1 - x : x) * CGFloat(columns)))), row = min(rows - 1, max(0, Int(y * CGFloat(rows))))
+        return min(count - 1, row * columns + column)
+    }
+}

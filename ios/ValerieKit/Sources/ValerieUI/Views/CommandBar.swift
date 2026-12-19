@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import SwiftUI
 import ValerieCore
+import VisionKit
 
 /// Search, addresses, open tabs, saved tabs, history and other devices in one field. On a phone it grows up from the
 /// keyboard with the best match nearest your thumb; with more room it floats near the top like the desktop's.
@@ -8,6 +9,8 @@ struct CommandBarLayer: View {
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.scenePhase) private var phase
+    @State private var away = true
 
     var body: some View {
         ZStack {
@@ -19,6 +22,17 @@ struct CommandBarLayer: View {
             }
         }
         .animation(Motion.fade, value: browser.commandBar)
+        .onChange(of: phase, initial: true) { _, now in
+            if now == .background { away = true }
+            if now == .active, away { away = false; typeAtOnce() }
+        }
+    }
+
+    /// With `mobile.search.keyboard_on_open`, coming to the Mobile space's start page is enough to type.
+    private func typeAtOnce() {
+        guard browser.config.mobile.searchOpensKeyboard, browser.device.welcomed, browser.tour == nil, browser.sheet == nil,
+              browser.space.kind == .mobile, browser.activeTab == nil, browser.commandBar == nil else { return }
+        browser.commandBar = .newTab
     }
 }
 
@@ -31,6 +45,9 @@ private struct CommandBar: View {
     @State private var edited = false
     @State private var search = CommandSearch([])
     @State private var suggestions: [String] = []
+    /// What you typed most likely means this page: Return opens it.
+    @State private var hit: CommandItem?
+    @State private var pace = Pace()
     /// How tall the results are, and how much of that shows.
     @State private var listHeight: CGFloat = 0
     @State private var shownHeight: CGFloat = 0
@@ -44,14 +61,21 @@ private struct CommandBar: View {
         }
         .onAppear {
             if mode == .thisTab { text = browser.activeTab.flatMap { browser.state.tabs[$0]?.url } ?? "" }
-            search = CommandSearch(items())
+            search = CommandSearch(items(), savedFirst: browser.config.mobile.searchSavedFirst)
         }
+        .onDisappear { pace.report() }
         .task(id: text) {
+            let typed = text.trimmingCharacters(in: .whitespaces)
             guard edited, browser.space.kind != .private, browser.config.mobile.searchSuggestions else { return suggestions = [] }
-            try? await Task.sleep(for: .milliseconds(120))
+            // The last answer stays only as far as it still fits, so nothing under your thumb is about something else.
+            suggestions.removeAll { typed.isEmpty || !$0.localizedCaseInsensitiveContains(typed) }
+            let start = ContinuousClock.now
+            try? await Task.sleep(for: .milliseconds(50))
             guard !Task.isCancelled else { return }
-            let found = await Suggestions.fetch(text.trimmingCharacters(in: .whitespaces), searchEngine: browser.searchEngine)
-            if !Task.isCancelled { suggestions = found }
+            let found = await Suggestions.fetch(typed, searchEngine: browser.searchEngine)
+            guard !Task.isCancelled else { return }
+            suggestions = found
+            if !found.isEmpty { pace.suggested.append((.now - start).milliseconds) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) { browser.commandBar = nil }
@@ -65,15 +89,17 @@ private struct CommandBar: View {
 
     private var panel: some View {
         let shape = RoundedRectangle(cornerRadius: 26, style: .continuous), rows = results
-        let cut = listHeight > shownHeight + 1
+        let cut = listHeight > shownHeight + 1, saved = savedTiles
         return VStack(spacing: 0) {
             if floats { field; line }
             if !floats { pageActions }
             ScrollView {
                 VStack(spacing: 2) {
+                    if floats, !saved.isEmpty { SavedGrid(ids: saved) { open($0) } }
                     ForEach(floats ? rows : rows.reversed()) { item in
                         ResultRow(item: item, best: item.id == rows.first?.id && edited) { choose(item) }
                     }
+                    if !floats, !saved.isEmpty { SavedGrid(ids: saved) { open($0) } }
                 }
                 .padding(8)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
@@ -106,21 +132,47 @@ private struct CommandBar: View {
 
     private var field: some View {
         HStack(spacing: 4) {
-            AddressField(text: $text, edited: $edited, look: look) { choose(results.first) }
+            AddressField(text: $text, edited: $edited, hit: $hit, look: look, pace: pace, complete: complete) { choose(results.first) }
             if !text.isEmpty {
-                Button { text = ""; edited = true } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(look.dim).target() }
+                Button { (text, edited, hit) = ("", true, nil) } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(look.dim).target() }
                     .buttonStyle(.press).accessibilityLabel("Clear text")
             }
+            if shortcuts { Shortcuts(search: text.isEmpty) { choose(CommandItem(kind: .go(isAddress: Routing.isAddress($0)), title: $0, url: "")) } }
         }
-        .padding(.leading, 20).padding(.trailing, text.isEmpty ? 20 : 6)
+        .padding(.leading, 20).padding(.trailing, text.isEmpty && !shortcuts ? 20 : 6)
         .layoutPriority(1)
     }
 
     private var query: String { edited ? text : "" }
 
+    /// Other ways to fill the field, until you type.
+    private var shortcuts: Bool { browser.config.mobile.searchButtons && (text.isEmpty || !edited) }
+
+    /// The Mobile space's saved sites, as you know them from its start page, until you type.
+    private var savedTiles: [TabID] {
+        guard browser.config.mobile.searchSavedFirst, browser.space.kind == .mobile, query.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
+        // Two rows; the newest are the last, as in the Mobile space.
+        return Array(browser.state.tiles(in: browser.state.activeSpace).filter { $0 != browser.activeTab }.suffix(10))
+    }
+
+    private func complete(_ typed: String) -> CommandSearch.TopHit? { browser.config.mobile.searchTopHit ? search.topHit(for: typed) : nil }
+
+    private func open(_ id: TabID) {
+        browser.go(to: id)
+        browser.commandBar = nil
+        browser.showTabs(false)
+    }
+
     private var results: [CommandItem] {
-        var rows = search.results(for: query, limit: 14)
+        let tiles = Set(savedTiles.compactMap { browser.state.tabs[$0] }.map { $0.pinnedURL ?? $0.url })
+        var rows = search.results(for: query, limit: 14, skipping: tiles)
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty, let go = rows.first else { return rows }
+        if let hit {
+            rows.removeAll { $0.id == hit.id || $0.url == hit.url }
+            rows.insert(hit, at: 0)
+            let extra = suggestions.map { CommandItem(kind: .suggestion, title: $0, url: "") }
+            return rows.prefix(5) + extra + rows.dropFirst(5)
+        }
         let extra = suggestions.map { CommandItem(kind: .suggestion, title: $0, url: "") }
         // Right under what you typed, but after a tab or page that clearly matches.
         rows = [go] + rows.dropFirst().prefix(5) + extra + rows.dropFirst(6)
@@ -192,7 +244,7 @@ private struct ResultRow: View {
             .background(best ? look.active : .clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.press).accessibilityElement(children: .combine)
+        .buttonStyle(.press).accessibilityElement(children: .combine).accessibilityIdentifier(best ? "best-result" : "result")
     }
 
     @ViewBuilder private var mark: some View {
@@ -237,6 +289,89 @@ private struct ResultRow: View {
     }
 }
 
+/// Saved sites in two rows at most, a thumb's width each.
+private struct SavedGrid: View {
+    var ids: [TabID]
+    var open: (TabID) -> Void
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 4) {
+            ForEach(ids, id: \.self) { id in
+                if let tab = browser.state.tabs[id] {
+                    Button { open(id) } label: {
+                        VStack(spacing: 5) {
+                            SiteIcon(url: tab.savedURL, title: tab.displayTitle, size: 30)
+                            Text(verbatim: tab.savedName).font(.caption2).foregroundStyle(look.dim).lineLimit(1).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        }
+                        .padding(.horizontal, 2).frame(maxWidth: .infinity, minHeight: 64).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.press).accessibilityElement(children: .combine).accessibilityIdentifier("saved-tile")
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// Paste, scan a code, speak: for what's quicker to bring than to type.
+private struct Shortcuts: View {
+    /// Nothing is in the field, so there's room for all of them.
+    var search: Bool
+    var paste: (String) -> Void
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+    /// Asks whether there's text, not what it is, so iOS shows no notice.
+    @State private var canPaste = UIPasteboard.general.hasStrings
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if search {
+                if DataScannerViewController.isSupported { button("qrcode.viewfinder", "Scan a QR code") { browser.sheet = .scanner } }
+                button("mic", "Search by voice") { browser.sheet = .voice }
+            }
+            if canPaste {
+                // The system's own button, so there's no "allow paste" question.
+                PasteButton(payloadType: String.self) { texts in
+                    if let t = texts.first?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { Task { paste(String(t.prefix(2000))) } }
+                }
+                .labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.small).tint(look.tint).target()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in canPaste = UIPasteboard.general.hasStrings }
+    }
+
+    private func button(_ symbol: String, _ label: LocalizedStringKey, _ run: @escaping () -> Void) -> some View {
+        Button { browser.commandBar = nil; run() } label: { Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(look.text).target() }
+            .buttonStyle(.press).accessibilityLabel(label)
+    }
+}
+
+/// How quick the bar was, as one line in the log when it closes.
+private final class Pace {
+    private let opened = ContinuousClock.now
+    private var focused: Int?
+    private var typed: [Int] = []
+    var suggested: [Int] = []
+
+    func ready() { if focused == nil { focused = (.now - opened).milliseconds } }
+
+    /// Call it on each keystroke: it waits until the main thread has drawn what came of it.
+    func stroke() {
+        let start = ContinuousClock.now
+        let seen = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, .max) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.typed.append((.now - start).milliseconds) }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), seen, .commonModes)
+    }
+
+    func report() {
+        func middle(_ a: [Int]) -> String { a.isEmpty ? "-" : "\(a.sorted()[a.count / 2]) ms (slowest \(a.max()!))" }
+        Log.line("speed", "search: field ready in \(focused ?? -1) ms, \(typed.count) keystrokes to results \(middle(typed)), suggestions after \(middle(suggested))")
+    }
+}
+
 /// The page's own actions in one row that always fits.
 private struct PageActions: View {
     @Environment(Browser.self) private var browser
@@ -245,10 +380,14 @@ private struct PageActions: View {
     var body: some View {
         if let id = browser.activeTab, let tab = browser.state.tabs[id], let page = browser.activePage {
             HStack(spacing: 6) {
-                if browser.state.place(of: id)?.section == .today, !browser.isPrivate(id) { action("Pin", "pin") { browser.move(id, to: .pinned) } }
+                if browser.space.kind == .mobile {
+                    if browser.canSavePage { action(browser.pageSaved ? "Saved" : "Save", browser.pageSaved ? "bookmark.fill" : "bookmark") { browser.savePage() } }
+                } else if browser.state.place(of: id)?.section == .today, !browser.isPrivate(id) {
+                    action("Pin", "pin") { browser.move(id, to: .pinned) }
+                }
                 action("Copy Link", "doc.on.doc") { browser.copy(tab.url) }
                 action("Share", "square.and.arrow.up") { after { page.share() } }
-                action("Find", "doc.text.magnifyingglass") { after { page.web.findInteraction?.presentFindNavigator(showingReplace: false) } }
+                action("Find", "doc.text.magnifyingglass") { after { page.find() } }
                 action(tab.desktopSite ? "Mobile Site" : "Desktop Site", tab.desktopSite ? "iphone" : "desktopcomputer") { browser.setDesktopSite(!tab.desktopSite, for: id) }
             }
             .padding(8)
@@ -271,34 +410,67 @@ private struct PageActions: View {
     }
 }
 
-/// A text field that opens with its address selected and the right keyboard.
+/// A text field that opens with its address selected and the right keyboard. What `complete` finds goes in behind the
+/// caret, selected, so that the next letter replaces it and Delete takes it away.
 private struct AddressField: UIViewRepresentable {
     @Binding var text: String
     @Binding var edited: Bool
+    @Binding var hit: CommandItem?
     var look: Theme
+    var pace: Pace
+    var complete: (String) -> CommandSearch.TopHit?
     var submit: () -> Void
 
     final class Field: UITextField {
+        var ready: () -> Void = {}
         private var appeared = false
         override func didMoveToWindow() {
             super.didMoveToWindow()
             guard window != nil, !appeared else { return }
             appeared = true
             becomeFirstResponder()
-            Task { selectAll(nil) }
+            Task { selectAll(nil); ready() }
         }
     }
 
     final class Coordinator: NSObject, UITextFieldDelegate {
         var parent: AddressField
+        /// What you typed yourself, without the rest that was filled in.
+        var typed = ""
+        private var filling = false
         init(_ p: AddressField) { parent = p }
+
         func textFieldShouldReturn(_ f: UITextField) -> Bool {
             parent.submit()
             return false
         }
+
         func changed(_ f: UITextField) {
+            parent.pace.stroke()
+            let now = f.text ?? "", more = now.count > typed.count, words = now.count > typed.count + 1
             parent.edited = true
-            parent.text = f.text ?? ""
+            typed = now
+            parent.text = now
+            parent.hit = nil
+            // Not while a Japanese or Chinese word is being put together, in the middle of the text, or after Delete.
+            guard more, f.markedTextRange == nil, let end = f.selectedTextRange?.end, f.compare(end, to: f.endOfDocument) == .orderedSame,
+                  let h = parent.complete(now), !words || h.rest.isEmpty || !Routing.isAddress(now) else { return }
+            parent.hit = h.item
+            guard !h.rest.isEmpty else { return }
+            filling = true
+            f.text = now + h.rest
+            if let from = f.position(from: f.beginningOfDocument, offset: (now as NSString).length) { f.selectedTextRange = f.textRange(from: from, to: f.endOfDocument) }
+            filling = false
+        }
+
+        /// A tap in the field, or an arrow key, takes the filled-in rest as typed.
+        func textFieldDidChangeSelection(_ f: UITextField) {
+            guard !filling, let full = f.text, full != typed, full.hasPrefix(typed), f.selectedTextRange?.isEmpty == true, f.markedTextRange == nil else { return }
+            Task { [self] in
+                guard f.text == full, typed != full, f.selectedTextRange?.isEmpty == true else { return }
+                typed = full
+                parent.text = full
+            }
         }
     }
 
@@ -307,6 +479,7 @@ private struct AddressField: UIViewRepresentable {
     func makeUIView(context: Context) -> Field {
         let f = Field(), c = context.coordinator
         f.delegate = c
+        f.ready = { [pace] in pace.ready() }
         f.addAction(UIAction { [weak f] _ in if let f { c.changed(f) } }, for: .editingChanged)
         f.keyboardType = .webSearch
         f.returnKeyType = .go
@@ -330,7 +503,10 @@ private struct AddressField: UIViewRepresentable {
 
     func updateUIView(_ f: Field, context: Context) {
         context.coordinator.parent = self
-        if f.text != text { f.text = text }
+        if context.coordinator.typed != text {
+            context.coordinator.typed = text
+            f.text = text
+        }
         f.textColor = UIColor(look.fg)
         f.tintColor = UIColor(look.accentText)
         f.keyboardAppearance = look.light ? .light : .dark

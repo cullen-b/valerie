@@ -1,18 +1,8 @@
 import XCTest
 
-/// The search field and what's around it, in whatever shape the device has.
-///
-/// A closed iPhone Duo's screenshots are black in here. With TEST_RUNNER_SNAP=<folder>, each stop leaves a `<name>.ask` file
-/// there instead and waits until whoever runs the tests has taken the picture (`simctl io … screenshot`) and moved it away.
+/// The search field, and the Mobile space's tiles, in whatever shape the device has.
 @MainActor final class SearchTests: Walk {
     private var field: XCUIElement { app.textFields["address"] }
-
-    override func shot(_ name: String) {
-        guard let folder = env["SNAP"] else { return super.shot(name) }
-        let ask = URL(filePath: folder).appending(path: (env["DEVICE"].map { $0 + "-" } ?? "") + name + ".ask")
-        try? Data().write(to: ask)
-        for _ in 0..<80 where FileManager.default.fileExists(atPath: ask.path) { Thread.sleep(forTimeInterval: 0.1) }
-    }
 
     /// Opens the search field, from the bar or the start page. With a page open, the bar shows its site's name.
     private func openSearch(on site: String? = nil) {
@@ -77,5 +67,125 @@ import XCTest
         field.typeText("exa")
         checkField("with a floating keyboard")
         app.keyboards.firstMatch.pinch(withScale: 2.5, velocity: 1)
+    }
+
+    // MARK: what Return does, and the Mobile space's tiles
+
+    private var tiles: XCUIElementQuery { app.buttons.matching(identifier: "tile") }
+    private var names: [String] { tiles.allElementsBoundByIndex.map(\.label) }
+    private var best: XCUIElement { app.buttons["best-result"].firstMatch }
+
+    /// The Mobile space's start page, with its first tiles.
+    private func start(_ profile: String, open: [String] = []) throws {
+        XCUIDevice.shared.orientation = .portrait
+        try launch(profile, open: open, space: "Mobile")
+        if open.isEmpty { until("no tiles", 20) { tiles.count > 3 } } else { wait(app.buttons["save-page"]) }
+        settle()
+    }
+
+    func testReturnOpensWhatYouSaved() throws {
+        try start("tophit")
+        shot("start")
+        openSearch()
+        until("the saved sites aren't by the field") { app.buttons.matching(identifier: "saved-tile").count > 3 }
+        shot("search-empty")
+        field.typeText("yout")
+        until("not completed: \(String(describing: field.value))") { field.value as? String == "youtube.com" }
+        check(best.label.contains("YouTube"), "the first result is \(best.label)")
+        shot("search-top-hit")
+        // Delete takes the rest away, and then Return searches.
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        until("Delete didn't leave what was typed") { field.value as? String == "yout" }
+        check(best.label.contains("Search"), "the first result is \(best.label)")
+        field.typeText("u")
+        until("not completed again") { field.value as? String == "youtube.com" }
+        field.typeText("\n")
+        until("the tile didn't open", 10) { !field.exists && tiles.count == 0 }
+    }
+
+    /// The rest that was filled in never gets into something else that you type.
+    func testTypingOn() throws {
+        try start("typing")
+        openSearch()
+        field.typeText("youtube tricks")
+        until("typed over: \(String(describing: field.value))") { field.value as? String == "youtube tricks" }
+        check(best.label.contains("Search"), "the first result is \(best.label)")
+    }
+
+    func testASavedTileFromTheSearchField() throws {
+        try start("bytile")
+        openSearch()
+        let tile = app.buttons.matching(identifier: "saved-tile").matching(NSPredicate(format: "label CONTAINS 'Wikipedia'")).firstMatch
+        wait(tile)
+        tile.tap()
+        until("the saved site didn't open", 10) { !field.exists && tiles.count == 0 }
+    }
+
+    func testPaste() throws {
+        UIPasteboard.general.string = "https://example.org/pasted"
+        try start("paste")
+        openSearch()
+        let paste = app.buttons["Paste"].firstMatch
+        wait(paste)
+        shot("search-paste")
+        paste.tap()
+        until("nothing was pasted", 10) { !field.exists && tiles.count == 0 }
+    }
+
+    func testSaveAndUndo() throws {
+        try start("save", open: ["https://example.org/a/page"])
+        let save = app.buttons["save-page"].firstMatch
+        check(save.label == "Save to Mobile", save.label)
+        save.tap()
+        until("not saved") { save.label == "Remove from Mobile" }
+        shot("saved")
+        wait(app.buttons["Undo"])
+        app.buttons["Undo"].tap()
+        until("Undo didn't take it out") { save.label == "Save to Mobile" }
+        save.tap()
+        until("not saved again") { save.label == "Remove from Mobile" }
+        app.buttons["Mobile space"].firstMatch.tap()
+        until("its tile isn't there") { names.last?.contains("Example") == true }
+        settle()
+        shot("saved-tile")
+    }
+
+    func testRearrangeAndRemove() throws {
+        try start("tiles")
+        let before = names
+        carry(tiles.element(boundBy: 0), to: tiles.element(boundBy: 2).middle)
+        until("the first tile didn't move: \(names)") { Array(names.prefix(3)) == [before[1], before[2], before[0]] }
+        shot("rearranged")
+        let place = app.buttons["Search by voice"].firstMatch.frame
+        carry(tiles.element(boundBy: 1), to: point(app.windows.firstMatch.frame.midX, place.midY))
+        until("the tile wasn't removed: \(names)") { names.count == before.count - 1 && !names.contains(before[2]) }
+        shot("removed")
+        wait(app.buttons["Undo"])
+        app.buttons["Undo"].tap()
+        until("Undo didn't bring it back") { names.count == before.count }
+        // Let go over nothing: everything stays, and nothing opens.
+        let now = names
+        carry(tiles.element(boundBy: 0), to: point(app.windows.firstMatch.frame.midX, 130))
+        settle()
+        check(names == now, "let go in the middle of nowhere: \(names)")
+        tiles.element(boundBy: 0).press(forDuration: 1.2)
+        wait(app.buttons["Remove"])
+        shot("tile-menu")
+    }
+
+    /// How long things take with 2,000 pages in the history; the app writes the numbers to its log, under "speed". The history
+    /// is put in place by whoever runs the tests, because the start makes a new one.
+    func testSearchSpeed() throws {
+        for _ in 0..<5 {
+            try launch("speed", fresh: false)
+            settle(1.5)
+            openSearch()
+            settle(0.5)
+            field.typeText("garden kyoto")
+            settle(1.5)
+            point(app.windows.firstMatch.frame.midX, 4).tap()
+            settle(0.8)
+            app.terminate()
+        }
     }
 }

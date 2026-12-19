@@ -23,8 +23,8 @@ extension Browser {
         }
         var done: BrowserState.JustSaved?
         withAnimation(Motion.move) { edit { done = $0.save(id) } }
-        Haptic.tap(config.mobile.haptics, .medium)
         guard let done else { return }
+        feel(.done)
         say(mobile ? "Saved to \(space.name)" : "Pinned", action: ("Undo", { [weak self] in withAnimation(Motion.move) { self?.edit { $0.undoSave(done) } } }))
     }
 }

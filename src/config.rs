@@ -91,13 +91,32 @@ pub struct Config {
 /// Valerie on iPhone and iPad (ios/): the phone reads these from the synced file; here they're only checked.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MobileConfig {
+    pub open_in: String,
+    pub edge_to_edge: bool,
     pub space: MobileSpaceConfig,
     pub bar: MobileBarConfig,
+    pub pull_down_list: String,
+    pub space_swipe: String,
+    pub tab_close_buttons: bool,
+    pub swipe_closes: bool,
+    pub swipe_keeps: bool,
     pub sidebar: String,
-    pub haptics: bool,
+    pub sidebar_side: String,
+    #[serde(deserialize_with = "haptics_level")]
+    pub haptics: String,
     pub live_tabs: u32,
     pub from_other_devices: bool,
     pub search_suggestions: bool,
+    pub search: MobileSearchConfig,
+    pub tour: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileSearchConfig {
+    pub top_hit: bool,
+    pub saved_first: bool,
+    pub buttons: bool,
+    pub keyboard_on_open: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -115,6 +134,8 @@ pub struct MobileSpaceConfig {
 pub struct MobileBarConfig {
     pub position: String,
     pub hide_on_scroll: bool,
+    pub save_button: bool,
+    pub reload_button: bool,
 }
 
 /// The Task Manager page: what each tab and Valerie's helper processes cost (`src/task_manager.rs`).
@@ -1376,6 +1397,15 @@ fn default_tool_sets() -> Vec<String> {
 
 fn title_scroll_mode<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
     network_log_mode(d)
+}
+
+/// `mobile.haptics` was true or false before it had levels.
+fn haptics_level<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    Ok(match network_log_mode(d)?.as_str() {
+        "always" => "full".into(),
+        "never" => "off".into(),
+        s => s.into(),
+    })
 }
 
 fn network_log_mode<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {

@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import Observation
 import ValerieCore
+import SwiftUI
 import WebKit
 
 /// Why a page couldn't be shown, in words for people.
@@ -59,6 +60,14 @@ struct PageProblem: Equatable {
     /// The page has drawn something, so its saved picture can go.
     private(set) var painted = false
     var barHidden = false
+    /// The colour around the page, under the clock and past its ends: the one it asks for, or its own background.
+    private(set) var tone = UIColor.white
+    /// What reads well on that colour.
+    var scheme: ColorScheme {
+        var (r, g, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (1, 1, 1, 1)
+        tone.resolvedColor(with: UIScreen.main.traitCollection).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return RGB(r: r, g: g, b: b).luminance > 0.36 ? .light : .dark
+    }
 
     init(id: TabID, web: WKWebView, browser: Browser) {
         (self.id, self.web, self.browser) = (id, web, browser)
@@ -90,6 +99,8 @@ struct PageProblem: Equatable {
         on(\.canGoBack) { $0.canGoBack = $1.canGoBack }
         on(\.canGoForward) { $0.canGoForward = $1.canGoForward }
         on(\.hasOnlySecureContent) { $0.secure = $1.hasOnlySecureContent }
+        on(\.themeColor) { $1.underPageBackgroundColor = $1.themeColor.flatMap { $0.cgColor.alpha > 0.9 ? $0 : nil } }
+        on(\.underPageBackgroundColor) { p, web in if let c = web.underPageBackgroundColor, c != p.tone { p.tone = c } }
         on(\.title) { p, _ in p.report() }
         on(\.url) { p, _ in p.report() }
         watching.append(web.scrollView.observe(\.contentOffset) { [weak self] s, _ in
@@ -145,6 +156,29 @@ struct PageProblem: Equatable {
         if let p = problem { return load(p.url) }
         if web.url == nil, let url = browser?.state.tabs[id]?.url { return load(url) }
         web.reload()
+    }
+
+    @ObservationIgnored private var finding: Task<Void, Never>?
+
+    /// Opens the system's find bar. It doesn't say when it steps to another match, so Valerie looks while it's open.
+    func find() {
+        web.findInteraction?.presentFindNavigator(showingReplace: false)
+        finding?.cancel()
+        finding = Task { [weak self] in
+            var feel = FindFeel(), opened = false
+            for look in 0... {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, let self, let bar = web.findInteraction else { return }
+                guard bar.isFindNavigatorVisible else {
+                    if opened || look > 40 { return }
+                    continue
+                }
+                opened = true
+                guard let s = bar.activeFindSession else { continue }
+                let at = s.highlightedResultIndex
+                if let f = feel.saw(words: bar.searchText ?? "", count: s.resultCount, at: at == NSNotFound ? nil : at) { browser?.feel(f) }
+            }
+        }
     }
 
     func setRules(for host: String? = nil) {
@@ -313,7 +347,7 @@ extension Page: WKUIDelegate {
         browser?.openWindow(from: id, configuration: configuration, url: action.request.url?.absoluteString ?? "about:blank")
     }
 
-    func webViewDidClose(_ webView: WKWebView) { browser?.close(id) }
+    func webViewDidClose(_ webView: WKWebView) { browser?.close(id, quietly: true) }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
         let a = UIAlertController(title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
@@ -395,15 +429,19 @@ extension Page: WKDownloadDelegate {
     func downloadDidFinish(_ download: WKDownload) {
         guard let file = downloads.removeValue(forKey: download) else { return }
         browser?.letGo(of: self)
+        feelDownload(.done)
         browser?.say("Saved \(file.lastPathComponent) to Files", action: ("Open", { [weak browser] in browser?.preview = file }))
     }
 
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
         let file = downloads.removeValue(forKey: download)
         browser?.letGo(of: self)
+        feelDownload(.failed)
         browser?.say("Couldn’t download \(file?.lastPathComponent ?? "that file")")
         Log.line("download", "failed: \((error as NSError).domain) \((error as NSError).code)")
     }
+
+    private func feelDownload(_ f: Feel) { if UIApplication.shared.applicationState == .active { browser?.feel(f) } }
 }
 
 extension WKWebView {

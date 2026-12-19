@@ -41,7 +41,7 @@ struct StoreTests {
                 #expect(BrowserState.ids(in: back.spaces[0].pinned + back.spaces[0].kept).count == 3 && back.tabs.count == s.tabs.count, "\(k)")
             }
             // Whatever is missing, the Mac never loses a saved tab over it.
-            back.reconcile(with: .standard)
+            back.reconcile(with: mobileLast)
             var m = PhoneEdits.Mac(mac)
             m.apply([PhoneEdits.sync(&back, [mac])])
             let left = Set(PhoneEdits.titles(m.file.spaces[0].tree + m.file.spaces[0].kept + m.file.favorites))

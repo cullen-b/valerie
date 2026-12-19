@@ -37,6 +37,20 @@ public enum HapticLevel: String, Sendable {
     }
 }
 
+/// One thing that happens is one tap, also when two parts of the app have something to say about it: what comes right
+/// behind another feel is dropped. How something ended always gets through.
+public struct OneAtATime: Sendable {
+    private var last = -Double.infinity
+    public static let gap = 0.05
+    public init() {}
+
+    public mutating func lets(_ f: Feel, at now: TimeInterval) -> Bool {
+        guard now - last >= Self.gap || f == .done || f == .failed else { return false }
+        last = now
+        return true
+    }
+}
+
 /// One swipe and its point of no return: one tick per crossing, and a flick that acts without crossing gets its tick at the end.
 public struct Crossing: Sendable, Equatable {
     private var past = false
@@ -56,9 +70,10 @@ public struct Crossing: Sendable, Equatable {
 }
 
 /// Find on page, seen from outside: a tick for each step to another match, a bump when it starts over or finds nothing.
-/// The first match of new words is silent, because it comes by itself while you type.
+/// The first match of new words is silent, because it comes by itself while you type, and so is every further letter after
+/// the one that found nothing.
 public struct FindFeel: Sendable, Equatable {
-    private var words = "", count = 0, at: Int?, quiet = 0
+    private var words = "", count = 0, at: Int?, quiet = 0, bumped = false
     /// How many looks in a row have to agree that there's nothing: the count is also 0 while the page is being searched.
     public static let settles = 8
     public init() {}
@@ -66,12 +81,15 @@ public struct FindFeel: Sendable, Equatable {
     public mutating func saw(words now: String, count n: Int, at i: Int?) -> Feel? {
         guard now == words, n == count else {
             (words, count, at, quiet) = (now, n, i, 0)
+            if n > 0 || now.isEmpty { bumped = false }
             return nil
         }
         guard !now.isEmpty else { return nil }
         guard n > 0 else {
             quiet += 1
-            return quiet == Self.settles ? .edge : nil
+            guard quiet == Self.settles, !bumped else { return nil }
+            bumped = true
+            return .edge
         }
         defer { at = i }
         guard let was = at, let i, i != was else { return nil }

@@ -1,0 +1,59 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import ValerieCore
+
+struct FirstRunTests {
+    @Test func stepsFollowGitHubsAddresses() {
+        func at(_ path: String, _ now: TokenStep) -> TokenStep { .at(URL(string: "https://github.com" + path)!, after: now) }
+        #expect(at("/login?return_to=%2Fsettings%2Fpersonal-access-tokens%2Fnew", .signIn) == .signIn)
+        #expect(at("/sessions/two-factor/app", .signIn) == .signIn)
+        #expect(at("/settings/personal-access-tokens/new?name=x&contents=write", .signIn) == .repo)
+        #expect(at("/settings/personal-access-tokens/new", .generate) == .generate, "a step you went to yourself stays")
+        #expect(at("/settings/personal-access-tokens", .generate) == .copy)
+        #expect(at("/settings/personal-access-tokens", .repo) == .copy)
+        #expect(at("/settings/personal-access-tokens/new", .copy) == .repo, "back for another one")
+        #expect(at("/settings/profile", .repo) == .repo)
+        #expect(at("/sessions/sudo", .generate) == .signIn)
+    }
+
+    @Test func theTokenPageIsFilledIn() {
+        let c = URLComponents(url: GitHubAPI.newTokenPage(name: String(repeating: "n", count: 50)), resolvingAgainstBaseURL: false)!
+        let q = Dictionary(uniqueKeysWithValues: c.queryItems!.map { ($0.name, $0.value!) })
+        #expect(c.host == "github.com" && q["contents"] == "write" && q["expires_in"] == "366" && q["name"]?.count == 40)
+    }
+
+    @Test func tourFitsTheDevice() {
+        func ids(_ p: TourPlace) -> [TourStep.ID] { TourStep.steps(in: p).map(\.id) }
+        #expect(ids(TourPlace()) == [.search, .spaces, .save, .tabs])
+        #expect(ids(TourPlace(device: "Test Mac")) == [.search, .spaces, .save, .tabs, .devices])
+        #expect(ids(TourPlace(sidebar: true, device: "Test Mac")) == [.search, .spaces, .save, .tabs, .devices, .split, .sidebar])
+        #expect(ids(TourPlace(saveButton: false, spaces: 1)) == [.search, .tabs])
+        for c in [TourPlace.Controls.bottom, .left, .right, .inSidebar] {
+            for side in [true, false] {
+                let steps = TourStep.steps(in: TourPlace(controls: c, sidebar: side, device: "Test Mac"))
+                #expect(Set(steps.map(\.id)).count == steps.count)
+                #expect(steps.allSatisfy { !$0.title.isEmpty && $0.text.count < 160 }, "short enough to read in one go")
+            }
+        }
+        #expect(TourStep.steps(in: TourPlace(controls: .inSidebar, sidebar: true)).first { $0.id == .spaces }?.spot == .spaces)
+        let duo = TourStep.steps(in: TourPlace(controls: .right))
+        #expect(duo.first { $0.id == .tabs }?.move == .left && duo.first { $0.id == .spaces }?.move == .along)
+    }
+
+    @Test func tourCardStaysClearOfWhatItShows() {
+        let card = CGSize(width: 340, height: 170)
+        func rect(_ spot: CGRect?, _ area: CGRect) -> CGRect { CGRect(origin: TourStep.card(card, beside: spot, in: area), size: card) }
+        // An upright phone with the bar at the bottom, a closed Duo with the controls at the side, and an iPad's sidebar.
+        for (spot, area) in [(CGRect(x: 12, y: 770, width: 366, height: 52), CGRect(x: 16, y: 59, width: 358, height: 740)),
+                             (CGRect(x: 420, y: 60, width: 52, height: 560), CGRect(x: 16, y: 12, width: 450, height: 640)),
+                             (CGRect(x: 880, y: 24, width: 300, height: 800), CGRect(x: 16, y: 24, width: 1180, height: 780))] {
+            let r = rect(spot, area)
+            #expect(area.contains(r) && !r.intersects(spot))
+        }
+        // No room beside it: the card covers the spot's far end and stays on screen.
+        let area = CGRect(x: 16, y: 59, width: 358, height: 740)
+        #expect(area.contains(rect(CGRect(x: 0, y: 100, width: 390, height: 744), area)))
+        #expect(rect(nil, area).maxY == area.maxY)
+    }
+}

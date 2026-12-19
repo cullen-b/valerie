@@ -3,13 +3,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 import ValerieCore
 
-/// The space's tabs, pulled out from the bar: from the bottom, or from the side when that's where the bar is. The sheet
+/// The space's tabs, pulled out from the controls: from the bottom, or from the side when that's where they are. The sheet
 /// is only as tall as what's in it, and stays under your finger the whole way.
 struct Drawer: View {
     // Handed in: read here, SwiftUI can draw the old value when a tab switch changes it too, and never ask again.
     var open: Bool
     var pull: CGFloat?
-    var edge: StageLayout.Edge
+    var layout: StageLayout
     var safe: StageLayout.Insets
     var size: CGSize
     @Environment(Browser.self) private var browser
@@ -20,6 +20,7 @@ struct Drawer: View {
 
     private static let footer: CGFloat = 60
     private static let grip: CGFloat = 22
+    private var edge: StageLayout.Edge { layout.barEdge }
     private var side: Bool { edge != .bottom }
     private var bottom: CGFloat { max(safe.bottom - 10, 6) }
     private var most: CGFloat { (size.height - safe.top) * 0.86 - Self.footer - Self.grip - bottom }
@@ -27,7 +28,7 @@ struct Drawer: View {
 
     /// How tall the sheet is when it's open, or how wide at the side.
     private var extent: CGFloat {
-        side ? min(420, size.width - 44) : Self.grip + shown + (browser.sync.status == .locked ? 44 : 0) + Self.footer + bottom
+        side ? min(340 + layout.strip, size.width - 44) : Self.grip + shown + (browser.sync.status == .locked ? 44 : 0) + Self.footer + bottom
     }
 
     var body: some View {
@@ -59,18 +60,21 @@ struct Drawer: View {
     private var panel: some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: edge == .leading ? 0 : 28, bottomLeadingRadius: edge == .trailing ? 28 : 0,
                                            bottomTrailingRadius: edge == .leading ? 28 : 0, topTrailingRadius: edge == .trailing ? 0 : 28, style: .continuous)
-        // At the side, the bar stays where it is and the panel grows out of it.
-        let strip = side ? StageLayout.barThickness + 2 * StageLayout.gap : 0
         return VStack(spacing: 0) {
-            if !side { Color.clear.frame(height: Self.grip) }
+            if side { StripHeader().padding(.bottom, 4) } else { Color.clear.frame(height: Self.grip) }
             // The lists keep one size and only show as much as they fill: their height depends on their own frame.
             SpacePager(height: side ? nil : $listHeight).frame(height: side ? nil : most)
-                .frame(height: side ? nil : shown, alignment: .top).clipped().contentShape(Rectangle())
+                .frame(height: side ? nil : shown, alignment: .top).clipped().contentShape(Rectangle()).tourSpot(.list, open)
             SyncNotice()
-            SpaceSwitcher().frame(height: Self.footer)
+            if !side {
+                // Where the bar was, and it swipes the same: along for spaces, back down to close the list.
+                SpaceSwitcher().frame(height: Self.footer).contentShape(Rectangle()).modifier(BarSwipes(edge: .bottom))
+            } else if !StripPlan(height: layout.bar?.height ?? 0, browser).allSpaces {
+                SpaceSwitcher(settings: false).frame(height: Self.footer).contentShape(Rectangle()).modifier(BarSwipes(edge: .bottom, pulls: .nothing))
+            }
         }
         .padding(.top, side ? max(safe.top, 10) : 0).padding(.bottom, bottom)
-        .padding(edge == .leading ? .leading : .trailing, strip + (side ? (edge == .leading ? safe.leading : safe.trailing) : 0))
+        .padding(edge == .leading ? .leading : .trailing, side ? layout.strip : 0)
         .frame(width: side ? extent : min(size.width, 560), height: side ? size.height : nil)
         .overlay(alignment: !side ? .top : edge == .leading ? .trailing : .leading) { grip }
         .background {
@@ -83,7 +87,7 @@ struct Drawer: View {
         .accessibilityAction(.escape) { browser.showTabs(false) }
     }
 
-    /// Only the grip moves the sheet, so dragging a tab or scrolling the list never closes it by accident.
+    /// Dragging a tab or scrolling the list never moves the sheet, except on from the top of the list.
     private var grip: some View {
         Capsule().fill(look.text.opacity(0.24)).frame(width: side ? 5 : 36, height: side ? 36 : 5)
             .padding(side ? .horizontal : .vertical, 8)
@@ -132,9 +136,6 @@ struct SpaceSwitcher: View {
     var settings = true
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
-    @State private var moving: Int?
-    @State private var over: Int?
-    @State private var timer = HoverTimer()
 
     var body: some View {
         HStack(spacing: 2) {
@@ -142,7 +143,7 @@ struct SpaceSwitcher: View {
             ScrollViewReader { reader in
                 ScrollView(.horizontal) {
                     HStack(spacing: 2) {
-                        ForEach(Array(browser.state.spaces.enumerated()), id: \.element.key) { i, s in icon(i, s) }
+                        SpaceIcons(size: CGSize(width: 44, height: 44))
                         if !browser.state.spaces.contains(where: { $0.kind == .private }) {
                             Button { browser.startPrivate() } label: { Image(systemName: "eye.slash").font(.system(size: 14, weight: .medium)).opacity(0.75).target() }
                                 .accessibilityLabel("Private tabs")
@@ -150,6 +151,8 @@ struct SpaceSwitcher: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
+                // A swipe here changes space and the row follows; it only scrolls by itself under a tab you carry.
+                .scrollDisabled(browser.dragging == nil)
                 .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal).modifier(Centred())
                 .onAppear { reader.scrollTo(browser.space.key) }
                 // Also when it gets wider or narrower, as when an iPhone Duo unfolds.
@@ -166,16 +169,33 @@ struct SpaceSwitcher: View {
         .foregroundStyle(look.text).buttonStyle(.press).padding(.horizontal, settings ? 10 : 4)
     }
 
+}
+
+/// Every space's icon, for a row or a column of them: tap to go, drag tabs onto them, drag them into your own order.
+struct SpaceIcons: View {
+    var size: CGSize
+    /// Tapping the space you're in goes to its start page.
+    var goesHome = false
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+    @State private var moving: Int?
+    @State private var over: Int?
+    @State private var timer = HoverTimer()
+
+    var body: some View {
+        ForEach(Array(browser.state.spaces.enumerated()), id: \.element.key) { i, s in icon(i, s) }
+    }
+
     @ViewBuilder private func icon(_ i: Int, _ s: Space) -> some View {
         let here = i == browser.state.activeSpace, count = browser.state.spaces.count { $0.kind != .private }
-        Button { browser.go(toSpace: i) } label: {
+        Button { if goesHome, here, browser.drawerOpen == false { browser.home() } else { browser.go(toSpace: i) } } label: {
             SpaceIcon(icon: browser.icon(at: i), name: s.name, size: 17)
                 .foregroundStyle(here ? look.accentText : look.dim)
-                .frame(width: 38, height: 38)
+                .frame(width: 38, height: min(38, size.height - 2))
                 .background(here ? look.active : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay { if over == i { RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(look.accentText, lineWidth: 2) } }
                 .scaleEffect(over == i ? 1.12 : 1)
-                .target()
+                .target(size.width, size.height)
         }
         .accessibilityLabel(Text(verbatim: s.name)).accessibilityAddTraits(here ? .isSelected : [])
         .contextMenu {
@@ -220,6 +240,40 @@ struct SettingsButton: View {
     }
 }
 
+/// What heads the tabs when the controls stand at the side: the address, and what has no place among the controls.
+struct StripHeader: View {
+    @Environment(Browser.self) private var browser
+
+    var body: some View {
+        HStack(spacing: 0) {
+            SettingsButton()
+            AddressButton()
+            if !browser.state.spaces.contains(where: { $0.kind == .private }) {
+                Button { browser.startPrivate() } label: { Image(systemName: "eye.slash").font(.system(size: 15, weight: .medium)).target() }
+                    .accessibilityLabel("Private tabs")
+            } else {
+                Color.clear.frame(width: 12, height: 1)
+            }
+        }
+        .buttonStyle(.press).padding(.leading, 4)
+    }
+}
+
+/// The site on screen; tap it to go somewhere else.
+struct AddressButton: View {
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button { browser.commandBar = browser.activeTab == nil ? .newTab : .thisTab } label: {
+            SiteName().font(.subheadline).frame(maxWidth: .infinity, minHeight: 44).padding(.horizontal, 12)
+                .background(look.pressed, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .contextMenu { PageMenu() }
+    }
+}
+
 /// One line, only when sync needs you.
 struct SyncNotice: View {
     @Environment(Browser.self) private var browser
@@ -236,57 +290,69 @@ struct SyncNotice: View {
     }
 }
 
-/// The sidebar beside the page when there's room: the desktop's, with touch-sized rows.
+/// The sidebar beside the page when there's room: the desktop's, with touch-sized rows. On an iPhone Duo the controls are
+/// in the strip next to it, so here it's the address and the tabs.
 struct Sidebar: View {
-    /// Room at the end of the last row for the button that hides the sidebar, and what's below that button.
-    var button: CGFloat
-    var below: CGFloat
+    var layout: StageLayout
+    var size: CGSize
+    var safe: StageLayout.Insets
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
     var body: some View {
+        let strip = layout.barEdge != .bottom, below = layout.toggle.map { size.height - $0.maxY } ?? max(4, safe.bottom - 12)
+        // Room at the end of the last row for the button that hides the sidebar.
+        let button = layout.toggle == nil ? 4 : StageLayout.gap + StageLayout.barThickness
         VStack(spacing: 4) {
-            HStack(spacing: 0) {
-                SettingsButton()
-                Spacer()
-                Button { browser.activePage?.web.goBack() } label: { Image(systemName: "chevron.backward").target() }
-                    .disabled(browser.activePage?.canGoBack != true).accessibilityLabel("Back")
-                Button { browser.activePage?.web.goForward() } label: { Image(systemName: "chevron.forward").target() }
-                    .disabled(browser.activePage?.canGoForward != true).accessibilityLabel("Forward")
-                Button { browser.activePage.map { $0.loading ? $0.web.stopLoading() : $0.reload() } } label: {
-                    Image(systemName: browser.activePage?.loading == true ? "xmark" : "arrow.clockwise").contentTransition(.symbolEffect(.replace)).target()
-                }
-                .disabled(browser.activePage == nil).accessibilityLabel(browser.activePage?.loading == true ? "Stop" : "Reload")
-            }
-            .font(.system(size: 16, weight: .medium)).padding(.horizontal, 6)
-            Button { browser.commandBar = browser.activeTab == nil ? .newTab : .thisTab } label: {
-                SiteName().font(.subheadline).frame(maxWidth: .infinity, minHeight: 44).padding(.horizontal, 12)
-                    .background(look.pressed, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .contentShape(Rectangle())
-            }
-            .contextMenu { PageMenu() }.padding(.horizontal, 12)
-            SpacePager(height: nil)
+            if strip { StripHeader() } else { header }
+            SpacePager(height: nil).tourSpot(.list, layout.sidebarShows)
             SyncNotice()
-            SpaceSwitcher(settings: false).frame(height: StageLayout.barThickness).padding(.leading, button).padding(.bottom, below)
+            if !strip || !StripPlan(height: layout.bar?.height ?? 0, browser).allSpaces {
+                SpaceSwitcher(settings: false).frame(height: StageLayout.barThickness).tourSpot(.spaces, layout.sidebarShows).contentShape(Rectangle()).modifier(BarSwipes(edge: .bottom, pulls: .nothing))
+                    .padding(layout.sidebarEdge == .leading ? .leading : .trailing, button)
+                    .padding(.bottom, below)
+            }
         }
         .foregroundStyle(look.text).buttonStyle(.press)
         .accessibilityElement(children: .contain).accessibilityIdentifier("sidebar")
     }
+
+    @ViewBuilder private var header: some View {
+        let page = browser.activePage
+        HStack(spacing: 0) {
+            SettingsButton()
+            Spacer()
+            Button { page?.web.goBack() } label: { Image(systemName: "chevron.backward").target() }
+                .disabled(page?.canGoBack != true).accessibilityLabel("Back")
+            Button { page?.web.goForward() } label: { Image(systemName: "chevron.forward").target() }
+                .disabled(page?.canGoForward != true).accessibilityLabel("Forward")
+            Button { page.map { $0.loading ? $0.web.stopLoading() : $0.reload() } } label: {
+                Image(systemName: page?.loading == true ? "xmark" : "arrow.clockwise").contentTransition(.symbolEffect(.replace)).target()
+            }
+            .disabled(page == nil).accessibilityLabel(page?.loading == true ? "Stop" : "Reload")
+            if page != nil, browser.config.mobile.saveButton { SaveButton(width: 44, height: 44).tourSpot(.save, layout.sidebarShows) }
+        }
+        .font(.system(size: 16, weight: .medium)).padding(.horizontal, 6)
+        AddressButton().padding(.horizontal, 12).tourSpot(.search, layout.sidebarShows)
+    }
 }
 
-/// Hides and shows the sidebar, from the same corner either way.
+/// Hides and shows the sidebar, from the same place either way.
 struct SidebarToggle: View {
     var shown: Bool
+    var edge: StageLayout.Edge
+    /// Stands by itself over the page, so it brings its own background.
+    var floats = false
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
     var body: some View {
         Button { browser.toggleSidebar() } label: {
-            Image(systemName: "sidebar.leading").font(.system(size: 18, weight: .semibold)).foregroundStyle(look.text)
+            Image(systemName: edge == .leading ? "sidebar.leading" : "sidebar.trailing").font(.system(size: 18, weight: .semibold)).foregroundStyle(look.text)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Circle())
         }
         .buttonStyle(.press)
-        .background { if !shown { Color.clear.glass(Circle(), look: look).transition(.opacity) } }
+        .background { if floats, !shown { Color.clear.glass(Circle(), look: look).transition(.opacity) } }
         .accessibilityLabel(shown ? "Hide sidebar" : "Show sidebar").accessibilityIdentifier("sidebar-button")
     }
 }

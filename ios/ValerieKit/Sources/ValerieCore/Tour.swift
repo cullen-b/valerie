@@ -1,0 +1,91 @@
+import CoreGraphics
+
+/// The tour after the first setup. Everything it says, and in which order, is in `steps(in:)`; the interface only points
+/// at the spot that each step names.
+public struct TourStep: Identifiable, Sendable, Equatable {
+    public enum ID: String, Sendable, CaseIterable { case search, spaces, save, tabs, devices, split, sidebar }
+    /// Parts of the interface that a step can point at.
+    public enum Spot: Sendable, Hashable { case bar, search, save, spaces, list, page, sidebarButton }
+    /// The move that a step shows with a moving dot, as your finger would make it.
+    public enum Move: Sendable { case tap, sideways, along, up, left, right }
+
+    public var id: ID
+    public var title: String
+    public var text: String
+    public var spot: Spot
+    public var move: Move?
+    /// The picture on the button it's about, for a button that isn't always there.
+    public var symbol: String?
+}
+
+/// What the tour has to know about where it runs.
+public struct TourPlace: Sendable, Equatable {
+    public enum Controls: Sendable { case bottom, left, right, inSidebar }
+    /// Where the controls are.
+    public var controls: Controls
+    /// Whether there's room for the sidebar beside the page.
+    public var sidebar: Bool
+    /// Another device whose tabs are here; nil without sync.
+    public var device: String?
+    public var saveButton: Bool
+    public var spaces: Int
+    /// What the phone's own space is called; nil when it's off.
+    public var mobile: String?
+    /// Whether swiping a tab closes or keeps it.
+    public var swipes: Bool
+
+    public init(controls: Controls = .bottom, sidebar: Bool = false, device: String? = nil, saveButton: Bool = true, spaces: Int = 2, mobile: String? = "Mobile", swipes: Bool = true) {
+        (self.controls, self.sidebar, self.device, self.saveButton, self.spaces, self.mobile, self.swipes) = (controls, sidebar, device, saveButton, spaces, mobile, swipes)
+    }
+}
+
+extension TourStep {
+    /// Searching, swiping and saving first: that's what a phone is for.
+    public static func steps(in p: TourPlace) -> [TourStep] {
+        let bottom = p.controls == .bottom, row = p.controls == .inSidebar
+        var out = [TourStep(id: .search, title: "Search from here",
+                            text: "Tap to search or type an address. It finds your tabs and the pages you’ve been to as well.", spot: .search, move: .tap)]
+        if p.spaces > 1 {
+            let how = row ? "Swipe this row left or right" : bottom ? "Swipe the bar left or right" : "Swipe along these controls, up or down,"
+            out.append(TourStep(id: .spaces, title: "Swipe to change space", text: "Each space has its own tabs and colors. \(how) to go to the next one.",
+                                spot: row ? .spaces : .bar, move: row || bottom ? .sideways : .along))
+        }
+        if p.saveButton {
+            let text = p.mobile.map { "With a page open, tap the bookmark: the page becomes a tile in \($0). In other spaces, the pin there keeps it in your tabs." }
+                ?? "With a page open, tap the pin to keep it in your tabs."
+            out.append(TourStep(id: .save, title: "Save a page in one tap", text: text, spot: .save, symbol: p.mobile == nil ? "pin" : "bookmark"))
+        }
+        let tidy = p.swipes ? "Swipe a tab left to close it or right to keep it, or hold it to drag it." : "Hold a tab to drag it: up to keep it, onto the tiles to pin it."
+        if p.sidebar {
+            out.append(TourStep(id: .tabs, title: "Your tabs", text: tidy, spot: .list))
+        } else {
+            let how = bottom ? "Swipe the bar up" : "Swipe from these controls toward the page"
+            out.append(TourStep(id: .tabs, title: "See all your tabs", text: "\(how). \(tidy)",
+                                spot: .bar, move: bottom ? .up : p.controls == .right ? .left : .right))
+        }
+        if let d = p.device {
+            let place = p.mobile.map { "in \($0) and when you search" } ?? "when you search"
+            out.append(TourStep(id: .devices, title: "Open on \(d)", text: "Pages you have open there show up \(place), so you can carry on here.", spot: .page))
+        }
+        if p.sidebar {
+            out.append(TourStep(id: .split, title: "Two pages at once", text: "Drag a tab onto one side of the page to see both side by side.", spot: .page))
+            out.append(TourStep(id: .sidebar, title: "More room for the page", text: "This button hides the sidebar and brings it back.", spot: .sidebarButton, move: .tap))
+        }
+        return out
+    }
+
+    /// Where the card goes: beside the spot and never over it when there's room, toward the middle of the screen.
+    public static func card(_ size: CGSize, beside spot: CGRect?, in area: CGRect, gap: CGFloat = 16) -> CGPoint {
+        func clamp(_ v: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { min(max(v, low), max(low, high)) }
+        let low = area.maxY - size.height
+        guard let spot else { return CGPoint(x: area.midX - size.width / 2, y: low) }
+        let x = clamp(spot.midX - size.width / 2, area.minX, area.maxX - size.width), y = clamp(spot.midY - size.height / 2, area.minY, low)
+        let above = CGPoint(x: x, y: spot.minY - gap - size.height), below = CGPoint(x: x, y: spot.maxY + gap)
+        let before = CGPoint(x: spot.minX - gap - size.width, y: y), after = CGPoint(x: spot.maxX + gap, y: y)
+        let tall = spot.height > spot.width
+        let upright = spot.midY > area.midY ? [above, below] : [below, above], flat = spot.midX > area.midX ? [before, after] : [after, before]
+        let fits = (tall ? flat + upright : upright + flat).first { area.insetBy(dx: -0.5, dy: -0.5).contains(CGRect(origin: $0, size: size)) }
+        // Over the spot then, at the end that's furthest from where the finger goes.
+        return fits ?? CGPoint(x: x, y: spot.midY > area.midY ? area.minY : low)
+    }
+}

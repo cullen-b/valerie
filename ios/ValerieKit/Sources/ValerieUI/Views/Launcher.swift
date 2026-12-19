@@ -11,9 +11,14 @@ struct Launcher: View {
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @Environment(\.dynamicTypeSize) private var type
+    /// The tiles' order while one is on its way.
+    @State private var order: [TabID]?
+    @State private var grid = CGRect.zero
+    @State private var bin = CGRect.zero
+    @State private var overBin = false
 
     var body: some View {
-        let tiles = browser.state.tiles(in: space), closed = browser.state.closed.prefix(3)
+        let tiles = order ?? browser.state.tiles(in: space), closed = browser.state.closed.prefix(3)
         GeometryReader { g in
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
@@ -25,7 +30,7 @@ struct Launcher: View {
                                     Button { browser.reopen(c.id) } label: {
                                         HStack(spacing: 12) {
                                             SiteIcon(url: c.tab.url, title: c.tab.displayTitle, size: 22)
-                                            Text(verbatim: c.tab.displayTitle).font(.subheadline).lineLimit(1)
+                                            Text(verbatim: c.tab.title.isEmpty ? c.tab.savedName : c.tab.displayTitle).font(.subheadline).lineLimit(1)
                                             Spacer(minLength: 0)
                                             Text(verbatim: Routing.site(c.tab.url)).font(.caption).foregroundStyle(look.dim).lineLimit(1)
                                         }
@@ -44,18 +49,32 @@ struct Launcher: View {
                             .scrollIndicators(.hidden)
                         }
                     }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: type.isAccessibilitySize ? 2 : g.size.width > 560 ? 6 : 3), spacing: 10) {
+                    let columns = type.isAccessibilitySize ? 2 : g.size.width > 560 ? 6 : 3
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
                         ForEach(tiles, id: \.self) { BigTile(id: $0) }
                     }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("launcher")) } action: { grid = $0 }
                     .padding(.horizontal, 20)
-                    QuickActions().padding(.horizontal, 20)
+                    VStack(spacing: 10) {
+                        QuickActions().opacity(order == nil ? 1 : 0)
+                            .overlay { if order != nil { RemoveHere(over: overBin).transition(.opacity) } }
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("launcher")) } action: { bin = $0 }
+                        // Where the bar at the bottom isn't the search field, the page has its own, in reach of your thumb.
+                        if covered == 0 { SearchField() }
+                    }
+                    .padding(.horizontal, 20)
                 }
                 .frame(minHeight: g.size.height - covered - 12, alignment: .bottom)
                 .padding(.bottom, covered + 12)
             }
             .scrollIndicators(.hidden).defaultScrollAnchor(.bottom).scrollBounceBehavior(.basedOnSize)
+            .coordinateSpace(.named("launcher"))
+            .onDrop(of: [.valerieTab], delegate: Arrange(browser: browser, space: space, grid: grid, bin: bin, order: $order, overBin: $overBin,
+                                                         columns: type.isAccessibilitySize ? 2 : g.size.width > 560 ? 6 : 3))
         }
         .buttonStyle(.press).foregroundStyle(look.text)
+        // Let go outside, or called off: everything is where it was.
+        .onChange(of: browser.dragging) { _, now in if now == nil { withAnimation(Motion.move) { (order, overBin) = (nil, false) } } }
     }
 
     private func devices() -> [(name: String, tabs: [SyncedTab])] {
@@ -100,23 +119,172 @@ private struct RemoteCard: View {
     }
 }
 
-private struct BigTile: View {
-    var id: TabID
+/// A tile on its way over the start page: the others make room, and the buttons under them turn into a place to remove it.
+private struct Arrange: DropDelegate {
+    var browser: Browser
+    var space: Int
+    var grid: CGRect
+    var bin: CGRect
+    @Binding var order: [TabID]?
+    @Binding var overBin: Bool
+    var columns: Int
+
+    func validateDrop(info: DropInfo) -> Bool { browser.dragging.map { browser.state.tiles(in: space).contains($0) } ?? false }
+
+    func dropEntered(info: DropInfo) {
+        if order == nil { withAnimation(Motion.move) { order = browser.state.tiles(in: space) } }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let p = info.location, over = bin.insetBy(dx: -20, dy: -8).contains(p)
+        if over != overBin {
+            withAnimation(Motion.fade) { overBin = over }
+            if over { browser.feel(.threshold) }
+        }
+        guard !over, let id = browser.dragging, var now = order, let from = now.firstIndex(of: id),
+              let to = BrowserState.tileSlot(at: p, in: grid, columns: columns, count: now.count, mirrored: UIView.userInterfaceLayoutDirection(for: .unspecified) == .rightToLeft), to != from else { return DropProposal(operation: .move) }
+        now.remove(at: from)
+        now.insert(id, at: to)
+        withAnimation(Motion.move) { order = now }
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) { withAnimation(Motion.move) { (order, overBin) = (nil, false) } }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let id = browser.dragging, let now = order, let at = now.firstIndex(of: id) else { return false }
+        withAnimation(Motion.move) {
+            if overBin {
+                browser.remove(id)
+            } else if now != browser.state.tiles(in: space) {
+                browser.edit { $0.move(id, before: at + 1 < now.count ? now[at + 1] : nil, in: .pinned, space: space) }
+                browser.feel(.drop)
+            }
+            (order, overBin) = (nil, false)
+        }
+        return true
+    }
+}
+
+private struct RemoveHere: View {
+    var over: Bool
+    @Environment(\.look) private var look
+    var body: some View {
+        Label("Remove", systemImage: "trash").font(.body.weight(.semibold)).foregroundStyle(over ? look.onAccent : look.text)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(over ? look.tint : look.tile, in: Capsule())
+            .accessibilityIdentifier("remove-here")
+    }
+}
+
+private struct SearchField: View {
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
     var body: some View {
-        let tab = browser.state.tabs[id], url = tab?.pinnedURL ?? tab?.url ?? ""
-        Button { browser.go(to: id) } label: {
-            VStack(spacing: 9) {
-                SiteIcon(url: url, title: tab?.displayTitle ?? "", size: 40)
-                Text(verbatim: tab?.customTitle ?? Routing.name(url)).font(.caption.weight(.medium)).lineLimit(1)
+        Button { browser.commandBar = .newTab } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .semibold))
+                Text("Search or go to a site").font(.body).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity, minHeight: 92)
-            .background(look.tile, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .foregroundStyle(look.dim).padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: 54)
+            .background(look.tile, in: Capsule()).overlay(Capsule().strokeBorder(look.line, lineWidth: 1)).contentShape(Capsule())
         }
-        .contextMenu { TabMenu(id: id) }
-        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("start-search")
+    }
+}
+
+private struct BigTile: View {
+    var id: TabID
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+    @State private var pressed = false
+
+    var body: some View {
+        if let tab = browser.state.tabs[id] {
+            Button { browser.go(to: id) } label: {
+                VStack(spacing: 7) {
+                    SiteIcon(url: tab.savedURL, title: tab.displayTitle, size: 40)
+                    // Two pages of one site need room to tell them apart.
+                    Text(verbatim: tab.savedName).font(.caption.weight(.medium)).lineLimit(2).multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 6).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 92, maxHeight: .infinity)
+                .background(look.tile, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            }
+            .accessibilityElement(children: .combine).accessibilityIdentifier("tile")
+            .accessibilityAction(named: "Move earlier") { withAnimation(Motion.move) { browser.edit { $0.nudge(id, by: -1) } } }
+            .accessibilityAction(named: "Move later") { withAnimation(Motion.move) { browser.edit { $0.nudge(id, by: 1) } } }
+            .accessibilityAction(named: "Remove") { withAnimation(Motion.move) { browser.remove(id) } }
+            .scaleEffect(pressed ? 0.96 : 1).opacity(browser.dragging == id ? 0.35 : pressed ? 0.75 : 1)
+            .animation(.easeOut(duration: 0.14), value: pressed)
+            .overlay { TileTouch(id: id, browser: browser, pressed: $pressed).accessibilityHidden(true) }
+        }
+    }
+}
+
+/// Tap, hold for the menu, or hold and drag. UIKit, because SwiftUI doesn't say when a drag was called off.
+private struct TileTouch: UIViewRepresentable {
+    var id: TabID
+    var browser: Browser
+    @Binding var pressed: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UIControl {
+        let v = UIControl(), c = context.coordinator
+        v.addAction(UIAction { [weak c] _ in c.map { $0.tile.browser.go(to: $0.tile.id) } }, for: .touchUpInside)
+        v.addAction(UIAction { [weak c] _ in c?.tile.pressed = true }, for: [.touchDown, .touchDragEnter])
+        v.addAction(UIAction { [weak c] _ in c?.tile.pressed = false }, for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+        let drag = UIDragInteraction(delegate: c)
+        drag.isEnabled = true
+        v.addInteraction(drag)
+        v.addInteraction(UIContextMenuInteraction(delegate: c))
+        return v
+    }
+
+    func updateUIView(_ v: UIControl, context: Context) { context.coordinator.tile = self }
+
+    final class Coordinator: NSObject, UIDragInteractionDelegate, UIContextMenuInteractionDelegate {
+        var tile: TileTouch
+        init(_ t: TileTouch) { tile = t }
+
+        /// A picture of the tile itself: the control that takes the touches is empty.
+        private func lifted(_ v: UIView?) -> UITargetedDragPreview? {
+            guard let v, v.window != nil, let root = v.window, let shot = root.resizableSnapshotView(from: v.convert(v.bounds, to: root), afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
+            let p = UIDragPreviewParameters()
+            p.backgroundColor = .clear
+            p.visiblePath = UIBezierPath(roundedRect: shot.bounds, cornerRadius: 22)
+            return UITargetedDragPreview(view: shot, parameters: p, target: UIDragPreviewTarget(container: v, center: CGPoint(x: v.bounds.midX, y: v.bounds.midY)))
+        }
+
+        func dragInteraction(_ i: UIDragInteraction, itemsForBeginning session: UIDragSession) -> [UIDragItem] { [tile.browser.dragItem(for: tile.id)] }
+        func dragInteraction(_ i: UIDragInteraction, previewForLifting item: UIDragItem, session: UIDragSession) -> UITargetedDragPreview? { lifted(i.view) }
+        func dragInteraction(_ i: UIDragInteraction, sessionWillBegin session: UIDragSession) { tile.browser.dragBegan(tile.id, fromPage: false) }
+        func dragInteraction(_ i: UIDragInteraction, session: UIDragSession, didEndWith operation: UIDropOperation) { tile.browser.dragEnded() }
+
+        func contextMenuInteraction(_ i: UIContextMenuInteraction, configurationForMenuAtLocation p: CGPoint) -> UIContextMenuConfiguration? {
+            let t = tile
+            return UIContextMenuConfiguration(actionProvider: { _ in UIMenu(children: t.browser.tileMenu(for: t.id).map(\.element)) })
+        }
+
+        func contextMenuInteraction(_ i: UIContextMenuInteraction, configuration: UIContextMenuConfiguration, highlightPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? { lifted(i.view) }
+    }
+}
+
+extension Browser {
+    /// A tile's menu: what any saved tab has, with one plain way to take it off the start page.
+    func tileMenu(for id: TabID) -> [MenuEntry] {
+        menu(for: id).compactMap { e in
+            switch e.title {
+            case "Unpin (no longer saved)": return nil
+            case "Close and Remove from Sidebar":
+                var r = e
+                r.title = "Remove"
+                return r
+            default: return e
+            }
+        }
     }
 }
 

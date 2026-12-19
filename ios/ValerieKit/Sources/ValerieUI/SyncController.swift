@@ -52,12 +52,15 @@ import ValerieCore
         try await GitHubAPI(token: token).repos().sorted { a, _ in a.full_name.hasSuffix("/valerie-sync") }
     }
 
+    func look(at repo: String, token: String) async throws -> GitHubAPI.Look { try await GitHubAPI(token: token).look(at: repo) }
+
     func connect(token: String, repo: String) async {
         await running?.value
         keychain.set(Keychain.githubService, Self.account, token, synced: false)
         browser.device.repo = repo
         connectIfPossible()
         await run()
+        feelResult(locked: .done)
     }
 
     /// Stops syncing. Connecting again, to the same repo too, is like the first time.
@@ -86,6 +89,7 @@ import ValerieCore
             return false
         }
         await run()
+        feelResult()
         return true
     }
 
@@ -109,6 +113,22 @@ import ValerieCore
         running = task
         await task.value
         running = nil
+    }
+
+    /// A sync you asked for, which also tells your hand how it went. The tries after it are Valerie's own.
+    func runByHand() async {
+        await run()
+        feelResult()
+    }
+
+    /// `locked` is as far as it gets without the passphrase.
+    private func feelResult(locked: Feel = .failed) {
+        switch status {
+        case .idle: browser.feel(.done)
+        case .failed: browser.feel(.failed)
+        case .locked: browser.feel(locked)
+        case .off, .working: break
+        }
     }
 
     private func once(_ engine: SyncEngine) async {

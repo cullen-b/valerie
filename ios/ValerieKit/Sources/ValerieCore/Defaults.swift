@@ -84,12 +84,14 @@ enum Defaults {
       repo_name: valerie-sync
       github_client_id: ""
     mobile:
+      open_in: mobile
+      edge_to_edge: true
       space:
         enabled: true
         name: Mobile
         icon: "●"
         theme: rose
-        position: last
+        position: first
         archive_after_hours: 6
         sites:
           - https://mail.google.com
@@ -101,11 +103,25 @@ enum Defaults {
       bar:
         position: auto
         hide_on_scroll: true
+        save_button: true
+        reload_button: false
+      pull_down_list: close
+      space_swipe: controls
+      tab_close_buttons: true
+      swipe_closes: true
+      swipe_keeps: true
       sidebar: shown
-      haptics: true
+      sidebar_side: right
+      haptics: full
       live_tabs: 4
       from_other_devices: true
       search_suggestions: true
+      search:
+        top_hit: true
+        saved_first: true
+        buttons: true
+        keyboard_on_open: false
+      tour: true
     themes: {}
     keybindings:
       "CmdOrCtrl+D": open_command_bar

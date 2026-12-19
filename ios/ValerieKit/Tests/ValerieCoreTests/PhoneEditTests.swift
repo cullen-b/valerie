@@ -16,7 +16,7 @@ struct PhoneEdits {
     /// A phone that synced with `mac` and has nothing of its own.
     static func phone(after mac: DeviceTabs) -> BrowserState {
         var s = BrowserState()
-        s.reconcile(with: .standard)
+        s.reconcile(with: mobileLast)
         s.applyRemote([mac], from: "me/valerie-sync")
         return s
     }
@@ -94,7 +94,7 @@ struct PhoneEdits {
         // Tabs from before sync kept times: nothing on the Mac has a time yet.
         let untimed = mac([node("Mail"), reading], kept: [node("Docs")], modified: 0, favorites: [node("Music")])
         var fresh = BrowserState()
-        fresh.reconcile(with: .standard)
+        fresh.reconcile(with: mobileLast)
         fresh.trackChanges()
         pin("Trip", &fresh)
         let alone = sync(&fresh, [])
@@ -214,7 +214,7 @@ struct PhoneEdits {
         // Spaces renamed and deleted on the Mac. The phone had an edit in the renamed one that wasn't sent yet.
         let garden = [node("Rose"), node("Tulip")]
         let old = mac([node("Mail")], modified: 1_000, [SyncedSpace(name: "Yard", tree: garden, modified: 1_200)])
-        func settings(_ names: String...) -> AppConfig { AppConfig(yaml: "spaces: [" + names.map { "{name: \($0)}" }.joined(separator: ", ") + "]") }
+        func settings(_ names: String...) -> AppConfig { AppConfig(yaml: "spaces: [" + names.map { "{name: \($0)}" }.joined(separator: ", ") + "]\nmobile: {space: {position: last}}") }
         func phoneWithYard() -> BrowserState {
             var s = BrowserState()
             s.reconcile(with: settings("Personal", "Yard"))
@@ -279,7 +279,7 @@ struct PhoneEdits {
         pin("Trip", &p)
         let sent = sync(&p, [start])
         var restored = backup, edited = backup, lost = BrowserState(), late = backup
-        lost.reconcile(with: .standard)
+        lost.reconcile(with: mobileLast)
         pin("Maps", &edited)
         remove("News", &edited)
         // It was about to send another tab under the same number when the backup was made.
@@ -312,7 +312,7 @@ struct PhoneEdits {
 
     /// A deleted space's tabs are only on the phone then, so it must not lose them; a renamed one is where it was.
     @Test func spacesFollowTheMac() {
-        func settings(_ names: String) -> AppConfig { AppConfig(yaml: "spaces: [\(names)]") }
+        func settings(_ names: String) -> AppConfig { AppConfig(yaml: "spaces: [\(names)]\nmobile: {space: {position: last}}") }
         let yard = SyncedSpace(name: "Yard", tree: [node("Rose"), .folder(name: "Beds", children: [node("Tulip")])], kept: [node("Fern")], modified: 1_200)
         let was = Self.mac([node("Mail")], modified: 1_000, [yard])
         var p = BrowserState()
@@ -542,7 +542,7 @@ struct PhoneEdits {
         }
         var sleeps = macs.map { _ in 0 }
         var p = BrowserState()
-        p.reconcile(with: .standard)
+        p.reconcile(with: mobileLast)
 
         /// What you took out of each list on the phone and it hasn't sent yet.
         var unsent: [String: Set<String>] = [:], left: [String: Set<String>] = [:]
@@ -761,7 +761,7 @@ struct PhoneEdits {
                 for _ in 0..<3 { editPhone() }
                 if stops { (unsent, joins) = ([:], true) }
                 p = try! JSONDecoder().decode(BrowserState.self, from: JSONEncoder().encode(p))
-                p.reconcile(with: .standard)
+                p.reconcile(with: mobileLast)
                 syncPhone()
             case 17 where roll(3) == 0:
                 // Back from a backup, or without anything it had saved. What was only here is lost with it.
@@ -770,7 +770,7 @@ struct PhoneEdits {
                 let moving = Set(p.moved.map(\.url))
                 if roll(3) == 0 {
                     (p, unsent, left, joins) = (BrowserState(), [:], [:], true)
-                    p.reconcile(with: .standard)
+                    p.reconcile(with: mobileLast)
                 } else {
                     (p, unsent, left) = (backup.0, backup.1, [:])
                     for list in unsent.keys {

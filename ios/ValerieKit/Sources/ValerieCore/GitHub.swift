@@ -13,15 +13,19 @@ public struct GitHubAPI: Sendable {
         return "https://api.github.com"
     }
 
-    /// GitHub's page for a new token, filled in as far as it allows: which repo is the one thing left to choose there.
     /// GitHub's own formats, so nothing else from the clipboard is ever sent there: github_pat_…, ghp_… and its relatives,
     /// and the 40 letters and digits that old tokens have.
     public static func looksLikeToken(_ text: String) -> Bool {
         text.wholeMatch(of: /github_pat_[A-Za-z0-9_]{30,300}|gh[a-z]_[A-Za-z0-9_.\-]{30,300}|[0-9a-f]{40}/) != nil
     }
 
+    /// GitHub's page for a new token, filled in as far as it allows: which repo is the one thing left to choose there.
     public static func newTokenPage(name: String) -> URL {
-        var c = URLComponents(string: "https://github.com/settings/personal-access-tokens/new")!
+        var site = "https://github.com"
+        #if DEBUG
+        site = ProcessInfo.processInfo.environment["VALERIE_GITHUB_SITE"] ?? site
+        #endif
+        var c = URLComponents(string: site + "/settings/personal-access-tokens/new")!
         c.queryItems = [.init(name: "name", value: String(name.prefix(40))), .init(name: "description", value: "Lets Valerie sync spaces and tabs"),
                         .init(name: "expires_in", value: "366"), .init(name: "contents", value: "write")]
         return c.url!
@@ -79,6 +83,25 @@ public struct GitHubAPI: Sendable {
     public func repos() async throws -> [Repo] {
         let all = try JSONDecoder().decode([Repo].self, from: await get("/user/repos?per_page=100&sort=pushed"))
         return all.filter(\.private).sorted { a, b in a.full_name.hasSuffix("/valerie-sync") && !b.full_name.hasSuffix("/valerie-sync") }
+    }
+}
+
+extension GitHubAPI {
+    /// What a repo turned out to be: the one that Valerie on a computer fills, one with nothing in it yet, one that's for
+    /// something else, or one whose contents the token may not read.
+    public enum Look: Sendable { case valerie, empty, other, closed }
+
+    /// Checked before connecting, so that a wrong pick is said at once instead of syncing with nothing.
+    public func look(at repo: String, branch: String = "main") async throws -> Look {
+        struct Tree: Decodable { struct Entry: Decodable { var path: String }; var tree: [Entry] }
+        let (data, r) = try await send("GET", "/repos/\(repo)/git/trees/\(branch)")
+        switch r.statusCode {
+        case 200: return try JSONDecoder().decode(Tree.self, from: data).tree.contains { ["config.yaml", Crypt.keyFileName, "devices"].contains($0.path) } ? .valerie : .other
+        case 404: return .other
+        case 409: return .empty
+        case 403 where Self.problem(r) == .notFound: return .closed
+        default: throw Self.problem(r)
+        }
     }
 }
 

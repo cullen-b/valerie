@@ -15,8 +15,8 @@ public enum SyncProblem: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .signedOut: "GitHub didn't accept this sign-in. Sign in again."
-        case .notFound: "That repo can't be opened with this sign-in."
+        case .signedOut: "GitHub didn't accept this token. It may have expired, or part of it is missing. Make a new one."
+        case .notFound: "This token can't open your sync repo. Make a new one, and pick the repo under “Repository access”."
         case .readOnly: "This token can read your sync repo but not save to it. Make one with “Contents: Read and write”."
         case .offline: "You're offline. Valerie syncs when you're back."
         case .busy: "Another device was syncing. Valerie tries again soon."

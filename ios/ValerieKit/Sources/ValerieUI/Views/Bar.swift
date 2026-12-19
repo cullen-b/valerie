@@ -2,120 +2,47 @@
 import SwiftUI
 import ValerieCore
 
-/// The one bar: the space, the site and your tabs. Swipe along it to change space, pull it up (or tap the tab count) for
-/// the space's tabs, tap the site to search or go somewhere.
+/// The bar at the bottom: the space, the page and your tabs, in reach of one thumb. Tap the site to search or go somewhere,
+/// swipe along the bar to change space, swipe it up (or tap the tab count) for the space's tabs.
 struct Bar: View {
-    var edge: StageLayout.Edge
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
-    @Environment(\.layoutDirection) private var direction
-    @State private var axis: Axis?
     @State private var timer = HoverTimer()
-    @GestureState private var held = false
 
     var body: some View {
-        let vertical = edge != .bottom
-        let row = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-        row {
+        HStack(spacing: 0) {
             SpaceButton()
-            if vertical {
-                BackButton(width: 52)
-                Spacer(minLength: 0)
-                Button { browser.commandBar = browser.activeTab == nil ? .newTab : .thisTab } label: {
-                    Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold)).target(52, 52)
-                }
-                .accessibilityLabel("Search or go to a site")
-                .contextMenu { PageMenu() }
-                ReloadButton(width: 52)
-                Spacer(minLength: 0)
-            } else {
-                Pill()
-            }
+            Pill()
             TabCount()
         }
         .buttonStyle(.press)
         .foregroundStyle(look.text)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .bottom) { if !vertical { ProgressLine() } }
+        .overlay(alignment: .bottom) { ProgressLine() }
         .clipShape(Capsule())
         .glass(Capsule(), look: look)
         .contentShape(Capsule())
-        // First in line, so a swipe that starts and ends on a button doesn't press it too.
-        .highPriorityGesture(drag(vertical))
-        .onChange(of: held) { if !held, axis != nil { cancelled() } }
-        .onDrop(of: BarDrop.types, delegate: BarDrop(browser: browser, timer: timer))
+        .modifier(BarSwipes(edge: .bottom))
+        .onDrop(of: BarDrop.types, delegate: BarDrop(browser: browser, timer: timer) { browser.showTabs(true) })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bar")
-        .accessibilityAction(named: "Next space") { browser.go(toSpace: browser.state.activeSpace + 1) }
-        .accessibilityAction(named: "Previous space") { browser.go(toSpace: browser.state.activeSpace - 1) }
-    }
-
-    /// Along the bar changes space, up (or inwards from a side) pulls the tabs out. The first few points decide which, and
-    /// from then on the page or the sheet stays with your finger.
-    private func drag(_ vertical: Bool) -> some Gesture {
-        DragGesture(minimumDistance: 8, coordinateSpace: .global)
-            .updating($held) { _, held, _ in held = true }
-            .onChanged { v in
-                if axis == nil { axis = abs(v.translation.width) > abs(v.translation.height) ? .horizontal : .vertical }
-                var t = Transaction()
-                t.disablesAnimations = true
-                withTransaction(t) {
-                    if (axis == .vertical) == vertical {
-                        browser.between = position(along(v.translation, vertical))
-                    } else {
-                        let d = inwards(v.translation, vertical)
-                        // The sheet starts below the bar, so it catches up with the finger first and then stays with it.
-                        browser.drawerPull = browser.drawerOpen ? browser.drawerExtent + d : max(0, d + min(64, d))
-                    }
-                }
-            }
-            .onEnded { v in
-                if (axis == .vertical) == vertical {
-                    settle(position(along(v.predictedEndTranslation, vertical)))
-                } else {
-                    browser.releaseDrawer(speed: inwards(v.velocity, vertical))
-                }
-                axis = nil
-            }
-    }
-
-    /// The system took the touch away: everything goes back to where it was.
-    private func cancelled() {
-        axis = nil
-        if browser.between != nil { settle(Double(browser.state.activeSpace)) }
-        if browser.drawerPull != nil { browser.showTabs(browser.drawerOpen) }
-    }
-
-    private func along(_ s: CGSize, _ vertical: Bool) -> CGFloat { vertical ? s.height : direction == .leftToRight ? s.width : -s.width }
-
-    private func inwards(_ s: CGSize, _ vertical: Bool) -> CGFloat {
-        guard vertical else { return -s.height }
-        return (edge == .trailing) == (direction == .leftToRight) ? -s.width : s.width
-    }
-
-    private func position(_ d: CGFloat) -> Double {
-        let here = Double(browser.state.activeSpace), last = Double(browser.state.spaces.count - 1)
-        // The bar is short, so the page moves further than the finger.
-        let p = here - Double(d) / 220
-        let held = min(max(p, here - 1), here + 1)
-        return held < 0 ? held * 0.25 : held > last ? last + (held - last) * 0.25 : held
-    }
-
-    private func settle(_ end: Double) {
-        let here = browser.state.activeSpace
-        let next = min(max(abs(end - Double(here)) > 0.4 ? here + (end > Double(here) ? 1 : -1) : here, 0), browser.state.spaces.count - 1)
-        if next != here { Haptic.tap(browser.config.mobile.haptics) }
-        withAnimation(Motion.space) { browser.between = Double(next) } completion: {
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) {
-                browser.finishSwipe(to: next)
-            }
-        }
+        .modifier(SpaceActions())
+        .tourSpot(.bar)
     }
 }
 
-private struct SpaceButton: View {
+/// VoiceOver's way to swipe the controls.
+struct SpaceActions: ViewModifier {
+    @Environment(Browser.self) private var browser
+    func body(content: Content) -> some View {
+        content
+            .accessibilityAction(named: "Next space") { browser.go(toSpace: browser.state.activeSpace + 1) }
+            .accessibilityAction(named: "Previous space") { browser.go(toSpace: browser.state.activeSpace - 1) }
+    }
+}
+
+struct SpaceButton: View {
+    var height: CGFloat = 52
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
@@ -137,7 +64,7 @@ private struct SpaceButton: View {
             Button("Settings", systemImage: "gearshape") { browser.sheet = .settings }
         } label: {
             SpaceIcon(icon: browser.icon(at: i), name: name, size: 19).foregroundStyle(look.accentText)
-                .contentTransition(.opacity).target(52, 52)
+                .contentTransition(.opacity).target(52, height)
         } primaryAction: {
             browser.home()
             browser.showTabs(false)
@@ -153,11 +80,7 @@ struct BackButton: View {
     var body: some View {
         if let p = browser.activePage, p.canGoBack {
             Button { p.web.goBack() } label: { Image(systemName: "chevron.backward").font(.system(size: 17, weight: .semibold)).target(width, 52) }
-                .contextMenu {
-                    ForEach(Array(p.web.backForwardList.backList.reversed().prefix(8).enumerated()), id: \.offset) { _, item in
-                        Button { p.web.go(to: item) } label: { Text(verbatim: item.title?.isEmpty == false ? item.title! : Routing.site(item.url.absoluteString)) }
-                    }
-                }
+                .contextMenu { StepMenu(page: p, back: true) }
                 .accessibilityLabel("Back").transition(.opacity)
         }
     }
@@ -165,12 +88,13 @@ struct BackButton: View {
 
 struct ReloadButton: View {
     var width: CGFloat = 44
+    var height: CGFloat = 52
     @Environment(Browser.self) private var browser
     var body: some View {
         if let p = browser.activePage {
             Button { p.loading ? p.web.stopLoading() : p.reload() } label: {
                 Image(systemName: p.loading ? "xmark" : "arrow.clockwise").font(.system(size: 15, weight: .semibold))
-                    .contentTransition(.symbolEffect(.replace)).target(width, 52)
+                    .contentTransition(.symbolEffect(.replace)).target(width, height)
             }
             .accessibilityLabel(p.loading ? "Stop" : "Reload").transition(.opacity)
         }
@@ -182,14 +106,36 @@ private struct Pill: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        let id = browser.activeTab
+        let id = browser.activeTab, m = browser.config.mobile
         HStack(spacing: 0) {
-            ZStack { BackButton() }.frame(width: 44)
+            if id != nil { ZStack { BackButton(width: 40) }.frame(width: 40) }
             Button { browser.commandBar = id == nil ? .newTab : .thisTab } label: {
-                SiteName().frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
+                Group {
+                    if id == nil, browser.between == nil {
+                        // With no page there's nothing to name, so the whole middle is the search field.
+                        Label("Search or go to a site", systemImage: "magnifyingglass").labelStyle(SearchLabel()).foregroundStyle(look.dim)
+                    } else {
+                        SiteName()
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
             }
-            .contextMenu { PageMenu() }
-            ZStack { ReloadButton() }.frame(width: 44)
+            .accessibilityIdentifier("search").contextMenu { PageMenu() }.tourSpot(.search)
+            if id != nil {
+                if m.reloadButton { ZStack { ReloadButton(width: 40) }.frame(width: 40) }
+                if m.saveButton { SaveButton(width: 44, height: 52).tourSpot(.save) }
+                if !m.reloadButton, !m.saveButton { Color.clear.frame(width: 40, height: 1) }
+            }
+        }
+    }
+
+    private struct SearchLabel: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 8) {
+                configuration.icon.font(.system(size: 15, weight: .semibold))
+                configuration.title.font(.body).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
     }
 }
@@ -221,7 +167,8 @@ struct SiteName: View {
     }
 }
 
-private struct TabCount: View {
+struct TabCount: View {
+    var height: CGFloat = 52
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
@@ -231,15 +178,26 @@ private struct TabCount: View {
             Text(verbatim: "\(n)").font(.system(size: 13, weight: .bold, design: .rounded)).monospacedDigit().contentTransition(.numericText())
                 .padding(.horizontal, 5).frame(minWidth: 24, minHeight: 24)
                 .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(look.text, lineWidth: 1.8))
-                .target(52, 52)
+                .target(52, height)
         }
         .contextMenu {
-            Button("New Tab", systemImage: "plus") { browser.home(); browser.commandBar = .newTab }
+            NewTabMenu()
             if let c = browser.state.closed.first { Button("Reopen \(c.tab.displayTitle)", systemImage: "arrow.uturn.backward") { browser.reopen() } }
             if let id = browser.activeTab { Button("Close This Tab", systemImage: "xmark", role: .destructive) { browser.close(id) } }
         }
         .accessibilityLabel(n == 1 ? "1 open tab" : "\(n) open tabs")
         .accessibilityIdentifier("tabs")
+    }
+}
+
+/// Ways to start a tab, for whatever button starts one.
+struct NewTabMenu: View {
+    @Environment(Browser.self) private var browser
+    var body: some View {
+        Button("New Tab", systemImage: "plus") { browser.home(); browser.commandBar = .newTab }
+        if !browser.state.spaces.contains(where: { $0.kind == .private }) {
+            Button("New Private Tab", systemImage: "eye.slash") { browser.startPrivate(); browser.commandBar = .newTab }
+        }
     }
 }
 

@@ -20,12 +20,14 @@ import XCTest
         return folder.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }?.filter { !$0.lastPathComponent.hasPrefix("0123456789ab") } ?? []
     }
 
-    func launch(_ profile: String, fresh: Bool = true, welcomed: Bool = true, synced: Bool = true, open: [String] = [], undoStays: Int? = nil, arguments: [String] = []) throws {
+    func launch(_ profile: String, fresh: Bool = true, welcomed: Bool = true, synced: Bool = true, open: [String] = [], undoStays: Int? = nil, space: String? = "Personal", settings: String? = nil, arguments: [String] = []) throws {
         app = XCUIApplication()
         app.launchEnvironment["VALERIE_PROFILE"] = profile
         if fresh { app.launchEnvironment["VALERIE_FRESH"] = "1" }
         if welcomed { app.launchEnvironment["VALERIE_WELCOMED"] = "1" }
         if !open.isEmpty { app.launchEnvironment["VALERIE_OPEN"] = open.joined(separator: " ") }
+        app.launchEnvironment["VALERIE_SPACE"] = space
+        app.launchEnvironment["VALERIE_SETTINGS"] = settings
         if let undoStays { app.launchEnvironment["VALERIE_UNDO_STAYS"] = String(undoStays) }
         if synced {
             guard let folder = env["SYNC"] else { throw XCTSkip("no demo sync folder") }
@@ -36,7 +38,15 @@ import XCTest
         app.launch()
     }
 
+    /// A closed iPhone Duo's screenshots are black in here. With TEST_RUNNER_SNAP=<folder>, each stop leaves a `<name>.ask` file
+    /// there instead and waits until whoever runs the tests has taken the picture (`simctl io … screenshot`) and moved it away.
     func shot(_ name: String) {
+        if let folder = env["SNAP"] {
+            let ask = URL(filePath: folder).appending(path: (env["DEVICE"].map { $0 + "-" } ?? "") + name + ".ask")
+            try? Data().write(to: ask)
+            for _ in 0..<80 where FileManager.default.fileExists(atPath: ask.path) { Thread.sleep(forTimeInterval: 0.1) }
+            return
+        }
         // An open iPhone Duo has two screens, and the outer one is dark.
         let s = XCUIScreen.screens.map { $0.screenshot() }.max { $0.image.size.width * $0.image.size.height < $1.image.size.width * $1.image.size.height }!
         let a = XCTAttachment(screenshot: s)
@@ -80,14 +90,28 @@ import XCTest
 
     func openTabs() {
         if sidebarShown || sheetOpen { return }
+        if toggle.exists, !app.buttons["tabs"].exists {
+            toggle.tap()
+            return settle()
+        }
         wait(app.buttons["tabs"])
         app.buttons["tabs"].tap()
-        wait(app.buttons["New tab"])
+        until("the tabs didn’t open") { self.sheetOpen }
         settle(0.5)
     }
 
     /// A tab, tile or folder in the list (not the page's name in the bar).
-    func row(_ name: String) -> XCUIElement { app.collectionViews.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", name)).firstMatch }
+    func row(_ name: String) -> XCUIElement { app.collectionViews.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ AND NOT identifier IN {'close-tab', 'swipe-close', 'swipe-keep'}", name)).firstMatch }
+
+    /// The space you're in, from whichever button says so.
+    var currentSpace: String {
+        let button = app.buttons.matching(NSPredicate(format: "label ENDSWITH ' space'")).firstMatch
+        if button.exists { return String(button.label.dropLast(6)) }
+        return ["Mobile", "Personal", "Work", "Garden", "Reading", "School", "Private"].first { app.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", $0)).firstMatch.exists } ?? ""
+    }
+
+    /// One finger along several points: out and back again, which a plain drag can't do.
+    func stroke(_ points: [CGPoint], seconds: Double = 0.5) { TouchPath.play(points, seconds: seconds) }
 
     func go(_ text: String) {
         let field = app.textFields["address"]
@@ -108,4 +132,38 @@ import XCTest
 extension XCUIElement {
     @MainActor var middle: XCUICoordinate { at(0.5, 0.5) }
     @MainActor func at(_ x: Double, _ y: Double) -> XCUICoordinate { coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+}
+
+/// XCTest has this inside but no public name for it.
+@MainActor private enum TouchPath {
+    static func play(_ points: [CGPoint], seconds: Double) {
+        typealias Begin = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>
+        typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
+        typealias Lift = @convention(c) (AnyObject, Selector, Double) -> Void
+        typealias Named = @convention(c) (AnyObject, Selector, NSString) -> Unmanaged<AnyObject>
+        typealias Run = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<NSError?>?) -> Bool
+        let alloc = NSSelectorFromString("alloc")
+        guard let pathClass = NSClassFromString("XCPointerEventPath"), let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
+              let rawPath = (pathClass as AnyObject).perform(alloc)?.takeUnretainedValue(), let rawRecord = (recordClass as AnyObject).perform(alloc)?.takeUnretainedValue() else { return XCTFail("no touch paths in this Xcode") }
+        func call<T>(_ o: AnyObject, _ s: String, as: T.Type) -> (T, Selector) {
+            let sel = NSSelectorFromString(s)
+            return (unsafeBitCast(o.method(for: sel), to: T.self), sel)
+        }
+        let begin = call(rawPath, "initForTouchAtPoint:offset:", as: Begin.self), path = begin.0(rawPath, begin.1, points[0], 0).takeUnretainedValue()
+        let move = call(path, "moveToPoint:atOffset:", as: Move.self), lift = call(path, "liftUpAtOffset:", as: Lift.self)
+        var t = 0.05
+        for (a, b) in zip(points, points.dropFirst()) {
+            for i in 1...20 {
+                t += seconds / 20
+                move.0(path, move.1, CGPoint(x: a.x + (b.x - a.x) * CGFloat(i) / 20, y: a.y + (b.y - a.y) * CGFloat(i) / 20), t)
+            }
+            t += 0.15
+        }
+        lift.0(path, lift.1, t)
+        let named = call(rawRecord, "initWithName:", as: Named.self), record = named.0(rawRecord, named.1, "stroke").takeUnretainedValue()
+        _ = record.perform(NSSelectorFromString("addPointerEventPath:"), with: path)
+        let run = call(record, "synthesizeWithError:", as: Run.self)
+        var error: NSError?
+        XCTAssertTrue(run.0(record, run.1, &error), "the touch wasn't played: \(error as Any)")
+    }
 }

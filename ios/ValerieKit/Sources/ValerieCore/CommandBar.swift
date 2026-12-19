@@ -50,6 +50,8 @@ public struct CommandItem: Sendable, Identifiable, Equatable {
         }
     }
 
+    var isSaved: Bool { if case .saved = kind { true } else { false } }
+
     public init(kind: Kind, title: String, url: String, detail: String = "", visits: Int = 0) {
         (self.kind, self.title, self.url, self.detail, self.visits) = (kind, title, url, detail, visits)
     }
@@ -57,13 +59,15 @@ public struct CommandItem: Sendable, Identifiable, Equatable {
 
 /// Matching and ranking, ported from ui/palette.html so the phone's bar feels like the desktop's.
 public struct CommandSearch: Sendable {
-    private struct Entry: Sendable { var item: CommandItem; var title: [UInt8]; var url: [UInt8]; var weight: Int }
+    private struct Entry: Sendable { var item: CommandItem; var title: [UInt8]; var url: [UInt8]; var weight: Int; var saved: Bool }
     private let entries: [Entry]
+    private let savedFirst: Bool
 
-    public init(_ items: [CommandItem]) {
+    public init(_ items: [CommandItem], savedFirst: Bool = true) {
+        self.savedFirst = savedFirst
         entries = items.map { i in
             let boost = i.visits > 0 ? min(Int(log2(Double(i.visits + 1)) * 3), 15) : 0
-            return Entry(item: i, title: Array(i.title.lowercased().utf8), url: Array(i.url.lowercased().utf8), weight: Self.weight(i.kind) + boost)
+            return Entry(item: i, title: Array(i.title.lowercased().utf8), url: Array(i.url.lowercased().utf8), weight: Self.weight(i.kind) + boost, saved: i.isSaved)
         }
     }
 
@@ -101,11 +105,41 @@ public struct CommandSearch: Sendable {
         return s
     }
 
-    /// What you typed first, then the best matches, one row per page.
-    public func results(for text: String, limit: Int = 24) -> [CommandItem] {
+    /// A page that what you typed most likely means, and the rest of its name to put behind the caret.
+    public struct TopHit: Sendable, Equatable {
+        public let item: CommandItem
+        public let rest: String
+    }
+
+    /// A saved site, or a front page that you visit often, whose address or name begins with what you typed.
+    public func topHit(for typed: String) -> TopHit? {
+        let t = typed.lowercased()
+        guard !t.isEmpty, t.first != " " else { return nil }
+        func hit(_ name: String, _ i: CommandItem) -> TopHit? {
+            name.lowercased().hasPrefix(t) && name.count >= typed.count ? TopHit(item: i, rest: String(name.dropFirst(typed.count))) : nil
+        }
+        var often: (TopHit, visits: Int)?
+        for e in entries {
+            let i = e.item, front = Routing.isFrontPage(i.url)
+            switch i.kind {
+            case .saved:
+                // A page deep in a site goes by its title, so that "git" doesn't open one repo of many.
+                if front, let h = hit(Routing.site(i.url), i) ?? hit(Routing.name(i.url), i) { return h }
+                if front || t.count > 2, i.title != i.url, let h = hit(i.title, i) { return h }
+            case .history where front && i.visits > 4 && t.count > 1 && i.visits > often?.visits ?? 0:
+                if let h = hit(Routing.site(i.url), i) { often = (h, i.visits) }
+            default: break
+            }
+        }
+        return often?.0
+    }
+
+    /// What you typed first, then the best matches, one row per page. With nothing typed, the latest; `skipping` leaves out
+    /// pages that are on screen already.
+    public func results(for text: String, limit: Int = 24, skipping: Set<String> = []) -> [CommandItem] {
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else {
-            var seen = Set<String>(), out: [CommandItem] = []
+            var seen = skipping, out: [CommandItem] = []
             for e in entries where seen.insert(e.item.url).inserted {
                 out.append(e.item)
                 if out.count == 8 { break }
@@ -116,7 +150,8 @@ public struct CommandSearch: Sendable {
         var hits: [(Int, Entry)] = []
         for e in entries {
             let best = max(Self.score(needle, e.title) ?? -1, (Self.score(needle, e.url) ?? -100) - 5)
-            if best >= 0 { hits.append((best + e.weight, e)) }
+            // Where a word begins with it, what you saved comes before what's only open.
+            if best >= 0 { hits.append((best + e.weight + (savedFirst && best > 85 && e.saved ? 30 : 0), e)) }
         }
         hits.sort { $0.0 > $1.0 }
         var seen = Set<String>(), out = [CommandItem(kind: .go(isAddress: Routing.isAddress(raw)), title: raw, url: "")]

@@ -28,13 +28,17 @@ struct ValerieApp: App {
         let env = ProcessInfo.processInfo.environment
         if let name = env["VALERIE_PROFILE"] { folder = URL.applicationSupportDirectory.appending(path: "Test-" + name) }
         if env["VALERIE_FRESH"] != nil { try? FileManager.default.removeItem(at: folder) }
+        if let yaml = env["VALERIE_SETTINGS"] {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? Data(yaml.utf8).write(to: folder.appending(path: "config.yaml"))
+        }
         sync = env["VALERIE_SYNC_FOLDER"].map { URL(filePath: $0) }
         #endif
         let browser = Browser(folder: folder, syncFolder: sync, githubClientID: Bundle.main.object(forInfoDictionaryKey: "ValerieGitHubClientID") as? String ?? "")
         #if DEBUG
         if env["VALERIE_WELCOMED"] != nil { browser.skipWelcome() }
         if let s = env["VALERIE_UNDO_STAYS"].flatMap(Double.init) { browser.undoStays = s }
-        browser.openForTests(env["VALERIE_OPEN"]?.components(separatedBy: " ") ?? [])
+        browser.openForTests(env["VALERIE_OPEN"]?.components(separatedBy: " ") ?? [], in: env["VALERIE_SPACE"])
         #endif
         return browser
     }

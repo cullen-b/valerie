@@ -22,21 +22,39 @@ public struct Route: Sendable, Equatable {
 /// The `mobile:` section: settings the phone reads and the desktop ignores.
 public struct MobileConfig: Sendable, Equatable {
     public enum Position: String, Sendable { case first, last }
-    public enum Bar: String, Sendable { case auto, bottom }
+    public enum Side: String, Sendable { case right, left }
+    public enum Bar: String, Sendable { case auto, beside, bottom }
+    /// A start from scratch shows the Mobile space, not the space you left.
+    public var opensInMobile = true
+    public var edgeToEdge = true
     public var spaceEnabled = true
     public var spaceName = "Mobile"
     public var spaceIcon = "●"
     public var spaceTheme: ThemeRef? = .named("rose")
-    public var spacePosition = Position.last
+    public var spacePosition = Position.first
     public var spaceArchiveAfterHours = 6.0
     public var spaceSites: [String] = []
     public var bar = Bar.auto
     public var hideBarOnScroll = true
-    public var haptics = true
+    public var saveButton = true
+    public var reloadButton = false
+    public var pullDownCloses = true
+    /// A sideways swipe changes space in the tab list and on start pages too, not only on the controls.
+    public var swipesSpacesAnywhere = false
+    public var tabCloseButtons = true
+    public var swipeCloses = true
+    public var swipeKeeps = true
+    public var haptics = HapticLevel.full
     public var liveTabs = 4
     public var fromOtherDevices = true
     public var searchSuggestions = true
+    public var searchTopHit = true
+    public var searchSavedFirst = true
+    public var searchButtons = true
+    public var searchOpensKeyboard = false
     public var sidebarStartsShown = true
+    public var sidebarSide = Side.right
+    public var tour = true
 }
 
 /// Valerie's settings as the phone uses them: the shared defaults with the synced config.yaml on top.
@@ -119,6 +137,8 @@ public struct AppConfig: Sendable, Equatable {
         }
 
         var m = MobileConfig()
+        m.opensInMobile = pick(["mobile", "open_in"]) { $0.string.flatMap { ["mobile": true, "last_used": false][$0] } } ?? m.opensInMobile
+        m.edgeToEdge = pick(["mobile", "edge_to_edge"], \.bool) ?? m.edgeToEdge
         m.spaceEnabled = pick(["mobile", "space", "enabled"], \.bool) ?? m.spaceEnabled
         m.spaceName = pick(["mobile", "space", "name"]) { $0.string.flatMap { $0.isEmpty ? nil : $0 } } ?? m.spaceName
         m.spaceIcon = pick(["mobile", "space", "icon"], \.string) ?? m.spaceIcon
@@ -128,11 +148,24 @@ public struct AppConfig: Sendable, Equatable {
         m.spaceSites = pick(["mobile", "space", "sites"], \.strings) ?? []
         m.bar = pick(["mobile", "bar", "position"]) { $0.string.flatMap(MobileConfig.Bar.init) } ?? m.bar
         m.hideBarOnScroll = pick(["mobile", "bar", "hide_on_scroll"], \.bool) ?? m.hideBarOnScroll
-        m.haptics = pick(["mobile", "haptics"], \.bool) ?? m.haptics
+        m.saveButton = pick(["mobile", "bar", "save_button"], \.bool) ?? m.saveButton
+        m.reloadButton = pick(["mobile", "bar", "reload_button"], \.bool) ?? m.reloadButton
+        m.pullDownCloses = pick(["mobile", "pull_down_list"]) { $0.string.flatMap { ["close": true, "sync": false][$0] } } ?? m.pullDownCloses
+        m.swipesSpacesAnywhere = pick(["mobile", "space_swipe"]) { $0.string.flatMap { ["anywhere": true, "controls": false][$0] } } ?? m.swipesSpacesAnywhere
+        m.tabCloseButtons = pick(["mobile", "tab_close_buttons"], \.bool) ?? m.tabCloseButtons
+        m.swipeCloses = pick(["mobile", "swipe_closes"], \.bool) ?? m.swipeCloses
+        m.swipeKeeps = pick(["mobile", "swipe_keeps"], \.bool) ?? m.swipeKeeps
+        m.haptics = pick(["mobile", "haptics"], HapticLevel.init) ?? m.haptics
         m.liveTabs = min(20, max(1, Int(pick(["mobile", "live_tabs"], \.double) ?? Double(m.liveTabs))))
         m.fromOtherDevices = pick(["mobile", "from_other_devices"], \.bool) ?? m.fromOtherDevices
         m.searchSuggestions = pick(["mobile", "search_suggestions"], \.bool) ?? m.searchSuggestions
+        m.searchTopHit = pick(["mobile", "search", "top_hit"], \.bool) ?? m.searchTopHit
+        m.searchSavedFirst = pick(["mobile", "search", "saved_first"], \.bool) ?? m.searchSavedFirst
+        m.searchButtons = pick(["mobile", "search", "buttons"], \.bool) ?? m.searchButtons
+        m.searchOpensKeyboard = pick(["mobile", "search", "keyboard_on_open"], \.bool) ?? m.searchOpensKeyboard
         m.sidebarStartsShown = pick(["mobile", "sidebar"]) { $0.string.flatMap { ["shown": true, "hidden": false][$0] } } ?? m.sidebarStartsShown
+        m.sidebarSide = pick(["mobile", "sidebar_side"]) { $0.string.flatMap(MobileConfig.Side.init) } ?? m.sidebarSide
+        m.tour = pick(["mobile", "tour"], \.bool) ?? m.tour
         mobile = m
     }
 

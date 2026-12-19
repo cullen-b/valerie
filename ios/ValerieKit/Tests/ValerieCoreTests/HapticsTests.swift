@@ -9,6 +9,20 @@ struct HapticsTests {
         #expect(HapticLevel(true) == .full && HapticLevel(false) == .off)
     }
 
+    /// Files from before the levels say true or false; what nobody knows is the default.
+    @Test func setting() {
+        func level(_ s: String) -> HapticLevel { AppConfig(yaml: "mobile: {haptics: \(s)}").mobile.haptics }
+        #expect(["full", "light", "off", "true", "false", "loud"].map { level($0) } == [.full, .light, .off, .full, .off, .full])
+        #expect(AppConfig.standard.mobile.haptics == .full)
+    }
+
+    /// Two parts of the app that answer the same touch make one tap, but a result is never swallowed.
+    @Test func oneAtATime() {
+        var o = OneAtATime()
+        let plays: [(Feel, Double)] = [(.snap, 0), (.snap, 0.01), (.drop, 0.04), (.snap, 0.06), (.done, 0.07), (.snap, 0.08), (.failed, 0.09), (.heavy, 0.2)]
+        #expect(plays.filter { o.lets($0.0, at: $0.1) }.map(\.0) == [.snap, .snap, .done, .failed, .heavy])
+    }
+
     /// One swipe, one tick: at the point itself, and again only after going back over it.
     @Test func crossing() {
         var c = Crossing()
@@ -38,6 +52,9 @@ struct HapticsTests {
         _ = look("swix", 0, nil)
         let looks = (0..<20).map { _ in look("swix", 0, nil) }
         #expect(looks.compactMap { $0 } == [.edge] && looks[FindFeel.settles - 1] == .edge)
+        // More letters don't find it either, and don't bump again until something was found in between.
+        func wait(_ words: String, _ n: Int) -> [Feel] { (0..<20).compactMap { _ in look(words, n, n > 0 ? 0 : nil) } }
+        #expect(wait("swixy", 0) == [] && wait("sw", 4) == [] && wait("swz", 0) == [.edge])
         // An empty field isn't a search, and words that are found in the end never bump.
         let empty = (0..<20).compactMap { _ in look("", 0, nil) }
         let late = [look("a", 0, nil), look("a", 0, nil), look("a", 3, 0)]
