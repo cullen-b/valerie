@@ -142,10 +142,58 @@ struct Wordmark: View {
     }
 }
 
+/// Plays a `Feel`. Callers use `browser.feel(.snap)`, which follows `mobile.haptics`.
 enum Haptic {
-    static func tap(_ on: Bool, _ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
-        if on { UIImpactFeedbackGenerator(style: style).impactOccurred() }
+    private static let light = UIImpactFeedbackGenerator(style: .light)
+    private static let soft = UIImpactFeedbackGenerator(style: .soft)
+    private static let medium = UIImpactFeedbackGenerator(style: .medium)
+    private static let heavy = UIImpactFeedbackGenerator(style: .heavy)
+    private static let result = UINotificationFeedbackGenerator()
+
+    private static func impact(_ f: Feel) -> UIImpactFeedbackGenerator? {
+        switch f {
+        case .snap, .threshold: light
+        case .edge: soft
+        case .lift, .drop: medium
+        case .heavy: heavy
+        case .done, .failed: nil
+        }
     }
+
+    static func play(_ f: Feel, _ level: HapticLevel) {
+        guard level.plays(f) else { return }
+        if let impact = impact(f) { impact.impactOccurred() } else { result.notificationOccurred(f == .done ? .success : .error) }
+        #if DEBUG
+        record(f)
+        #endif
+    }
+
+    /// Wakes the motor for a second or two, so that a tick lands on its point and not after it.
+    static func ready(_ f: Feel, _ level: HapticLevel) {
+        if level.plays(f) { (impact(f) ?? result).prepare() }
+    }
+
+    /// The older call, for places that don't name what they mean yet.
+    static func tap(_ on: Bool, _ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) { tap(HapticLevel(on), style) }
+    static func tap(_ level: HapticLevel, _ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) { play(style == .medium ? .lift : .snap, level) }
+
+    #if DEBUG
+    /// Nobody can feel a simulator, so tests read what was played from the file in VALERIE_HAPTICS, one per line.
+    private static let log = ProcessInfo.processInfo.environment["VALERIE_HAPTICS"].map { URL(filePath: $0) }
+    private static var played = ""
+    private static func record(_ f: Feel) {
+        guard let log else { return }
+        played += f.rawValue + "\n"
+        try? Data(played.utf8).write(to: log)
+    }
+    #endif
+}
+
+extension Browser {
+    /// Only for what a finger just did, and once for each thing it did.
+    func feel(_ f: Feel) { Haptic.play(f, HapticLevel(config.mobile.haptics)) }
+    /// Before a swipe gets to its point.
+    func feelSoon(_ f: Feel) { Haptic.ready(f, HapticLevel(config.mobile.haptics)) }
 }
 
 /// A space's icon from the settings: an emoji or symbol, or the first letter of its name.
