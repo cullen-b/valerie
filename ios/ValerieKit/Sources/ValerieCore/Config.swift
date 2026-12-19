@@ -58,6 +58,7 @@ public struct AppConfig: Sendable, Equatable {
     public private(set) var mobile: MobileConfig
     public private(set) var newTabsOnTop: Bool
     public private(set) var pinnedHint: Bool
+    public private(set) var closedTabGoesHome: Bool
     public private(set) var shortcuts: [Shortcut]
 
     public static let standard = AppConfig(yaml: "")
@@ -93,6 +94,7 @@ public struct AppConfig: Sendable, Equatable {
 
         newTabsOnTop = pick(["tabs", "new_tab_position"], \.string) == "top"
         pinnedHint = raw["sidebar"]["pinned_hint"].bool ?? true
+        closedTabGoesHome = raw["sidebar"]["closed_tab_goes_home"].bool ?? true
         shortcuts = Shortcut.all(raw["keybindings"])
 
         var themes: [String: Theme] = [:]

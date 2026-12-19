@@ -20,12 +20,12 @@ func state(_ spaces: [SyncedSpace], config: AppConfig? = nil) -> BrowserState {
 func samplePhone() -> BrowserState {
     var s = BrowserState()
     s.reconcile(with: .standard)
-    s.trackChanges(now: 1)
+    s.trackChanges()
     let pinned = s.open("https://new.example.com/", title: "New", in: 0)
     s.move(pinned, to: .pinned, in: 0)
     s.open("https://today.example.com/", title: "Today ☕", in: 0)
     s.open("https://tiles.example.com/", title: "On the go", in: s.spaces.firstIndex { $0.kind == .mobile }!)
-    s.trackChanges(now: 1_765_000_500)
+    s.trackChanges()
     return s
 }
 
@@ -48,7 +48,9 @@ struct FormatTests {
         let pretty = JSONEncoder()
         pretty.outputFormatting = [.prettyPrinted, .sortedKeys]
         try pretty.encode(kf).write(to: fixture("swift-key.json"))
-        let me = samplePhone().deviceTabs(name: "Test iPhone", id: "ba9876543210", now: 1_765_000_600)
+        var phone = samplePhone()
+        phone.applyRemote([PhoneEdits.mac([node("Old")], modified: 5)])
+        let me = phone.deviceTabs(name: "Test iPhone", id: "ba9876543210", now: 1_765_000_600)
         try Data(Crypt.seal(key, JSONEncoder().encode(me))).write(to: fixture("swift-device.json.enc"))
     }
 

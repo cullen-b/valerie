@@ -31,6 +31,37 @@ import XCTest
         until("One Up didn’t move it") { bravo.frame.minY < alpha.frame.minY }
     }
 
+    /// Closing a kept tab leaves it in the list and in what the Mac gets; only the action that says so removes it.
+    func testClosingKeepsSavedTabs() throws {
+        try start("close")
+        let swift = app.buttons["Swift"].firstMatch
+        swift.tap()
+        settle(2.5)
+        openTabs()
+        swift.swipeLeft(velocity: .slow)
+        settle()
+        let close = app.collectionViews.buttons.matching(NSPredicate(format: "label == 'Close'")).firstMatch
+        if close.exists { close.tap() }
+        settle()
+        check(swift.exists, "closing took a kept tab out of the list")
+        shot("closed-kept")
+        swift.press(forDuration: 1)
+        wait(app.buttons["Close and Remove from Sidebar"])
+        check(!app.buttons["Close Tab"].exists, "a closed tab still offers to close")
+        shot("kept-menu")
+        app.buttons["Close and Remove from Sidebar"].tap()
+        until("the tab is still there") { !swift.exists }
+        until("the list that went up isn’t right", 30) {
+            guard let f = self.phoneFiles.first, let text = try? String(contentsOf: f, encoding: .utf8) else { return false }
+            return !text.contains("swift.org") && text.contains("github.com") && text.contains("Trips")
+        }
+        app.buttons["Trips"].firstMatch.press(forDuration: 1)
+        wait(app.buttons["Delete Folder (keep tabs)"])
+        shot("folder-menu")
+        app.buttons["Delete Folder (keep tabs)"].tap()
+        until("the folder’s tabs are gone") { !self.app.buttons["Trips"].exists && self.app.buttons["Kyoto"].exists }
+    }
+
     func testReorderTiles() throws {
         try start("tiles")
         let wikipedia = app.buttons["Wikipedia"], github = app.buttons["GitHub"]

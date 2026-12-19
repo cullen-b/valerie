@@ -49,8 +49,7 @@ struct RoundTripTests {
         var phone = BrowserState()
         let config = AppConfig(yaml: reading.config!)
         phone.reconcile(with: config)
-        phone.trackChanges(now: 1)
-        phone.joinRemote(reading.devices)
+        phone.applyRemote(reading.devices)
         #expect(config.theme(forSpace: "Personal", at: 0).accent == RGB(hex: "#ff9a4c"))
         #expect(phone.syncTree(phone.spaces[0].pinned) == reading.devices[0].spaces[0].tree)
         #expect(phone.favorites.count == 1)
@@ -58,7 +57,7 @@ struct RoundTripTests {
         // The phone pins a page; its file then carries the newest tree.
         let page = phone.open("https://pinned-on-phone.example.com/", title: "Pinned", in: 0)
         phone.move(page, to: .pinned, in: 0)
-        let changed = phone.trackChanges(now: 1_765_009_000)
+        let changed = phone.trackChanges()
         #expect(changed)
         let me = phone.deviceTabs(name: "Phone", id: "ba9876543210", now: 1_765_009_000)
         #expect(try await again.publish(me, after: reading, encrypted: true))

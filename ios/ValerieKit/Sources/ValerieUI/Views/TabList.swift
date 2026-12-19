@@ -150,19 +150,20 @@ final class TabList: UICollectionView {
     }
 
     private func swipe(_ path: IndexPath) -> UISwipeActionsConfiguration? {
-        guard let row = row(at: path), row.folderOpen == nil else { return nil }
-        let close = UIContextualAction(style: .destructive, title: "Close") { [weak self] _, _, done in
+        guard let row = row(at: path), row.folderOpen == nil, browser.canClose(row.id) else { return nil }
+        let saved = browser.state.isSaved(row.id)
+        let close = UIContextualAction(style: saved ? .normal : .destructive, title: "Close") { [weak self] _, _, done in
             done(true)
             self?.browser.close(row.id)
         }
-        close.image = UIImage(systemName: "xmark")
+        close.image = UIImage(systemName: saved ? "minus" : "xmark")
         close.backgroundColor = UIColor(look.accent)
         return UISwipeActionsConfiguration(actions: [close])
     }
 
     /// Whether a sideways swipe starting here belongs to a row (to close it) rather than to the space pager.
     func rowTakesSwipe(at point: CGPoint) -> Bool {
-        indexPathForItem(at: point).flatMap { row(at: $0) }.map { $0.folderOpen == nil } ?? false
+        indexPathForItem(at: point).flatMap { row(at: $0) }.map { $0.folderOpen == nil && browser.canClose($0.id) } ?? false
     }
 }
 

@@ -65,8 +65,30 @@ struct StateTests {
         #expect(BrowserState.ids(in: s.spaces[1].pinned) == [b, a], "a folder can't be a Today tab")
         s.rename(a, to: " Alpha ")
         #expect(s.tabs[a]?.displayTitle == "Alpha")
+        s.close(a)
         s.close(folder)
-        #expect(s.tabs[a] == nil && s.closed.count == 2)
+        #expect(BrowserState.ids(in: s.spaces[1].pinned) == [b, a], "closing never takes a saved tab or a folder away")
+        s.deleteFolder(folder)
+        #expect(s.spaces[1].pinned == [.tab(b), .tab(a)] && s.closed.isEmpty)
+        s.remove(a)
+        #expect(s.tabs[a] == nil && s.spaces[1].pinned == [.tab(b)] && s.closed.count == 1)
+    }
+
+    @Test func closingASavedTabSendsItHome() {
+        var s = samplePhone()
+        let today = s.spaces[0].today[0], pinned = BrowserState.ids(in: s.spaces[0].pinned)[0]
+        s.activate(pinned)
+        s.tabs[pinned]?.url = "https://elsewhere.example.com/"
+        s.makeSplit(pinned, today)
+        s.close(pinned, homeTitle: "New")
+        #expect(s.tabs[pinned]?.url == "https://new.example.com/" && s.tabs[pinned]?.title == "New")
+        #expect(s.spaces[0].active == today && s.spaces[0].splits.isEmpty && s.closed.isEmpty)
+        s.tabs[pinned]?.url = "https://elsewhere.example.com/"
+        s.close(pinned, goesHome: false)
+        #expect(s.tabs[pinned]?.url == "https://elsewhere.example.com/")
+        s.move(pinned, to: .favorites, in: 0)
+        s.close(pinned)
+        #expect(s.favorites == [pinned])
     }
 
     @Test func closingReopeningAndArchiving() {
@@ -102,26 +124,32 @@ struct StateTests {
 
     @Test func onlyRealEditsCount() {
         var s = samplePhone()
-        let t = s.spaces[0].pinnedModified
+        s.applyRemote([PhoneEdits.mac([node("New")], modified: 50)])
+        #expect(s.spaces[0].pinnedModified == 50)
         let pinned = BrowserState.ids(in: s.spaces[0].pinned)[0]
         s.tabs[pinned]?.title = "Another title"
         s.tabs[pinned]?.url = "https://elsewhere.example.com/"
-        var changed = s.trackChanges(now: t + 10)
-        #expect(!changed && s.spaces[0].pinnedModified == t)
+        var changed = s.trackChanges()
+        #expect(!changed && s.spaces[0].pinnedModified == 50)
         s.rename(pinned, to: "Mine")
-        changed = s.trackChanges(now: t + 10)
-        #expect(changed && s.spaces[0].pinnedModified == t + 10)
+        changed = s.trackChanges()
+        #expect(changed && s.spaces[0].pinnedModified == 51)
+        // Another edit while the first is on its way up needs a number of its own, or the Mac would skip it.
+        let sent = s.deviceTabs(name: "a", id: "a")
+        s.rename(pinned, to: "Ours")
+        s.published(sent)
+        #expect(s.spaces[0].pinnedModified == 52)
     }
 
     @Test func twoPhonesShareTheMobileSpace() {
         let a = samplePhone()
         var b = BrowserState()
         b.reconcile(with: .standard)
-        b.trackChanges(now: 1)
+        b.trackChanges()
         var edited = a
         let site = edited.open("https://tile.example.com/", in: 3)
         edited.move(site, to: .pinned, in: 3, at: 0)
-        edited.trackChanges(now: 1_765_001_000)
+        edited.trackChanges()
         b.applyRemote([a.deviceTabs(name: "a", id: "a"), edited.deviceTabs(name: "c", id: "c")])
         #expect(b.syncTree(b.spaces[3].pinned) == edited.syncTree(edited.spaces[3].pinned) && b.spaces[3].pinned.count == 7)
     }
@@ -129,10 +157,10 @@ struct StateTests {
     @Test func aNewPhoneJoinsInsteadOfReplacing() {
         var phone = samplePhone()
         let mac = DeviceTabs(device: "Mac", id: "m", updated: 9, spaces: [SyncedSpace(name: "Personal", tree: [node("Mail"), node("New")], kept: [node("Docs")], modified: 50)])
-        phone.joinRemote([mac])
+        phone.applyRemote([mac])
         #expect(phone.syncTree(phone.spaces[0].pinned).count == 2, "the same site isn't added twice")
         var other = samplePhone()
-        other.joinRemote([DeviceTabs(device: "Mac", id: "m", updated: 9, spaces: [SyncedSpace(name: "Personal", tree: [node("Mail")], modified: 50)])])
+        other.applyRemote([DeviceTabs(device: "Mac", id: "m", updated: 9, spaces: [SyncedSpace(name: "Personal", tree: [node("Mail")], modified: 50)])])
         #expect(BrowserState.ids(in: other.spaces[0].pinned).compactMap { other.tabs[$0]?.url } == ["https://mail.example.com/", "https://new.example.com/"])
         #expect(other.spaces[0].pinnedModified > 50, "and the Mac takes the joined list")
     }

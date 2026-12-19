@@ -1,0 +1,4428 @@
+[
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 900,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 1000,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 900,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 1000,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "closing pinned, kept and favorite tabs keeps them on the Mac",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 900,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 1000,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "Mail",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "title" : "News",
+              "url" : "https://news.example.com/"
+            },
+            {
+              "title" : "Blog",
+              "url" : "https://blog.example.com/"
+            },
+            {
+              "title" : "Docs",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  },
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+
+      ],
+      "favorites_modified" : 901,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 1001,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 900,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 1000,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "removing a saved tab takes away that one only",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+
+      ],
+      "favorites_modified" : 901,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 1001,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "Mail",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "title" : "Blog",
+              "url" : "https://blog.example.com/"
+            },
+            {
+              "title" : "Docs",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  },
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Maps",
+          "type" : "tab",
+          "url" : "https://maps.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Radio",
+          "type" : "tab",
+          "url" : "https://radio.example.com/"
+        }
+      ],
+      "favorites_modified" : 2101,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Five",
+              "type" : "tab",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "modified" : 2001,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "One",
+              "type" : "tab",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Two",
+              "type" : "tab",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Three",
+                  "type" : "tab",
+                  "url" : "https://three.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Four",
+              "type" : "tab",
+              "url" : "https://four.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Radio",
+          "type" : "tab",
+          "url" : "https://radio.example.com/"
+        }
+      ],
+      "favorites_modified" : 2100,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Five",
+              "type" : "tab",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "modified" : 2000,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "One",
+              "type" : "tab",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Two",
+              "type" : "tab",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Three",
+                  "type" : "tab",
+                  "url" : "https://three.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Four",
+              "type" : "tab",
+              "url" : "https://four.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "an old phone's edits join the Mac's newer pins",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Maps",
+          "type" : "tab",
+          "url" : "https://maps.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Radio",
+          "type" : "tab",
+          "url" : "https://radio.example.com/"
+        }
+      ],
+      "favorites_modified" : 2101,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Five",
+              "type" : "tab",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "modified" : 2001,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "One",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "title" : "Mail",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "title" : "Two",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "title" : "News",
+              "url" : "https://news.example.com/"
+            },
+            {
+              "title" : "Three",
+              "url" : "https://three.example.com/"
+            },
+            {
+              "title" : "Blog",
+              "url" : "https://blog.example.com/"
+            },
+            {
+              "title" : "Trip",
+              "url" : "https://trip.example.com/"
+            },
+            {
+              "title" : "Four",
+              "url" : "https://four.example.com/"
+            },
+            {
+              "title" : "Five",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "One",
+              "type" : "tab",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Two",
+              "type" : "tab",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Three",
+                  "type" : "tab",
+                  "url" : "https://three.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Four",
+              "type" : "tab",
+              "url" : "https://four.example.com/"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  },
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Radio",
+          "type" : "tab",
+          "url" : "https://radio.example.com/"
+        }
+      ],
+      "favorites_modified" : 2100,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Five",
+              "type" : "tab",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "modified" : 2000,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "One",
+              "type" : "tab",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Two",
+              "type" : "tab",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Three",
+                  "type" : "tab",
+                  "url" : "https://three.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Four",
+              "type" : "tab",
+              "url" : "https://four.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Radio",
+          "type" : "tab",
+          "url" : "https://radio.example.com/"
+        }
+      ],
+      "favorites_modified" : 2100,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Five",
+              "type" : "tab",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "modified" : 2000,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "One",
+              "type" : "tab",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Two",
+              "type" : "tab",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Three",
+                  "type" : "tab",
+                  "url" : "https://three.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Four",
+              "type" : "tab",
+              "url" : "https://four.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "the phone is back online before the Mac",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 900,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 1001,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "Mail",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "title" : "News",
+              "url" : "https://news.example.com/"
+            },
+            {
+              "title" : "Blog",
+              "url" : "https://blog.example.com/"
+            },
+            {
+              "title" : "Trip",
+              "url" : "https://trip.example.com/"
+            },
+            {
+              "title" : "Docs",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  },
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Radio",
+          "type" : "tab",
+          "url" : "https://radio.example.com/"
+        }
+      ],
+      "favorites_modified" : 2100,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Five",
+              "type" : "tab",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "modified" : 2001,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "One",
+              "type" : "tab",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Two",
+              "type" : "tab",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Three",
+                  "type" : "tab",
+                  "url" : "https://three.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Four",
+              "type" : "tab",
+              "url" : "https://four.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Radio",
+          "type" : "tab",
+          "url" : "https://radio.example.com/"
+        }
+      ],
+      "favorites_modified" : 2100,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Five",
+              "type" : "tab",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "modified" : 2000,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "One",
+              "type" : "tab",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Two",
+              "type" : "tab",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Three",
+                  "type" : "tab",
+                  "url" : "https://three.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Four",
+              "type" : "tab",
+              "url" : "https://four.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "and adds its pin once the Mac is back too",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Radio",
+          "type" : "tab",
+          "url" : "https://radio.example.com/"
+        }
+      ],
+      "favorites_modified" : 2100,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Five",
+              "type" : "tab",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "modified" : 2001,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "One",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "title" : "Mail",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "title" : "Two",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "title" : "News",
+              "url" : "https://news.example.com/"
+            },
+            {
+              "title" : "Three",
+              "url" : "https://three.example.com/"
+            },
+            {
+              "title" : "Blog",
+              "url" : "https://blog.example.com/"
+            },
+            {
+              "title" : "Trip",
+              "url" : "https://trip.example.com/"
+            },
+            {
+              "title" : "Four",
+              "url" : "https://four.example.com/"
+            },
+            {
+              "title" : "Docs",
+              "url" : "https://docs.example.com/"
+            },
+            {
+              "title" : "Five",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "One",
+              "type" : "tab",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Two",
+              "type" : "tab",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Three",
+                  "type" : "tab",
+                  "url" : "https://three.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Four",
+              "type" : "tab",
+              "url" : "https://four.example.com/"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  },
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Radio",
+          "type" : "tab",
+          "url" : "https://radio.example.com/"
+        }
+      ],
+      "favorites_modified" : 2100,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Five",
+              "type" : "tab",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "modified" : 2001,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "One",
+              "type" : "tab",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            },
+            {
+              "custom_title" : "Post",
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Two",
+              "type" : "tab",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "Three",
+                  "type" : "tab",
+                  "url" : "https://three.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Four",
+              "type" : "tab",
+              "url" : "https://four.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Radio",
+          "type" : "tab",
+          "url" : "https://radio.example.com/"
+        }
+      ],
+      "favorites_modified" : 2100,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Five",
+              "type" : "tab",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "modified" : 2000,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "One",
+              "type" : "tab",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Two",
+              "type" : "tab",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Three",
+                  "type" : "tab",
+                  "url" : "https://three.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Four",
+              "type" : "tab",
+              "url" : "https://four.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "a folder removed on the phone stays for what the Mac put in it",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Radio",
+          "type" : "tab",
+          "url" : "https://radio.example.com/"
+        }
+      ],
+      "favorites_modified" : 2100,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Five",
+              "type" : "tab",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "modified" : 2001,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "One",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "title" : "Docs",
+              "url" : "https://docs.example.com/"
+            },
+            {
+              "title" : "Post",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "title" : "Two",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "title" : "Three",
+              "url" : "https://three.example.com/"
+            },
+            {
+              "title" : "Four",
+              "url" : "https://four.example.com/"
+            },
+            {
+              "title" : "Five",
+              "url" : "https://five.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "One",
+              "type" : "tab",
+              "url" : "https://one.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            },
+            {
+              "custom_title" : "Post",
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Two",
+              "type" : "tab",
+              "url" : "https://two.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "Three",
+                  "type" : "tab",
+                  "url" : "https://three.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Four",
+              "type" : "tab",
+              "url" : "https://four.example.com/"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  },
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 0,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 0,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 0,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 0,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "a phone that has seen no other device never overrides one",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+
+      ],
+      "favorites_modified" : 0,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "Trip",
+              "url" : "https://trip.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  },
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 0,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 1,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 0,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 0,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "a phone with pins joins a Mac whose pins have no time",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 0,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 1,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "Mail",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "title" : "News",
+              "url" : "https://news.example.com/"
+            },
+            {
+              "title" : "Blog",
+              "url" : "https://blog.example.com/"
+            },
+            {
+              "title" : "Trip",
+              "url" : "https://trip.example.com/"
+            },
+            {
+              "title" : "Docs",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  },
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 0,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 0,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 0,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 0,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "an empty phone takes pins that have no time",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 0,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 0,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "Mail",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "title" : "News",
+              "url" : "https://news.example.com/"
+            },
+            {
+              "title" : "Blog",
+              "url" : "https://blog.example.com/"
+            },
+            {
+              "title" : "Docs",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  },
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Maps",
+          "type" : "tab",
+          "url" : "https://maps.example.com/"
+        }
+      ],
+      "favorites_modified" : 1,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 1,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 0,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 0,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "its first edit adds to pins that have no time",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        },
+        {
+          "custom_title" : null,
+          "title" : "Maps",
+          "type" : "tab",
+          "url" : "https://maps.example.com/"
+        }
+      ],
+      "favorites_modified" : 1,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 1,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "Mail",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "title" : "News",
+              "url" : "https://news.example.com/"
+            },
+            {
+              "title" : "Blog",
+              "url" : "https://blog.example.com/"
+            },
+            {
+              "title" : "Trip",
+              "url" : "https://trip.example.com/"
+            },
+            {
+              "title" : "Docs",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  },
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 0,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 1,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 0,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 0,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "pins without a time that turn up later count too",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 0,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 1,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "Mail",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "title" : "News",
+              "url" : "https://news.example.com/"
+            },
+            {
+              "title" : "Blog",
+              "url" : "https://blog.example.com/"
+            },
+            {
+              "title" : "Trip",
+              "url" : "https://trip.example.com/"
+            },
+            {
+              "title" : "Docs",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  },
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+
+      ],
+      "favorites_modified" : 3000,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+
+          ],
+          "modified" : 3000,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+
+      ],
+      "favorites_modified" : 3000,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+
+          ],
+          "modified" : 3000,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "connecting to the same repo again brings nothing back",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+
+      ],
+      "favorites_modified" : 3000,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+
+          ],
+          "modified" : 3000,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "Mail",
+              "url" : "https://mail.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  },
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+
+      ],
+      "favorites_modified" : 3000,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+
+          ],
+          "modified" : 3001,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+
+      ],
+      "favorites_modified" : 3000,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+
+          ],
+          "modified" : 3000,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "connecting again keeps an edit that wasn't sent yet",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+
+      ],
+      "favorites_modified" : 3000,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+
+          ],
+          "modified" : 3001,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "Mail",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "title" : "Trip",
+              "url" : "https://trip.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Trip",
+              "type" : "tab",
+              "url" : "https://trip.example.com/"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  },
+  {
+    "expected" : {
+      "device" : "Mac",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 1,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 4001,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Work",
+              "type" : "tab",
+              "url" : "https://work.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "mac" : {
+      "device" : "Mac",
+      "favorites" : [
+
+      ],
+      "favorites_modified" : 0,
+      "id" : "mac",
+      "spaces" : [
+        {
+          "kept" : [
+
+          ],
+          "modified" : 4000,
+          "name" : "Personal",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Work",
+              "type" : "tab",
+              "url" : "https://work.example.com/"
+            }
+          ]
+        }
+      ],
+      "updated" : 1
+    },
+    "name" : "another repo is met for the first time: the phone's tabs join",
+    "phone" : {
+      "device" : "Phone",
+      "favorites" : [
+        {
+          "custom_title" : null,
+          "title" : "Music",
+          "type" : "tab",
+          "url" : "https://music.example.com/"
+        }
+      ],
+      "favorites_modified" : 1,
+      "id" : "phone",
+      "mobile" : {
+        "kept" : [
+
+        ],
+        "modified" : 0,
+        "name" : "Mobile",
+        "pinned" : [
+
+        ],
+        "tabs" : [
+
+        ],
+        "tree" : [
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://mail.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://calendar.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://maps.google.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.youtube.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://www.reddit.com"
+          },
+          {
+            "custom_title" : null,
+            "title" : "",
+            "type" : "tab",
+            "url" : "https://en.wikipedia.org"
+          }
+        ]
+      },
+      "spaces" : [
+        {
+          "kept" : [
+            {
+              "custom_title" : null,
+              "title" : "Docs",
+              "type" : "tab",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "modified" : 4001,
+          "name" : "Personal",
+          "pinned" : [
+            {
+              "title" : "Work",
+              "url" : "https://work.example.com/"
+            },
+            {
+              "title" : "Mail",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "title" : "News",
+              "url" : "https://news.example.com/"
+            },
+            {
+              "title" : "Blog",
+              "url" : "https://blog.example.com/"
+            },
+            {
+              "title" : "Docs",
+              "url" : "https://docs.example.com/"
+            }
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+            {
+              "custom_title" : null,
+              "title" : "Work",
+              "type" : "tab",
+              "url" : "https://work.example.com/"
+            },
+            {
+              "custom_title" : null,
+              "title" : "Mail",
+              "type" : "tab",
+              "url" : "https://mail.example.com/"
+            },
+            {
+              "children" : [
+                {
+                  "custom_title" : null,
+                  "title" : "News",
+                  "type" : "tab",
+                  "url" : "https://news.example.com/"
+                },
+                {
+                  "custom_title" : null,
+                  "title" : "Blog",
+                  "type" : "tab",
+                  "url" : "https://blog.example.com/"
+                }
+              ],
+              "name" : "Reading",
+              "type" : "folder"
+            }
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "School",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Work",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        },
+        {
+          "kept" : [
+
+          ],
+          "modified" : 0,
+          "name" : "Mobile",
+          "pinned" : [
+
+          ],
+          "tabs" : [
+
+          ],
+          "tree" : [
+
+          ]
+        }
+      ],
+      "updated" : 1
+    }
+  }
+]

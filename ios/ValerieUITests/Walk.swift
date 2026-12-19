@@ -9,7 +9,16 @@ import XCTest
     var app: XCUIApplication!
     let env = ProcessInfo.processInfo.environment
 
-    override func setUp() async throws { continueAfterFailure = false }
+    override func setUp() async throws {
+        continueAfterFailure = false
+        for f in phoneFiles { try? FileManager.default.removeItem(at: f) }
+    }
+
+    /// What phones wrote to the demo sync folder (its computer's file starts with 0123).
+    var phoneFiles: [URL] {
+        let folder = env["SYNC"].map { URL(filePath: $0).appending(path: "devices") }
+        return folder.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }?.filter { !$0.lastPathComponent.hasPrefix("0123456789ab") } ?? []
+    }
 
     func launch(_ profile: String, fresh: Bool = true, welcomed: Bool = true, synced: Bool = true, open: [String] = [], arguments: [String] = []) throws {
         app = XCUIApplication()

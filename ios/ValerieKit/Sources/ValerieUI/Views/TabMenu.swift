@@ -25,7 +25,8 @@ extension Browser {
         guard let tab = state.tabs[id] else {
             return [MenuEntry(title: "Rename", symbol: "pencil") { self.renaming = id },
                     MenuEntry(title: "Move to…", symbol: "arrow.up.arrow.down", children: nudges(id) + spacesToMove(id, place)),
-                    MenuEntry(title: "Close Folder and Its Tabs", symbol: "xmark", destructive: true) { withAnimation(Motion.move) { self.close(id) } }]
+                    MenuEntry(title: "Delete Folder (keep tabs)", symbol: "folder.badge.minus") { withAnimation(Motion.move) { self.edit { $0.deleteFolder(id) } } },
+                    MenuEntry(title: "Delete Folder and Its Tabs", symbol: "trash", destructive: true) { withAnimation(Motion.move) { self.remove(id) } }]
         }
         var out: [MenuEntry] = []
         if let saved = tab.pinnedURL, saved != tab.url {
@@ -47,7 +48,9 @@ extension Browser {
             out.append(MenuEntry(title: "Open Beside This Page", symbol: "rectangle.split.2x1") { self.split(with: id) })
         }
         out.append(MenuEntry(title: "Copy Link", symbol: "doc.on.doc") { self.copy(tab.url) })
-        out.append(MenuEntry(title: "Close Tab", symbol: "xmark", destructive: true) { withAnimation(Motion.move) { self.close(id) } })
+        let saved = place.section != .today
+        if canClose(id) { out.append(MenuEntry(title: "Close Tab", symbol: saved ? "minus" : "xmark", destructive: !saved) { withAnimation(Motion.move) { self.close(id) } }) }
+        if saved { out.append(MenuEntry(title: "Close and Remove from Sidebar", symbol: "trash", destructive: true) { withAnimation(Motion.move) { self.remove(id) } }) }
         return out
     }
 

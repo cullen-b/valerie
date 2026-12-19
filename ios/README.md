@@ -87,6 +87,14 @@ and `VALERIE_GITHUB_API` (another address for GitHub's API).
 - **Sync** reads the repo that the desktop writes and only ever writes this phone's own `devices/<id>.json.enc`. The key
   comes from iCloud Keychain, or from the passphrase typed once. The first sync joins the phone's tabs with the
   computer's instead of replacing them.
+- **Saved tabs are never lost to an old copy.** A computer takes a space's whole list from the device with the highest
+  `modified`. So the phone remembers the list it last got, repeats its own edits on any newer one before it sends it
+  (`ValerieCore/Replay.swift`), and numbers its edit one above that list instead of using the time. An edit made on a
+  computer in the meantime is then always the newer one. Until the phone has seen another device's list of a space, it
+  sends its own with 0, which never replaces anything.
+- **Closing and removing** are different things, as on the computer. Closing a pinned, kept or favorite tab (also when a page
+  or a download does it) puts its page away and leaves the tab where it is. "Close and Remove from Sidebar", "Unpin" and
+  "Delete Folder and Its Tabs" in the menu are the only ways to take one out, and they do so on every device.
 - **The Mobile space** is in an extra `mobile` field that computers ignore, so it's shared between phones and never
   shows up as a space on a computer. Its open tabs do appear in the computer's command bar.
 - **The privacy manifest** (`Valerie/PrivacyInfo.xcprivacy`) says that nothing is tracked or collected. Its one entry, reading

@@ -9,8 +9,6 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     public var searchEngine = ""
     /// The sync repo as "owner/name"; nil = sync off.
     public var repo: String?
-    /// Whether this phone has merged with that repo before (the first time joins instead of replacing).
-    public var joined = false
     public var lastSync: Int?
     public var welcomed = false
     /// Whether you left the sidebar showing, for a "wide" and a "tall" window; empty = as the settings start it.

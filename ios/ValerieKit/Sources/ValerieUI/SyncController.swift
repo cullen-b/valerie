@@ -25,6 +25,8 @@ import ValerieCore
         connectIfPossible()
     }
 
+    /// Which repo the state was merged with. GitHub's names ignore case.
+    private var place: String { folder?.path ?? browser.device.repo?.lowercased() ?? "" }
     var repo: String? { folder?.lastPathComponent ?? browser.device.repo }
     var isOn: Bool { engine != nil }
     var deviceName: String { browser.device.name.isEmpty ? UIDevice.current.name : browser.device.name }
@@ -47,9 +49,9 @@ import ValerieCore
     }
 
     func connect(token: String, repo: String) async {
+        await running?.value
         keychain.set(Keychain.githubService, Self.account, token, synced: false)
         browser.device.repo = repo
-        browser.device.joined = false
         connectIfPossible()
         await run()
     }
@@ -57,7 +59,6 @@ import ValerieCore
     func disconnect() {
         keychain.set(Keychain.githubService, Self.account, nil, synced: false)
         browser.device.repo = nil
-        browser.device.joined = false
         waiting?.cancel()
         engine = nil
         status = .off
@@ -102,13 +103,13 @@ import ValerieCore
         status = .working
         do {
             let found = try await engine.read()
+            // Turned off, or moved to another repo, while this was on its way.
+            guard engine === self.engine else { return }
             keyFile = found.keyFile
-            let first = !browser.device.joined
-            browser.applied(config: found.config, devices: found.devices, joins: first && !found.locked)
+            browser.applied(config: found.config, devices: found.devices, from: place, locked: found.locked)
             guard !found.locked else { return status = .locked }
-            if first { browser.device.joined = true }
             let me = browser.state.deviceTabs(name: deviceName, id: browser.device.id)
-            try await engine.publish(me, after: found, encrypted: browser.config.syncEncrypted)
+            if try await engine.publish(me, after: found, encrypted: browser.config.syncEncrypted) { browser.published(me) }
             browser.device.lastSync = BrowserState.now()
             status = .idle
         } catch is CancellationError {

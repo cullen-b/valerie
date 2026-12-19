@@ -45,9 +45,12 @@ public struct Space: Codable, Sendable, Equatable {
     public var active: TabID?
     /// Tabs shown side by side, left to right, as on the desktop.
     public var splits: [[TabID]] = []
-    /// Last edit of the pinned and kept trees (0 = never edited here, so it never overrides another device).
+    /// The number of the last edit of the pinned and kept trees (0 = never edited, so it never overrides another device).
     public var pinnedModified = 0
     public var pinnedHash: String?
+    /// The newest tree that another device had at the last sync, and the one this phone sent since.
+    public var synced: SavedCopy?
+    public var sent: SavedCopy?
 
     public init(name: String, kind: Kind = .shared) { (self.name, self.kind) = (name, kind) }
 
@@ -70,6 +73,10 @@ public struct BrowserState: Codable, Sendable, Equatable {
     public var favorites: [TabID] = []
     public var favoritesModified = 0
     public var favoritesHash: String?
+    public var favoritesSynced: SavedCopy?
+    public var favoritesSent: SavedCopy?
+    /// The repo that the `synced` trees came from; another repo starts without them.
+    public var syncedWith: String?
     /// Closed and archived tabs, newest first.
     public var closed: [ClosedTab] = []
     /// The order you dragged the spaces into on this device, by name. Empty = the order in the settings.
@@ -235,22 +242,52 @@ public struct BrowserState: Codable, Sendable, Equatable {
         }
     }
 
-    /// Takes a tab (or a whole folder) away. Closed tabs can be reopened; private ones are forgotten.
-    public mutating func close(_ id: TabID) {
+    public func isSaved(_ id: TabID) -> Bool {
+        favorites.contains(id) || spaces.contains { Self.find(id, in: $0.pinned) ?? Self.find(id, in: $0.kept) != nil }
+    }
+
+    /// Takes a tab off the screen: the one used last in Today comes up instead.
+    private mutating func leave(_ id: TabID) {
         for i in spaces.indices {
-            let saved = Self.find(id, in: spaces[i].pinned) ?? Self.find(id, in: spaces[i].kept)
-            let gone = saved.map { Self.ids(in: [$0]) } ?? (spaces[i].today.contains(id) || spaces[i].active == id ? [id] : [])
-            for t in gone {
-                if spaces[i].active == t {
-                    let rest = spaces[i].today.filter { !gone.contains($0) }
-                    spaces[i].active = rest.max { (tabs[$0]?.lastActive ?? 0) < (tabs[$1]?.lastActive ?? 0) }
-                }
-                spaces[i].splits.removeAll { $0.contains(t) }
-                if spaces[i].kind != .private, let tab = tabs[t] { remember(tab, space: spaces[i].name) }
+            if spaces[i].active == id {
+                let rest = spaces[i].today.filter { $0 != id }
+                spaces[i].active = rest.max { (tabs[$0]?.lastActive ?? 0) < (tabs[$1]?.lastActive ?? 0) }
             }
+            spaces[i].splits.removeAll { $0.contains(id) }
+        }
+    }
+
+    /// Closes a tab. As on the desktop, a saved one (pinned, kept or a favorite) stays in its list and goes back to the
+    /// address it was saved with (`goesHome`); folders don't close.
+    public mutating func close(_ id: TabID, goesHome: Bool = true, homeTitle: String? = nil) {
+        guard isSaved(id) else { return remove(id) }
+        guard let tab = tabs[id] else { return }
+        leave(id)
+        if goesHome, let home = tab.pinnedURL, home != tab.url {
+            tabs[id]?.url = home
+            tabs[id]?.title = homeTitle ?? Routing.site(home)
+        }
+    }
+
+    /// Takes a tab, or a folder with everything in it, out of its list, on every device. Only for an action that says so.
+    /// Tabs can be reopened; private ones are forgotten.
+    public mutating func remove(_ id: TabID) {
+        let folder = spaces.lazy.compactMap { Self.find(id, in: $0.pinned) ?? Self.find(id, in: $0.kept) }.first
+        for t in folder.map({ Self.ids(in: [$0]) }) ?? [id] {
+            if let tab = tabs[t], let p = place(of: t), spaces[p.space].kind != .private { remember(tab, space: spaces[p.space].name) }
+            leave(t)
         }
         detach(id)
         dropUnusedTabs()
+    }
+
+    /// Takes a folder away and keeps its tabs, at the end of the same list (`delete_folder` on the desktop).
+    public mutating func deleteFolder(_ id: TabID) {
+        func out(_ nodes: [Node]) -> [Node] {
+            guard case .folder(_, _, _, let inside)? = Self.find(id, in: nodes) else { return nodes }
+            return Self.removing(id, from: nodes) + inside
+        }
+        for i in spaces.indices { (spaces[i].pinned, spaces[i].kept) = (out(spaces[i].pinned), out(spaces[i].kept)) }
     }
 
     private mutating func remember(_ tab: Tab, space: String) {

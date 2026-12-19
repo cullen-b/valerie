@@ -173,7 +173,7 @@ import WebKit
         store.save(history, "history.json")
     }
 
-    func applied(config yaml: String?, devices: [DeviceTabs], joins: Bool) {
+    func applied(config yaml: String?, devices: [DeviceTabs], from repo: String, locked: Bool) {
         if let yaml, yaml != store.text("config.yaml") {
             store.write(Data(yaml.utf8), "config.yaml")
             let next = AppConfig(yaml: yaml)
@@ -186,14 +186,20 @@ import WebKit
             self.devices = devices
             store.save(devices, "devices.json")
         }
-        var s = state, gone: [TabID] = []
-        s.trackChanges()
-        gone = joins ? s.joinRemote(devices) : s.applyRemote(devices)
+        // Without the key there's nothing to read yet, which isn't the same as nothing being there.
+        guard !locked else { return }
+        var s = state
+        let gone = s.applyRemote(devices, from: repo)
         if s != state {
             state = s
             save()
         }
         gone.forEach(forget)
+    }
+
+    func published(_ file: DeviceTabs) {
+        state.published(file)
+        save()
     }
 
     @discardableResult
@@ -272,14 +278,29 @@ import WebKit
         Log.line("speed", "tab switch \((ContinuousClock.now - s.at).milliseconds) ms (\(s.live ? "loaded" : "from its picture"))")
     }
 
+    /// A saved tab only closes its page; taking it out of the list is `remove`.
     func close(_ id: TabID) {
-        let gone = state.folderName(id) == nil ? [id] : state.spaces.flatMap { s in
-            [BrowserState.find(id, in: s.pinned), BrowserState.find(id, in: s.kept)].compactMap { $0 }.flatMap { BrowserState.ids(in: [$0]) }
-        }
-        edit { $0.close(id) }
-        gone.forEach(forget)
+        let home = state.tabs[id]?.pinnedURL, goesHome = config.closedTabGoesHome
+        let title = home.flatMap { h in history.entries.first { $0.url == h && !$0.title.isEmpty }?.title }
+        edit { $0.close(id, goesHome: goesHome, homeTitle: title) }
+        if state.tabs[id] == nil || goesHome { unload(id) } else { putAway(id) }
         Haptic.tap(config.mobile.haptics, .soft)
         endPrivateIfEmpty()
+        arrived()
+    }
+
+    /// Whether closing would do anything: a saved tab that rests at its own address is closed already.
+    func canClose(_ id: TabID) -> Bool {
+        guard state.isSaved(id), let t = state.tabs[id] else { return state.tabs[id] != nil }
+        return pages[id] != nil || activeTab == id || t.pinnedURL.map { $0 != t.url } == true
+    }
+
+    /// Takes a saved tab, or a folder with its tabs, out of the list here and on your other devices.
+    func remove(_ id: TabID) {
+        let before = Set(state.tabs.keys)
+        edit { $0.remove(id) }
+        before.subtracting(state.tabs.keys).forEach(forget)
+        Haptic.tap(config.mobile.haptics, .soft)
         arrived()
     }
 
@@ -516,7 +537,11 @@ import WebKit
     }
 
     private func forget(_ id: TabID) {
-        guard state.tabs[id] == nil else { return }
+        if state.tabs[id] == nil { unload(id) }
+    }
+
+    /// Drops the page and what was kept of it, so the tab starts fresh the next time.
+    private func unload(_ id: TabID) {
         pages[id]?.web.stopLoading()
         pages[id] = nil
         recent.removeAll { $0 == id }
