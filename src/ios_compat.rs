@@ -103,6 +103,9 @@ fn merges_like_the_phone() {
 struct PhoneEdit {
     name: String,
     mac: DeviceTabs,
+    /// What other computers have in the repo beside the phone's file.
+    #[serde(default)]
+    others: Vec<DeviceTabs>,
     phone: DeviceTabs,
     expected: DeviceTabs,
 }
@@ -139,7 +142,7 @@ fn mac(d: &DeviceTabs) -> State {
 }
 
 /// The files the phone sends after edits made while it was offline, closed tabs, moves between spaces, spaces renamed or
-/// deleted here, or a new sign-in (PhoneEditTests.swift writes them): none of them may cost this Mac a saved tab that
+/// deleted here, a new sign-in or an old backup, also with a second computer (PhoneEditTests.swift writes them): none of them may cost this Mac a saved tab that
 /// nobody removed.
 #[test]
 fn keeps_saved_tabs_when_the_phone_edits() {
@@ -147,7 +150,7 @@ fn keeps_saved_tabs_when_the_phone_edits() {
     assert!(cases.len() >= 20);
     for c in cases {
         let mut s = mac(&c.mac);
-        s.apply_remote(std::slice::from_ref(&c.phone));
+        s.apply_remote(&[c.others, vec![c.phone]].concat());
         assert_eq!(lists(&s), lists_of(&c.expected), "{}", c.name);
         assert!(!s.track_changes(), "{}: taking the phone's list isn't an edit of the Mac's own", c.name);
     }
@@ -161,11 +164,13 @@ struct PhoneMove {
     mac_edits: DeviceTabs,
     mac_after: DeviceTabs,
     phone_repeats: DeviceTabs,
+    mac_takes: DeviceTabs,
+    phone_settles: DeviceTabs,
     end: DeviceTabs,
 }
 
 /// The phone moves a tab from Work to Personal while this Mac sleeps. The Mac wakes and pins something in Personal before its
-/// first sync, so it takes the phone's Work without the tab and keeps its own Personal. The phone then sends the tab again.
+/// first sync, so it keeps its own Personal. The tab stays in Work until the phone has seen it in this Mac's Personal.
 #[test]
 fn a_move_on_the_phone_survives_a_mac_that_slept() {
     let mut m: PhoneMove = json("phone-move.json");
@@ -177,15 +182,17 @@ fn a_move_on_the_phone_survives_a_mac_that_slept() {
     // The Mac stamps its edit with its own clock; the phone's files were made for the time in the fixture.
     let (stamp, then) = (s.spaces[0].pinned_modified, m.mac_edits.spaces[0].modified);
     assert!(stamp > then);
-    for d in [&mut m.mac_edits, &mut m.mac_after, &mut m.phone_repeats, &mut m.end] {
+    for d in [&mut m.mac_edits, &mut m.mac_after, &mut m.phone_repeats, &mut m.mac_takes, &mut m.phone_settles, &mut m.end] {
         for x in d.spaces.iter_mut().filter(|x| x.modified >= then) {
             x.modified = x.modified - then + stamp;
         }
     }
     assert_eq!(lists(&s), lists_of(&m.mac_edits));
     s.apply_remote(std::slice::from_ref(&m.phone_moves));
-    assert_eq!(lists(&s), lists_of(&m.mac_after), "for now the tab is only on the phone");
+    assert_eq!(lists(&s), lists_of(&m.mac_after), "the tab is still in Work");
     s.apply_remote(std::slice::from_ref(&m.phone_repeats));
+    assert_eq!(lists(&s), lists_of(&m.mac_takes), "now it's in both");
+    s.apply_remote(std::slice::from_ref(&m.phone_settles));
     assert_eq!(lists(&s), lists_of(&m.end));
 }
 
