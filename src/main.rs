@@ -16,6 +16,8 @@ mod extensions;
 mod ext_more;
 mod chrome_store;
 mod import;
+#[cfg(test)]
+mod ios_compat;
 mod llm_guide;
 mod mcp;
 mod office;
@@ -165,6 +167,18 @@ pub fn config_problems() -> (Vec<String>, usize) {
             }
             if !(16.0..=120.0).contains(&c.sidebar.tab_height) {
                 problems.push(format!("sidebar: tab_height is {}; use a number of pixels from 16 to 120", c.sidebar.tab_height));
+            }
+            if !["first", "last"].contains(&c.mobile.space.position.as_str()) {
+                problems.push(format!("mobile: space.position is {:?}; use first or last", c.mobile.space.position));
+            }
+            if !["auto", "bottom"].contains(&c.mobile.bar.position.as_str()) {
+                problems.push(format!("mobile: bar.position is {:?}; use auto or bottom", c.mobile.bar.position));
+            }
+            if !["shown", "hidden"].contains(&c.mobile.sidebar.as_str()) {
+                problems.push(format!("mobile: sidebar is {:?}; use shown or hidden", c.mobile.sidebar));
+            }
+            if !(1..=20).contains(&c.mobile.live_tabs) {
+                problems.push(format!("mobile: live_tabs is {}; use a number from 1 to 20", c.mobile.live_tabs));
             }
             if !["site", "tab"].contains(&c.tabs.zoom.as_str()) {
                 problems.push(format!("tabs: zoom is {:?}; use site or tab", c.tabs.zoom));
