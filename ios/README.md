@@ -24,6 +24,22 @@ runs on iOS 17 and later. It's built with the iOS 27.1 SDK, and everything newer
 
 To get a newer version later, do step 3 again. Your tabs and sign-in stay.
 
+## TestFlight
+
+Nothing has been uploaded yet, and nothing is until someone runs the last line here. In this order:
+
+1. **The app record.** In [App Store Connect](https://appstoreconnect.apple.com/apps): Apps, +, New App, iOS, bundle ID `dev.valerie.browser`,
+   any SKU, and a name. Names are unique across the whole App Store, so "Valerie" may be taken; the name under the icon
+   on the phone stays "Valerie" whatever you pick.
+2. **Archive**: `ios/scripts/testflight.sh archive`. The build number is the number of commits, so it goes up by itself.
+3. **Upload**: `ios/scripts/testflight.sh upload --yes-upload`. The build is for testers on your own team only
+   (`testFlightInternalTestingOnly`), so Apple doesn't review it first. The first time, Xcode asks Apple for a distribution
+   certificate that Apple keeps ("cloud-managed"), because this Mac has none of its own.
+4. **The encryption question.** App Store Connect asks it for each build before anyone can install it. Valerie encrypts synced
+   tabs with libsodium's XChaCha20-Poly1305 and Argon2id, which are published, standard methods but not the ones built
+   into iOS. The answer is a legal statement, so it's the account owner's to make, and no setting here answers it in advance.
+5. **The tester.** In the app's TestFlight tab, make an internal group with your Apple account in it, then install TestFlight on the phone.
+
 ## Build and run
 
 Open `Valerie.xcodeproj` in Xcode 27.1 or later and run the `Valerie` scheme, or:
@@ -61,7 +77,7 @@ and `VALERIE_GITHUB_API` (another address for GitHub's API).
 | `ValerieKit/Sources/ValerieUI` | The interface and the web views |
 | `Valerie`, `Config` | The app target: launch, background refresh, icon, Info.plist, build settings |
 | `fixtures` | Files that both the phone's tests and `src/ios_compat.rs` read, so neither side can change a format alone |
-| `scripts` | `install-on-phone.sh`, `generate-defaults.py`, `build-blocklist.sh`, `make-icon.sh` |
+| `scripts` | `install-on-phone.sh`, `testflight.sh`, `generate-defaults.py`, `build-blocklist.sh`, `make-icon.sh` |
 | `screenshots` | What the app looks like on each device |
 
 - **Settings** come from the synced `config.yaml` on top of `config/default.yaml`. After changing a default that the
@@ -73,6 +89,8 @@ and `VALERIE_GITHUB_API` (another address for GitHub's API).
   computer's instead of replacing them.
 - **The Mobile space** is in an extra `mobile` field that computers ignore, so it's shared between phones and never
   shows up as a space on a computer. Its open tabs do appear in the computer's command bar.
+- **The privacy manifest** (`Valerie/PrivacyInfo.xcprivacy`) says that nothing is tracked or collected. Its one entry, reading
+  file details, is for libsodium. Yams and swift-sodium aren't on Apple's list of packages that have to bring their own.
 - **Logs** are in the app's `Library/Application Support/logs`, for 7 days. They hold failures and timings, never secrets.
 
 ## Touch: who gets the finger
@@ -110,4 +128,4 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
 - A CloudKit backend behind `SyncBackend`
 - Share extension and widgets
 - Changing `config.yaml` from the phone, site rules (`rules:`), refreshing the block list between app updates, reading chats
-- TestFlight and the App Store
+- The App Store (TestFlight is ready to go, see above)
