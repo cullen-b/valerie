@@ -78,23 +78,25 @@ import WebKit
 
     private func file(_ site: String) -> URL { folder.appending(path: site.replacingOccurrences(of: "/", with: "_") + ".png") }
 
-    /// The icon if it's known; asks the site for it once when it isn't (`fetches` is off in private tabs).
+    /// The icon if it's known; asks the site for it once when it isn't. With `fetches` off (private tabs, pages you only
+    /// visited) it's only ever read from this phone.
     func icon(_ url: String, fetches: Bool = true) -> UIImage? {
         let site = Routing.site(url)
         if let i = images[site] { return i }
-        guard fetches, !site.isEmpty, asked.insert(site).inserted else { return nil }
+        guard !site.isEmpty, asked.insert(fetches ? site : "kept:" + site).inserted else { return nil }
         let file = file(site), session = session
         Task {
             if let i = await Task.detached(priority: .userInitiated, operation: { UIImage(contentsOfFile: file.path)?.preparingForDisplay() }).value {
                 images[site] = i
-            } else if let front = Routing.frontPage(url) {
+            } else if fetches, let front = Routing.frontPage(url) {
+                var small: UIImage?
                 for name in ["apple-touch-icon.png", "favicon.ico"] {
                     guard let i = await Self.fetch(front.appending(path: name), session) else { continue }
-                    set(i, site, save: true)
-                    return
+                    if i.size.width >= 48 { return set(i, site, save: true) }
+                    small = i
                 }
                 // Never the address itself: it can be another device's tab, or a link that works only once.
-                if let i = await Self.fromHTML(front, session) { set(i, site, save: true) }
+                if let i = await Self.fromHTML(front, session) ?? small { set(i, site, save: true) }
             }
         }
         return nil
@@ -151,7 +153,7 @@ import WebKit
     }
 }
 
-/// A site's icon, or its first letter on the space's accent until there is one.
+/// A site's icon, or its first letter on a quiet tile until there is one.
 struct SiteIcon: View {
     var url: String
     var title: String = ""
@@ -170,8 +172,8 @@ struct SiteIcon: View {
             } else {
                 let site = Routing.site(url)
                 Text(verbatim: String((site.isEmpty ? title : site).prefix(1)).uppercased())
-                    .font(.system(size: size * 0.56, weight: .bold, design: .rounded)).foregroundStyle(look.onAccent)
-                    .frame(width: size, height: size).background(shape.fill(look.tint))
+                    .font(.system(size: size * 0.56, weight: .bold, design: .rounded)).foregroundStyle(look.dim)
+                    .frame(width: size, height: size).background(shape.fill(look.active))
             }
         }
         .frame(width: size, height: size)

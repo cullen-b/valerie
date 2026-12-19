@@ -104,7 +104,14 @@ public struct CommandSearch: Sendable {
     /// What you typed first, then the best matches, one row per page.
     public func results(for text: String, limit: Int = 24) -> [CommandItem] {
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else { return Array(entries.prefix(8).map(\.item)) }
+        guard !raw.isEmpty else {
+            var seen = Set<String>(), out: [CommandItem] = []
+            for e in entries where seen.insert(e.item.url).inserted {
+                out.append(e.item)
+                if out.count == 8 { break }
+            }
+            return out
+        }
         let needle = Array(raw.lowercased().utf8)
         var hits: [(Int, Entry)] = []
         for e in entries {

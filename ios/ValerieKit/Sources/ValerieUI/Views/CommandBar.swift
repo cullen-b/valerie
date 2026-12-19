@@ -31,32 +31,17 @@ private struct CommandBar: View {
     @State private var edited = false
     @State private var search = CommandSearch([])
     @State private var suggestions: [String] = []
+    /// How tall the results are, and how much of that shows.
+    @State private var listHeight: CGFloat = 0
+    @State private var shownHeight: CGFloat = 0
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
-        let rows = results
-        VStack(spacing: 0) {
-            if floats { field; line }
-            ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(floats ? rows : rows.reversed()) { item in
-                        ResultRow(item: item, best: item.id == rows.first?.id && edited) { choose(item) }
-                    }
-                }
-                .padding(8)
-            }
-            .scrollIndicators(.hidden).defaultScrollAnchor(floats ? .top : .bottom).scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.never)
-            .frame(maxHeight: floats ? 420 : 396).fixedSize(horizontal: false, vertical: true)
-            if !edited, mode == .thisTab, browser.activeTab != nil { PageActions() }
-            if !floats { line; field }
+        // The whole bar fits between the top of the screen and the keyboard, whatever is in it: the list gives way, never the
+        // field.
+        GeometryReader { g in
+            panel.padding(.horizontal, 8).padding(.bottom, floats ? 12 : 8).padding(.top, top(g))
+                .frame(width: g.size.width, height: g.size.height, alignment: floats ? .top : .bottom)
         }
-        .background { Backdrop().clipShape(shape) }
-        .overlay(shape.strokeBorder(look.light ? Color.white.opacity(0.7) : .white.opacity(0.12), lineWidth: 0.75).allowsHitTesting(false))
-        .clipShape(shape)
-        .shadow(color: .black.opacity(0.3), radius: 28, y: 10)
-        .frame(maxWidth: 600).padding(.horizontal, 8).padding(.bottom, floats ? 0 : 8).padding(.top, floats ? 72 : 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: floats ? .top : .bottom)
         .onAppear {
             if mode == .thisTab { text = browser.activeTab.flatMap { browser.state.tabs[$0]?.url } ?? "" }
             search = CommandSearch(items())
@@ -72,18 +57,63 @@ private struct CommandBar: View {
         .accessibilityAction(.escape) { browser.commandBar = nil }
     }
 
+    /// Never at the edge: clear of the clock where that's above, a wider margin where nothing is.
+    private func top(_ g: GeometryProxy) -> CGFloat {
+        if floats { return max(16, min(72, g.size.height * 0.1)) }
+        return g.safeAreaInsets.top > 0 ? 8 : g.size.height < 260 ? 12 : 20
+    }
+
+    private var panel: some View {
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous), rows = results
+        let cut = listHeight > shownHeight + 1
+        return VStack(spacing: 0) {
+            if floats { field; line }
+            if !floats { pageActions }
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(floats ? rows : rows.reversed()) { item in
+                        ResultRow(item: item, best: item.id == rows.first?.id && edited) { choose(item) }
+                    }
+                }
+                .padding(8)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+            }
+            .scrollIndicators(.hidden).defaultScrollAnchor(floats ? .top : .bottom).scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.never)
+            .frame(maxHeight: min(listHeight, floats ? 420 : 396))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+            // Rows fade out where the list goes on, instead of being cut through.
+            .mask(alignment: floats ? .bottom : .top) {
+                LinearGradient(stops: [.init(color: .black.opacity(cut ? 0 : 1), location: 0), .init(color: .black, location: cut ? min(0.5, 28 / max(1, shownHeight)) : 0)],
+                               startPoint: floats ? .bottom : .top, endPoint: floats ? .top : .bottom)
+            }
+            if floats { pageActions }
+            if !floats { line; field }
+        }
+        .background { Backdrop().clipShape(shape) }
+        .overlay(shape.strokeBorder(look.light ? Color.white.opacity(0.7) : .white.opacity(0.12), lineWidth: 0.75).allowsHitTesting(false))
+        .clipShape(shape)
+        .shadow(color: .black.opacity(0.3), radius: 28, y: 10)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("command-bar")
+        .frame(maxWidth: 600)
+    }
+
+    @ViewBuilder private var pageActions: some View {
+        if !edited, mode == .thisTab, browser.activeTab != nil { PageActions().layoutPriority(1) }
+    }
+
     private var line: some View { Rectangle().fill(look.line).frame(height: 1) }
 
     private var field: some View {
         HStack(spacing: 4) {
             AddressField(text: $text, edited: $edited, look: look) { choose(results.first) }
-                .frame(minHeight: 54)
             if !text.isEmpty {
                 Button { text = ""; edited = true } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(look.dim).target() }
                     .buttonStyle(.press).accessibilityLabel("Clear text")
             }
         }
         .padding(.leading, 20).padding(.trailing, text.isEmpty ? 20 : 6)
+        .layoutPriority(1)
     }
 
     private var query: String { edited ? text : "" }
@@ -152,11 +182,11 @@ private struct ResultRow: View {
             HStack(spacing: 12) {
                 mark.frame(width: 24)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: item.title).font(.body).foregroundStyle(look.text).lineLimit(1)
+                    Text(verbatim: title).font(.body).foregroundStyle(look.text).lineLimit(1)
                     if let d = detail { Text(verbatim: d).font(.caption).foregroundStyle(look.dim).lineLimit(1) }
                 }
                 Spacer(minLength: 0)
-                if let tag { Text(tag).font(.caption).foregroundStyle(look.dim).lineLimit(1).layoutPriority(-1) }
+                if let tag { Text(verbatim: tag).font(.caption).foregroundStyle(look.dim).lineLimit(1).fixedSize() }
             }
             .padding(.horizontal, 12).frame(minHeight: 50)
             .background(best ? look.active : .clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -169,7 +199,23 @@ private struct ResultRow: View {
         switch item.kind {
         case .go(let address): Image(systemName: address ? "arrow.up.forward" : "magnifyingglass").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
         case .suggestion: Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(look.dim)
-        default: SiteIcon(url: item.url, title: item.title, size: 24, fetches: false)
+        default: SiteIcon(url: item.url, title: item.title, size: 24, fetches: fetches)
+        }
+    }
+
+    /// Icons come for what's in your lists, not for every page you once visited.
+    private var fetches: Bool {
+        switch item.kind {
+        case .tab, .saved, .synced: browser.space.kind != .private
+        default: false
+        }
+    }
+
+    /// A page without a title of its own goes by its site's name, so the address isn't there twice.
+    private var title: String {
+        switch item.kind {
+        case .go, .suggestion: item.title
+        default: [item.url, Routing.site(item.url)].contains(item.title) || item.title.isEmpty ? Routing.name(item.url) : item.title
         }
     }
 
@@ -183,41 +229,43 @@ private struct ResultRow: View {
 
     private var tag: String? {
         switch item.kind {
-        case .tab, .saved, .synced: item.detail
+        // Only where it isn't from the space you're in.
+        case .tab, .saved, .synced: item.detail == browser.space.name ? nil : item.detail
         case .closed: String(localized: "Closed")
         default: nil
         }
     }
 }
 
-/// The page's own actions, one tap from its address.
+/// The page's own actions in one row that always fits.
 private struct PageActions: View {
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
     var body: some View {
         if let id = browser.activeTab, let tab = browser.state.tabs[id], let page = browser.activePage {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    chip("Copy Link", "doc.on.doc") { browser.copy(tab.url) }
-                    chip("Share", "square.and.arrow.up") { after { page.share() } }
-                    chip("Find", "doc.text.magnifyingglass") { after { page.web.findInteraction?.presentFindNavigator(showingReplace: false) } }
-                    if browser.state.place(of: id)?.section == .today, !browser.isPrivate(id) { chip("Pin", "pin") { browser.move(id, to: .pinned) } }
-                    chip(tab.desktopSite ? "Mobile Site" : "Desktop Site", tab.desktopSite ? "iphone" : "desktopcomputer") { browser.setDesktopSite(!tab.desktopSite, for: id) }
-                }
-                .padding(.horizontal, 14)
+            HStack(spacing: 6) {
+                if browser.state.place(of: id)?.section == .today, !browser.isPrivate(id) { action("Pin", "pin") { browser.move(id, to: .pinned) } }
+                action("Copy Link", "doc.on.doc") { browser.copy(tab.url) }
+                action("Share", "square.and.arrow.up") { after { page.share() } }
+                action("Find", "doc.text.magnifyingglass") { after { page.web.findInteraction?.presentFindNavigator(showingReplace: false) } }
+                action(tab.desktopSite ? "Mobile Site" : "Desktop Site", tab.desktopSite ? "iphone" : "desktopcomputer") { browser.setDesktopSite(!tab.desktopSite, for: id) }
             }
-            .scrollIndicators(.hidden).padding(.bottom, 12)
+            .padding(8)
         }
     }
 
     /// The sheet or find bar can only come up once the keyboard and this bar are gone.
     private func after(_ run: @escaping () -> Void) { Task { try? await Task.sleep(for: .milliseconds(250)); run() } }
 
-    private func chip(_ title: LocalizedStringKey, _ symbol: String, _ run: @escaping () -> Void) -> some View {
+    private func action(_ title: LocalizedStringKey, _ symbol: String, _ run: @escaping () -> Void) -> some View {
         Button { browser.commandBar = nil; run() } label: {
-            Label(title, systemImage: symbol).font(.subheadline.weight(.medium)).foregroundStyle(look.text).padding(.horizontal, 14).frame(minHeight: 44)
-                .background(look.tile, in: Capsule())
+            VStack(spacing: 3) {
+                Image(systemName: symbol).font(.system(size: 17, weight: .medium)).frame(height: 22)
+                Text(title).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            }
+            .foregroundStyle(look.text).padding(.horizontal, 2).frame(maxWidth: .infinity, minHeight: 52)
+            .background(look.tile, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.press)
     }
@@ -273,6 +321,11 @@ private struct AddressField: UIViewRepresentable {
         f.accessibilityIdentifier = "address"
         f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return f
+    }
+
+    /// Left to itself, a text field takes all the height there is, and the results are left with none.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView f: Field, context: Context) -> CGSize? {
+        CGSize(width: proposal.replacingUnspecifiedDimensions().width, height: max(54, f.intrinsicContentSize.height + 20))
     }
 
     func updateUIView(_ f: Field, context: Context) {

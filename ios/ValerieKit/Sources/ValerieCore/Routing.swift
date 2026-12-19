@@ -110,4 +110,11 @@ public enum Routing {
         let host = URLComponents(string: url)?.host ?? ""
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
+
+    /// The site's name in a word: "mail.google.com" reads better as "Mail", and "youtube.com" as "YouTube".
+    public static func name(_ url: String) -> String {
+        let parts = site(url).split(separator: ".").filter { !["en", "m", "mobile"].contains($0) }
+        guard let first = parts.first, !isIP(site(url)) else { return site(url).isEmpty ? url : site(url) }
+        return ["youtube": "YouTube", "github": "GitHub", "linkedin": "LinkedIn"][first] ?? first.prefix(1).uppercased() + first.dropFirst()
+    }
 }

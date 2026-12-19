@@ -194,7 +194,9 @@ struct CommandBarTests {
         let r = CommandSearch(items).results(for: "git")
         #expect(r.map(\.kind) == [.go(isAddress: false), .history, .tab(1)])
         #expect(CommandSearch(items).results(for: "github.com").first?.kind == .go(isAddress: true))
-        #expect(CommandSearch(items).results(for: "").count == 4)
+        #expect(CommandSearch(items).results(for: "").map(\.url) == ["https://github.com/", "https://github.com/pulls", "https://mail.example.com/"], "a site is listed once")
+        let many = (0..<40).map { CommandItem(kind: .history, title: "", url: "https://\($0 / 2).example.com/") }
+        #expect(CommandSearch(many).results(for: "").map(\.url) == (0..<8).map { "https://\($0).example.com/" })
     }
 
     @Test func suggestionsComeFromYourEngine() {

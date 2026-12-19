@@ -110,20 +110,13 @@ private struct BigTile: View {
         Button { browser.go(to: id) } label: {
             VStack(spacing: 9) {
                 SiteIcon(url: url, title: tab?.displayTitle ?? "", size: 40)
-                Text(verbatim: name(tab, url)).font(.caption.weight(.medium)).lineLimit(1)
+                Text(verbatim: tab?.customTitle ?? Routing.name(url)).font(.caption.weight(.medium)).lineLimit(1)
             }
             .frame(maxWidth: .infinity, minHeight: 92)
             .background(look.tile, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
         .contextMenu { TabMenu(id: id) }
         .accessibilityElement(children: .combine)
-    }
-
-    /// "mail.google.com" reads better as "Mail", and "youtube.com" as "Youtube".
-    private func name(_ tab: ValerieCore.Tab?, _ url: String) -> String {
-        if let c = tab?.customTitle { return c }
-        let parts = Routing.site(url).split(separator: ".").filter { !["en", "m", "mobile"].contains($0) }
-        return parts.first.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? tab?.displayTitle ?? ""
     }
 }
 
