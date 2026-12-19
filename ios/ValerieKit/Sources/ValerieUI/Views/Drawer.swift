@@ -31,11 +31,12 @@ struct Drawer: View {
         let open = browser.drawerOpen, shows = open || browser.drawerPull != nil, extent = extent
         let visible = browser.drawerPull ?? (open ? extent : 0), part = min(1, max(0, visible / extent))
         ZStack {
-            if shows {
-                Color.black.opacity((look.light ? 0.22 : 0.42) * part)
-                    .contentShape(Rectangle()).onTapGesture { browser.showTabs(false) }
+            Color.black.opacity((look.light ? 0.22 : 0.42) * part).allowsHitTesting(false).accessibilityHidden(true)
+            if open {
+                // Gone at once: fading away, it would still catch a finger that's already back on the bar.
+                Color.clear.contentShape(Rectangle()).onTapGesture { browser.showTabs(false) }
                     .accessibilityLabel("Close").accessibilityAddTraits(.isButton)
-                    .transition(.opacity)
+                    .transition(.identity)
             }
             if ready || shows {
                 let over = visible > extent ? min(40, (visible - extent) * 0.15) : 0

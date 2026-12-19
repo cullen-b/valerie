@@ -108,8 +108,7 @@ private struct Divider: View {
 /// Offsets that follow the reading direction.
 struct Slide: ViewModifier {
     var x: CGFloat
-    @Environment(\.layoutDirection) private var direction
-    func body(content: Content) -> some View { content.offset(x: direction == .leftToRight ? x : -x) }
+    func body(content: Content) -> some View { content.offset(x: x) }
 }
 
 private struct Card: ViewModifier {

@@ -493,11 +493,11 @@ struct SpacePager: UIViewRepresentable {
             heightChanged()
         }
 
-        /// Before iOS 26, rows tell VoiceOver where they were before the sheet moved, until their list scrolls a little.
+        /// Rows can go on telling VoiceOver where they were before the sheet moved, until their list scrolls a little.
         func stopped(_ n: Int) {
             guard n != stops else { return }
             stops = n
-            if #unavailable(iOS 26) { lists.indices.contains(active) ? lists[active].nudge() : () }
+            if lists.indices.contains(active) { lists[active].nudge() }
         }
 
         override func layoutSubviews() {

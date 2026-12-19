@@ -85,6 +85,9 @@ import XCTest
 
     func testRightToLeft() throws {
         try launch("rtl", arguments: ["-AppleLanguages", "(ar)", "-AppleLocale", "ar_SA", "-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"])
+        wait(app.buttons["Wikipedia"].exists ? app.buttons["Wikipedia"] : app.buttons["tabs"])
+        settle(2)
+        shot("rtl-start")
         openTabs()
         settle(2)
         shot("rtl")
