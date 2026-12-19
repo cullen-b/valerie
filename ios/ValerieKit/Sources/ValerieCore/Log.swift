@@ -18,7 +18,7 @@ public enum Log {
                 _ = try? h.seekToEnd()
                 try? h.write(contentsOf: data)
             } else {
-                try? data.write(to: file)
+                try? data.save(to: file)
             }
         }
     }

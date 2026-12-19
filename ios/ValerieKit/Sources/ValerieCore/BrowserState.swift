@@ -12,6 +12,8 @@ public struct Tab: Codable, Sendable, Equatable, Identifiable {
     public var lastActive = 0
     public var desktopSite = false
 
+    enum CodingKeys: CodingKey { case id, url, title, customTitle, pinnedURL, lastActive, desktopSite }
+
     public init(id: TabID, url: String, title: String = "", lastActive: Int = 0) {
         (self.id, self.url, self.title, self.lastActive) = (id, url, title, lastActive)
     }
@@ -55,6 +57,8 @@ public struct Space: Codable, Sendable, Equatable {
     public init(name: String, kind: Kind = .shared) { (self.name, self.kind) = (name, kind) }
 
     var isEmpty: Bool { pinned.isEmpty && kept.isEmpty && today.isEmpty }
+
+    enum CodingKeys: CodingKey { case name, kind, pinned, kept, today, active, splits, pinnedModified, pinnedHash, synced, sent }
 }
 
 public struct ClosedTab: Codable, Sendable, Equatable, Identifiable {
@@ -62,6 +66,8 @@ public struct ClosedTab: Codable, Sendable, Equatable, Identifiable {
     public var tab: Tab
     public var space: String
     public var closedAt: Int
+
+    enum CodingKeys: CodingKey { case tab, space, closedAt }
 }
 
 /// Everything the phone remembers about its tabs. A plain value: merging and saving can happen anywhere.
@@ -83,6 +89,10 @@ public struct BrowserState: Codable, Sendable, Equatable {
     public var order: [String] = []
     /// The Mobile space while `mobile.space.enabled` is off, so turning it back on brings its sites back.
     public var hiddenMobile: Space?
+
+    enum CodingKeys: CodingKey {
+        case tabs, spaces, activeSpace, nextID, favorites, favoritesModified, favoritesHash, favoritesSynced, favoritesSent, syncedWith, closed, order, hiddenMobile
+    }
 
     public init() {}
 

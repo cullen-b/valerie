@@ -29,12 +29,14 @@ import XCTest
         app.buttons["Move to…"].tap()
         app.buttons["One Up"].tap()
         until("One Up didn’t move it") { bravo.frame.minY < alpha.frame.minY }
+        settle()
+        check(sidebarShown || sheetOpen, "using a tab’s menu closed the list")
     }
 
     /// Closing a kept tab leaves it in the list and in what the Mac gets; only the action that says so removes it.
     func testClosingKeepsSavedTabs() throws {
         try start("close")
-        let swift = app.buttons["Swift"].firstMatch
+        let swift = row("Swift")
         swift.tap()
         settle(2.5)
         openTabs()

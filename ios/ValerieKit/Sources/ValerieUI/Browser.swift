@@ -19,12 +19,12 @@ import WebKit
         static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
     }
 
-    private(set) var state: BrowserState
-    private(set) var config: AppConfig
-    private(set) var history: History
+    private(set) var state = BrowserState()
+    private(set) var config = AppConfig.standard
+    private(set) var history = History()
     /// Other devices' tabs as last read, so they're there before the first sync of the day.
-    private(set) var devices: [DeviceTabs]
-    var device: DeviceSettings { didSet { if device != oldValue { store.save(device, "device.json") } } }
+    private(set) var devices: [DeviceTabs] = []
+    var device = DeviceSettings() { didSet { if device != oldValue { store.save(device, "device.json") } } }
 
     var sheet: Sheet?
     var commandBar: CommandBarMode?
@@ -67,17 +67,9 @@ import WebKit
     public init(folder: URL, syncFolder: URL? = nil, githubClientID: String = "") {
         let store = Store(folder: folder)
         self.store = store
-        config = AppConfig(yaml: store.text("config.yaml") ?? "")
-        state = store.load("state.json", standard: BrowserState())
-        history = store.load("history.json", standard: History())
-        devices = store.load([DeviceTabs].self, "devices.json") ?? []
-        device = store.load("device.json", standard: DeviceSettings())
         icons = IconStore(folder: folder.appending(path: "icons"))
         pictures = PictureStore(folder: folder.appending(path: "tabs"))
-        state.reconcile(with: config)
-        _ = state.archiveOldTabs(config: config)
-        state.trackChanges()
-        store.save(device, "device.json")
+        readSaved()
         sync = SyncController(browser: self, folder: syncFolder, githubClientID: githubClientID)
         if let id = activeTab { pictures.loadNow(id) }
         engine.rulesReady = { [weak self] in self?.pages.values.forEach { $0.setRules() } }
@@ -85,6 +77,26 @@ import WebKit
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.trimPages(to: 1) }
         }
+        NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.store.waitsForUnlock else { return }
+                self.readSaved()
+                self.sync.connectIfPossible()
+            }
+        }
+    }
+
+    private func readSaved() {
+        config = AppConfig(yaml: store.text("config.yaml") ?? "")
+        var s = store.load(BrowserState.self, "state.json") ?? BrowserState()
+        history = store.load(History.self, "history.json") ?? History()
+        devices = store.load([DeviceTabs].self, "devices.json") ?? []
+        device = store.load(DeviceSettings.self, "device.json") ?? DeviceSettings()
+        s.reconcile(with: config)
+        _ = s.archiveOldTabs(config: config)
+        s.trackChanges()
+        state = s
+        store.save(device, "device.json")
     }
 
     // MARK: looking things up
@@ -184,7 +196,7 @@ import WebKit
         }
         if devices != self.devices {
             self.devices = devices
-            store.save(devices, "devices.json")
+            store.save(devices, "devices.json", backedUp: false)
         }
         // Without the key there's nothing to read yet, which isn't the same as nothing being there.
         guard !locked else { return }
@@ -195,6 +207,12 @@ import WebKit
             save()
         }
         gone.forEach(forget)
+    }
+
+    /// Your other devices' tabs go with the connection; your own stay.
+    func forgetDevices() {
+        devices = []
+        store.write(nil, "devices.json")
     }
 
     func published(_ file: DeviceTabs) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Pretends to be the part of GitHub's API that sync uses, with a folder as the repo: github-stub.py <folder> <port>.
-Tokens: "good" works, "readonly" can't save, "norepos" reaches nothing, "two" reaches two repos, anything else is refused."""
+Tokens are github_pat_<name> with underscores up to the length of a real one. The names: "good" works, "readonly" can't save, "norepos" reaches nothing, "two" reaches two repos, anything else is refused."""
 import base64, hashlib, json, pathlib, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -17,7 +17,7 @@ class GitHub(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def token(self):
-        return (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+        return (self.headers.get("Authorization") or "").removeprefix("Bearer github_pat_").strip("_")
 
     def do_GET(self):
         path, token = self.path.split("?")[0], self.token()

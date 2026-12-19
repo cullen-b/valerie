@@ -5,6 +5,7 @@ public struct HistoryEntry: Codable, Sendable, Equatable {
     public var title: String
     public var visits: Int
     public var last: Int
+    enum CodingKeys: CodingKey { case url, title, visits, last }
     public init(url: String, title: String, visits: Int = 1, last: Int) { (self.url, self.title, self.visits, self.last) = (url, title, visits, last) }
 }
 

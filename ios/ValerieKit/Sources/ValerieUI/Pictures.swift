@@ -45,7 +45,7 @@ import WebKit
         put(image, id)
         guard save else { return }
         let file = file(id)
-        Task.detached(priority: .utility) { try? image.jpegData(compressionQuality: 0.7)?.write(to: file, options: .atomic) }
+        Task.detached(priority: .utility) { try? image.jpegData(compressionQuality: 0.7)?.save(to: file) }
     }
 
     func drop(_ id: TabID) {
@@ -103,7 +103,7 @@ import WebKit
     private func set(_ image: UIImage, _ site: String, save: Bool) {
         images[site] = image
         let file = file(site)
-        if save { Task.detached(priority: .utility) { try? image.pngData()?.write(to: file, options: .atomic) } }
+        if save { Task.detached(priority: .utility) { try? image.pngData()?.save(to: file) } }
     }
 
     nonisolated private static func fetch(_ url: URL, _ session: URLSession) async -> UIImage? {

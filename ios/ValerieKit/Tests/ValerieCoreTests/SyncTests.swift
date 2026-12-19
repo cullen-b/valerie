@@ -37,8 +37,11 @@ struct RoundTripTests {
         var reading = try await engine.read()
         #expect(reading.locked && reading.devices.isEmpty)
         #expect(try await !engine.publish(samplePhone().deviceTabs(name: "Phone", id: "ba9876543210"), after: reading, encrypted: true), "nothing goes up without the key")
-        await #expect(throws: CryptError.wrongPassphrase) { try await engine.unlock(reading.keyFile!, passphrase: "not it, not it") }
-        try await engine.unlock(reading.keyFile!, passphrase: passphrase)
+        await #expect(throws: CryptError.wrongPassphrase) { try await engine.unlock(reading.keyFile!, passphrase: "not it, not it", iCloud: true) }
+        let here = MemorySecrets()
+        try await SyncEngine(backend: backend, secrets: here, deviceID: "aa").unlock(reading.keyFile!, passphrase: passphrase, iCloud: AppConfig(yaml: "passwords: {icloud_keychain: false}").iCloudKeychain)
+        #expect(here.synced.isEmpty && here.get(Crypt.keyService, reading.keyFile!.salt) != nil, "the key stays on this device")
+        try await engine.unlock(reading.keyFile!, passphrase: passphrase, iCloud: AppConfig.standard.iCloudKeychain)
         #expect(secrets.synced == [Crypt.keyService])
 
         // A second engine finds the key in the keychain, as after a relaunch.
@@ -191,6 +194,16 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         }
         try await backend.write("devices/me.json.enc", Data([1]), message: "m")
         #expect(sent.count == 2 && sent[1]["sha"] == nil)
+    }
+
+    @Test func knowsATokenWhenItSeesOne() {
+        for t in ["github_pat_" + String(repeating: "aB3_", count: 20), "ghp_" + String(repeating: "x9", count: 18), "gho_" + String(repeating: "Q", count: 36), String(repeating: "0af1", count: 10)] {
+            #expect(GitHubAPI.looksLikeToken(t))
+        }
+        for t in ["", "hunter2", "my bank password is hunter2", "https://github.com/settings/tokens", "github_pat_", "ghp_short", "correct horse battery staple",
+                  "github_pat_" + String(repeating: "a", count: 40) + " and a note", String(repeating: "0af1", count: 10) + "\n" + "x"] {
+            #expect(!GitHubAPI.looksLikeToken(t), "\(t)")
+        }
     }
 
     @Test func saysWhatWentWrong() async throws {

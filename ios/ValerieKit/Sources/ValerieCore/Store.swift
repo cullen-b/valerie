@@ -15,6 +15,8 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     public var sidebar: [String: Bool] = [:]
     /// How much of the width the first of two pages side by side gets.
     public var splitShare = 0.5
+
+    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, lastSync, welcomed, sidebar, splitShare }
     public init() {}
 }
 
@@ -22,6 +24,8 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
 public final class Store: Sendable {
     public let folder: URL
     private let queue = DispatchQueue(label: "valerie.store", qos: .utility)
+    private let lock = NSLock()
+    nonisolated(unsafe) private var locked: Set<String> = []
 
     public init(folder: URL) {
         self.folder = folder
@@ -29,30 +33,41 @@ public final class Store: Sendable {
     }
 
     public func load<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
-        guard let data = try? Data(contentsOf: folder.appending(path: name)) else { return nil }
-        do { return try JSONDecoder().decode(type, from: data) } catch {
-            // Kept aside rather than overwritten, so nothing is lost for good.
-            let aside = folder.appending(path: name + ".unreadable")
-            try? FileManager.default.removeItem(at: aside)
-            try? FileManager.default.moveItem(at: folder.appending(path: name), to: aside)
+        let file = folder.appending(path: name)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        do {
+            let data: Data
+            do { data = try Data(contentsOf: file) } catch {
+                // Before the first unlock after a restart nothing can be read yet. It's still there, so it stays.
+                lock.withLock { _ = locked.insert(name) }
+                Log.line("store", "can't open \(name) now, leaving it alone: \(error)")
+                return nil
+            }
+            lock.withLock { _ = locked.remove(name) }
+            return try JSONDecoder().decode(type, from: data)
+        } catch {
+            // Kept beside the new one, and beside any kept before, so nothing is lost for good.
+            let stamp = Date.now.formatted(.iso8601.timeZoneSeparator(.omitted).dateTimeSeparator(.standard).timeSeparator(.omitted))
+            do { try FileManager.default.moveItem(at: file, to: folder.appending(path: "\(name).unreadable-\(stamp)-\(Crypt.hex(Crypt.random(2)))")) } catch {
+                lock.withLock { _ = locked.insert(name) }
+            }
             Log.line("store", "couldn't read \(name), starting fresh: \(error)")
             return nil
         }
     }
 
-    /// Like `load`, with `standard`'s values for fields an older version of the app didn't save.
-    public func load<T: Codable>(_ name: String, standard: T) -> T {
-        guard let data = data(name) else { return standard }
-        if let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let base = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(standard)) as? [String: Any],
-           let merged = try? JSONSerialization.data(withJSONObject: base.merging(saved) { $1 }),
-           let value = try? JSONDecoder().decode(T.self, from: merged) { return value }
-        return load(T.self, name) ?? standard
-    }
+    /// Whether something that's saved couldn't be opened yet. What can't be opened is never written over.
+    public var waitsForUnlock: Bool { lock.withLock { !locked.isEmpty } }
 
-    public func save(_ value: some Encodable & Sendable, _ name: String) {
-        queue.async { [folder] in
-            do { try JSONEncoder().encode(value).write(to: folder.appending(path: name), options: .atomic) } catch { Log.line("store", "couldn't save \(name): \(error)") }
+    /// - Parameter backedUp: off keeps it out of the device's backups.
+    public func save(_ value: some Encodable & Sendable, _ name: String, backedUp: Bool = true) {
+        queue.async { [self] in
+            guard !lock.withLock({ locked.contains(name) }) else { return }
+            var file = folder.appending(path: name)
+            do {
+                try JSONEncoder().encode(value).save(to: file)
+                if !backedUp { try file.keepOutOfBackups() }
+            } catch { Log.line("store", "couldn't save \(name): \(error)") }
         }
     }
 
@@ -63,12 +78,13 @@ public final class Store: Sendable {
     public func write(_ data: Data?, _ name: String) {
         queue.async { [folder] in
             let file = folder.appending(path: name)
-            if let data { try? data.write(to: file, options: .atomic) } else { try? FileManager.default.removeItem(at: file) }
+            if let data { try? data.save(to: file) } else { try? FileManager.default.removeItem(at: file) }
         }
     }
 
     /// Page state and pictures of tabs that no longer exist.
     public func dropPages(keeping live: Set<TabID>) {
+        guard !waitsForUnlock else { return }
         queue.async { [folder] in
             let pages = folder.appending(path: "tabs")
             for name in (try? FileManager.default.contentsOfDirectory(atPath: pages.path)) ?? [] {
@@ -79,4 +95,17 @@ public final class Store: Sendable {
 
     /// Waits for pending writes (before the app is suspended).
     public func flush() { queue.sync {} }
+}
+
+extension Data {
+    /// Replaced whole, and locked by the system until you've unlocked the device once after it starts.
+    public func save(to file: URL) throws { try write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+}
+
+extension URL {
+    mutating func keepOutOfBackups() throws {
+        var v = URLResourceValues()
+        v.isExcludedFromBackup = true
+        try setResourceValues(v)
+    }
 }

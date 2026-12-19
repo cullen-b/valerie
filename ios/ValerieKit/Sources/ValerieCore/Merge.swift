@@ -165,9 +165,8 @@ extension BrowserState {
     public mutating func applyRemote(_ devices: [DeviceTabs], from repo: String = "") -> [TabID] {
         trackChanges()
         if syncedWith != repo {
-            for i in spaces.indices { (spaces[i].synced, spaces[i].sent) = (nil, nil) }
-            hiddenMobile?.synced = nil
-            hiddenMobile?.sent = nil
+            for i in spaces.indices { spaces[i].forgetSync() }
+            hiddenMobile?.forgetSync()
             (favoritesSynced, favoritesSent) = (nil, nil)
             syncedWith = repo
         }

@@ -31,7 +31,7 @@ import ValerieCore
     var isOn: Bool { engine != nil }
     var deviceName: String { browser.device.name.isEmpty ? UIDevice.current.name : browser.device.name }
 
-    private func connectIfPossible() {
+    func connectIfPossible() {
         let backend: (any SyncBackend)? = if let folder {
             FolderSyncBackend(folder: folder)
         } else if let repo = browser.device.repo, let token = keychain.get(Keychain.githubService, Self.account) {
@@ -62,6 +62,7 @@ import ValerieCore
         waiting?.cancel()
         engine = nil
         status = .off
+        browser.forgetDevices()
         try? FileManager.default.removeItem(at: browser.store.folder.appending(path: "sync"))
     }
 
@@ -69,7 +70,7 @@ import ValerieCore
         guard let engine, let keyFile else { return false }
         unlocking = true
         defer { unlocking = false }
-        do { try await engine.unlock(keyFile, passphrase: passphrase) } catch {
+        do { try await engine.unlock(keyFile, passphrase: passphrase, iCloud: browser.config.iCloudKeychain) } catch {
             Log.line("sync", "unlocking failed: \(error)")
             return false
         }

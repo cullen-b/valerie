@@ -116,11 +116,12 @@ public actor SyncEngine {
         return known
     }
 
-    /// Typed once: the key then lives in iCloud Keychain, where the desktop keeps it too.
-    public func unlock(_ kf: Crypt.KeyFile, passphrase: String) throws {
+    /// Typed once: the key then lives in iCloud Keychain, where the desktop keeps it too, or on this device only
+    /// (`passwords.icloud_keychain: false`).
+    public func unlock(_ kf: Crypt.KeyFile, passphrase: String, iCloud: Bool) throws {
         let key = try Crypt.unlock(kf, passphrase: passphrase)
         known = key
-        secrets.set(Crypt.keyService, kf.salt, Crypt.hex(key), synced: true)
+        secrets.set(Crypt.keyService, kf.salt, Crypt.hex(key), synced: iCloud)
     }
 
     /// Writes this phone's file when its tabs changed since what's in the repo (`updated` alone doesn't count).

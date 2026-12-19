@@ -3,8 +3,11 @@ import XCTest
 /// The first sign-in, against a pretend GitHub: `github-stub.py <folder> <port>`, with its address in TEST_RUNNER_GITHUB.
 /// The folder holds fixtures/rust-key.json as sync-key.json, so it's encrypted with the passphrase below.
 @MainActor final class FirstRunTests: Walk {
-    private func paste(_ token: String) {
-        UIPasteboard.general.string = token
+    /// In the shape of GitHub's own tokens, because Valerie sends nothing else there.
+    private func token(_ name: String) -> String { "github_pat_" + name + String(repeating: "_", count: 40) }
+
+    private func paste(_ text: String) {
+        UIPasteboard.general.string = text
         let button = app.buttons["Paste"]
         wait(button)
         until("Paste never turned on") { button.isEnabled }
@@ -27,16 +30,21 @@ import XCTest
         try begin("first")
         settle()
         shot("first-token")
-        paste("nonsense")
+        paste("my bank password")
+        says("isn’t a GitHub token")
+        shot("first-not-a-token")
+        check(UIPasteboard.general.hasStrings, "it cleared a clipboard that wasn’t its own")
+        paste(token("nonsense"))
         says("GitHub didn't accept")
-        paste("norepos")
+        paste(token("norepos"))
         says("can’t open any private repo")
         shot("first-no-repos")
-        paste(" good\n")
+        paste(" " + token("good") + "\n")
         // One tap later: no list to choose from, and the passphrase field is right there.
         let field = app.secureTextFields["Passphrase"]
         wait(field)
         settle()
+        check(!UIPasteboard.general.hasStrings, "the token is still on the clipboard")
         shot("first-passphrase")
         field.tap()
         field.typeText("not the passphrase\n")
@@ -54,7 +62,7 @@ import XCTest
 
     func testTokenThatCannotSave() throws {
         try begin("readonly")
-        paste("readonly")
+        paste(token("readonly"))
         let field = app.secureTextFields["Passphrase"]
         if field.waitForExistence(timeout: 10) {
             field.tap()
@@ -63,7 +71,7 @@ import XCTest
         says("not save to it")
         shot("first-read-only")
         app.buttons["Use Another Token"].tap()
-        paste("two")
+        paste(token("two"))
         wait(app.buttons["someone/settings"])
         shot("first-two-repos")
     }

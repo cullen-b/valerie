@@ -7,13 +7,16 @@ public struct Keychain: SecretStore {
 
     public init() {}
 
-    private func item(_ service: String, _ account: String) -> [CFString: Any] {
+    private func item(_ service: String, _ account: String, synced: Bool) -> [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account,
-         kSecUseDataProtectionKeychain: true, kSecAttrSynchronizable: kSecAttrSynchronizableAny]
+         kSecUseDataProtectionKeychain: true, kSecAttrSynchronizable: synced]
     }
 
-    public func get(_ service: String, _ account: String) -> String? {
-        var q = item(service, account), out: CFTypeRef?
+    /// What's kept on this device only goes before what came through iCloud.
+    public func get(_ service: String, _ account: String) -> String? { read(service, account, synced: false) ?? read(service, account, synced: true) }
+
+    private func read(_ service: String, _ account: String, synced: Bool) -> String? {
+        var q = item(service, account, synced: synced), out: CFTypeRef?
         q[kSecReturnData] = true
         q[kSecMatchLimit] = kSecMatchLimitOne
         let status = SecItemCopyMatching(q as CFDictionary, &out)
@@ -21,11 +24,12 @@ public struct Keychain: SecretStore {
         return (out as? Data).map { String(decoding: $0, as: UTF8.self) }
     }
 
+    /// Saving for this device only leaves the copy in iCloud alone: your other devices may be using it.
     public func set(_ service: String, _ account: String, _ value: String?, synced: Bool) {
-        SecItemDelete(item(service, account) as CFDictionary)
+        SecItemDelete(item(service, account, synced: false) as CFDictionary)
+        if synced { SecItemDelete(item(service, account, synced: true) as CFDictionary) }
         guard let value else { return }
-        var add = item(service, account)
-        add[kSecAttrSynchronizable] = synced
+        var add = item(service, account, synced: synced)
         add[kSecAttrLabel] = service
         add[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
         add[kSecValueData] = Data(value.utf8)

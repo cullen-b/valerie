@@ -83,7 +83,10 @@ struct SyncForm: View {
             } else if !typed {
                 PasteButton(payloadType: String.self) { found in
                     guard let first = found.first else { return }
-                    Task { @MainActor in token = first; await check() }
+                    Task { @MainActor in
+                        token = first
+                        await check(pasted: UIPasteboard.general.changeCount)
+                    }
                 }
                 .buttonBorderShape(.capsule).controlSize(.large).tint(look.tint)
             }
@@ -106,17 +109,26 @@ struct SyncForm: View {
         } catch { say(error) }
     }
 
-    private func check() async {
+    /// - Parameter pasted: the clipboard's counter when the token came from it; while it's the same, it still holds the token.
+    private func check(pasted: Int? = nil) async {
+        token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard GitHubAPI.looksLikeToken(token) else {
+            token = ""
+            return problem = String(localized: "That isn’t a GitHub token: copy the one GitHub shows you after you make it, which starts with github_pat_.")
+        }
         busy = true
         defer { busy = false }
-        token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let found = try await browser.sync.repos(token: token)
             problem = nil
             if found.isEmpty {
                 token = ""
                 problem = String(localized: "This token can’t open any private repo. Make one that can open your sync repo.")
-            } else if found.count == 1 || found.filter({ $0.full_name.hasSuffix("/valerie-sync") }).count == 1 {
+                return
+            }
+            // By its counter, because reading the clipboard would make the system ask you about it.
+            if let pasted, pasted == UIPasteboard.general.changeCount { UIPasteboard.general.items = [] }
+            if found.count == 1 || found.filter({ $0.full_name.hasSuffix("/valerie-sync") }).count == 1 {
                 await connect(found[0])
             } else {
                 repos = found

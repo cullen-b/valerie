@@ -95,6 +95,12 @@ and `VALERIE_GITHUB_API` (another address for GitHub's API).
 - **Closing and removing** are different things, as on the computer. Closing a pinned, kept or favorite tab (also when a page
   or a download does it) puts its page away and leaves the tab where it is. "Close and Remove from Sidebar", "Unpin" and
   "Delete Folder and Its Tabs" in the menu are the only ways to take one out, and they do so on every device.
+- **What's kept on the phone**: its files open only after the first unlock since it started. Other devices' tabs
+  (`devices.json`) and the downloaded sync files stay out of backups, and Stop Syncing deletes them. The sync key goes to
+  iCloud Keychain unless `passwords.icloud_keychain` is false. Only text in the shape of a GitHub token is ever sent to
+  GitHub, and a token that worked is cleared from the clipboard after Paste.
+- **Saved state** (`ValerieCore/Saved.swift`) is read field by field, so a new field needs a line there with its standard
+  value. A file that can't be read is set aside as `<name>.unreadable-<time>`, never overwritten.
 - **The Mobile space** is in an extra `mobile` field that computers ignore, so it's shared between phones and never
   shows up as a space on a computer. Its open tabs do appear in the computer's command bar.
 - **The privacy manifest** (`Valerie/PrivacyInfo.xcprivacy`) says that nothing is tracked or collected. Its one entry, reading

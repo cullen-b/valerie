@@ -14,6 +14,12 @@ public struct GitHubAPI: Sendable {
     }
 
     /// GitHub's page for a new token, filled in as far as it allows: which repo is the one thing left to choose there.
+    /// GitHub's own formats, so nothing else from the clipboard is ever sent there: github_pat_…, ghp_… and its relatives,
+    /// and the 40 letters and digits that old tokens have.
+    public static func looksLikeToken(_ text: String) -> Bool {
+        text.wholeMatch(of: /github_pat_[A-Za-z0-9_]{30,300}|gh[a-z]_[A-Za-z0-9_.\-]{30,300}|[0-9a-f]{40}/) != nil
+    }
+
     public static func newTokenPage(name: String) -> URL {
         var c = URLComponents(string: "https://github.com/settings/personal-access-tokens/new")!
         c.queryItems = [.init(name: "name", value: String(name.prefix(40))), .init(name: "description", value: "Lets Valerie sync spaces and tabs"),
@@ -92,6 +98,8 @@ public actor GitHubSyncBackend: SyncBackend {
     public init(api: GitHubAPI, repo: String, branch: String = "main", cache: URL) {
         (self.api, self.repo, self.branch, self.cache) = (api, repo, branch, cache)
         try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        var folder = cache
+        try? folder.keepOutOfBackups()
     }
 
     public func read() async throws -> SyncFiles {
@@ -131,7 +139,7 @@ public actor GitHubSyncBackend: SyncBackend {
         let file = cache.appending(path: sha)
         if let d = try? Data(contentsOf: file) { return d }
         let d = try await fetch()
-        try? d.write(to: file, options: .atomic)
+        try? d.save(to: file)
         return d
     }
 
