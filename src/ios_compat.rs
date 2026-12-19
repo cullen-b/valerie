@@ -100,6 +100,40 @@ fn merges_like_the_phone() {
 }
 
 #[derive(Deserialize)]
+struct PhoneEdit {
+    name: String,
+    mac: DeviceTabs,
+    phone: DeviceTabs,
+    expected: DeviceTabs,
+}
+
+/// The files the phone sends after edits made while it was offline, closed tabs, or a new sign-in (PhoneEditTests.swift
+/// writes them): none of them may cost this Mac a saved tab that nobody removed.
+#[test]
+fn keeps_saved_tabs_when_the_phone_edits() {
+    let cases: Vec<PhoneEdit> = json("phone-edits.json");
+    assert!(cases.len() >= 14);
+    for c in cases {
+        // Every tree and time is put in through apply_remote, then set back to the time the Mac had (it skips 0).
+        let mut seed = c.mac.clone();
+        seed.spaces[0].modified = u64::MAX;
+        seed.favorites_modified = u64::MAX;
+        let mut s = State::default();
+        s.spaces.push(Space { name: "Personal".into(), ..Default::default() });
+        s.apply_remote(&[seed]);
+        s.spaces[0].pinned_modified = c.mac.spaces[0].modified;
+        s.favorites_modified = c.mac.favorites_modified;
+        let trees = |s: &State| (s.sync_tree(&s.spaces[0].pinned), s.sync_tree(&s.spaces[0].kept), s.spaces[0].pinned_modified, s.favorites_tree(), s.favorites_modified);
+        let want = |d: &DeviceTabs| (d.spaces[0].tree.clone(), d.spaces[0].kept.clone(), d.spaces[0].modified, d.favorites.clone(), d.favorites_modified);
+        assert_eq!(trees(&s), want(&c.mac), "{}: before", c.name);
+        s.apply_remote(std::slice::from_ref(&c.phone));
+        assert_eq!(trees(&s), want(&c.expected), "{}", c.name);
+        assert_eq!(s.spaces.len(), 1, "{}", c.name);
+        assert!(!s.track_changes(), "{}: taking the phone's list isn't an edit of the Mac's own", c.name);
+    }
+}
+
+#[derive(Deserialize)]
 struct Inputs {
     search_engine: String,
     resolve: Vec<(String, String)>,
