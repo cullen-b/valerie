@@ -22,7 +22,7 @@ final class TabList: UICollectionView {
     private var look = Theme.midnight
     private var source: UICollectionViewDiffableDataSource<ListSection, ListItem>!
     private var watching: NSKeyValueObservation?
-    var heightChanged: (CGFloat) -> Void = { _ in }
+    var heightChanged: () -> Void = {}
 
     init(browser: Browser) {
         self.browser = browser
@@ -49,11 +49,19 @@ final class TabList: UICollectionView {
         }, for: .valueChanged)
         refreshControl = browser.sync.isOn ? pull : nil
         watching = observe(\.contentSize) { [weak self] _, _ in
-            MainActor.assumeIsolated { if let self { self.heightChanged(self.contentSize.height) } }
+            MainActor.assumeIsolated { self?.heightChanged() }
         }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    func nudge() {
+        guard !isTracking, !isDecelerating, !hasActiveDrag else { return }
+        let o = contentOffset
+        contentOffset.y = o.y + 1
+        layoutIfNeeded()
+        contentOffset = o
+    }
 
     // MARK: what's in it
 
@@ -424,10 +432,14 @@ struct SpacePager: UIViewRepresentable {
 
     func updateUIView(_ pager: Pager, context: Context) {
         let binding = height
-        pager.heightChanged = { h in
-            guard let binding, abs(binding.wrappedValue - h) > 0.5 else { return }
-            Task { withAnimation(Motion.move) { binding.wrappedValue = h } }
+        pager.heightChanged = { [weak pager] in
+            // Looked up when it's used: a list that shrinks and grows again in one go has only its last height to tell.
+            Task {
+                guard let binding, let h = pager?.listHeight, abs(binding.wrappedValue - h) > 0.5 else { return }
+                withAnimation(Motion.move) { binding.wrappedValue = h } completion: { browser.listsStopped += 1 }
+            }
         }
+        pager.stopped(browser.listsStopped)
         pager.show(browser.state, active: browser.state.activeSpace)
     }
 
@@ -436,7 +448,9 @@ struct SpacePager: UIViewRepresentable {
         private var lists: [TabList] = []
         private var active = 0
         private var laidOut = CGSize.zero
-        var heightChanged: (CGFloat) -> Void = { _ in }
+        private var stops = 0
+        var heightChanged: () -> Void = {}
+        var listHeight: CGFloat? { lists.indices.contains(active) ? lists[active].contentSize.height : nil }
 
         init(browser: Browser) {
             self.browser = browser
@@ -468,7 +482,7 @@ struct SpacePager: UIViewRepresentable {
             while lists.count > count { lists.removeLast().removeFromSuperview() }
             self.active = active
             for (i, l) in lists.enumerated() {
-                l.heightChanged = { [weak self] h in if let self, self.active == i { heightChanged(h) } }
+                l.heightChanged = { [weak self] in if let self, self.active == i { heightChanged() } }
                 l.show(space: i, look: browser.theme(at: i))
             }
             guard changed, !isDragging, !isDecelerating else { return }
@@ -476,7 +490,14 @@ struct SpacePager: UIViewRepresentable {
             layoutIfNeeded()
             let x = offset(for: active), near = abs(contentOffset.x - x) <= bounds.width * 1.01
             if abs(contentOffset.x - x) > 0.5 { setContentOffset(CGPoint(x: x, y: 0), animated: window != nil && near && !UIAccessibility.isReduceMotionEnabled) }
-            heightChanged(lists[active].contentSize.height)
+            heightChanged()
+        }
+
+        /// Before iOS 26, rows tell VoiceOver where they were before the sheet moved, until their list scrolls a little.
+        func stopped(_ n: Int) {
+            guard n != stops else { return }
+            stops = n
+            if #unavailable(iOS 26) { lists.indices.contains(active) ? lists[active].nudge() : () }
         }
 
         override func layoutSubviews() {
@@ -514,7 +535,7 @@ struct SpacePager: UIViewRepresentable {
             if i != active { Haptic.tap(browser.config.mobile.haptics) }
             active = i
             browser.finishSwipe(to: i)
-            if lists.indices.contains(i) { heightChanged(lists[i].contentSize.height) }
+            heightChanged()
         }
     }
 }

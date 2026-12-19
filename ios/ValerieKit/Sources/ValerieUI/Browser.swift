@@ -29,6 +29,8 @@ import WebKit
     var sheet: Sheet?
     var commandBar: CommandBarMode?
     var drawerOpen = false
+    /// Goes up when the sheet or the sidebar has stopped moving.
+    var listsStopped = 0
     /// How many points of the tabs sheet show while a finger holds it; nil when it rests.
     var drawerPull: CGFloat?
     /// How tall (or wide, at the side) the sheet is when it's open.
@@ -386,7 +388,7 @@ import WebKit
 
     func showTabs(_ open: Bool) {
         guard drawerOpen != open || drawerPull != nil else { return }
-        withAnimation(Motion.move) { (drawerOpen, drawerPull) = (open, nil) }
+        withAnimation(Motion.move) { (drawerOpen, drawerPull) = (open, nil) } completion: { [self] in listsStopped += 1 }
     }
 
     /// The finger let go of the sheet: where it was heading decides, so a flick and a slow pull both do what you meant.
@@ -406,6 +408,7 @@ import WebKit
         Task {
             withAnimation(UIAccessibility.isReduceMotionEnabled ? Motion.fade : Motion.move) { sidebarPull = shown ? 1 : 0 } completion: { [self] in
                 if move == sidebarMove { sidebarPull = nil }
+                listsStopped += 1
             }
         }
     }
