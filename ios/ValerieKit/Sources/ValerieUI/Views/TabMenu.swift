@@ -82,38 +82,6 @@ extension Browser {
             MenuEntry(title: state.spaces[i].name, symbol: "square.on.circle") { self.move(id, to: place.section == .favorites ? .pinned : place.section, in: i) }
         }
     }
-
-    /// Everything a drag can do, for when you can't or would rather not drag.
-    private func nudges(_ id: TabID) -> [MenuEntry] {
-        [(-1, "One Up", "arrow.up"), (1, "One Down", "arrow.down")].compactMap { step, title, symbol in
-            var s = state
-            guard s.nudge(id, by: step) else { return nil }
-            return MenuEntry(title: title, symbol: symbol) { withAnimation(Motion.move) { self.edit { $0.nudge(id, by: step) } } }
-        }
-    }
-
-    private func places(_ id: TabID, _ place: (space: Int, section: TabPlace)) -> [MenuEntry] {
-        var out: [MenuEntry] = []
-        if place.section != .kept { out.append(MenuEntry(title: "Kept Tabs", symbol: "tray.full") { self.move(id, to: .kept) }) }
-        if place.section != .today { out.append(MenuEntry(title: "Today", symbol: "sun.max") { self.move(id, to: .today) }) }
-        out += state.savedRows(in: place.space).filter { $0.folderOpen != nil }.map { f in
-            MenuEntry(title: state.folderName(f.id) ?? "", symbol: "folder") { self.edit { $0.move(id, to: f.section, in: place.space, folder: f.id) } }
-        }
-        out.append(MenuEntry(title: "New Folder", symbol: "folder.badge.plus") {
-            self.edit { s in
-                let f = s.newFolder("New Folder", in: place.space)
-                s.move(id, to: .kept, in: place.space, folder: f)
-                self.renaming = f
-            }
-        })
-        return out
-    }
-
-    private func spacesToMove(_ id: TabID, _ place: (space: Int, section: TabPlace)) -> [MenuEntry] {
-        state.spaces.indices.filter { $0 != place.space && state.spaces[$0].kind != .private }.map { i in
-            MenuEntry(title: state.spaces[i].name, symbol: "square.on.circle") { self.move(id, to: place.section == .favorites ? .pinned : place.section, in: i) }
-        }
-    }
 }
 
 struct TabMenu: View {
