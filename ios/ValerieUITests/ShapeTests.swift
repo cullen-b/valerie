@@ -331,6 +331,50 @@ import XCTest
         if done.exists { check(reply.frame.maxY <= done.frame.minY + 8, "the toolbar at \(done.frame.minY) covers the field, which ends at \(reply.frame.maxY)") } else { print("no toolbar over the keyboard") }
     }
 
+    /// The bar at the bottom starts with Reload, where the space's icon was. With no page, the search field takes its place.
+    func testReloadInTheBar() throws {
+        let page = "data:text/html," + "<meta name=viewport content='width=device-width'><h1 id=a></h1><p>Words to read.</p><script>a.textContent='Time '+Date.now()</script>".addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        func bottom() throws {
+            if sidebarShown { toggle.tap(); settle() }
+            guard bar.exists, !strip else { throw XCTSkip("no bar at the bottom") }
+        }
+        try launch("reload", synced: false, open: [page], settings: "spaces: [{name: Personal}, {name: Work}]")
+        let time = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Time'")).firstMatch
+        wait(time, 40)
+        settle()
+        try bottom()
+        let reload = bar.buttons["Reload"], search = app.buttons["search"].firstMatch, before = time.label
+        check(reload.exists && reload.frame.width > 43.9 && reload.frame.height > 43.9 && abs(reload.frame.minX - bar.frame.minX) < 2, "Reload isn’t at the left end: \(reload.frame)")
+        check(!app.buttons.matching(NSPredicate(format: "label ENDSWITH ' space'")).firstMatch.exists, "the space’s icon is still there")
+        shot("bar-page")
+        reload.tap()
+        until("the page didn’t reload", 10) { time.exists && time.label != before }
+        // A swipe that starts on the button changes space and presses nothing.
+        let at = time.label, here = currentSpace
+        drag(reload.middle, reload.middle.withOffset(CGVector(dx: 170, dy: 0)), speed: 900)
+        settle()
+        if currentSpace == here { drag(bar.at(0.8, 0.5), bar.at(0.3, 0.5), speed: 900); settle() }
+        check(currentSpace != here, "swiping the bar didn’t change space")
+        check(!reload.exists && abs(search.frame.minX - bar.frame.minX) < 2, "the search field isn’t the whole bar: \(search.frame)")
+        shot("bar-no-page")
+        drag(bar.at(here == "Work" ? 0.7 : 0.3, 0.5), bar.at(here == "Work" ? 0.2 : 0.8, 0.5), speed: 900)
+        settle()
+        if currentSpace != here { drag(bar.at(0.7, 0.5), bar.at(0.2, 0.5), speed: 900); settle() }
+        XCTAssertEqual(currentSpace, here)
+        check(time.label == at, "the swipe reloaded the page")
+        app.buttons["tabs"].press(forDuration: 0.9)
+        wait(app.buttons["Start Page"])
+        app.buttons["Start Page"].tap()
+        until("the page is still there") { !reload.exists }
+
+        try launch("reload-off", synced: false, open: [page], settings: "mobile: {bar: {reload_button: false, space_button: true}}\nspaces: [{name: Personal}, {name: Work}]")
+        wait(time, 40)
+        settle()
+        try bottom()
+        check(bar.buttons["\(currentSpace) space"].exists && !bar.buttons["Reload"].exists, "the settings don’t bring the space’s icon back")
+        shot("bar-space-button")
+    }
+
     /// The mark on the space you're in: first, in the middle and last.
     func testSpaceMark() throws {
         try launch("mark", space: "Mobile")

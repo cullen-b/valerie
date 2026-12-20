@@ -27,7 +27,9 @@ import XCTest
         try start("reorder")
         let alpha = row("alpha"), charlie = row("charlie")
         XCTAssertLessThan(alpha.frame.minY, charlie.frame.minY)
-        carry(alpha, to: charlie.at(0.5, 0.95))
+        // On a low list the last row is partly under the row of spaces.
+        let end = app.collectionViews.firstMatch.frame.maxY
+        carry(alpha, to: charlie.at(0.5, 0).withOffset(CGVector(dx: 0, dy: min(charlie.frame.height * 0.95, end - charlie.frame.minY - 6))))
         until("alpha didn’t move below charlie") { alpha.frame.minY > charlie.frame.minY }
         shot("reordered")
     }
@@ -112,7 +114,7 @@ import XCTest
 
     /// Putting a kept tab in Today says what that means, and can be undone.
     func testDraggingOutOfKeptTabs() throws {
-        try start("unsave")
+        try start("unsave", undoStays: 60)
         let swift = row("Swift"), alpha = row("alpha")
         carry(swift, to: alpha.at(0.5, 0.9))
         until("Swift didn’t go to Today") { swift.frame.minY > alpha.frame.minY - 2 }
@@ -148,10 +150,14 @@ import XCTest
         let spot = app.buttons["Work"].firstMatch.middle
         carry(row("bravo"), to: spot, hold: 1.6)
         // By place: on a closed iPhone Duo nothing in a list counts as hittable, though taps and drags work.
-        let shown = { (b: XCUIElement) in b.exists && self.app.frame.contains(b.frame) }
+        let shown = { (b: XCUIElement) in b.exists && self.app.windows.firstMatch.frame.contains(b.frame) }
         until("Work didn’t open") { shown(self.app.buttons["crates.io"]) }
         until("the tabs aren’t in Work") { shown(self.row("alpha")) && shown(self.row("bravo")) }
+        settle(0.8)
         shot("moved-space")
+        // The drag is over: a tab takes swipes again.
+        drag(row("bravo").at(0.6, 0.5), row("bravo").at(0.4, 0.5), speed: 300)
+        until("a swipe on the moved tab does nothing") { self.app.buttons["swipe-close"].firstMatch.exists }
     }
 
     func testReorderSpaces() throws {
@@ -165,7 +171,8 @@ import XCTest
     /// Scrolling and quick swipes must never pick a tab up, and a drag must never close the sheet.
     func testScrollingIsNotDragging() throws {
         try start("scroll", open: (1...24).map { "https://site\($0).example.com/" })
-        let a = row("site2."), b = row("site4.")
+        // An open iPhone Duo on its side shows three rows.
+        let a = row("site2."), b = row(row("site4.").exists ? "site4." : "site3.")
         let first = b.frame.minY
         drag(a.middle, a.at(0.5, -0.8), speed: 900)
         settle()

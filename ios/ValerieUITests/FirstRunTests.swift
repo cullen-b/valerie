@@ -197,7 +197,9 @@ import XCTest
     private func reveal(_ label: String, down: Bool = true) -> XCUIElement {
         let b = app.buttons[label]
         for _ in 0..<3 where !(b.exists && b.isHittable) {
-            let (low, high) = (app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.85)), app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.45)))
+            // The window's own frame: on an open iPhone Duo the app's isn't turned.
+            let w = app.windows.firstMatch.frame
+            let (low, high) = (point(w.minX + w.width * 0.4, w.minY + w.height * 0.85), point(w.minX + w.width * 0.4, w.minY + w.height * 0.45))
             if down { low.press(forDuration: 0.05, thenDragTo: high) } else { high.press(forDuration: 0.05, thenDragTo: low) }
             settle()
         }

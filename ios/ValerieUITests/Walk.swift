@@ -116,6 +116,8 @@ import XCTest
     var currentSpace: String {
         let button = app.buttons.matching(NSPredicate(format: "label ENDSWITH ' space'")).firstMatch
         if button.exists { return String(button.label.dropLast(6)) }
+        let count = app.buttons["tabs"].firstMatch
+        if count.exists, let name = count.value as? String, !name.isEmpty { return name }
         return ["Mobile", "Personal", "Work", "Garden", "Reading", "School", "Private"].first { app.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", $0)).firstMatch.exists } ?? ""
     }
 

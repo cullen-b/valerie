@@ -40,7 +40,8 @@ public struct MobileConfig: Sendable, Equatable {
     public var bar = Bar.auto
     public var hideBarOnScroll = true
     public var saveButton = true
-    public var reloadButton = false
+    public var reloadButton = true
+    public var spaceButton = false
     public var pullDownCloses = true
     public var spaceSwipe = SpaceSwipe.blank
     public var tabCloseButtons = true
@@ -157,6 +158,7 @@ public struct AppConfig: Sendable, Equatable {
         m.hideBarOnScroll = pick(["mobile", "bar", "hide_on_scroll"], \.bool) ?? m.hideBarOnScroll
         m.saveButton = pick(["mobile", "bar", "save_button"], \.bool) ?? m.saveButton
         m.reloadButton = pick(["mobile", "bar", "reload_button"], \.bool) ?? m.reloadButton
+        m.spaceButton = pick(["mobile", "bar", "space_button"], \.bool) ?? m.spaceButton
         m.pullDownCloses = pick(["mobile", "pull_down_list"]) { $0.string.flatMap { ["close": true, "sync": false][$0] } } ?? m.pullDownCloses
         m.spaceSwipe = pick(["mobile", "space_swipe"]) { $0.string.flatMap(MobileConfig.SpaceSwipe.init) } ?? m.spaceSwipe
         m.tabCloseButtons = pick(["mobile", "tab_close_buttons"], \.bool) ?? m.tabCloseButtons

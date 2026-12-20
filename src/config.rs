@@ -139,6 +139,7 @@ pub struct MobileBarConfig {
     pub hide_on_scroll: bool,
     pub save_button: bool,
     pub reload_button: bool,
+    pub space_button: bool,
 }
 
 /// The Task Manager page: what each tab and Valerie's helper processes cost (`src/task_manager.rs`).

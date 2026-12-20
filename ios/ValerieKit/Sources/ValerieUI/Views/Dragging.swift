@@ -94,6 +94,8 @@ struct SpaceDrop: DropDelegate {
         } else if let id = browser.dragging {
             browser.feel(.drop)
             browser.leaveSplitIfDraggedOut(id)
+            // The list it came from may not be told: you can be in another space by now.
+            defer { browser.dragEnded() }
             guard let place = browser.state.place(of: id), place.space != index || place.section == .favorites else { return true }
             withAnimation(Motion.move) { browser.move(id, to: place.section == .favorites ? .pinned : place.section, in: index) }
         } else {
@@ -122,7 +124,7 @@ struct BarDrop: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         timer.stop()
-        if let id = browser.dragging { browser.feel(.drop); browser.leaveSplitIfDraggedOut(id) } else { browser.take(info.itemProviders(for: [.url, .plainText])) { browser.open($0) } }
+        if let id = browser.dragging { browser.feel(.drop); browser.leaveSplitIfDraggedOut(id); browser.dragEnded() } else { browser.take(info.itemProviders(for: [.url, .plainText])) { browser.open($0) } }
         return true
     }
 }
@@ -174,6 +176,7 @@ struct SplitDrop: View {
             leading = nil
             guard let id = browser.dragging else { return false }
             browser.drop(id, leading: side)
+            browser.dragEnded()
             return true
         }
     }

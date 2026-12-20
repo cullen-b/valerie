@@ -105,7 +105,8 @@ enum Defaults {
         position: auto
         hide_on_scroll: true
         save_button: true
-        reload_button: false
+        reload_button: true
+        space_button: false
       pull_down_list: close
       space_swipe: blank_space
       tab_close_buttons: true

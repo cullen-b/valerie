@@ -196,7 +196,10 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   behind them. Behind the clock is a band in the page's own color, and the clock turns dark or light to match it.
   Pages that ask for the whole screen (`viewport-fit=cover`) keep clear of its edges themselves, so `PageHost` tells WebKit what
   is covered already at the top and the sides (`obscuredContentInsets`, iOS 26). Otherwise they would leave that room free twice.
-- **An upright iPhone and an iPad** have one bar, centered at the bottom: the space, the page, the save button and the tabs.
+- **An upright iPhone and an iPad** have one bar, centered at the bottom: reload, back, the page, the save button and the tabs.
+  With no page open, all of it but the tabs is the search field. `mobile.bar.reload_button: false` takes reload out, and
+  `mobile.bar.space_button: true` puts the space's icon at the left end. Without that icon, the bar's color and the name that
+  shows as you swipe say which space you're in; its start page is in the menu of the tab count (hold it).
 - **A closed iPhone Duo** has the controls in the strip at the side with its clock and camera. So does an open one with
   `mobile.clock_in_sidebar: false`, `sidebar_side: left` or `bar.position: beside`. `UIView.LayoutRegion.bar(onEdge:extent:)` (iOS 27.1) says where in that strip an app may put a bar. What doesn't
   fit goes in this order: Forward, New Tab, the row of all spaces, Reload (`StripPlan`). Each is also in a menu or the list.

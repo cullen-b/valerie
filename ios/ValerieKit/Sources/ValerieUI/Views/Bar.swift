@@ -2,7 +2,7 @@
 import SwiftUI
 import ValerieCore
 
-/// The bar at the bottom: the space, the page and your tabs, in reach of one thumb. Tap the site to search or go somewhere,
+/// The bar at the bottom: reload, back, the page and your tabs, in reach of one thumb. Tap the site to search or go somewhere,
 /// swipe along the bar to change space, swipe it up (or tap the tab count) for the space's tabs.
 struct Bar: View {
     @Environment(Browser.self) private var browser
@@ -10,8 +10,10 @@ struct Bar: View {
     @State private var timer = HoverTimer()
 
     var body: some View {
+        let m = browser.config.mobile
         HStack(spacing: 0) {
-            SpaceButton()
+            if m.spaceButton { SpaceButton() }
+            if m.reloadButton, browser.activeTab != nil { ZStack { ReloadButton(width: 52) }.frame(width: 52) }
             Pill()
             TabCount()
         }
@@ -106,7 +108,9 @@ private struct Pill: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        let id = browser.activeTab, m = browser.config.mobile
+        let id = browser.activeTab, m = browser.config.mobile, saves = id != nil && m.saveButton, reloads = id != nil && m.reloadButton
+        // How much wider the buttons after the name are than those before it: the name stays in the middle of the bar.
+        let lean = (saves ? 96.0 : 52) - (m.spaceButton ? 52 : 0) - (reloads ? 52 : 0) - (id == nil ? 0 : 40)
         HStack(spacing: 0) {
             if id != nil { ZStack { BackButton(width: 40) }.frame(width: 40) }
             Button { browser.commandBar = id == nil ? .newTab : .thisTab } label: {
@@ -118,14 +122,11 @@ private struct Pill: View {
                         SiteName()
                     }
                 }
+                .padding(lean > 0 ? .leading : .trailing, m.spaceButton && reloads ? 0 : abs(lean))
                 .frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
             }
             .accessibilityIdentifier("search").contextMenu { PageMenu() }.tourSpot(.search)
-            if id != nil {
-                if m.reloadButton { ZStack { ReloadButton(width: 40) }.frame(width: 40) }
-                if m.saveButton { SaveButton(width: 44, height: 52).tourSpot(.save) }
-                if !m.reloadButton, !m.saveButton { Color.clear.frame(width: 40, height: 1) }
-            }
+            if saves { SaveButton(width: 44, height: 52).tourSpot(.save) }
         }
     }
 
@@ -181,11 +182,12 @@ struct TabCount: View {
                 .target(52, height)
         }
         .contextMenu {
+            if browser.activeTab != nil { Button("Start Page", systemImage: "house") { browser.home(); browser.showTabs(false) } }
             NewTabMenu()
             if let c = browser.state.closed.first { Button("Reopen \(c.tab.displayTitle)", systemImage: "arrow.uturn.backward") { browser.reopen() } }
             if let id = browser.activeTab { Button("Close This Tab", systemImage: "xmark", role: .destructive) { browser.close(id) } }
         }
-        .accessibilityLabel(n == 1 ? "1 open tab" : "\(n) open tabs")
+        .accessibilityLabel(n == 1 ? "1 open tab" : "\(n) open tabs").accessibilityValue(Text(verbatim: browser.space.name))
         .accessibilityIdentifier("tabs")
     }
 }
