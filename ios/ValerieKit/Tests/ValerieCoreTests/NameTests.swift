@@ -362,6 +362,22 @@ struct Names {
         #expect(shown(p, "Work") == ["Wiki"] && has(m.file, "Work") == ["Wiki"])
     }
 
+    /// A Mac lost its state, took Work back one below its number and renamed it before this phone looked. A tab that was saved here goes along.
+    @Test func aSpaceThatWasTakenBackAndRenamedKeepsItsEdits() {
+        let first = Self.mac([Self.space("Work", ["Wiki"], 1_200)])
+        var p = Self.phone("Work", with: first), file = Edits.sync(&p, [first]), m = Edits.Mac(Self.mac([Self.space("Work", [], 0)], updated: 2))
+        m.apply([file])
+        #expect(m.file.spaces[1].modified == 1_199)
+        m.file.spaces[1].name = "Garden"
+        Self.save("Trip", &p, in: "Work")
+        for _ in 0..<2 {
+            p.reconcile(with: Self.settings(["Garden"]))
+            file = Edits.sync(&p, [m.file], own: file)
+            m.apply([file])
+        }
+        #expect(shown(p, "Garden") == ["Trip", "Wiki"] && has(m.file, "Garden") == ["Trip", "Wiki"] && shown(p, "Personal") == ["Mail"])
+    }
+
     // MARK: another phone with an older version
 
     /// The file of a phone whose app doesn't know that a list can go up one below its number.
@@ -436,6 +452,21 @@ struct Names {
             #expect(here == there, "\(s)")
             #expect(!here.contains("Rose"))
         }
+    }
+
+    /// The settings had dropped Yard before, the Mac gave it Work's name and took this phone's Work over it, and then the settings drop
+    /// Work too. Yard's tabs are only here then, so they stay in sight.
+    @Test func aDroppedSpaceJoinsTheOneWhoseNameItGot() {
+        let first = Self.mac([Self.space("Work", ["Wiki"], 1_200), Self.space("Yard", ["Rose"], 1_100)])
+        var p = Self.phone("Work", "Yard", with: first), file = Edits.sync(&p, [first]), m = Edits.Mac(first)
+        p.reconcile(with: Self.settings(["Work"]))
+        file = Edits.sync(&p, [first], own: file)
+        m.file.spaces = [first.spaces[0], Self.space("Work", ["Rose"], 1_100)]
+        m.apply([file])
+        #expect(has(m.file, "Work") == ["Wiki"])
+        p.reconcile(with: Self.settings([]))
+        _ = Edits.sync(&p, [m.file], own: file)
+        #expect(shown(p, "Work") == ["Rose", "Wiki"] && shown(p, "Yard") == nil)
     }
 
     /// The other phone's file has that tab in a list that went up one below its number, and it did have it.
