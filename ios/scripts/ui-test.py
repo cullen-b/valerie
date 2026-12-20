@@ -22,7 +22,7 @@ DEVICES = {
     "pad": ("iPad Pro 11-inch (M5)", None, None),
 }
 # Two at once on macOS 27.3 left 38% of mbp2's memory free, and each test took about 1.5 times as long.
-LANES = int(os.environ.get("VALERIE_TEST_LANES", "2"))  # simulators at once
+LANES = int(os.environ.get("VALERIE_TEST_LANES", "4"))  # simulators at once; each one more also needs ROOM free
 ROOM = 35  # free memory, in percent, that another simulator needs beside a running one
 WAIT = 30 * 60  # seconds that a bigger request waits at most while quick ones go first
 QUICK = 3  # a request with at most this many tests on one device goes before bigger ones
