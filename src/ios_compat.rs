@@ -128,13 +128,14 @@ fn mac(d: &DeviceTabs) -> State {
     let mut seed = d.clone();
     seed.favorites_modified = u64::MAX;
     let mut s = State::default();
-    for x in &mut seed.spaces {
-        x.modified = u64::MAX;
+    // Numbers for names while they go in: two names may differ only in case.
+    for (i, x) in seed.spaces.iter_mut().enumerate() {
+        (x.name, x.modified) = (i.to_string(), u64::MAX);
         s.spaces.push(Space { name: x.name.clone(), ..Default::default() });
     }
     s.apply_remote(&[seed]);
     for (x, was) in s.spaces.iter_mut().zip(&d.spaces) {
-        x.pinned_modified = was.modified;
+        (x.name, x.pinned_modified) = (was.name.clone(), was.modified);
     }
     s.favorites_modified = d.favorites_modified;
     assert_eq!(lists(&s), lists_of(d));
