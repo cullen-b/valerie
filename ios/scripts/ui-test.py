@@ -24,6 +24,7 @@ DEVICES = {
 # Two at once on macOS 27.3 left 38% of mbp2's memory free, and each test took about 1.5 times as long.
 LANES = int(os.environ.get("VALERIE_TEST_LANES", "4"))  # simulators at once; each one more also needs ROOM free
 ROOM = 35  # free memory, in percent, that another simulator needs beside a running one
+SHARD = 8  # tests for one device that make it worth a second simulator of the same kind
 WAIT = 30 * 60  # seconds that a bigger request waits at most while quick ones go first
 QUICK = 3  # a request with at most this many tests on one device goes before bigger ones
 HOME = pathlib.Path.home() / "Library/Caches/valerie-ui-tests"
@@ -261,31 +262,53 @@ def answer(r, code, text):
     tmp.rename(r["folder"] / "result.json")
 
 
-def wait_for(folder):
-    """Waits for the result. Whoever gets the lock runs the next batch for everybody.
-    Core tests alone need no simulator, so they have a lane of their own and never wait for one."""
-    lane = "-core" if core_only(json.loads((folder / "request.json").read_text())) else ""
+def run_queue(lane):
+    """Runs batches until nothing waits. It is a process of its own, so a client that is stopped doesn't end everybody's batch."""
     place = open(HOME / f"lock{lane}", "w")
+    try:
+        fcntl.flock(place, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 0  # another runner has it
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        while waiting := [r for r in pending() if bool(lane) == core_only(r)]:
+            batch = waiting if lane else choose(waiting)
+            (HOME / f"running{lane}.json").write_text(json.dumps({"pid": os.getpid(), "since": time.strftime("%H:%M:%S"), "who": [r["who"] for r in batch], "ids": [r["id"] for r in batch]}))
+            try:
+                run_batch(batch)
+            except Exception as e:
+                for r in batch:
+                    if not (r["folder"] / "result.json").exists():
+                        answer(r, 1, f"The run broke off, so nothing is known about your tests: {type(e).__name__}: {e}")
+            finally:
+                (HOME / f"running{lane}.json").unlink(missing_ok=True)
+    finally:
+        fcntl.flock(place, fcntl.LOCK_UN)
+    return 0
+
+
+def start_runner(lane):
+    """Starts a runner apart from this process and its group: it outlives whoever started it."""
+    log = open(HOME / f"runner{lane}.log", "a")
+    # Through a shell that exits at once, so that the runner's parent is launchd and not this client's process tree.
+    subprocess.run(["/bin/sh", "-c", '"$@" &', "sh", sys.executable, str(pathlib.Path(__file__).resolve()), "--run-queue", lane or "-"], cwd=REPO,
+                   stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+
+
+def wait_for(folder):
+    """Waits for the result, and starts a runner when none runs. Core tests alone need no simulator, so they have a lane of their own."""
+    lane = "-core" if core_only(json.loads((folder / "request.json").read_text())) else ""
+    place, last = open(HOME / f"lock{lane}", "w"), 0.0
     while not (folder / "result.json").exists():
-        try:
-            fcntl.flock(place, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            time.sleep(2)
-            continue
-        try:
-            if not (folder / "result.json").exists():
-                waiting = [r for r in pending() if bool(lane) == core_only(r)]
-                batch = waiting if lane else choose(waiting)
-                (HOME / f"running{lane}.json").write_text(json.dumps({"pid": os.getpid(), "since": time.strftime("%H:%M:%S"), "who": [r["who"] for r in batch], "ids": [r["id"] for r in batch]}))
-                try:
-                    run_batch(batch)
-                except Exception as e:
-                    for r in batch:
-                        if not (r["folder"] / "result.json").exists():
-                            answer(r, 1, f"The run broke off, so nothing is known about your tests: {type(e).__name__}: {e}")
-        finally:
-            (HOME / f"running{lane}.json").unlink(missing_ok=True)
-            fcntl.flock(place, fcntl.LOCK_UN)
+        if time.time() - last > 10:
+            try:
+                fcntl.flock(place, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(place, fcntl.LOCK_UN)
+                start_runner(lane)
+                last = time.time()
+            except BlockingIOError:
+                pass
+        time.sleep(2)
     result = json.loads((folder / "result.json").read_text())
     print(result["text"])
     return result["code"]
@@ -306,6 +329,8 @@ def status():
 def main():
     if "--worker" in sys.argv:
         return worker()
+    if sys.argv[1:2] == ["--run-queue"]:
+        return run_queue("" if sys.argv[2] == "-" else sys.argv[2])
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("tests", nargs="*", help="Class or Class/test")
     p.add_argument("-d", "--devices", default="", help="of " + ",".join(DEVICES) + ", or all")
@@ -386,10 +411,10 @@ def read_log(text):
     return found
 
 
-def simulator(device):
-    """The device's own simulator, made when it isn't there. It stays between runs, switched off."""
+def simulator(device, unit):
+    """The unit's own simulator of that device, made when it isn't there. It stays between runs, switched off."""
     kind, _, _ = DEVICES[device]
-    name = f"valerie-test-{device}"
+    name = f"valerie-test-{unit}"
     for ds in json.loads(simctl("list", "devices", "available", "-j"))["devices"].values():
         for d in ds:
             if d["name"] == name:
@@ -440,9 +465,30 @@ def helper(udid, display, snap, hinge, stop):
         time.sleep(0.1)
 
 
-def on_device(device, tests, products):
+def expand(tests):
+    """Classes become their tests (from the Swift files), so that they can be shared out between simulators."""
+    of = {}
+    for f in sorted((HERE / "ios/ValerieUITests").glob("*.swift")):
+        cls = None
+        for line in f.read_text(errors="replace").splitlines():
+            if m := re.match(r"\s*(?:@\w+\s+)*(?:final\s+)?class\s+(\w+)\s*:", line):
+                cls = m[1]
+            elif cls and (m := re.match(r"\s*func\s+(test\w*)\s*\(\s*\)", line)):
+                of.setdefault(cls, []).append(f"{cls}/{m[1]}")
+    return list(dict.fromkeys(x for t in tests for x in ([t] if "/" in t else of.get(t, [t]))))
+
+
+def shards(device, tests, room):
+    """Splits one device's tests between up to `room` simulators: unit names closed, closed-2, ..."""
+    tests = expand(tests)
+    n = max(1, min(room, len(tests) // SHARD))
+    return [(device if i == 0 else f"{device}-{i + 1}", tests[i::n]) for i in range(n)]
+
+
+def on_device(device, tests, products, unit=None):
     _, angle, display = DEVICES[device]
-    out = OUT / device
+    unit = unit or device
+    out = OUT / unit
     snap, demo, github = out / "snap", out / "demo", out / "github"
     snap.mkdir(parents=True)
     shutil.copytree(HERE / "demo-sync", demo)
@@ -451,12 +497,12 @@ def on_device(device, tests, products):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    udid, stop, stub = simulator(device), threading.Event(), None
+    udid, stop, stub = simulator(device, unit), threading.Event(), None
     hinge = lambda *a: simctl("spawn", udid, HERE / "hinge_helper", *a)
     try:
         stub = subprocess.Popen([sys.executable, str(HERE / "ios/ValerieUITests/github-stub.py"), str(github), str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         simctl("bootstatus", udid, "-b", timeout=600)
-        say(device, "started")
+        say(unit, "started")
         simctl("spawn", udid, "defaults", "write", "com.apple.keyboard.preferences", "DidShowContinuousPathIntroduction", "-bool", "true")
         if angle is not None:
             hinge("set", angle, 4)
@@ -477,7 +523,7 @@ def on_device(device, tests, products):
             log = out / f"test-{n}.log"
             with contextlib.suppress(subprocess.TimeoutExpired):
                 sh("xcodebuild", "test-without-building", "-xctestrun", next(products.glob("*.xctestrun")), "-destination", f"id={udid}",
-                   "-derivedDataPath", HERE / f"dd-{device}", "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never",
+                   "-derivedDataPath", HERE / f"dd-{unit}", "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never",
                    "-test-timeouts-enabled", "YES", "-maximum-test-execution-time-allowance", "900",
                    *[f"-only-testing:ValerieUITests/{t}" for t in some], log=log, env=env, timeout=3 * 3600)
             return read_log(log.read_text(errors="replace"))
@@ -497,7 +543,7 @@ def on_device(device, tests, products):
         if stub:
             stub.kill()
         simctl("shutdown", udid)
-        say(device, "switched off")
+        say(unit, "switched off")
 
 
 def core():
@@ -566,7 +612,7 @@ def worker():
     if not found["build"]:
         slots, starting, busy = threading.Semaphore(asked["lanes"]), threading.Lock(), []
 
-        def lane(device):
+        def lane(device, unit, tests):
             with slots:
                 with starting:
                     if STOPPED.is_set():
@@ -580,21 +626,25 @@ def worker():
                         time.sleep(10)
                     else:
                         raise RuntimeError(f"no room for a simulator (others running: {others}, {free}% of memory free)")
-                    busy.append(device)
+                    busy.append(unit)
                     if device != "core" and len(busy) > 1:
                         time.sleep(20)  # two starting at once slow each other down
                 try:
-                    return core() if device == "core" else on_device(device, plan[device], BUILT / "dd/Build/Products")
+                    return core() if device == "core" else on_device(device, tests, BUILT / "dd/Build/Products", unit)
                 finally:
-                    busy.remove(device)
+                    busy.remove(unit)
 
-        with concurrent.futures.ThreadPoolExecutor(len(plan)) as pool:
-            for device, job in {d: pool.submit(lane, d) for d in plan}.items():
+        # A device with many tests gets more than one simulator when lanes are left over.
+        room = max(1, asked["lanes"] // max(1, len([d for d in plan if d != "core"])))
+        units = [(d, u, t) for d in plan for u, t in ([(d, plan[d])] if d == "core" else shards(d, plan[d], room))]
+        with concurrent.futures.ThreadPoolExecutor(len(units)) as pool:
+            for (device, unit, _), job in [(x, pool.submit(lane, *x)) for x in units]:
                 try:
-                    found["results"][device] = job.result()
+                    found["results"].setdefault(device, {}).update(job.result())
                 except Exception as e:
-                    found["trouble"][device] = f"{type(e).__name__}: {e}"
-                    say(device, found["trouble"][device])
+                    trouble = f"{unit}: {type(e).__name__}: {e}"
+                    found["trouble"][device] = "; ".join(filter(None, [found["trouble"].get(device), trouble]))
+                    say(trouble)
     (OUT / "results.json").write_text(json.dumps(found, indent=1))
 
 
