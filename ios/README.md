@@ -154,10 +154,21 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 - **A name can be used again for another space.** A computer's numbers for a list only go up. If one shows a lower number than
   before, or the same one with other tabs, another space has the name now, or the computer is back from a backup. With one
   computer, the phone follows the space that got the name. Where it can't tell, it keeps the tabs of both, so tabs that were
-  removed with the old space can come back. **One case can still cost a computer tabs:** on the computer you delete or rename a
-  space and give its name to another one, and before the phone has read of that, you edit the old space on the phone. The
-  computer then takes the phone's list over the other space's tabs, because it goes by the name and the number. Those that the
-  phone had seen are in its closed tabs. Only a change in the desktop app can prevent that.
+  removed with the old space can come back. They do when you delete a space on the computer and make a new one with its name,
+  until the new one's saved tabs have been changed there once after its first sync.
+  **One case can still cost a computer tabs:** on the computer you delete or rename a space and give its name to another one, and
+  you edit the old space on the phone before the phone has read of that. The computer then takes the phone's list over the other
+  space's tabs, because it goes by the name and the number. If the phone still reads the file that the computer wrote before
+  it took that list, it gives the tabs back. If not, those that the phone had seen are in its closed tabs, and newer ones are only
+  in the sync repo's history. This can't happen any more once the computer's change is in the repo, because the phone reads before
+  it sends. Only a change in the desktop app can prevent it.
+- **A computer that lost its saved state, or is back from a backup, gets its tabs again.** The phone notices when one of the computer's
+  lists has a lower number than before, and no other space explains it. Every list that changed there then joins the phone's. So a tab
+  that someone really removed there since the phone last looked comes back as well. The phone can't notice it when every list that
+  went back has a higher number again before the phone looks, because it was edited there or the computer took the phone's. Then the
+  phone takes tabs that are missing from an edited list as removed, and they're in its closed tabs. So are the tabs of a space that's
+  renamed or deleted there before the computer has them again. If the phone itself is restored from a backup in the meantime, it
+  may not have all of them any more.
 - **Names that differ only in case are one space**, as they are for the computer (A to Z only). If someone changes `work` to `Work`
   in the settings file by hand, the computer has both, and puts what the phone sends into the first. So the phone shows both lists
   as one and sends them together. A tab that you remove there comes back for as long as the computer's other one has it.

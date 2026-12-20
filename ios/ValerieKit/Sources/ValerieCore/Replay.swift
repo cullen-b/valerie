@@ -110,8 +110,10 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     /// `mine` after what's `there` in the phone's own file, for one that this phone doesn't remember sending. It becomes this phone's
     /// own edit again, of `others`, if that was there before it or is the same. What's only in `mine` is added (with `own`); a
     /// removal isn't done again, because everything that this phone remembers is older than the file.
-    mutating func recall(_ there: SavedCopy, to mine: SavedCopy, own: Bool, _ others: SavedCopy?) -> SavedCopy? {
-        guard isUnknown(there) else { return nil }
+    /// A file that's `later` than all this phone remembers, with a lower number, has a space that was deleted and made again since.
+    mutating func recall(_ there: SavedCopy, to mine: SavedCopy, own: Bool, _ others: SavedCopy?, later: Bool = false) -> SavedCopy? {
+        let restarted = later && there.modified > 0 && there.modified < lastSent && sent[there.modified] != there.hash
+        guard restarted || isUnknown(there) else { return nil }
         let have = mine.addresses
         let base = synced.map { s in s.keeping(s.addresses.reduce(into: [:]) { $0[$1.key] = min($1.value, have[$1.key] ?? 0) }, folders: Outline(mine).folderNames) }
         var new = own ? Outline.replay(mine, since: base ?? SavedCopy(), onto: there) : there
@@ -191,7 +193,10 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     }
 }
 
-struct Shown: Codable, Sendable, Equatable { var modified: Int, hash: String }
+struct Shown: Codable, Sendable, Equatable {
+    var modified: Int, hash: String
+    init(_ copy: SavedCopy) { (modified, hash) = (copy.modified, copy.hash) }
+}
 
 extension Elsewhere {
     /// Whether a computer that shows `copy` now has another space under this name, or is back from a backup: its numbers only go up,
@@ -199,6 +204,16 @@ extension Elsewhere {
     func isOther(_ copy: SavedCopy, on device: String) -> Bool {
         guard let was = shown[device] else { return false }
         return copy.modified < was.modified || copy.modified > 0 && copy.modified == was.modified && copy.hash != was.hash
+    }
+
+    /// Forgets what was there if the newest list is another space's that has the name now, or comes from a computer that went `back` to
+    /// an older state. There's nothing to compare it with, so the two join. That computer may still take what this phone sent over it.
+    mutating func startAgain(with copies: [DeviceCopy], newest: SavedCopy?, from back: Set<String>) {
+        guard let newest, let number = synced?.modified,
+              copies.contains(where: { $0.list == newest && (isOther(newest, on: $0.device) || back.contains($0.device)) }) else { return }
+        let before = sent
+        forget(above: number)
+        sent.merge(before) { $1 }
     }
 }
 

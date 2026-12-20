@@ -3,10 +3,11 @@ import Testing
 @testable import ValerieCore
 
 /// Spaces that are made, renamed and deleted on up to three Macs while one or two phones save, move and remove tabs, files
-/// that go missing, phones that come back from a backup, names that are used again or change their case, and Macs that sync
-/// between a phone's reading and its writing. `PhoneEdits.noSavedTabIsEverLost` has what two Macs do to each other.
+/// that go missing, phones that come back from a backup, a Mac that loses its saved state, names that are used again or change
+/// their case, and Macs that sync between a phone's reading and its writing. `PhoneEdits.noSavedTabIsEverLost` has what two Macs do to each other.
 struct Spaces {
     typealias Mac = PhoneEdits.Mac
+    static func number(_ name: String) -> Int? { ProcessInfo.processInfo.environment[name].flatMap { Int($0) } }
 
     /// The rules, after every step:
     /// 1. A tab that nobody removed shows in a saved list on a phone or is in one on a Mac. Being in a file or among the closed
@@ -20,13 +21,17 @@ struct Spaces {
     /// a space that one Mac deleted or renamed and another Mac or phone kept.
     /// Nor is it, with several Macs, once a Mac's file went missing that a phone hadn't read: another Mac may have taken a list
     /// from it that never had the tab, and to the phone that looks like a removal. COUNT=1 prints what's lost that way.
-    /// Nor are tabs in a space that got a name under which the phone edited another space before it read of that: the only Mac takes the
-    /// phone's list over them (see the README). Names are used again with one Mac only, because several would do the same to each other.
+    /// Nor are tabs that the only Mac loses because it takes an edit of the phone's over them: the list is another space's that has the
+    /// name now, and the phone hadn't read of that (see the README). Names are used again with one Mac only, because several would do the same to each other.
+    /// Nor, when the Mac lost its state, are tabs that only it had, whose space was deleted or renamed there before it takes the phone's again, or whose
+    /// list it has a newer one of when the phone looks while no other list shows that its numbers went back, or that a phone forgot because
+    /// it was restored in the meantime (also in the README).
     /// No tab is twice in one space, and no space is twice in the row, also when the spaces are dragged and the app starts again. A
     /// tab that someone put a second time in a space is let off.
     /// 3. With one Mac and one phone that take turns, a tab whose last copy was removed doesn't come back. Where both edit before they
-    ///    sync, a phone is restored, or a file goes missing, it may.
-    @Test(arguments: (Int(ProcessInfo.processInfo.environment["FROM"] ?? "") ?? 0)..<(Int(ProcessInfo.processInfo.environment["RUNS"] ?? "") ?? 3_000)) func noTabIsLostWhenSpacesComeAndGo(seed: Int) {
+    ///    sync, a phone is restored, or a file goes missing, it may. So it may when it's removed after the Mac lost its state, before the
+    ///    phone looks.
+    @Test(arguments: Array(stride(from: number("FROM") ?? 0, to: number("RUNS") ?? 3_000, by: number("BY") ?? 1))) func noTabIsLostWhenSpacesComeAndGo(seed: Int) {
         var dice = PhoneEdits.Dice(state: UInt64(seed)), clock = 1_000_000, step = 0
         func roll(_ n: Int) -> Int { Int.random(in: 0..<n, using: &dice) }
         let macCount = 1 + seed % 3, phoneCount = seed % 8 == 7 ? 2 : 1
@@ -36,6 +41,7 @@ struct Spaces {
         let again = macCount == 1 && seed % 2 == 1, cases = again && seed % 4 == 1, backups = seed % 5 < 2
         /// Everyone syncs between one device's edits and the other's.
         let turns = macCount == 1 && phoneCount == 1 && seed % 4 > 1
+        let losesState = macCount == 1 && seed % 7 == 3
         let start = PhoneEdits.mac([node("Mail"), node("Plan")], kept: [node("Low")], modified: 999_000, favorites: [node("Star")], favoritesModified: 999_000,
                                    [SyncedSpace(name: "Work", tree: [node("Wiki"), .folder(name: "F", children: [node("Docs")])], modified: 999_100),
                                     SyncedSpace(name: "Yard", tree: [], kept: [node("Rose")], modified: 999_200)])
@@ -54,11 +60,13 @@ struct Spaces {
         func titles(_ s: SyncedSpace) -> [String] { PhoneEdits.titles(s.tree + s.kept) }
         func all(_ d: DeviceTabs) -> [String] { d.spaces.flatMap(titles) + PhoneEdits.titles(d.favorites) }
         func shown(_ p: BrowserState) -> [String] { (p.spaces.indices.filter { p.spaces[$0].kind == .shared }.flatMap { p.savedTabs(in: $0) } + p.shownFavorites).map { p.tabs[$0]!.title } }
+        /// Tabs whose move a restored phone forgot. Who takes one out of its new list may think that it's still in the old one.
+        var unremembered = Set<String>()
         /// Someone took it out of one place where they saw it; the last one they saw, or the second, and it's removed.
         func took(_ t: String, _ left: [String]) {
             copies[t, default: 0] += 1
-            if !left.contains(t) || copies[t]! > 1 { removed.insert(t) }
-            if !left.contains(t) { lastOne.insert(t) }
+            if !left.contains(t) || copies[t]! > 1 || unremembered.contains(t) { removed.insert(t) }
+            if !left.contains(t), lostState.isEmpty { lastOne.insert(t) }
         }
         /// Tabs that were only in a space when the settings dropped it, which other devices may still have.
         var adrift = Set<String>(), lostFiles = false
@@ -69,6 +77,14 @@ struct Spaces {
             let used = (macs[m].file.spaces.map(\.name) + config).map { cases ? $0 : $0.lowercased() }
             return again ? ["Work", "Yard", "Garden", "Attic", "work", "yard"].filter { !used.contains(cases ? $0 : $0.lowercased()) }.randomElement(using: &dice) ?? "R\(step)" : "R\(step)"
         }
+        /// What was in each list that a Mac sent, by number; a list of the phone's with such a number isn't its own edit.
+        var sentByMac: [Int: Set<String>] = [:]
+        /// The Mac's file that each phone read last, and whether the Mac lost its state since.
+        var lastRead: [String: DeviceTabs] = [:], lostState = Set<String>()
+        /// When a phone saw that, and whether the Mac still hasn't taken what it sent since.
+        var lookedAt = 0, isEmptied = false
+        /// When the Mac last lost its state, and when each backup of a phone was made.
+        var lostAt = -1, backupAt = phones.map { _ in 0 }
         /// What a restored phone can't know of any more. Its next edit takes such a tab from the Mac until it has read the Mac's file.
         var forgotten = Set<String>()
         /// When each phone last read the files, and whether one went missing that a phone hadn't read.
@@ -129,13 +145,17 @@ struct Spaces {
             // Where it came from and where it went are both deleted.
             for x in phones.flatMap(\.moved) where ![x.from, x.to].contains(where: { $0 == nil || config.contains($0!) }) { removed.formUnion(made.filter { x.url == "https://\($0.lowercased()).example.com/" }) }
             for name in config where !macs[m].file.spaces.contains(where: { $0.name == name }) { macs[m].file.spaces.append(SyncedSpace(name: name)) }
-            for s in macs[m].file.spaces {
+            var taken = Set<String>()
+            for s in macs[m].file.spaces where !macs[m].edited.contains(s.name) {
                 for d in repo.values where d.mobile != nil && named[s.name].map({ at in (told[d.id]?[s.name]).map { $0 < at || $0 > d.updated } ?? true }) ?? false {
-                    if let x = d.spaces.first(where: { $0.name.lowercased() == s.name.lowercased() }), x.modified > s.modified { overwritten.formUnion(titles(s)) }
+                    if let x = d.spaces.first(where: { $0.name.lowercased() == s.name.lowercased() }), x.modified > s.modified, sentByMac[x.modified] != Set(titles(x)) { taken.formUnion(titles(s)) }
                 }
             }
             let before = Set(all(macs[m].file))
             macs[m].sync(&repo, clock)
+            if lostState.isEmpty, repo.values.contains(where: { $0.mobile != nil && $0.updated >= lookedAt }) { isEmptied = false }
+            overwritten.formUnion(taken.subtracting(all(macs[m].file)))
+            for s in repo[macs[m].file.id]!.spaces where sentByMac[s.modified] == nil { sentByMac[s.modified] = Set(titles(s)) }
             // Another Mac still has it in a space that the settings dropped.
             let kept = Set(macs.flatMap { $0.file.spaces.filter { !config.contains($0.name) }.flatMap(titles) })
             for t in before.subtracting(all(macs[m].file)).subtracting(kept) where !unread && !byMacs(t) && !forgotten.contains(t) && !((savedOnPhone.contains(t) || copies[t] != nil) && phones.contains { shown($0).contains(t) }) {
@@ -153,6 +173,17 @@ struct Spaces {
             let id = "phone\(n)", others = repo.values.filter { $0.id != id }.sorted { $0.id < $1.id }, own = repo[id]
             read[n] = clock
             for d in others where d.mobile == nil { for s in d.spaces { if let at = named[s.name], at < d.updated, told[id]?[s.name] ?? 0 < at { told[id, default: [:]][s.name] = clock } } }
+            for d in others where d.mobile == nil {
+                if let was = lastRead[id + d.id], lostState.remove(id) != nil {
+                    lookedAt = clock
+                    let lists = was.spaces.compactMap { s in d.list(named: s.name).map { (was: was.list(named: s.name)!, now: $0) } }
+                    if !lists.contains(where: { $0.now.modified < $0.was.modified }), d.favorites_modified >= was.favorites_modified {
+                        for x in lists { removed.formUnion(Set(PhoneEdits.titles(x.was.pinned + x.was.kept)).subtracting(PhoneEdits.titles(x.now.pinned + x.now.kept))) }
+                        removed.formUnion(Set(PhoneEdits.titles(was.favorites)).subtracting(PhoneEdits.titles(d.favorites)))
+                    }
+                }
+                lastRead[id + d.id] = d
+            }
             if roll(3) == 0 { relaunch(n) }
             phones[n].reconcile(with: settings())
             phones[n].applyRemote(others, own: own, from: "me/valerie-sync")
@@ -168,12 +199,38 @@ struct Spaces {
         func restore(_ n: Int) {
             let there = Set(repo.values.flatMap(all) + macs.flatMap { all($0.file) })
             removed.formUnion(Set(shown(phones[n])).subtracting(there))
+            // One of two was removed, and the other never went up: it's in a space that the settings dropped.
+            removed.formUnion(shown(phones[n]).filter { copies[$0] != nil && !(repo["phone\(n)"].map(all) ?? []).contains($0) })
             // Its own file went missing as well: nothing that the phone can read tells it of these.
             forgotten.formUnion(Set(shown(phones[n])).subtracting((repo["phone\(n)"].map(all) ?? []) + shown(backup[n])))
             if macCount > 1 { doneOnMac.formUnion(forgotten) }
-            removed.formUnion(made.filter { t in phones[n].moved.contains { $0.url == "https://\(t.lowercased()).example.com/" } })
+            // The Mac's numbers started again after the backup, so it takes the backup's lists over those that had these.
+            if lostAt >= backupAt[n] { removed.formUnion(forgotten) }
+            unremembered.formUnion(made.filter { t in phones[n].moved.contains { $0.url == "https://\(t.lowercased()).example.com/" } })
+            removed.formUnion(unremembered.filter { copies[$0] != nil })
+            // Only the phone knew what the Mac had, and where.
+            if isEmptied { removed.formUnion(Set(shown(phones[n])).subtracting(macs.flatMap { all($0.file) })) }
             phones[n] = backup[n]
+            emptied()
             syncPhone(n)
+        }
+        /// A space that went after the Mac lost what was in it and before it got that back, or before that and the phone hasn't heard: nothing there tells which one it
+        /// is now.
+        func emptied() {
+            func isGone(_ name: String) -> Bool { !macs.contains { $0.file.spaces.contains { $0.name == name } } }
+            guard isEmptied else { return }
+            for p in phones { for i in p.spaces.indices where p.spaces[i].kind == .shared && isGone(p.spaces[i].name) { removed.formUnion(p.savedTabs(in: i).map { p.tabs[$0]!.title }) } }
+            for d in repo.values where d.mobile != nil { for s in d.spaces where s.name != "Mobile" && isGone(s.name) { removed.formUnion(titles(s)) } }
+        }
+        /// Its spaces come from the settings, with nothing in them. Its next sync sends that before it reads.
+        func loseState(_ m: Int) {
+            removed.formUnion(Set(all(macs[m].file)).subtracting(phones.flatMap(shown)))
+            macs[m] = Mac(PhoneEdits.mac([], modified: 0, favorites: [], favoritesModified: 0, macs[m].file.spaces.dropFirst().map { SyncedSpace(name: $0.name) }))
+            macs[m].file.id = "m\(m)"
+            lostState.formUnion(phones.indices.map { "phone\($0)" })
+            (isEmptied, lostAt) = (true, step)
+            emptied()
+            syncMac(m)
         }
         func editMac(_ m: Int) {
             func take(_ t: String, _ i: Int) {
@@ -207,10 +264,12 @@ struct Spaces {
                 macs[m].edited.remove(name)
                 changes[m].append((name, nil))
                 for t in there { took(t, all(macs[m].file)) }
+                emptied()
             case 9:
                 guard name != "Personal" else { break }
                 let new = fresh(m)
                 macs[m].file.spaces[i].name = new
+                emptied()
                 named[new] = clock
                 if macs[m].edited.remove(name) != nil { macs[m].edited.insert(new) }
                 changes[m].append((name, new))
@@ -279,6 +338,7 @@ struct Spaces {
             (clock, step) = (clock + 2 + roll(500), step + 1)
             let m = roll(macCount), n = roll(phoneCount), awake = clock >= sleeps[m]
             if turns {
+                if losesState, roll(8) == 0 { loseState(0) }
                 let onMac = roll(2) == 0
                 for _ in 0...roll(3) {
                     step += 1
@@ -308,8 +368,9 @@ struct Spaces {
             case 15:
                 lose(roll(3) == 0 ? "phone\(n)" : "m\(m)")
             case 16 where roll(4) == 0: for id in repo.keys { lose(id) }
-            case 17 where backups && roll(2) == 0: backup[n] = phones[n]
+            case 17 where backups && roll(2) == 0: (backup[n], backupAt[n]) = (phones[n], step)
             case 18 where backups && roll(2) == 0: restore(n)
+            case 19 where losesState && roll(2) == 0: loseState(m)
             default: syncPhone(n, roll(10))
             }
             trace("")
