@@ -74,6 +74,8 @@ struct SettingsView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.medium, .large], selection: $height).presentationDragIndicator(.visible)
+        // What shows below the page while the sheet grows.
+        .presentationBackground { Backdrop().ignoresSafeArea() }
         // The steps, the button and the field all fit at full height.
         .onChange(of: setup) { if setup { height = .large } }
         .confirmationDialog("Clear history and website data?", isPresented: $clearing, titleVisibility: .visible) {

@@ -66,6 +66,7 @@ import XCTest
         field.tap()
         field.typeText("not the ")
         settle(14)
+        shot("first-passphrase-after-sync")
         app.typeText("passphrase\n")
         says("not the passphrase")
         field.tap()
@@ -162,7 +163,8 @@ import XCTest
         wait(web.buttons["Copied!"])
         shot("guide-4-copy")
         pasteInGuide()
-        wait(app.secureTextFields["Passphrase"])
+        // The phone remembers the passphrase's key if another test unlocked this repo before.
+        until("the token didn’t sign in", 20) { self.app.secureTextFields["Passphrase"].exists || self.app.buttons["Start Browsing"].exists }
         check(!UIPasteboard.general.hasStrings, "the token is still on the clipboard")
     }
 
@@ -221,7 +223,8 @@ import XCTest
         wait(app.buttons["Open GitHub"])
         settle()
         shot("first-later")
-        app.navigationBars.buttons.firstMatch.tap()
+        // On an iPhone Duo it's beside the page, not in the bar with the title.
+        app.buttons["BackButton"].firstMatch.tap()
         reveal("Take the Tour").tap()
         wait(tourNext)
         app.buttons["Skip"].tap()
