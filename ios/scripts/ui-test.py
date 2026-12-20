@@ -21,7 +21,8 @@ DEVICES = {
     "17e": ("iPhone 17e", None, None),
     "pad": ("iPad Pro 11-inch (M5)", None, None),
 }
-LANES = int(os.environ.get("VALERIE_TEST_LANES", "1"))  # simulators at once
+# Two at once on macOS 27.3 left 38% of mbp2's memory free, and each test took about 1.5 times as long.
+LANES = int(os.environ.get("VALERIE_TEST_LANES", "2"))  # simulators at once
 ROOM = 35  # free memory, in percent, that another simulator needs beside a running one
 QUICK = 3  # a request with at most this many tests on one device goes before bigger ones
 HOME = pathlib.Path.home() / "Library/Caches/valerie-ui-tests"

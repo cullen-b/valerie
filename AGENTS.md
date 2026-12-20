@@ -88,7 +88,7 @@ supahmac is the owner's main Mac (`hostname` says SupahMac) and is busy with oth
 may boot, open or use an iOS simulator there: not for tests, not for screenshots, not for a quick look. No exceptions.
 
 - Run simulators on the other Mac, mbp2, with `mbp2 <cmd>` (the `mbp2` skill explains it). The app's tests and test builds run
-  there too, and so do the simulator and test commands in `ios/README.md`. One booted simulator at a time, and shut it down when you're done.
+  there too, through `ios/scripts/ui-test.py` below, which decides how many simulators run at once.
 - **Run the app's tests only with `ios/scripts/ui-test.py`** (owner, 2026-12-20; `--help` explains it). It queues everybody's
   requests, builds once, starts each kind of device once and gives everybody their own results. Never write your own script
   that builds the app for tests or starts a simulator, and never run `xcodebuild test` or `simctl boot` yourself.
