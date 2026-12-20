@@ -82,6 +82,18 @@ the owner reports a failure. When you add code where something can fail without 
   point there (`src/ai.rs`, `src/agents.rs`). Change the guide when the marketplace changes.
 - Merging into the marketplace repo publishes to everyone: only with the owner's yes. Its CI must pass first.
 
+## iPhone app: never use a simulator on supahmac (owner, 2026-12-20)
+
+supahmac is the owner's main Mac (`hostname` says SupahMac) and is busy with other work. No agent working on the app in `ios/`
+may boot, open or use an iOS simulator there: not for tests, not for screenshots, not for a quick look. No exceptions.
+
+- Run simulators on the other Mac, mbp2, with `mbp2 <cmd>` (the `mbp2` skill explains it). The app's tests and test builds run
+  there too, and so do the simulator and test commands in `ios/README.md`. One booted simulator at a time, and shut it down when you're done.
+- If mbp2 is busy or off (exit 75), wait and try again later, or say that the check hasn't run. Never fall back to supahmac, not
+  with `lowpri` either. This overrides the general rule that says to run the job here on exit 75.
+- Only the TestFlight archive and upload may run on supahmac; they need no simulator.
+- Put this rule in the brief of every agent that you start for the app.
+
 ## Building and checking
 
 - `cargo build`, `cargo test` (one Keychain test is opt-in: `cargo test -- --ignored keychain`). The modern-keychain
