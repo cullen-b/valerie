@@ -100,7 +100,7 @@ import XCTest
         let list = app.collectionViews.firstMatch.frame, w = min(130, list.width * 0.5)
         func swipe(_ a: XCUICoordinate, _ dx: CGFloat) { drag(a, a.withOffset(CGVector(dx: dx, dy: 0)), speed: 1200); settle(0.9) }
         // To the right a kept tab has nothing to do, and that isn't a swipe for the space either.
-        for (name, spot) in [("a tile", app.buttons["Wikipedia"].middle), ("a folder", row("Trips").middle), ("a saved tab", row("Swift").middle), ("New Tab", row("New Tab").middle)] {
+        for (name, spot) in [("a tile", app.buttons["Wikipedia"].middle), ("a saved tab", row("Swift").middle), ("New Tab", row("New Tab").middle)] {
             for dx in name.hasSuffix("tab") ? [w] : [-w, w] {
                 swipe(spot, dx)
                 XCTAssertEqual(currentSpace, "Personal", "swiping \(name) changed the space")
@@ -118,6 +118,43 @@ import XCTest
             until("\(name) didn’t go back") { self.currentSpace == "Personal" }
         }
         print("BLANK " + spots.map(\.0).joined(separator: ", "))
+    }
+
+    /// A folder's own row is as good as blank space for a swipe, but the tabs in it keep theirs, and a tap still folds it.
+    func testSpaceSwipesOnFolders() throws {
+        try start("folders", open: [tabs[0]])
+        let w = min(130, app.collectionViews.firstMatch.frame.width * 0.5)
+        func swipe(_ a: XCUICoordinate, _ dx: CGFloat) { drag(a, a.withOffset(CGVector(dx: dx, dy: 0)), speed: 1200); settle(0.9) }
+        let folder = row("Trips"), spot = folder.middle, inside = row("Lisbon")
+        swipe(spot, -w)
+        until("left on the folder didn’t go to Work") { self.currentSpace == "Work" }
+        swipe(todayLine.middle, w)
+        until("it didn’t go back") { self.currentSpace == "Personal" }
+        swipe(spot, w)
+        until("right on the folder didn’t go to Mobile") { self.currentSpace == "Mobile" }
+        check(sidebarShown || sheetOpen, "the list went away")
+        swipe(todayLine.middle, -w)
+        until("it didn’t come back") { self.currentSpace == "Personal" }
+        check(!inside.exists, "a swipe opened the folder")
+        folder.tap()
+        until("a tap didn’t open the folder") { inside.exists && inside.isHittable }
+        settle()
+        shot("folder-open")
+        // Nothing to close or keep on a saved tab that isn't open, but the swipe is still the tab's.
+        for dx in [-w, w] {
+            swipe(inside.middle, dx)
+            XCTAssertEqual(currentSpace, "Personal", "a swipe on a tab in the folder changed the space")
+        }
+        check(sheetOpen || sidebarShown, "a swipe on a tab in the folder put the list away")
+        folder.tap()
+        until("a tap didn’t close the folder") { !inside.exists }
+
+        try launch("folders-off", synced: false, open: tabs, settings: "mobile: {space_swipe_on_folders: false}")
+        settle(1.5)
+        openTabs()
+        guard row("Trips").exists else { return }
+        swipe(row("Trips").middle, -w)
+        XCTAssertEqual(currentSpace, "Personal", "the setting doesn’t switch it off")
     }
 
     func testSpaceSwipesAnywhere() throws {
@@ -345,6 +382,8 @@ import XCTest
         let reload = bar.buttons["Reload"], search = app.buttons["search"].firstMatch, before = time.label
         check(reload.exists && reload.frame.width > 43.9 && reload.frame.height > 43.9 && abs(reload.frame.minX - bar.frame.minX) < 2, "Reload isn’t at the left end: \(reload.frame)")
         check(!app.buttons.matching(NSPredicate(format: "label ENDSWITH ' space'")).firstMatch.exists, "the space’s icon is still there")
+        let back = bar.buttons["Back"]
+        check(back.exists && !back.isEnabled && back.frame.width > 39.9 && back.frame.minX > reload.frame.maxX - 1, "Back isn’t there, dimmed: \(back.frame)")
         shot("bar-page")
         reload.tap()
         until("the page didn’t reload", 10) { time.exists && time.label != before }
@@ -366,11 +405,11 @@ import XCTest
         app.buttons["Start Page"].tap()
         until("the page is still there") { !reload.exists }
 
-        try launch("reload-off", synced: false, open: [page], settings: "mobile: {bar: {reload_button: false, space_button: true}}\nspaces: [{name: Personal}, {name: Work}]")
+        try launch("reload-off", synced: false, open: [page], settings: "mobile: {bar: {reload_button: false, space_button: true, back_button: when_useful}}\nspaces: [{name: Personal}, {name: Work}]")
         wait(time, 40)
         settle()
         try bottom()
-        check(bar.buttons["\(currentSpace) space"].exists && !bar.buttons["Reload"].exists, "the settings don’t bring the space’s icon back")
+        check(bar.buttons["\(currentSpace) space"].exists && !bar.buttons["Reload"].exists && !bar.buttons["Back"].exists, "the settings don’t bring the space’s icon back")
         shot("bar-space-button")
     }
 
@@ -488,9 +527,98 @@ import XCTest
             for (i, a) in all.enumerated() { for b in all[(i + 1)...] { check(!a.insetBy(dx: 1, dy: 1).intersects(b.insetBy(dx: 1, dy: 1)), "controls overlap: \(a) \(b)") } }
         }
         // Below the clock the whole strip is the app's, next to the buttons as well.
-        let edge = point(window.width - 5, bar.frame.midY)
+        let edge = point(window.width - 5, bar.buttons["Reload"].frame.midY)
         drag(edge, edge.withOffset(CGVector(dx: 0, dy: -130)), speed: 900)
         until("a swipe at the very edge didn’t change space") { self.currentSpace == "Work" }
+    }
+
+    private var stripSpaces: XCUIElement { app.descendants(matching: .any)["strip-spaces"].firstMatch }
+
+    /// The clock and its marks are the system's: with any number of spaces and any size of text, the strip starts below them.
+    func testStripStaysClearOfTheClock() throws {
+        func top() -> CGFloat {
+            wait(bar.buttons["Back"])
+            settle()
+            let end = bar.buttons["tabs"].frame.maxY
+            check(end < window.height - 6, "the strip ends at \(end)")
+            return bar.buttons["Back"].frame.minY
+        }
+        try launch("clear", open: [linkPage])
+        settle(2)
+        guard strip, !toggle.exists else { throw XCTSkip("only a closed iPhone Duo") }
+        let five = top()
+        shot("strip-five")
+        // The marks end at 149 points in the simulator.
+        check(five > 154, "Back starts at \(five), on the clock’s marks")
+        let names = ["Mobile", "Personal", "Work", "Garden", "Reading"], group = stripSpaces
+        func seen() -> [String] { let r = group.frame.insetBy(dx: -2, dy: -2); return names.filter { let b = group.buttons[$0]; return b.exists && r.contains(b.frame) } }
+        XCTAssertEqual(seen(), ["Mobile", "Personal", "Work"])
+        // Up and down scrolls the icons and changes nothing else.
+        drag(group.at(0.5, 0.8), group.at(0.5, 0.2), speed: 400, hold: 0.2)
+        settle()
+        check(seen().contains("Garden") && currentSpace == "Personal" && !sheetOpen, "it shows \(seen()) in \(currentSpace)")
+        shot("strip-scrolled")
+        group.buttons["Garden"].tap()
+        until("a tap didn’t go to Garden") { self.currentSpace == "Garden" }
+        settle()
+        check(seen().contains("Garden"), "Garden isn’t in view: \(seen())")
+        let spaces = "spaces: [" + (1...9).map { "{name: Space\($0)}" }.joined(separator: ", ") + "]"
+        try launch("clear-9", synced: false, open: [linkPage], space: "Space5", settings: "mobile: {space_icons: 0}\n" + spaces)
+        XCTAssertEqual(top(), five, accuracy: 1, "nine spaces, as many as fit")
+        shot("strip-nine")
+        try launch("clear-big", open: [linkPage], arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertEqual(top(), five, accuracy: 1, "the largest text")
+    }
+
+    /// Sideways on the spaces' icons, or right next to them, changes space. Next to the other buttons it still brings the list.
+    func testStripSwipesSideways() throws {
+        try launch("strip-sideways", open: tabs)
+        settle(1.5)
+        guard strip, !toggle.exists else { throw XCTSkip("only a closed iPhone Duo") }
+        let f = stripSpaces.frame
+        func swipe(_ x: CGFloat, _ by: CGFloat, _ y: CGFloat = f.midY) { drag(point(x, y), point(x + by, y), speed: 700, hold: 0) }
+        swipe(f.midX, -70)
+        until("left on an icon didn’t go to Work") { self.currentSpace == "Work" }
+        settle()
+        swipe(f.minX - 5, 50)
+        until("right beside the icons didn’t go back to Personal") { self.currentSpace == "Personal" }
+        settle()
+        swipe(f.midX, 36)
+        until("right didn’t go to Mobile") { self.currentSpace == "Mobile" }
+        check(!sheetOpen, "it brought the list")
+        settle()
+        swipe(f.midX, -110, bar.buttons["search"].frame.midY)
+        until("a swipe on the other buttons didn’t bring the list") { self.sheetOpen }
+    }
+
+    /// In the first space, a swipe on blank space towards the side with no space puts the list away; in another one it changes space.
+    func testSwipeOffTheFirstSpace() throws {
+        for place in ["bottom", "side"] {
+            try launch("off-\(place)", synced: false, open: tabs, settings: "mobile: {tab_list_from: \(place)}")
+            settle(1.5)
+            guard !toggle.exists else { throw XCTSkip("the sidebar stays") }
+            if place == "side", !strip { continue }
+            openTabs()
+            settle(0.8)
+            let sheet = app.descendants(matching: .any)["sheet"].firstMatch, right = strip ? window.width - 84 : window.width
+            if place == "side" { shot("list-side") }
+            // Below the tabs at the side, on the line above them in the sheet.
+            func blank(_ by: CGFloat, speed: XCUIGestureVelocity = 900) {
+                let y = place == "side" ? window.height - 120 : todayLine.frame.midY, x = by > 0 ? right * 0.4 : right * 0.7
+                drag(point(x, y), point(x + by, y), speed: speed, hold: 0)
+            }
+            blank(140)
+            until("\(place): it didn’t change space") { self.currentSpace == "Mobile" }
+            settle()
+            check(sheetOpen, "\(place): the list went away in the second space")
+            shot("list-first-\(place)")
+            blank(40, speed: 200)
+            settle()
+            check(sheetOpen, "\(place): a small slow swipe put the list away")
+            blank(80)
+            until("\(place): a flick in the first space didn’t put the list away") { !self.sheetOpen }
+            check(currentSpace == "Mobile", "\(place): it changed space too")
+        }
     }
 
     /// An open iPhone Duo: the clock is in the sidebar's top row with Back and Forward, and pages have the rest.

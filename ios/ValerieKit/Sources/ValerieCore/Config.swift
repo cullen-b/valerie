@@ -25,6 +25,18 @@ public struct MobileConfig: Sendable, Equatable {
     public enum Side: String, Sendable { case right, left }
     /// Where a sideways swipe changes space: the controls always, then the tab list's blank space, then the rest of it but its tabs, and start pages.
     public enum SpaceSwipe: String, Sendable { case controls, blank = "blank_space", anywhere }
+    /// What a finger comes down on in the tab list.
+    public enum ListPart: CaseIterable, Sendable { case blank, folder, newTab, tab, tile }
+
+    /// Whether a sideways swipe that starts there changes space. Never on a tab, which has its own swipes, or a tile.
+    public func changesSpace(_ part: ListPart) -> Bool {
+        switch part {
+        case .blank: spaceSwipe != .controls
+        case .folder: spaceSwipe != .controls && swipesOnFolders
+        case .newTab: spaceSwipe == .anywhere
+        case .tab, .tile: false
+        }
+    }
     public enum Bar: String, Sendable { case auto, beside, bottom }
     /// A start from scratch shows the Mobile space, not the space you left.
     public var opensInMobile = true
@@ -41,16 +53,25 @@ public struct MobileConfig: Sendable, Equatable {
     public var hideBarOnScroll = true
     public var saveButton = true
     public var reloadButton = true
+    /// Back keeps its place in the bar when there's nothing to go back to.
+    public var backAlways = true
     public var spaceButton = false
     /// On a closed iPhone Duo, whose controls are at the side, the tab list comes up from the bottom all the same.
     public var tabListFromBottom = true
     public var pullDownCloses = true
     public var spaceSwipe = SpaceSwipe.blank
+    public var swipesOnFolders = true
     public var tabCloseButtons = true
     /// The words on the line above today's tabs.
     public var todayLabels = false
     /// How many spaces' icons show at once under the tabs; 0 is all of them.
     public var spaceIcons = 3
+    /// The small grip on the inner edge of the sidebar, and of the tab list when it comes from the side.
+    public var sideGrip = false
+    /// On an iPhone Duo's strip, sideways over the spaces' icons changes space.
+    public var stripSwipesSideways = true
+    /// In the first or the last space, a swipe towards the side with no space puts the tab list away.
+    public var endSwipeCloses = true
     public var privateButton = false
     public var swipeCloses = true
     public var swipeKeeps = true
@@ -180,16 +201,21 @@ public struct AppConfig: Sendable, Equatable {
         m.hideBarOnScroll = pick(["mobile", "bar", "hide_on_scroll"], \.bool) ?? m.hideBarOnScroll
         m.saveButton = pick(["mobile", "bar", "save_button"], \.bool) ?? m.saveButton
         m.reloadButton = pick(["mobile", "bar", "reload_button"], \.bool) ?? m.reloadButton
+        m.backAlways = pick(["mobile", "bar", "back_button"]) { $0.string.flatMap { ["always": true, "when_useful": false][$0] } } ?? m.backAlways
         m.spaceButton = pick(["mobile", "bar", "space_button"], \.bool) ?? m.spaceButton
         m.tabListFromBottom = pick(["mobile", "tab_list_from"]) { $0.string.flatMap { ["bottom": true, "side": false][$0] } } ?? m.tabListFromBottom
         m.todayLabels = pick(["mobile", "today_labels"], \.bool) ?? m.todayLabels
         m.spaceIcons = min(20, max(0, Int(pick(["mobile", "space_icons"], \.double) ?? Double(m.spaceIcons))))
+        m.sideGrip = pick(["mobile", "side_grip"], \.bool) ?? m.sideGrip
+        m.stripSwipesSideways = pick(["mobile", "strip_space_swipe"]) { $0.string.flatMap { ["sideways": true, "up_down": false][$0] } } ?? m.stripSwipesSideways
+        m.endSwipeCloses = pick(["mobile", "end_swipe_closes"], \.bool) ?? m.endSwipeCloses
         m.privateButton = pick(["mobile", "private_button"], \.bool) ?? m.privateButton
         m.sidebarSpaceName = pick(["mobile", "sidebar_space_name"], \.bool) ?? m.sidebarSpaceName
         m.sidebarSaveButton = pick(["mobile", "sidebar_save_button"], \.bool) ?? m.sidebarSaveButton
         m.hiddenSidebarOpensSheet = pick(["mobile", "hidden_sidebar_opens"]) { $0.string.flatMap { ["sheet": true, "sidebar": false][$0] } } ?? m.hiddenSidebarOpensSheet
         m.pullDownCloses = pick(["mobile", "pull_down_list"]) { $0.string.flatMap { ["close": true, "sync": false][$0] } } ?? m.pullDownCloses
         m.spaceSwipe = pick(["mobile", "space_swipe"]) { $0.string.flatMap(MobileConfig.SpaceSwipe.init) } ?? m.spaceSwipe
+        m.swipesOnFolders = pick(["mobile", "space_swipe_on_folders"], \.bool) ?? m.swipesOnFolders
         m.tabCloseButtons = pick(["mobile", "tab_close_buttons"], \.bool) ?? m.tabCloseButtons
         m.swipeCloses = pick(["mobile", "swipe_closes"], \.bool) ?? m.swipeCloses
         m.swipeKeeps = pick(["mobile", "swipe_keeps"], \.bool) ?? m.swipeKeeps

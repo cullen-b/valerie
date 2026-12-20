@@ -83,6 +83,11 @@ public struct StageLayout: Equatable, Sendable {
     public static let button: CGFloat = 44, margin: CGFloat = 4
     /// The least that a button next to the clock may have: they touch each other, so a finger still finds the right one.
     public static let narrowButton: CGFloat = 36
+
+    /// Where a finger that lets go of the list at the side or the sidebar sends it: a flick decides by itself, anything slower by where it's heading.
+    public static func opens(at: CGFloat, speed: CGFloat, of extent: CGFloat) -> Bool {
+        abs(speed) > 450 ? speed > 0 : at + speed * 0.18 > extent * 0.5
+    }
     /// What an open iPhone Duo gives to everything beside the page, as long as the sidebar's rows stay readable.
     public static let beside: CGFloat = 0.28, narrowest: CGFloat = 236
 
@@ -212,17 +217,29 @@ public struct StripPlan: Equatable, Sendable {
     /// The mark on the space you're in fits the round end of its group: the same distance from it all around.
     public static let inset: CGFloat = 5, space: CGFloat = StageLayout.barThickness - 2 * inset
     public private(set) var forward = true, newTab = true, allSpaces = true, reload = true
+    /// How many spaces' icons show at once; the rest scroll.
+    public private(set) var icons: Int
     public private(set) var height: CGFloat = 0
 
-    public init(height room: CGFloat, spaces: Int, save: Bool = true) {
+    /// `most` is how many icons you want at once, 0 for as many as fit.
+    public init(height room: CGFloat, spaces: Int, most: Int = 0, save: Bool = true) {
+        icons = most > 0 ? min(most, spaces) : spaces
         func need() -> CGFloat {
             let page = 1 + (forward ? 1 : 0) + (reload ? 1 : 0) + (save ? 1 : 0), tabs = 2 + (newTab ? 1 : 0)
-            return CGFloat(page + tabs) * Self.item + (allSpaces ? CGFloat(spaces) * Self.space + 2 * Self.inset : Self.item) + 2 * Self.gap
+            return CGFloat(page + tabs) * Self.item + (allSpaces ? CGFloat(icons) * Self.space + 2 * Self.inset : Self.item) + 2 * Self.gap
         }
         height = need()
-        for drop in [\StripPlan.forward, \.newTab, \.allSpaces, \.reload] as [WritableKeyPath<StripPlan, Bool>] where height > room {
-            self[keyPath: drop] = false
+        func drop(_ parts: [WritableKeyPath<StripPlan, Bool>]) {
+            for p in parts where height > room {
+                self[keyPath: p] = false
+                height = need()
+            }
+        }
+        drop([\.forward, \.newTab])
+        while height > room, icons > 3 {
+            icons -= 1
             height = need()
         }
+        drop([\.allSpaces, \.reload])
     }
 }

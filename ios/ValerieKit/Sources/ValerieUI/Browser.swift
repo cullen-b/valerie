@@ -44,6 +44,8 @@ import WebKit
     @ObservationIgnored private var spaceEnd = Crossing()
     /// How tall (or wide, at the side) the sheet is when it's open.
     @ObservationIgnored var drawerExtent: CGFloat = 400
+    /// Where it comes from.
+    @ObservationIgnored var drawerEdge = StageLayout.Edge.bottom
     /// How much of the sidebar shows while it moves, from 0 to 1; nil when it rests.
     var sidebarPull: CGFloat?
     @ObservationIgnored private var sidebarMove = 0
@@ -497,29 +499,52 @@ import WebKit
         }
     }
 
-    func showTabs(_ open: Bool) {
+    func showTabs(_ open: Bool, speed: CGFloat = 0) {
         guard drawerOpen != open || drawerPull != nil else { return }
         settleList()
-        withAnimation(Motion.move) { (drawerOpen, drawerPull) = (open, nil) } completion: { [self] in listsStopped += 1 }
+        let pulled = drawerPull, left = (open ? drawerExtent : 0) - (pulled ?? (drawerOpen ? drawerExtent : 0)), began = ContinuousClock.now
+        withAnimation(Motion.slide(over: left, speed: speed), completionCriteria: .removed) { (drawerOpen, drawerPull) = (open, nil) } completion: { [self] in
+            listsStopped += 1
+            if pulled != nil { Log.line("speed", "tab list \(open ? "in" : "away") \((ContinuousClock.now - began).milliseconds) ms after the finger let go, \(Int(abs(left))) points at \(Int(speed)) pt/s") }
+        }
     }
+
+    /// In the first space nothing comes before it, and in the last nothing after: a swipe that way puts the tab list away instead. Not
+    /// when the list would have to leave against your finger.
+    func leavesList(next: Bool) -> Bool {
+        guard drawerOpen, config.mobile.endSwipeCloses, state.activeSpace == (next ? state.spaces.count - 1 : 0) else { return false }
+        return switch drawerEdge {
+        case .bottom: true
+        case .trailing: !next
+        case .leading: next
+        }
+    }
+
+    /// A sheet at the bottom goes down a little faster than the finger goes sideways: it's taller than a thumb's swipe.
+    private var awayStep: CGFloat { drawerEdge == .bottom ? 1.3 : 1 }
+    func pullListAway(_ d: CGFloat) { drawerPull = drawerExtent - max(0, d) * awayStep }
+    func releaseListAway(speed: CGFloat) { releaseDrawer(speed: -speed * awayStep) }
 
     /// The finger let go of the sheet: where it was heading decides, so a flick and a slow pull both do what you meant.
     func releaseDrawer(speed: CGFloat) {
         guard let pull = drawerPull else { return }
-        let open = pull + speed * 0.18 > drawerExtent * 0.5
+        let open = StageLayout.opens(at: pull, speed: speed, of: drawerExtent)
         if drawerSwipe.ended(acts: open != drawerOpen) { feel(.threshold) }
-        showTabs(open)
+        showTabs(open, speed: speed)
     }
 
     /// Slides the sidebar the rest of the way. The page keeps its full width until the end, so it lays out once.
-    func slideSidebar(to shown: Bool) {
+    /// `speed` is the finger's, in widths of the sidebar a second.
+    func slideSidebar(to shown: Bool, speed: CGFloat = 0) {
         sidebarMove += 1
         let move = sidebarMove
         if sidebarPull == nil { sidebarPull = sidebarShown ? 1 : 0 } else if sidebarSwipe.ended(acts: shown != sidebarShown) { feel(.threshold) }
         device.sidebar[shape] = shown
         if shown { barPulls = false }
+        // In hundredths, as `slide` counts in points.
+        let left = ((shown ? 1 : 0) - (sidebarPull ?? 0)) * 100
         Task {
-            withAnimation(UIAccessibility.isReduceMotionEnabled ? Motion.fade : Motion.move) { sidebarPull = shown ? 1 : 0 } completion: { [self] in
+            withAnimation(UIAccessibility.isReduceMotionEnabled ? Motion.fade : Motion.slide(over: left, speed: speed * 100)) { sidebarPull = shown ? 1 : 0 } completion: { [self] in
                 if move == sidebarMove { (sidebarPull, barPulls) = (nil, false) }
                 listsStopped += 1
             }

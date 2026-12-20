@@ -105,14 +105,19 @@ enum Defaults {
         position: auto
         hide_on_scroll: true
         save_button: true
+        back_button: always
         reload_button: true
         space_button: false
       tab_list_from: bottom
       pull_down_list: close
       space_swipe: blank_space
+      space_swipe_on_folders: true
       tab_close_buttons: true
       today_labels: false
       space_icons: 3
+      side_grip: false
+      strip_space_swipe: sideways
+      end_swipe_closes: true
       private_button: false
       swipe_closes: true
       swipe_keeps: true

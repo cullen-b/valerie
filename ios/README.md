@@ -208,7 +208,8 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   Pages that ask for the whole screen (`viewport-fit=cover`) keep clear of its edges themselves, so `PageHost` tells WebKit what
   is covered already at the top and the sides (`obscuredContentInsets`, iOS 26). Otherwise they would leave that room free twice.
 - **An upright iPhone and an iPad** have one bar, centered at the bottom: reload, back, the page, the save button and the tabs.
-  With no page open, all of it but the tabs is the search field. `mobile.bar.reload_button: false` takes reload out, and
+  With no page open, all of it but the tabs is the search field. Back is always there with a page, dimmed when
+  there's nothing to go back to (`mobile.bar.back_button: when_useful` hides it then). `mobile.bar.reload_button: false` takes reload out, and
   `mobile.bar.space_button: true` puts the space's icon at the left end. Without that icon, the bar's color and the name that
   shows as you swipe say which space you're in; its start page is in the menu of the tab count (hold it).
 - **A closed iPhone Duo** has the controls in the strip at the side with its clock and camera. So does an open one with
@@ -228,6 +229,12 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   (`mobile.tab_list_from: side` brings it from the strip's side instead).
 - **Above the open tabs is only a line.** Hold it, or New Tab, to close all of today's tabs. `mobile.today_labels` brings back
   "Today" and "Clear".
+- **An iPhone Duo's strip** shows three spaces at once too and scrolls for the others. Nothing in it ever reaches up to the clock. Sideways
+  on those icons, or right beside them (all of the strip's 84 points of width), changes space, and up and down scrolls them.
+  `mobile.strip_space_swipe: up_down` brings back the old way. Everywhere else on the strip, sideways brings the tab list.
+- **In the first space** nothing comes before it, so there a swipe on blank space that way puts the tab list away
+  (`mobile.end_swipe_closes`). The last space does the same at its side, unless the list would have to leave against the finger.
+- **The side of the sidebar has no grip** (`mobile.side_grip`), and neither has a tab list at the side. A finger still pulls there.
 - **Under the tabs are three spaces** (`mobile.space_icons`): the one you're in and its neighbors. The row keeps still while
   you hold a tab over it: hold it over the last one to go there, move off the row, and the next one shows. Private tabs have no button there (`mobile.private_button`): hold New Tab, the plus or
   the tab count.
@@ -255,8 +262,8 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
 | A tab, tile, folder, space or link, held still | Lifts it after half a second; held longer, its menu opens | Scrolling wins if you move first |
 
 - **Changing space takes a clear move**: 92 points, or a flick of at least 31, in a direction that's mostly along the controls.
-  Blank space in the tab list takes that swipe too: below the tabs, the space's name and the line above the open tabs. A tab, a tile or a
-  folder never does. `mobile.space_swipe: controls` leaves it to the controls, `anywhere` adds New Tab and the start pages.
+  Blank space in the tab list takes that swipe too: below the tabs, the space's name and the line above the open tabs. So does a folder's
+  own row (`mobile.space_swipe_on_folders`), but not the tabs in it. A tab or a tile never does. `mobile.space_swipe: controls` leaves it to the controls, `anywhere` adds New Tab and the start pages.
 - **Two taps on a link** (`mobile.double_tap_link`, `mobile.two_finger_tap_link`: `background_tab`, `new_tab` or `off`) never hold
   up one tap. The first goes to the page at once; when a second lands within 0.3 seconds and 40 points, `LinkTaps` takes back what
   the first one did (it stops the load, or goes back) and opens the link behind the page. Links to a place on the same page,

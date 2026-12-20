@@ -53,6 +53,7 @@ struct Drawer: View {
             }
         }
         .onChange(of: extent, initial: true) { browser.drawerExtent = extent }
+        .onChange(of: edge, initial: true) { browser.drawerEdge = edge }
         .task {
             // Built just after launch, so the first pull has the real thing under it.
             try? await Task.sleep(for: .seconds(0.4))
@@ -92,7 +93,8 @@ struct Drawer: View {
 
     /// Dragging a tab or scrolling the list never moves the sheet, except on from the top of the list.
     private var grip: some View {
-        Capsule().fill(look.text.opacity(0.24)).frame(width: side ? 5 : 36, height: side ? 36 : 5)
+        // At the side it's only drawn if you want it, but its place takes a finger either way.
+        Capsule().fill(side && !browser.config.mobile.sideGrip ? .clear : look.text.opacity(0.24)).frame(width: side ? 5 : 36, height: side ? 36 : 5)
             .padding(side ? .horizontal : .vertical, 8)
             .frame(maxWidth: side ? 20 : .infinity, maxHeight: side ? 120 : 44, alignment: side ? .center : .top)
             .contentShape(Rectangle()).gesture(pulling).accessibilityHidden(true)
@@ -171,15 +173,9 @@ struct SpaceSwitcher: View {
                 .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal).modifier(Centred())
                 .frame(maxWidth: few ? width * CGFloat(most) : .infinity).accessibilityElement(children: .contain).accessibilityIdentifier("spaces")
                 .frame(maxWidth: .infinity)
-                .onAppear { reader.scrollTo(browser.space.key, anchor: few ? .center : nil) }
+                .modifier(KeepsSpaceInView(reader: reader, anchor: few ? .center : nil))
                 // Also when it gets wider or narrower, as when an iPhone Duo unfolds.
                 .onGeometryChange(for: CGFloat.self, of: \.size.width) { room = $0; reader.scrollTo(browser.space.key, anchor: few ? .center : nil) }
-                .onChange(of: browser.state.activeSpace) { if !browser.overSpaces { withAnimation { reader.scrollTo(browser.space.key, anchor: few ? .center : nil) } } }
-                // A moment later, because going from one icon to the next leaves the first one too.
-                .task(id: browser.overSpaces) {
-                    guard !browser.overSpaces, (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
-                    withAnimation { reader.scrollTo(browser.space.key, anchor: few ? .center : nil) }
-                }
             }
             if offers, few { PrivateButton(width: 44) }
             if plus {
@@ -255,6 +251,26 @@ struct SpaceIcons: View {
     }
 
     private func shift(_ i: Int, _ by: Int) { withAnimation(Motion.move) { browser.edit { $0.moveSpace(from: i, to: i + by) } } }
+}
+
+/// A row or a column of spaces' icons that follows the space you're in, but keeps still under a tab you carry.
+struct KeepsSpaceInView: ViewModifier {
+    var reader: ScrollViewProxy
+    var anchor: UnitPoint?
+    @Environment(Browser.self) private var browser
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { show() }
+            .onChange(of: browser.state.activeSpace) { if !browser.overSpaces { withAnimation { show() } } }
+            // A moment later, because going from one icon to the next leaves the first one too.
+            .task(id: browser.overSpaces) {
+                guard !browser.overSpaces, (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+                withAnimation { show() }
+            }
+    }
+
+    private func show() { reader.scrollTo(browser.space.key, anchor: anchor) }
 }
 
 /// A few spaces sit in the middle; more than fit start from the first.

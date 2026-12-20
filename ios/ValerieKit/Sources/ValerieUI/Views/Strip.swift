@@ -14,26 +14,21 @@ struct Strip: View {
     var body: some View {
         let plan = StripPlan(height: layout.bar?.height ?? 0, browser)
         VStack(spacing: 0) {
-            if browser.activeTab != nil {
-                Group {
-                    StepButton(back: true)
-                    if plan.forward { StepButton(back: false) }
-                    if plan.reload { ReloadButton(width: 52, height: StripPlan.item) }
-                    if browser.config.mobile.saveButton { SaveButton(width: 52, height: StripPlan.item).tourSpot(.save) }
+            VStack(spacing: 0) {
+                if browser.activeTab != nil {
+                    Group {
+                        StepButton(back: true)
+                        if plan.forward { StepButton(back: false) }
+                        if plan.reload { ReloadButton(width: 52, height: StripPlan.item) }
+                        if browser.config.mobile.saveButton { SaveButton(width: 52, height: StripPlan.item).tourSpot(.save) }
+                    }
+                    .modifier(Grouped())
+                    .transition(.opacity)
                 }
-                .modifier(Grouped())
-                .transition(.opacity)
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: StripPlan.gap)
-            Group {
-                if plan.allSpaces {
-                    SpaceIcons(size: CGSize(width: 52, height: StripPlan.space), mark: StripPlan.space, goesHome: true).padding(.vertical, StripPlan.inset)
-                } else {
-                    SpaceButton(height: StripPlan.item)
-                }
-            }
-            .modifier(Grouped())
-            .padding(.bottom, StripPlan.gap)
+            .modifier(swipes)
+            spaces(plan)
             Group {
                 Button { browser.commandBar = browser.activeTab == nil ? .newTab : .thisTab } label: {
                     Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold)).target(52, StripPlan.item)
@@ -53,12 +48,11 @@ struct Strip: View {
                 }
             }
             .modifier(Grouped())
+            .modifier(swipes)
         }
         .buttonStyle(.press).foregroundStyle(look.text)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // All of the side below the clock takes swipes, not only where the buttons are.
-        .contentShape(Wider(by: layout.reach))
-        .modifier(BarSwipes(edge: layout.barEdge, pulls: pulls))
+        // From the top: whatever happens, nothing here reaches up to the clock.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onDrop(of: BarDrop.types, delegate: BarDrop(browser: browser, timer: timer) {
             if layout.sidebar == nil { browser.showTabs(true) } else if !browser.sidebarShown { browser.slideSidebar(to: true) }
         })
@@ -66,6 +60,41 @@ struct Strip: View {
         .accessibilityElement(children: .contain).accessibilityIdentifier("bar")
         .modifier(SpaceActions())
         .tourSpot(.bar)
+    }
+
+    /// The spaces' icons, with the gaps above and below them: sideways changes space and up and down scrolls the icons. All of the strip's width
+    /// takes that swipe, and none of the page's or the list's.
+    @ViewBuilder private func spaces(_ plan: StripPlan) -> some View {
+        let sideways = browser.config.mobile.stripSwipesSideways, group = Group {
+            if plan.allSpaces {
+                ScrollViewReader { reader in
+                    ScrollView(.vertical) {
+                        VStack(spacing: 0) { SpaceIcons(size: CGSize(width: 52, height: StripPlan.space), mark: StripPlan.space, goesHome: true) }.scrollTargetLayout()
+                    }
+                    .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).scrollDisabled(!sideways || browser.dragging != nil)
+                    .modifier(KeepsSpaceInView(reader: reader, anchor: .center))
+                }
+                .frame(width: 52, height: CGFloat(plan.icons) * StripPlan.space).padding(.vertical, StripPlan.inset)
+                .accessibilityElement(children: .contain).accessibilityIdentifier("strip-spaces")
+            } else {
+                SpaceButton(height: StripPlan.item)
+            }
+        }
+        .modifier(Grouped()).padding(.vertical, StripPlan.gap)
+        if sideways {
+            group.background { SpaceSwipes(browser: browser).padding(.leading, -layout.reach.leading).padding(.trailing, -layout.reach.trailing) }
+        } else {
+            group.modifier(swipes)
+        }
+    }
+
+    /// Everywhere else along the side, below the clock and next to the buttons too: sideways brings the list, up and down changes space.
+    private var swipes: Sideways { Sideways(reach: layout.reach, swipes: BarSwipes(edge: layout.barEdge, pulls: pulls)) }
+
+    private struct Sideways: ViewModifier {
+        var reach: StageLayout.Insets
+        var swipes: BarSwipes
+        func body(content: Content) -> some View { content.frame(maxWidth: .infinity).contentShape(Wider(by: reach)).modifier(swipes) }
     }
 
     private nonisolated struct Wider: Shape {
@@ -91,7 +120,7 @@ struct Strip: View {
 
 extension StripPlan {
     init(height: CGFloat, _ browser: Browser) {
-        self.init(height: height, spaces: browser.state.spaces.count, save: browser.config.mobile.saveButton)
+        self.init(height: height, spaces: browser.state.spaces.count, most: browser.config.mobile.spaceIcons, save: browser.config.mobile.saveButton)
     }
 }
 

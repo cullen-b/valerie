@@ -94,6 +94,11 @@ enum Motion {
     static let space = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.18)
     static let move = Animation.spring(duration: 0.34, bounce: 0)
     static let fade = Animation.easeOut(duration: 0.16)
+
+    /// The tab list or the sidebar on its way out or in, going on at the finger's own speed (points a second) over the points that are left.
+    static func slide(over left: CGFloat = 0, speed: CGFloat = 0) -> Animation {
+        .interpolatingSpring(duration: 0.22, bounce: 0, initialVelocity: abs(left) < 1 ? 0 : Double(min(25, max(0, speed / left))))
+    }
 }
 
 /// The V and its dot, on the same 1024-point grid as the app icon.

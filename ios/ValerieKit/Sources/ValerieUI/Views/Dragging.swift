@@ -321,8 +321,8 @@ struct SidebarPull: UIViewRepresentable {
                 browser.pullSidebar(start)
             case .changed: browser.pullSidebar(min(1, max(0, start + dx)))
             case .ended:
-                let shown = min(1, max(0, start + dx)) + pan.velocity(in: window).x * sign / travel * 0.18 > 0.5
-                browser.slideSidebar(to: shown)
+                let speed = pan.velocity(in: window).x * sign
+                browser.slideSidebar(to: StageLayout.opens(at: min(1, max(0, start + dx)) * travel, speed: speed, of: travel), speed: speed / travel)
             case .cancelled, .failed: browser.slideSidebar(to: browser.sidebarShown)
             default: break
             }

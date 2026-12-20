@@ -177,6 +177,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["auto", "beside", "bottom"].contains(&c.mobile.bar.position.as_str()) {
                 problems.push(format!("mobile: bar.position is {:?}; use auto, beside or bottom", c.mobile.bar.position));
             }
+            if !["always", "when_useful"].contains(&c.mobile.bar.back_button.as_str()) {
+                problems.push(format!("mobile: bar.back_button is {:?}; use always or when_useful", c.mobile.bar.back_button));
+            }
             if !["bottom", "side"].contains(&c.mobile.tab_list_from.as_str()) {
                 problems.push(format!("mobile: tab_list_from is {:?}; use bottom or side", c.mobile.tab_list_from));
             }
@@ -191,6 +194,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             }
             if !["blank_space", "controls", "anywhere"].contains(&c.mobile.space_swipe.as_str()) {
                 problems.push(format!("mobile: space_swipe is {:?}; use blank_space, controls or anywhere", c.mobile.space_swipe));
+            }
+            if !["sideways", "up_down"].contains(&c.mobile.strip_space_swipe.as_str()) {
+                problems.push(format!("mobile: strip_space_swipe is {:?}; use sideways or up_down", c.mobile.strip_space_swipe));
             }
             if !["right", "left"].contains(&c.mobile.sidebar_side.as_str()) {
                 problems.push(format!("mobile: sidebar_side is {:?}; use right or left", c.mobile.sidebar_side));

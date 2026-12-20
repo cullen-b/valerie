@@ -314,7 +314,7 @@ import XCTest
             first.tap()
             wait(second, 40)
             // The page before it has to be one to go back to, and gone from the screen.
-            until("the link didn’t open", 30) { self.app.buttons["Back"].exists && !first.exists }
+            until("the link didn’t open", 30) { self.app.buttons["Back"].isEnabled && !first.exists }
             settle(1)
             let from = Date()
             drag(point(0, 300), point(240, 300), speed: XCUIGestureVelocity(speed))

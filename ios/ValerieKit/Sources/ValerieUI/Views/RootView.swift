@@ -273,7 +273,7 @@ private struct Stage: View {
                 Drawer(open: browser.drawerOpen, pull: browser.drawerPull, layout: l, safe: window.safe, size: size).id(l.barEdge).zIndex(1).transition(.identity)
             }
             if let h = l.handle {
-                if l.sidebarShows || l.strip == 0 {
+                if browser.config.mobile.sideGrip, l.sidebarShows || l.strip == 0 {
                     let w = l.sidebarShows ? h.width : 12
                     Capsule().fill(look.text.opacity(0.28)).frame(width: 4, height: 40).frame(width: w, height: h.height)
                         .placed(CGRect(x: l.sidebarEdge == .leading ? h.minX : h.maxX - w, y: h.minY, width: w, height: h.height), in: size)
@@ -285,7 +285,7 @@ private struct Stage: View {
                 SidebarToggle(shown: l.sidebarShows, edge: l.sidebarEdge, floats: true).tourSpot(.sidebarButton).placed(t, in: size)
                     .modifier(Away(hidden: !l.sidebarShows && hidden(l), by: size.height - t.minY + 12))
             }
-            StartPageSwipes(browser: browser, area: l.page).frame(width: 1, height: 1).accessibilityHidden(true)
+            SpaceSwipes(browser: browser, page: l.page).frame(width: 1, height: 1).accessibilityHidden(true)
             ToastView(bottom: toastClearance(l, size)).padding(l.barEdge == .leading ? .leading : .trailing, l.strip).zIndex(3)
         }
         .frame(width: size.width, height: size.height)

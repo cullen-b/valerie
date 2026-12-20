@@ -174,15 +174,15 @@ final class TabList: UICollectionView {
     /// The open or saved tab at a place in the list; not folders and tiles.
     func tab(at point: CGPoint) -> TabID? { indexPathForItem(at: point).flatMap { row(at: $0) }.flatMap { $0.folderOpen == nil ? $0.id : nil } }
 
-    /// Whether a sideways swipe starting here goes to the next space. Never on a tab, a tile or a folder, whatever the setting.
+    /// Whether a sideways swipe starting here goes to the next space.
     func changesSpace(at point: CGPoint) -> Bool {
-        let how = browser.config.mobile.spaceSwipe
-        guard how != .controls else { return false }
-        switch indexPathForItem(at: point).flatMap({ source.itemIdentifier(for: $0) }) {
-        case nil, .title, .divider: return true
-        case .newTab: return how == .anywhere
-        case .tile, .row, .zone: return false
+        let part: MobileConfig.ListPart = switch indexPathForItem(at: point).flatMap({ source.itemIdentifier(for: $0) }) {
+        case nil, .title, .divider: .blank
+        case .newTab: .newTab
+        case .row(let r): r.folderOpen == nil ? .tab : .folder
+        case .tile, .zone: .tile
         }
+        return browser.config.mobile.changesSpace(part)
     }
 }
 
@@ -564,6 +564,11 @@ struct SpacePager: UIViewRepresentable {
         private var stops = 0
         private var held = false
         private var travelling = false
+        /// In the space at the end, towards the side with no space: puts the list away.
+        private let away = UIPanGestureRecognizer()
+        private lazy var leaving = BeginsIf { [unowned self] in lists.indices.contains(active) && leaves(lists[active]) }
+        private var landed: CGFloat = 0
+        private var way: CGFloat = 1
         var heightChanged: () -> Void = {}
         var listHeight: CGFloat? { lists.indices.contains(active) ? lists[active].contentSize.height : nil }
 
@@ -576,6 +581,11 @@ struct SpacePager: UIViewRepresentable {
             contentInsetAdjustmentBehavior = .never
             scrollsToTop = false
             delegate = self
+            away.addTarget(self, action: #selector(goAway))
+            away.maximumNumberOfTouches = 1
+            away.delegate = leaving
+            addGestureRecognizer(away)
+            panGestureRecognizer.require(toFail: away)
         }
 
         required init?(coder: NSCoder) { fatalError("not used") }
@@ -592,6 +602,7 @@ struct SpacePager: UIViewRepresentable {
             while lists.count < count {
                 let l = TabList(browser: browser, sheet: sheet)
                 lists.append(l)
+                l.panGestureRecognizer.require(toFail: away)
                 addSubview(l)
             }
             while lists.count > count { lists.removeLast().removeFromSuperview() }
@@ -638,6 +649,25 @@ struct SpacePager: UIViewRepresentable {
             if resized {
                 laidOut = bounds.size
                 if !isDragging { contentOffset = CGPoint(x: offset(for: active), y: 0) }
+            }
+        }
+
+        private func leaves(_ list: TabList) -> Bool {
+            let v = away.velocity(in: self)
+            return abs(v.x) > abs(v.y) * 1.2 && browser.dragging == nil && list.changesSpace(at: list.swiper.landed) && browser.leavesList(next: (v.x < 0) != mirrored)
+        }
+
+        @objc private func goAway() {
+            let x = away.location(in: self).x
+            if away.state == .began {
+                way = away.velocity(in: self).x < 0 ? -1 : 1
+                landed = lists.indices.contains(active) ? convert(lists[active].swiper.landed, from: lists[active]).x : x
+            }
+            switch away.state {
+            case .began, .changed: browser.pullListAway((x - landed) * way)
+            case .ended: browser.releaseListAway(speed: away.velocity(in: self).x * way)
+            case .cancelled, .failed: browser.showTabs(true)
+            default: break
             }
         }
 

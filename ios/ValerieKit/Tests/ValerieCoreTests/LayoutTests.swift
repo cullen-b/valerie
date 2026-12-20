@@ -125,6 +125,37 @@ struct LayoutTests {
         #expect(StripPlan(height: 490, spaces: 12).height <= 490)
     }
 
+    /// However many spaces there are, the strip's controls end before the clock and its marks begin, and before the screen does.
+    @Test(arguments: [1, 3, 5, 9], [0, 3]) func theStripStaysClearOfTheClock(_ spaces: Int, _ most: Int) {
+        // The second as on a phone with a Focus on: its mark makes the clock's place taller.
+        for clock in [CGRect(x: 400, y: 25, width: 37, height: 122), CGRect(x: 396, y: 70, width: 46, height: 94)] {
+            for strip in [Self.duoClosed.strip, nil] {
+                let l = StageLayout(Self.with(Self.duoClosed) { ($0.covered, $0.strip) = ([clock], strip) }), bar = l.bar!
+                let plan = StripPlan(height: bar.height, spaces: spaces, most: most)
+                #expect(bar.minY >= clock.maxY + StageLayout.gap && bar.maxY <= 678 - StageLayout.gap)
+                #expect(plan.height <= bar.height, "\(spaces) spaces take \(plan.height) of \(bar.height) points")
+                #expect(plan.allSpaces && plan.icons == min(spaces, most == 0 ? plan.icons : most) && plan.icons >= min(3, spaces) && plan.reload)
+            }
+        }
+    }
+
+    @Test func onlySomeRowsChangeSpace() {
+        func parts(_ change: (inout MobileConfig) -> Void) -> Set<MobileConfig.ListPart> {
+            var m = MobileConfig()
+            change(&m)
+            return Set(MobileConfig.ListPart.allCases.filter(m.changesSpace))
+        }
+        #expect(parts { _ in } == [.blank, .folder])
+        #expect(parts { $0.swipesOnFolders = false } == [.blank])
+        #expect(parts { $0.spaceSwipe = .anywhere } == [.blank, .folder, .newTab])
+        #expect(parts { $0.spaceSwipe = .controls } == [])
+    }
+
+    @Test func aFlickDecidesByItself() {
+        #expect(!StageLayout.opens(at: 380, speed: -500, of: 422) && StageLayout.opens(at: 30, speed: 500, of: 422))
+        #expect(StageLayout.opens(at: 250, speed: -100, of: 422) && !StageLayout.opens(at: 150, speed: 100, of: 422) && StageLayout.opens(at: 150, speed: 400, of: 422))
+    }
+
     @Test func theMarkOnASpaceFitsTheRoundEnd() {
         // A circle inside the group's half circle: both have one middle, so the edge between them is as wide everywhere.
         let round = StageLayout.barThickness / 2
