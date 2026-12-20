@@ -14,6 +14,8 @@ struct Moved: Codable, Sendable, Equatable {
     var url: String
     /// The spaces it was in and went to; nil for the favorites.
     var from, to: String?
+    /// The number of the first version of the old list without it; nil until that has one.
+    var out: Int?
 }
 
 extension BrowserState {
@@ -104,7 +106,11 @@ extension BrowserState {
                 guard let to else { return favorites.contains(x) }
                 return sharedSpace(named: to).map { Self.ids(in: spaces[$0].pinned + spaces[$0].kept).contains(x) } ?? false
             }
-            if let back = older.first(where: { isHome($0.id) }) { takeOut(back.id) } else if let one = older.first { tabs[one.id]?.leaving?.to = to }
+            let back = older.first { isHome($0.id) }
+            if let back { takeOut(back.id) }
+            // Once none shows here any more, all that came here go along; else one of them stays with the one that does.
+            let stays = count(url, in: from, shown: true) ?? 0 > 0
+            for x in (stays ? Array(older.prefix(back == nil ? 1 : 0)) : older) where x.id != back?.id { tabs[x.id]?.leaving?.to = to }
         }
     }
 
@@ -142,48 +148,71 @@ extension BrowserState {
         tabs[id] = nil
     }
 
+    /// Notes when each computer last wrote. One whose file is missing, or can't be opened, may still have lists of its own.
+    mutating func hear(_ computers: [DeviceTabs]) {
+        for d in computers { heard[d.id] = d.updated }
+        let last = heard.values.max() ?? 0
+        heard = heard.filter { $0.value >= last - Self.patience }
+    }
+
+    /// The computers to wait for; nil while the file of one is missing.
+    private func awake(_ computers: [DeviceTabs]) -> [DeviceTabs]? {
+        let there = computers.filter { heard[$0.id] != nil }
+        return there.count == heard.count ? there : nil
+    }
+
+    private static func count(_ url: String, on d: DeviceTabs, in list: String?) -> Int {
+        let s = d.spaces.first { $0.name.lowercased() == list?.lowercased() }
+        return SavedCopy(pinned: list == nil ? d.favorites : s?.tree ?? [], kept: s?.kept ?? []).addresses[url] ?? 0
+    }
+
+    private static func number(of list: String?, on d: DeviceTabs) -> Int? {
+        guard let list else { return d.favorites_modified }
+        return d.spaces.first { $0.name.lowercased() == list.lowercased() }?.modified
+    }
+
     /// Before a sync: what you removed from the list it went to goes from the old one too.
     mutating func dropRemovedMoves() {
         for l in leaving where count(l.url, in: l.to, shown: true) == 0 { takeOut(l.id) }
         moved = moved.filter { count($0.url, in: $0.to) ?? 0 > 0 }
     }
 
-    /// The lists that what's gone from `list` had just left.
-    func oldPlaces(outOf list: Int?) -> [(space: Int?, list: SavedCopy)] {
-        moved.filter { m in m.to.flatMap { sharedSpace(named: $0) } == list && (m.to == nil) == (list == nil) }.compactMap { m in
-            let there = SavedCopy(kept: [.tab(title: "", url: m.url, customTitle: nil)])
-            guard let from = m.from else { return (nil, there) }
-            return sharedSpace(named: from).map { ($0, there) }
-        }
+    /// The lists that what's gone from `list`, or went with it, had just left.
+    func oldPlaces(outOf list: String?) -> [(space: String?, list: SavedCopy)] {
+        moved.filter { $0.to?.lowercased() == list?.lowercased() }.map { ($0.from, SavedCopy(kept: [.tab(title: "", url: $0.url, customTitle: nil)])) }
     }
 
-    /// After a sync: forgets the moves that every computer has heard of.
+    /// After a sync: forgets the moves that every computer has heard of. That the tab isn't in a computer's old list only
+    /// counts once that list is as new as the phone's without it: a version with the tab may have got there before.
     mutating func settleMoves(_ computers: [DeviceTabs]) {
-        let awake = Self.awake(computers)
-        func number(_ url: String, _ d: DeviceTabs, _ list: String?) -> Int {
-            let s = d.spaces.first { $0.name.lowercased() == list?.lowercased() }
-            return SavedCopy(pinned: list == nil ? d.favorites : s?.tree ?? [], kept: s?.kept ?? []).addresses[url] ?? 0
-        }
+        let awake = awake(computers)
         moved = moved.filter { m in
-            count(m.url, in: m.to) ?? 0 > 0 && !awake.allSatisfy { number(m.url, $0, m.to) > 0 && number(m.url, $0, m.from) <= count(m.url, in: m.from) ?? 0 }
+            count(m.url, in: m.to) ?? 0 > 0
+                && !(awake?.allSatisfy {
+                    Self.count(m.url, on: $0, in: m.to) > 0 && Self.count(m.url, on: $0, in: m.from) <= count(m.url, in: m.from) ?? 0
+                        && Self.number(of: m.from, on: $0) ?? .max >= m.out ?? .max
+                } ?? false)
         }
     }
 
-    private static func awake(_ computers: [DeviceTabs]) -> [DeviceTabs] {
-        let last = computers.map(\.updated).max() ?? 0
-        return computers.filter { $0.updated >= last - patience }
+    mutating func numberMoves() {
+        for i in moved.indices where moved[i].out == nil {
+            moved[i].out = moved[i].from.map { sharedSpace(named: $0).map { spaces[$0].pinnedModified } ?? 0 } ?? favoritesModified
+        }
     }
 
     /// After a sync: where a computer took it out of the new list, the one in the old list is the tab again. Where every
     /// computer has it in the new list, it leaves the old one.
     mutating func finishMoves(_ computers: [DeviceTabs]) {
-        let awake = Self.awake(computers)
+        let awake = awake(computers)
         for l in leaving {
             guard let n = count(l.url, in: l.to), count(l.url, in: l.to, shown: true) ?? 0 > 0, let e = elsewhere(l.to) else {
                 tabs[l.id]?.leaving = nil
                 continue
             }
-            guard awake.allSatisfy({ e.seen[$0.id]?[l.url] ?? 0 >= n }) else { continue }
+            // A computer may have deleted that space since it was seen to have the tab there, or be about to.
+            guard let awake, awake.allSatisfy({ e.seen[$0.id]?[l.url] ?? 0 >= n && Self.count(l.url, on: $0, in: l.to) >= n }),
+                  l.to.flatMap({ sharedSpace(named: $0) }).map({ spaces[$0].inSettings != false }) ?? true else { continue }
             moved.append(Moved(url: l.url, from: place(of: l.id).flatMap { $0.section == .favorites ? nil : spaces[$0.space].name }, to: l.to))
             takeOut(l.id)
         }

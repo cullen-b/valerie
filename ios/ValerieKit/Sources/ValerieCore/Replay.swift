@@ -68,22 +68,26 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     public var from = 0
     /// How many of each address in `synced` this phone took out and has sent its list without.
     public var delivered: [String: Int] = [:]
+    /// What it sent without a number, because it had seen no other device's copy: the one that's there, and later ones that
+    /// may be there by now.
+    public var untimed: [String] = []
 
-    enum CodingKeys: CodingKey { case synced, sent, seen, from, delivered }
+    enum CodingKeys: CodingKey { case synced, sent, seen, from, delivered, untimed }
     public init() {}
 
     var lastSent: Int { sent.keys.max() ?? 0 }
 
     mutating func sending(_ copy: SavedCopy) {
-        if copy.modified > 0 { sent[copy.modified] = copy.hash }
+        if copy.modified > 0 { sent[copy.modified] = copy.hash } else if !untimed.contains(copy.hash) { untimed.append(copy.hash) }
         let last = lastSent
         sent = sent.filter { $0.key >= synced?.modified ?? 0 || $0.key == last }
     }
 
     /// Nothing to compare with from here on. The last number stays taken, because a device may hold an older list under it.
-    mutating func forget() {
-        let last = lastSent
+    mutating func forget(above number: Int = 0) {
+        let last = max(lastSent, number), before = untimed
         self = Elsewhere()
+        untimed = before
         reserve(last)
     }
 
@@ -91,6 +95,15 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     /// or the same one as another list that it was about to send before it was restored.
     func isUnknown(_ copy: SavedCopy) -> Bool {
         copy.modified > lastSent || sent[copy.modified].map { !$0.isEmpty && $0 != copy.hash } ?? false
+    }
+
+    /// `mine` with what's in the phone's own file, for one without a number that this phone doesn't remember sending. It can
+    /// only add: whether something was removed before or after it can't be told.
+    func joining(_ there: SavedCopy, to mine: SavedCopy) -> SavedCopy? {
+        guard there.modified == 0, !there.isEmpty, !untimed.contains(there.hash) else { return nil }
+        let knew = synced.map { there.keeping($0.addresses, folders: Outline($0).folderNames) } ?? SavedCopy()
+        let out = Outline.replay(there, since: knew, onto: mine)
+        return out.hash == mine.hash ? nil : out
     }
 
     private mutating func reserve(_ number: Int) { if number > lastSent { sent[number] = "" } }
@@ -104,6 +117,7 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     mutating func uploaded(_ copy: SavedCopy, mine: SavedCopy) {
         let unknown = isUnknown(copy)
         reserve(copy.modified)
+        untimed = copy.modified == 0 ? [copy.hash] : []
         guard let synced, copy.modified > synced.modified, copy.modified >= from else { return }
         let has = unknown ? [:] : copy.addresses, have = mine.addresses
         for (url, n) in synced.addresses {
@@ -132,12 +146,14 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     }
 
     /// Notes what each device has of `mine`. One with a lower number than `upTo`, the newest list there or sent from here, may
-    /// have taken another list since or be about to, so what its file says proves nothing new.
+    /// have taken another list since or be about to, so what its file says proves nothing new. Where another device has a newer
+    /// one than `c`, that may be a list that never had the tab, and then what was known of `c` proves nothing either. Where only
+    /// this phone has, what it sent has the tab too.
     mutating func notice(_ copies: [DeviceCopy], mine: SavedCopy, upTo: Int) {
-        let have = mine.addresses
+        let have = mine.addresses, newest = copies.map(\.list.modified).max() ?? 0
         for c in copies {
             let has = Self.both(c.list.addresses, have)
-            seen[c.device] = c.list.modified >= upTo ? has : Self.both(has, seen[c.device] ?? [:])
+            seen[c.device] = c.list.modified >= upTo ? has : c.list.modified < newest ? [:] : Self.both(has, seen[c.device] ?? [:])
         }
     }
 

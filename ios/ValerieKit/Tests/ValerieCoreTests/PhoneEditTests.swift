@@ -203,7 +203,7 @@ struct PhoneEdits {
                         expected: mac([node("One"), node("Mail"), node("Two"), .folder(name: "Reading", children: [node("News"), node("Three"), node("Blog")]), node("Trip"), node("Four")],
                                       kept: [node("Docs"), node("Five")], modified: 2_001, favorites: five.favorites, favoritesModified: 2_100)))
 
-        out += twoMacs() + olderThanItsFile()
+        out += twoMacs() + olderThanItsFile() + Moves.deletedSpace()
 
         // A space that no computer shows yet: the tab stays where computers have it, and a copy waits in the new space.
         p = phone(after: start)
@@ -400,7 +400,22 @@ struct PhoneEdits {
         q = p
         _ = Self.sync(&q, [mac("a", ["Mail", "News", "Trip"], t + 1), mac("b", ["Mail", "News"], t)])
         _ = Self.sync(&q, [mac("a", ["Mail", "Bee"], t + 900), mac("b", ["Mail", "Bee"], t + 900)])
-        #expect(has(q).contains("Trip") && !has(q).contains("News"))
+        // News was really removed, but it comes back once: when the phone last looked, b's file was older than a's, so b may have
+        // had a list without it by then, from a third list that the phone never saw.
+        #expect(has(q).contains("Trip") && has(q).contains("News"))
+        // Once every Mac has shown the newest list, a removal on either counts.
+        q = p
+        let all = ["Mail", "News", "Trip"]
+        _ = Self.sync(&q, [mac("a", all, t + 1), mac("b", all, t + 1)])
+        _ = Self.sync(&q, [mac("a", all, t + 1), mac("b", ["Mail", "Trip"], t + 900)])
+        #expect(has(q) == ["Mail", "Trip"])
+        // Nobody removed News here: b saved a list without it, a took that and then saved one of its own, and b put News back in
+        // between. The phone saw a's old file in the meantime.
+        q = p
+        _ = Self.sync(&q, [mac("a", all, t + 1), mac("b", all, t + 1)])
+        _ = Self.sync(&q, [mac("a", all, t + 1), mac("b", all + ["Bee"], t + 20)])
+        _ = Self.sync(&q, [mac("a", ["Mail", "Trip", "Cee"], t + 30), mac("b", ["Mail", "Trip", "Cee"], t + 30)])
+        #expect(has(q).contains("News"))
 
         // Taken out and added again before the Mac's list with the first of the two arrives.
         q = p
@@ -415,6 +430,45 @@ struct PhoneEdits {
         _ = Self.sync(&q, [mac("a", Self.titles(took.spaces[0].tree), took.spaces[0].modified)])
         _ = Self.sync(&q, [mac("a", ["Mail", "Trip"], t + 500)])
         #expect(has(q) == ["Mail", "Trip"])
+    }
+
+    /// One Mac that removes something before it took the phone's last edit has really removed it; only with another computer
+    /// about can its list have come from elsewhere.
+    @Test func aRemovalOnTheOnlyMacCounts() {
+        let start = Self.mac(["Mail", "News"].map(node), modified: 1_000)
+        var p = Self.phone(after: start)
+        Self.pin("Trip", &p)
+        _ = Self.sync(&p, [start])
+        _ = Self.sync(&p, [start])
+        _ = Self.sync(&p, [Self.mac([node("Mail")], modified: 2_000)])
+        #expect(Self.titles(p.syncTree(p.spaces[0].pinned)) == ["Mail", "Trip"] && p.closed.map(\.tab.title) == ["News"])
+    }
+
+    /// The phone has met no computer, so its lists go up without a number.
+    @Test func aRestoredPhoneJoinsItsFileWithoutNumbers() {
+        func has(_ s: BrowserState) -> [String] { Self.titles(s.syncTree(s.spaces[0].pinned) + s.syncTree(s.favorites.map(Node.tab))).sorted() }
+        let last = AppConfig(yaml: "mobile: {space: {position: last}}")
+        var p = BrowserState()
+        p.reconcile(with: last)
+        p.trackChanges()
+        Self.pin("Mail", &p)
+        let first = Self.sync(&p, []), backup = p
+        Self.pin("Trip", &p)
+        Self.pin("Music", &p, to: .favorites)
+        let file = Self.sync(&p, [], own: first)
+        var restored = backup, lost = BrowserState()
+        lost.reconcile(with: last)
+        #expect(Self.sync(&restored, [], own: file).spaces[0].modified == 0 && has(restored) == ["Mail", "Music", "Trip"])
+        _ = Self.sync(&lost, [], own: file)
+        #expect(has(lost) == ["Mail", "Music", "Trip"])
+        // What you remove stays removed, also when its file didn't arrive, or nobody heard that it did.
+        Self.remove("Trip", &p)
+        let without = Self.sync(&p, [], own: file, answered: false)
+        for own in [file, without] {
+            var q = p
+            _ = Self.sync(&q, [], own: own)
+            #expect(has(q) == ["Mail", "Music"])
+        }
     }
 
     static func check<T: Codable & Equatable>(_ made: T, _ name: String) throws {
@@ -527,8 +581,9 @@ struct PhoneEdits {
 
     /// One or two Macs, a phone, two spaces and the favorites, any order of edits, syncs, sleep, reconnecting and old backups.
     /// The rules: a tab leaves a Mac's lists only when someone removed it, or because of what two Macs do to each other; what
-    /// the phone moved never does. A saved tab is never gone everywhere unless someone removed it; that it can be reopened
-    /// doesn't count. And once all have synced, the lists are the same.
+    /// the phone moved never does. A saved tab is never out of every list that shows on the phone or is on a Mac unless someone
+    /// removed it, or two Macs did that to each other (`fair`): those are counted with COUNT=1, and aren't failures. That a tab
+    /// can be reopened, or is still in a file in the repo, doesn't count. And once all have synced, the lists are the same.
     @Test(arguments: (Int(ProcessInfo.processInfo.environment["FROM"] ?? "") ?? 0)..<(Int(ProcessInfo.processInfo.environment["RUNS"] ?? "") ?? 3_000)) func noSavedTabIsEverLost(seed: Int) {
         var dice = Dice(state: UInt64(seed)), clock = 1_000_000, count = 0
         func roll(_ n: Int) -> Int { Int.random(in: 0..<n, using: &dice) }
@@ -588,10 +643,9 @@ struct PhoneEdits {
             return macs.count > 1 && (!l.whys.contains(.movedOnPhone) || whys.contains(.movedOnMac))
         }
         func check(_ what: String) {
-            let here = Set(all(p)), has = macs.reduce(here) { $0.union(all($1.file)) }
+            let here = Set(shown(p).values.flatMap { $0 }), has = macs.reduce(here) { $0.union(all($1.file)) }
             made.formUnion(has)
-            // What the phone sent is still there for whoever syncs next.
-            for t in made.subtracting(removed).subtracting(has).subtracting(repo["phone"].map(all) ?? []) where counted.insert(t).inserted {
+            for t in made.subtracting(removed).subtracting(has) where counted.insert(t).inserted {
                 // With one Mac there's nobody else who could have overwritten it, and removing one of two leaves the other.
                 #expect(fair(t) && (macs.count > 1 || forgotten.contains(t)), "seed \(seed), after \(what): \(t) is gone (\(ledger.cause(t)))")
                 if ProcessInfo.processInfo.environment["COUNT"] != nil { print("GONE \(macs.count) Mac(s), \(p.closed.contains { $0.tab.title == t } ? "reopenable on the phone" : "never on the phone"), \(ledger.cause(t))") }

@@ -201,12 +201,17 @@ extension BrowserState {
         let mineThere = (own?.spaces ?? []).filter { s in (sharedSpace(named: s.name).map { spaces[$0].elsewhere } ?? Elsewhere()).isUnknown(copy(s)) }
         let favoritesThere = own.map(favoriteList(of:)).flatMap { favoritesElsewhere.isUnknown($0) ? $0 : nil }
         let mobileThere = own?.mobile.map(copy).flatMap { m in spaces.first { $0.kind == .mobile }?.elsewhere.isUnknown(m) == true ? m : nil }
-        if let own { uploaded(own) }
-        var removed = followSpaces(devices), names: [String] = []
+        if let own {
+            addUnknown(from: own)
+            uploaded(own)
+        }
+        let computers = Self.computers(devices).all
+        hear(computers)
+        var (removed, before, unheard) = followSpaces(devices), names: [String] = []
         let all = devices.flatMap { d in d.spaces.map { (device: d.id, space: $0) } }
         /// What other devices have in each list: newer copies that lost to one that's newer still, then the newest.
-        var others: [(space: Int?, list: SavedCopy)] = []
-        func passed(_ copies: [DeviceCopy], _ e: Elsewhere, _ space: Int?) {
+        var others: [(space: String?, list: SavedCopy)] = []
+        func passed(_ copies: [DeviceCopy], _ e: Elsewhere, _ space: String?) {
             let top = copies.map(\.list.modified).max() ?? 0
             others += copies.filter { $0.list.modified > e.synced?.modified ?? 0 && $0.list.modified < top }.map { (space, $0.list) }
         }
@@ -220,12 +225,12 @@ extension BrowserState {
             spaces.insert(Space(name: name), at: i)
             if activeSpace >= i { activeSpace += 1 }
         }
-        let before = savedTabs
+        before = savedTabs + before
         for name in names {
             guard let i = sharedSpace(named: name) else { continue }
             let copies = all.filter { $0.space.name.lowercased() == name.lowercased() }.map { DeviceCopy(device: $0.device, list: copy($0.space)) }
                 + mineThere.filter { $0.name.lowercased() == name.lowercased() }.map { DeviceCopy(device: "", list: copy($0), own: true) }
-            passed(copies, spaces[i].elsewhere, i)
+            passed(copies, spaces[i].elsewhere, spaces[i].name)
             removed += take(copies, in: i)
         }
         let mobiles = devices.compactMap { d in d.mobile.flatMap { $0.modified > 0 ? DeviceCopy(device: d.id, list: copy($0)) : nil } }
@@ -241,25 +246,31 @@ extension BrowserState {
             removed += forget(pool.map(\.id))
         }
 
-        finishMoves(Self.computers(devices).all)
-        let shared = spaces.indices.filter { spaces[$0].kind == .shared }
-        others += shared.compactMap { i in spaces[i].elsewhere.synced.map { (i, $0) } } + [favoritesElsewhere.synced].compactMap { $0.map { (nil, $0) } }
-        var still = Set(savedTabs.filter { $0.space.map { shared.contains($0) } ?? true }.map { $0.tab.pinnedURL ?? $0.tab.url })
+        finishMoves(computers)
+        others += spaces.filter { $0.kind == .shared }.compactMap { s in s.elsewhere.synced.map { (s.name, $0) } } + [favoritesElsewhere.synced].compactMap { $0.map { (nil, $0) } }
+        var still = Set(savedTabs.filter { $0.space.map { sharedSpace(named: $0) != nil } ?? true }.map { $0.tab.pinnedURL ?? $0.tab.url })
         for (tab, list) in before.reversed() where tabs[tab.id] == nil {
             let home = tab.pinnedURL ?? tab.url
             guard still.insert(home).inserted else { continue }
             // It's in another list there, which this phone was about to take it out of, or whose copy lost to a newer one.
             // Removed from one place and moved out of the other, it would be gone for good, so it stays in that list.
-            if let at = (others + oldPlaces(outOf: list)).first(where: { $0.space != list && $0.list.addresses[home] != nil }) {
+            if let at = (others + oldPlaces(outOf: list)).first(where: { x in
+                x.space != list && x.list.addresses[home] != nil && x.space.map { sharedSpace(named: $0) != nil } ?? true
+            }) {
                 tabs[tab.id] = tab
                 removed.removeAll { $0 == tab.id }
-                if let i = at.space { spaces[i].kept.append(.tab(tab.id)) } else { favorites.append(tab.id) }
+                if let i = at.space.flatMap({ sharedSpace(named: $0) }) { spaces[i].kept.append(.tab(tab.id)) } else { favorites.append(tab.id) }
+            } else if unheard.contains(tab.id), let i = spaces.firstIndex(where: { $0.kind == .shared && $0.inSettings != false }) {
+                tabs[tab.id] = tab
+                removed.removeAll { $0 == tab.id }
+                spaces[i].kept.append(.tab(tab.id))
             } else {
-                rememberSaved(tab, space: list.map { spaces[$0].name } ?? "")
+                rememberSaved(tab, space: list ?? "")
             }
         }
-        settleMoves(Self.computers(devices).all)
+        settleMoves(computers)
         trackChanges()
+        numberMoves()
         return removed
     }
 
@@ -272,9 +283,23 @@ extension BrowserState {
         (syncedWith, moved) = (nil, [])
     }
 
+    /// Before this phone has met a computer its lists go up without a number, so what it saved before it was restored can only
+    /// be told by its content. (The Mobile space has a number from its first edit on.)
+    private mutating func addUnknown(from own: DeviceTabs) {
+        for s in own.spaces {
+            guard let i = sharedSpace(named: s.name), var new = spaces[i].elsewhere.joining(SavedCopy(pinned: s.tree, kept: s.kept, modified: s.modified), to: saved(in: i)) else { continue }
+            new.modified = Self.next(spaces[i].elsewhere)
+            _ = replace(i, with: new)
+        }
+        guard let new = favoritesElsewhere.joining(SavedCopy(pinned: own.favorites, modified: own.favorites_modified), to: savedFavorites) else { return }
+        var pool = pooled(favorites)
+        favorites = adopt(new.pinned, &pool, []).compactMap { if case .tab(let id) = $0 { id } else { nil } }
+        (favoritesHash, favoritesModified) = (savedFavorites.hash, Self.next(favoritesElsewhere))
+    }
+
     /// Every saved tab with the space it's in; nil for the favorites.
-    private var savedTabs: [(tab: Tab, space: Int?)] {
-        spaces.indices.flatMap { i in Self.ids(in: spaces[i].pinned + spaces[i].kept).compactMap { id in tabs[id].map { ($0, i) } } }
+    private var savedTabs: [(tab: Tab, space: String?)] {
+        spaces.flatMap { s in Self.ids(in: s.pinned + s.kept).compactMap { id in tabs[id].map { ($0, s.name) } } }
             + favorites.compactMap { id in tabs[id].map { ($0, nil) } }
     }
 
@@ -285,22 +310,27 @@ extension BrowserState {
     }
 
     /// A space that the settings no longer name, and that the computer that synced last no longer has, was renamed or
-    /// deleted there. A renamed one keeps its tabs and pending edits under its new name; the tabs of a deleted one can be reopened.
-    private mutating func followSpaces(_ devices: [DeviceTabs]) -> [TabID] {
+    /// deleted there. A renamed one keeps its tabs and pending edits under its new name; `saved` is what was in the deleted ones,
+    /// and `unheard` what this phone put there that no list from elsewhere has shown: whoever deleted the space didn't know of it.
+    private mutating func followSpaces(_ devices: [DeviceTabs]) -> (gone: [TabID], saved: [(tab: Tab, space: String?)], unheard: Set<TabID>) {
         let (all, latest) = Self.computers(devices)
-        var gone: [TabID] = []
-        guard !latest.isEmpty else { return gone }
+        var gone: [TabID] = [], saved: [(tab: Tab, space: String?)] = [], unheard = Set<TabID>()
+        guard !latest.isEmpty else { return (gone, saved, unheard) }
+        let alone = devices.count == 1 && heard.count == 1
         for s in spaces where s.kind == .shared && s.inSettings != true {
             func has(_ d: DeviceTabs) -> Bool { d.spaces.contains { $0.name.lowercased() == s.name.lowercased() } }
             // One that was never in the settings was made on a computer, and others may not know it yet.
             let left = s.inSettings == false ? !latest.contains(where: has) : all.contains { s.elsewhere.seen[$0.id] != nil } && !all.contains(where: has)
             guard left, let was = s.elsewhere.synced, let i = spaces.firstIndex(of: s) else { continue }
             let tabsThen = Set(was.addresses.keys)
-            let new = latest.flatMap(\.spaces).first { n in
+            // A list keeps its number when it's renamed. One with a lower number is another space that has the same tabs, or
+            // was renamed on a computer that was behind another device; then the two join.
+            let new = latest.flatMap(\.spaces).sorted { $0.modified >= was.modified && $1.modified < was.modified }.first { n in
                 let same = tabsThen.intersection(SavedCopy(pinned: n.tree, kept: n.kept).addresses.keys).count
-                return same > 0 && same * 2 >= tabsThen.count && sharedSpace(named: n.name).map { spaces[$0].isEmpty && spaces[$0].elsewhere.synced == nil } ?? true
+                return (!alone || n.modified >= was.modified) && same > 0 && same * 2 >= tabsThen.count && sharedSpace(named: n.name).map { spaces[$0].isEmpty && spaces[$0].elsewhere.synced == nil } ?? true
             }
             if let new {
+                if new.modified < was.modified { spaces[i].elsewhere.forget(above: was.modified) }
                 let onScreen = activeSpace == i, at = sharedSpace(named: new.name)
                 order = order.map { $0 == s.name ? new.name : $0 }
                 for id in tabs.keys where tabs[id]?.leaving?.to == s.name { tabs[id]?.leaving?.to = new.name }
@@ -318,13 +348,15 @@ extension BrowserState {
             } else {
                 for id in s.today.reversed() { if let t = tabs[id] { remember(t, space: s.name) } }
                 let ids = Self.ids(in: s.pinned + s.kept)
-                for id in ids.reversed() { if let t = tabs[id], t.leaving == nil { rememberSaved(t, space: s.name) } }
+                let mine = ids.compactMap { tabs[$0] }.filter { $0.leaving == nil }
+                saved += mine.map { ($0, s.name) }
+                unheard.formUnion(mine.filter { !tabsThen.contains($0.pinnedURL ?? $0.url) }.map(\.id))
                 gone += forget(ids + s.today)
                 spaces.remove(at: i)
                 if activeSpace >= i, activeSpace > 0 { activeSpace -= 1 }
             }
         }
-        return gone
+        return (gone, saved, unheard)
     }
 
     /// Notes what's about to go up, so that an edit made after this gets a number of its own.

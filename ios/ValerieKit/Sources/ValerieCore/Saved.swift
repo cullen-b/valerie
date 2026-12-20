@@ -57,6 +57,7 @@ extension Elsewhere {
         seen = try c.get(.seen, [:])
         from = try c.get(.from, 0)
         delivered = try c.get(.delivered, [:])
+        untimed = try c.get(.untimed, [])
     }
 }
 
@@ -105,6 +106,7 @@ extension BrowserState {
         favoritesElsewhere = (try? c.decodeIfPresent(Elsewhere.self, forKey: .favoritesElsewhere)) ?? Elsewhere()
         syncedWith = try c.decodeIfPresent(String.self, forKey: .syncedWith)
         moved = (try? c.get(.moved, [])) ?? []
+        heard = (try? c.get(.heard, [:])) ?? [:]
         closed = try c.get(.closed, [])
         order = try c.get(.order, [])
         hiddenMobile = try c.decodeIfPresent(Space.self, forKey: .hiddenMobile)

@@ -66,7 +66,7 @@ needs an account of that team in Xcode (Settings, Accounts). `scripts/install-on
 ```sh
 cd ios/ValerieKit && swift test     # formats, merging, sync, layout, search; runs on a Mac without a simulator
 cargo test ios_compat               # the same fixtures through the desktop's real code
-RUNS=60000 swift test               # more of the random syncs that check that no saved tab is lost (normally 3,000)
+RUNS=60000 COUNT=1 swift test       # more random syncs (normally 3,000 of each kind); COUNT prints what several Macs lost and what came back
 WRITE_FIXTURES=1 swift test         # after a change to merging: writes the fixtures again, for `cargo test ios_compat`
 TEST_RUNNER_SHOTS=/some/folder TEST_RUNNER_SYNC=/demo/folder xcodebuild test -project Valerie.xcodeproj -scheme Valerie -destination …
 ```
@@ -120,18 +120,27 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 - **A tab moved to another space, or to or from the favorites, stays in both lists on the computers for a while**
   (`ValerieCore/Moves.swift`). A computer that slept can keep its own version of the new list and still take the old list,
   and then it would have the tab in neither. So the phone shows the tab only in its new place, but leaves it in the old
-  list that it sends until every computer's file shows it in the new one. Then it takes it out of the old list. A computer
-  that last synced over 30 days before the newest one isn't waited for. If someone deletes the new one of the two on a
-  computer in the meantime, the old one stays.
+  list that it sends until every computer's current file shows it in the new one. Then it takes it out of the old list. A
+  computer whose file is missing or can't be opened is waited for too, but not one that last synced over 30 days before the
+  newest one. If someone deletes the new one of the two on a computer in the meantime, or the whole space it's in, the old
+  one stays. If both spaces are deleted, the tab goes with them.
 - **The phone's own file can know more than the phone**, after it was restored from an older backup or lost what it had
-  saved. Then that file joins the merge like another device's, so tabs that were saved since then stay.
+  saved. Then that file joins the merge like another device's, so tabs that were saved since then stay. This also works before
+  the phone has met a computer, when its lists have no number yet. Then the file can only add tabs.
 - **A saved tab that's missing from a newer list** counts as removed only if the device that sent the list was seen to have
-  had the tab while it was up to date with the others. Otherwise the phone adds it again. So in doubt a removed tab can
-  come back once, but it isn't lost. Every saved tab that a sync does take away goes in the phone's list of closed tabs,
-  where it can be reopened.
+  had the tab while it was up to date with the others. Otherwise the phone adds it again, and a tab that was really removed
+  comes back once. With one computer that only happens to a tab that was just saved or moved on the phone, and was removed
+  on the computer before the phone heard that it had arrived. With several it also happens when the one that removed it
+  was behind another computer the last time the phone saw its file. Every saved tab that a sync does take away goes in
+  the phone's list of closed tabs, where it can be reopened.
 - **Spaces follow the computers.** A space that the settings no longer name, and that the computer that synced last no longer
-  has, goes away on the phone too. If it was renamed, its tabs and pending edits move to the new name. If it was deleted,
-  its tabs can be reopened. The phone never sends saved tabs for a space that the settings dropped.
+  has, goes away on the phone too. If it was renamed, its tabs and pending edits move to the new name. The phone
+  tells by its tabs and by the list's number, which stays the same in a rename. If it was deleted, its tabs can be
+  reopened, and a tab that the phone had saved there before any computer heard of it goes to the first space.
+  The phone never sends saved tabs for a space that the settings dropped. A computer makes a space again when another
+  device's file still has pinned tabs in it, so one that was just deleted or renamed can come back there.
+- **Several computers can still lose tabs to each other**, because the newest list replaces the others. The phone adds what it
+  knows of, but not what it never saw. `SpaceTests.swift` and `PhoneEditTests.swift` count such tabs apart from the ones that the phone is to blame for.
 - **Stop Syncing cuts the link**: the phone forgets what the other devices had. Connecting again, to the same repo too, joins
   the lists as the first sync did, so nothing that was removed in between goes away on a computer. "Use Another Token"
   only swaps the token, and sync goes on where it was, unless the app closes before there's a new one.

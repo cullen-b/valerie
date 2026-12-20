@@ -85,6 +85,8 @@ public struct BrowserState: Codable, Sendable, Equatable {
     /// The repo that the copies in `elsewhere` came from; another repo starts without them.
     public var syncedWith: String?
     var moved: [Moved] = []
+    /// When each computer last wrote its file, by its own clock, without those that have been silent for long.
+    var heard: [String: Int] = [:]
     /// Closed and archived tabs, newest first.
     public var closed: [ClosedTab] = []
     /// The order you dragged the spaces into on this device, by name. Empty = the order in the settings.
@@ -93,7 +95,7 @@ public struct BrowserState: Codable, Sendable, Equatable {
     public var hiddenMobile: Space?
 
     enum CodingKeys: CodingKey {
-        case tabs, spaces, activeSpace, nextID, favorites, favoritesModified, favoritesHash, favoritesElsewhere, syncedWith, moved, closed, order, hiddenMobile
+        case tabs, spaces, activeSpace, nextID, favorites, favoritesModified, favoritesHash, favoritesElsewhere, syncedWith, moved, heard, closed, order, hiddenMobile
     }
 
     public init() {}
