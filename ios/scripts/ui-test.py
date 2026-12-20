@@ -255,7 +255,7 @@ def wait_for(folder):
         try:
             if not (folder / "result.json").exists():
                 batch = choose(pending())
-                (HOME / "running.json").write_text(json.dumps({"pid": os.getpid(), "since": time.strftime("%H:%M:%S"), "who": [r["who"] for r in batch]}))
+                (HOME / "running.json").write_text(json.dumps({"pid": os.getpid(), "since": time.strftime("%H:%M:%S"), "who": [r["who"] for r in batch], "ids": [r["id"] for r in batch]}))
                 try:
                     run_batch(batch)
                 except Exception as e:
@@ -272,9 +272,10 @@ def wait_for(folder):
 
 def status():
     running = HOME / "running.json"
-    if running.exists() and alive((now := json.loads(running.read_text()))["pid"]):
+    now = json.loads(running.read_text()) if running.exists() else {"pid": 0}
+    if now["pid"] and alive(now["pid"]):
         print(f"running since {now['since']}: {', '.join(now['who'])}")
-    for r in pending():
+    for r in [r for r in pending() if r["id"] not in now.get("ids", [])]:
         print(f"asked {r['at']}: {r['who']}: {','.join(r['devices'])} {' '.join(r['tests'])}{' + core' if r['core'] else ''}{' + a change' if r['patch'] else ''}")
 
 
@@ -374,6 +375,8 @@ def simulator(device):
     if not of_kind:
         raise RuntimeError(f"no device type {kind}")
     runtimes = [r for r in json.loads(simctl("list", "runtimes", "available", "-j"))["runtimes"] if any(t["identifier"] == of_kind[0]["identifier"] for t in r["supportedDeviceTypes"])]
+    if not runtimes:
+        raise RuntimeError(f"no installed runtime for a {kind}: {simctl('runtime', 'list').strip()[-300:]}")
     newest = max(runtimes, key=lambda r: [int(x) for x in r["version"].split(".")])
     made = simctl("create", name, of_kind[0]["identifier"], newest["identifier"]).strip()
     if not made:
@@ -509,6 +512,9 @@ def worker():
     alone.truncate(0)
     alone.write(str(os.getpid()))
     alone.flush()
+    # macOS unmounts runtimes that sat unused (seen after the 27.3 update), and then every device is "unavailable".
+    if '"isAvailable" : false' in simctl("list", "runtimes", "-j") or not json.loads(simctl("list", "runtimes", "available", "-j"))["runtimes"]:
+        say("mounting the simulator runtimes again:", simctl("runtime", "scan-and-mount", timeout=300).strip()[-200:])
     for name, udid in booted().items():
         if name.startswith("valerie-test-"):  # left over from a job that was killed
             simctl("shutdown", udid)
