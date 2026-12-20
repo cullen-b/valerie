@@ -186,6 +186,9 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   one second that gives it the number N. The phone can't tell the two lists apart, and the edit can get lost. Two: what you
   remove on a computer that lost its saved state comes back if the phone hadn't synced before. Three: a list that nobody ever edited
   has the number 0, which never replaces anything, so a computer that lost such a list doesn't get it back.
+- **Three more cases can bring a removed tab back once**, without losing any. One: a device's clock is more than 30 days ahead
+  of the others, or an older phone's clock is more than 30 days behind. The older phone's file then looks too old to count. Two:
+  a phone goes back to an older build of the app. Three: an older phone that never had a Mobile space looks like a computer.
 - **Names that differ only in case are one space**, as they are for the computer (A to Z only). If someone changes `work` to `Work`
   in the settings file by hand, the computer has both, and puts what the phone sends into the first. So the phone shows both lists
   as one and sends them together. A tab that you remove there comes back for as long as the computer's other one has it.

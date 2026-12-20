@@ -372,7 +372,7 @@ extension BrowserState {
         let alone = devices.count == 1 && heard.count == 1, only = all.count == 1 && heard.count == 1
         func has(_ d: DeviceTabs, _ s: Space) -> Bool { d.spaces.contains { Self.sameName($0.name, s.name) } }
         /// Whether the settings didn't name it at the last sync: then it went up without a number.
-        func wasOut(_ s: Space) -> Bool { own?.spaces.contains { Self.sameName($0.name, s.name) && $0.modified == 0 } ?? true }
+        func wasOut(_ s: Space) -> Bool { own?.spaces.contains { Self.sameName($0.name, s.name) && $0.modified == 0 && $0.theirs == nil && SavedCopy($0).isEmpty } ?? true }
         // One that was never in the settings was made on a computer, and others may not know it yet.
         let left = spaces.filter { s in
             s.kind == .shared && s.inSettings != true && s.elsewhere.synced != nil
