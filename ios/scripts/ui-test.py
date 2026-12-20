@@ -193,12 +193,14 @@ def run_batch(requests):
             try:
                 blame[who] = remote(f"{stamp}-{n}", tree(base, some)[0], bad)
             except RuntimeError as e:
-                blame[who] = {"build": [str(e)], "results": {}}
+                blame[who] = {"build": [], "results": {}, "broke": str(e)}
     for r in requests:
         report(r, requests, base, stamp, found, bad, blame)
 
 
 def verdict(found, device, test):
+    if found.get("broke"):
+        return "didn't run"
     if found["build"]:
         return "doesn't build"
     return found["results"].get(device, {}).get(test, {"status": "not there"})["status"]
