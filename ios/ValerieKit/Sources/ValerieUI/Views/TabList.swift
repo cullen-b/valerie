@@ -225,8 +225,7 @@ extension TabList: UICollectionViewDelegate {
             return browser.edit { $0.setFolder(id, open: !open) }
         }
         if browser.state.favorites.contains(id), browser.state.activeSpace != space { browser.go(toSpace: space) }
-        browser.go(to: id)
-        browser.showTabs(false)
+        browser.tap(id, in: cellForItem(at: path).map { $0.convert($0.bounds, to: nil) })
     }
 
     private var pullCloses: Bool { sheet && browser.config.mobile.pullDownCloses }

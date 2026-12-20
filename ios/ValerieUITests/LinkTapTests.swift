@@ -307,7 +307,7 @@ import XCTest
 }
 
 /// A web site with a few pages, inside the test. It answers on its own thread, because the tests sleep on the main one.
-private nonisolated final class Site: @unchecked Sendable {
+nonisolated final class Site: @unchecked Sendable {
     struct Ask: CustomStringConvertible { var path: String; var at: Date; var description: String { path } }
     private let listener: NWListener, queue = DispatchQueue(label: "site"), lock = NSLock()
     private let pages: [String: String], slow: Double
@@ -316,12 +316,12 @@ private nonisolated final class Site: @unchecked Sendable {
     func forget() { lock.withLock { log = [] } }
     var address: String { "http://127.0.0.1:\(listener.port?.rawValue ?? 0)" }
 
-    init(main: String, slow: Double) async throws {
+    init(main: String, slow: Double = 0, more: [String: String] = [:]) async throws {
         let phone = "<meta name=viewport content='width=device-width'>"
         pages = ["/": main, "/frame": phone + "<body style='font:24px system-ui'><p><a href='/two'>A link</a></p>",
                  "/words": phone + "<body style='font:24px system-ui'><p>Words in a frame</p>", "/pressed": "ok",
                  "/two": phone + "<title>Second</title><body style='font:24px system-ui;padding:80px 24px'><p>The second page</p>",
-                 "/route": phone + "<title>Second</title><p>The route’s own page</p>"]
+                 "/route": phone + "<title>Second</title><p>The route’s own page</p>"].merging(more) { $1 }
         self.slow = slow
         listener = try NWListener(using: .tcp, on: .any)
         listener.newConnectionHandler = { [weak self] c in

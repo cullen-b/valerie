@@ -248,7 +248,7 @@ private struct TileTouch: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIControl {
         let v = UIControl(), c = context.coordinator
-        v.addAction(UIAction { [weak c] _ in c.map { $0.tile.browser.go(to: $0.tile.id) } }, for: .touchUpInside)
+        v.addAction(UIAction { [weak c, weak v] _ in c.map { $0.tile.browser.tap($0.tile.id, in: v.map { $0.convert($0.bounds, to: nil) }) } }, for: .touchUpInside)
         v.addAction(UIAction { [weak c] _ in c?.tile.pressed = true }, for: [.touchDown, .touchDragEnter])
         v.addAction(UIAction { [weak c] _ in c?.tile.pressed = false }, for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
         let drag = UIDragInteraction(delegate: c)

@@ -295,6 +295,9 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
   tab list, the sidebar button, the tab count, and the address in the bar or the sidebar. One tap never waits. It acts at once, and
   when a second comes down within 0.4 seconds of it and 24 points, `SecondTap` takes it before anything that the first one put there, and the
   list goes back to how it was.
+- **Two taps on a saved tab** (`mobile.double_tap_saved_tab`: `close` or `off`), in the list, a folder or on the Mobile start page, close
+  its page as the − does, and the tab stays saved. The first tap opens it at once; the second takes that back, so the page and the list
+  that you had are there again. A tab that was closed before the first tap just opens, and the second tap does nothing.
 - **A long swipe on a tab** acts from 60% of the way between your finger and the edge of the screen, at least 48 points and at
   most 42% of the row (`RowSwipe`). So it works from anywhere on the row. The button changes and there's a tap under your finger
   at that point; going back over it calls it off. A flick (900 points a second) acts too, and a slow short swipe only shows
