@@ -122,6 +122,8 @@ pub struct MobileConfig {
     pub double_tap_page: String,
     #[serde(deserialize_with = "page_tap")]
     pub double_tap_controls: String,
+    #[serde(deserialize_with = "saved_tab_tap")]
+    pub double_tap_saved_tab: String,
     #[serde(deserialize_with = "haptics_level")]
     pub haptics: String,
     pub live_tabs: u32,
@@ -1435,6 +1437,14 @@ fn link_tap<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Strin
 fn page_tap<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
     Ok(match network_log_mode(d)?.as_str() {
         "always" => "command_bar".into(),
+        "never" => "off".into(),
+        s => s.into(),
+    })
+}
+
+fn saved_tab_tap<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    Ok(match network_log_mode(d)?.as_str() {
+        "always" => "close".into(),
         "never" => "off".into(),
         s => s.into(),
     })

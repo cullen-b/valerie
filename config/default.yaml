@@ -1442,6 +1442,8 @@ mobile:
                            # field) | zoom (the page zooms, as in other browsers) | off (Valerie leaves them to the page too)
   double_tap_controls: command_bar # what two quick taps on a blank part of the tab list, the sidebar button, the tab count or the address do:
                            # command_bar (a new search) | off. One tap never waits for a second
+  double_tap_saved_tab: close # what two quick taps on a pinned or kept tab or a favorite do when its page is open: close (the page closes
+                           # and the tab stays saved) | off. One tap opens it as always
   haptics: full            # small taps you feel as you use the app. one of: full | light (only when something is saved, finished or
                            # failed, and at the point of a swipe where letting go does it) | off. true means full, false means off
   live_tabs: 4             # how many pages stay loaded at once, from 1 to 20; older ones come back where you left them

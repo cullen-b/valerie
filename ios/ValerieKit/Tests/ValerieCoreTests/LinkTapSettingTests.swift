@@ -21,4 +21,11 @@ struct LinkTapSettingTests {
         without.doubleTap = false
         #expect(says(TourPlace()) && !says(without))
     }
+
+    @Test func whatTwoTapsOnASavedTabDo() {
+        func closes(_ s: String) -> Bool { AppConfig(yaml: "mobile: {\(s)}").mobile.doubleTapCloses }
+        #expect(AppConfig.standard.mobile.doubleTapCloses && closes("double_tap_saved_tab: close") && closes("double_tap_saved_tab: shut"))
+        #expect(!closes("double_tap_saved_tab: off") && !closes("double_tap_saved_tab: \"off\""))
+        #expect(closes("double_tap_controls: off"))
+    }
 }
