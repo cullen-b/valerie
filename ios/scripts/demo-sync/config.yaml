@@ -1,0 +1,6 @@
+sync: { encrypt: false }
+spaces:
+  - { name: Personal, icon: "✦", theme: midnight }
+  - { name: Work, icon: "◆", theme: { mode: light, background: ["#e9e9ec", "#d8d8de"], accent: "#6b6b78", foreground: "#1f1f24" } }
+  - { name: Garden, icon: "❀", theme: forest }
+  - { name: Reading, icon: "☕", theme: sand }

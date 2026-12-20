@@ -63,6 +63,9 @@ needs an account of that team in Xcode (Settings, Accounts). `scripts/install-on
 
 ## Test
 
+`scripts/ui-test.py` is how agents run all of these: it queues everybody's requests and runs them together on the other Mac,
+with one build and each kind of device started once (`--help` explains it). What follows is what it does underneath.
+
 ```sh
 cd ios/ValerieKit && swift test     # formats, merging, sync, layout, search; runs on a Mac without a simulator
 cargo test ios_compat               # the same fixtures through the desktop's real code

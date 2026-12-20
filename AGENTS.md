@@ -89,6 +89,13 @@ may boot, open or use an iOS simulator there: not for tests, not for screenshots
 
 - Run simulators on the other Mac, mbp2, with `mbp2 <cmd>` (the `mbp2` skill explains it). The app's tests and test builds run
   there too, and so do the simulator and test commands in `ios/README.md`. One booted simulator at a time, and shut it down when you're done.
+- **Run the app's tests only with `ios/scripts/ui-test.py`** (owner, 2026-12-20; `--help` explains it). It queues everybody's
+  requests, builds once, starts each kind of device once and gives everybody their own results. Never write your own script
+  that builds the app for tests or starts a simulator, and never run `xcodebuild test` or `simctl boot` yourself.
+  - While you build something: only your own new tests, on one device. Unfinished work goes along with `--files` or `--patch`.
+  - When it's done: commit it, and name its tests for the batch. Whoever makes the TestFlight build runs all the named
+    tests together on every shape (`-d all … --core`) before the upload. A feature that fails stays out or gets fixed; the rest goes on.
+  - Start it in the background and wait for it: a batch can take long. If the script lacks something, improve the script.
 - If mbp2 is busy or off (exit 75), wait and try again later, or say that the check hasn't run. Never fall back to supahmac, not
   with `lowpri` either. This overrides the general rule that says to run the job here on exit 75.
 - Only the TestFlight archive and upload may run on supahmac; they need no simulator.

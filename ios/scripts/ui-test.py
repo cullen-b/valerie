@@ -1,0 +1,568 @@
+#!/usr/bin/env python3
+"""The one way to run the iPhone app's tests. Requests from all agents wait in a queue on this Mac and run together on mbp2:
+one build, each kind of device started once, and everybody gets their own results. Uses the last commit, never unfinished edits,
+except the files you name.
+
+  ios/scripts/ui-test.py -d 17e TouchTests/testReorderTabs          one test on one device (runs before bigger requests)
+  ios/scripts/ui-test.py -d closed,open,17e,pad ShapeTests --core   a class on every shape, and the core tests
+  ios/scripts/ui-test.py -d 17e --files ios/ValerieKit/Sources/ValerieUI/Browser.swift -- ShapeTests
+                                                                    the last commit plus these files as they are in this folder now
+  ios/scripts/ui-test.py -d 17e --patch my.patch ShapeTests         the last commit plus a patch (git diff HEAD)
+  ios/scripts/ui-test.py --status                                   what waits and what runs
+
+When a test fails, it runs once more, and then without your change and with each change alone, to find out whose it is.
+Exit: 0 everything passed, if need be with your change alone (skipped tests are listed), 1 something failed or didn't run, 2 it doesn't build, 64 wrong use."""
+import argparse, concurrent.futures, contextlib, fcntl, json, os, pathlib, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+
+# name: (device type, the runtime's version, hinge angle, display for screenshots). The tests know a Duo by the name's start.
+DEVICES = {
+    "closed": ("iPhone Duo", 0, "1"),
+    "open": ("iPhone Duo", 180, "3"),
+    "17e": ("iPhone 17e", None, None),
+    "pad": ("iPad Pro 11-inch (M5)", None, None),
+}
+LANES = int(os.environ.get("VALERIE_TEST_LANES", "1"))  # simulators at once
+ROOM = 35  # free memory, in percent, that another simulator needs beside a running one
+QUICK = 3  # a request with at most this many tests on one device goes before bigger ones
+HOME = pathlib.Path.home() / "Library/Caches/valerie-ui-tests"
+QUEUE, RUNS = HOME / "queue", HOME / "runs"
+REPO = pathlib.Path(__file__).resolve().parents[2]
+
+
+def say(*words):
+    print(time.strftime("%H:%M:%S"), *words, flush=True)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def matches(selection, test):
+    return test == selection or test.startswith(selection + "/")
+
+
+# ---- On this Mac: the queue ----
+
+
+def git(*args, env=None, data=None, check=True):
+    return subprocess.run(["git", "-C", str(REPO), *args], input=data, capture_output=True, check=check, env={**os.environ, **(env or {})})
+
+
+def tree(base, patches):
+    """The commit plus the patches, made beside the shared folder and its index. Says which patches didn't fit."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"GIT_INDEX_FILE": f"{tmp}/index"}
+        git("read-tree", base, env=env)
+        refused = {}
+        for who, patch in patches.items():
+            before = git("write-tree", env=env).stdout.decode().strip()
+            done = git("apply", "--cached", "--3way", "--whitespace=nowarn", "-", env=env, data=patch, check=False)
+            if done.returncode:
+                refused[who] = done.stderr.decode().strip()
+                os.unlink(f"{tmp}/index")  # a half-applied patch leaves conflicts in it
+                git("read-tree", before, env=env)
+        return git("write-tree", env=env).stdout.decode().strip(), refused
+
+
+def patch_of(files):
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"GIT_INDEX_FILE": f"{tmp}/index"}
+        git("read-tree", "HEAD", env=env)
+        git("add", "-f", "-A", "--", *files, env=env)
+        return git("diff", "--cached", "--binary", "HEAD", env=env).stdout
+
+
+def pending():
+    found = []
+    for f in sorted(QUEUE.glob("*/request.json")):
+        if (f.parent / "result.json").exists():
+            continue
+        request = json.loads(f.read_text())
+        if not alive(request["pid"]):  # whoever asked is gone
+            shutil.rmtree(f.parent, ignore_errors=True)
+            continue
+        found.append(request | {"folder": f.parent, "patch": (f.parent / "patch").read_bytes()})
+    return found
+
+
+def is_quick(r):
+    return len(r["devices"]) == 1 and not r["core"] and 0 < len(r["tests"]) <= QUICK and all("/" in t for t in r["tests"])
+
+
+def choose(requests):
+    """Quick ones first, but never twice in a row while a big one waits."""
+    quick, last = [r for r in requests if is_quick(r)], HOME / "last-was-quick"
+    if quick and len(quick) < len(requests) and not last.exists():
+        last.touch()
+        return quick
+    last.unlink(missing_ok=True)
+    return requests
+
+
+def remote(name, what, plan):
+    """Runs the plan, {device: [tests]}, on mbp2 with that tree. Returns what worker() found."""
+    job = RUNS / name
+    (job / "job").mkdir(parents=True)
+    tar = subprocess.Popen(["git", "-C", str(REPO), "archive", what, "ios", "config", "src/config.rs", ":(exclude)ios/screenshots"], stdout=subprocess.PIPE)
+    subprocess.run(["tar", "-x", "-C", str(job / "job")], stdin=tar.stdout, check=True)
+    if tar.wait():
+        raise RuntimeError("git archive failed")
+    # This script itself, and not the one in the commit, which may be older.
+    for f in ("ui-test.py", "hinge_helper.m", "demo-sync"):
+        src, to = REPO / "ios/scripts" / f, job / "job" / f
+        shutil.copytree(src, to) if src.is_dir() else shutil.copy(src, to)
+    (job / "job/plan.json").write_text(json.dumps({"plan": plan, "lanes": LANES}))
+    said = False
+    while True:
+        with open(job / "mbp2.log", "w") as log:
+            code = subprocess.run(["mbp2", "--pull", "out", "python3", "ui-test.py", "--worker"], cwd=job / "job", stdout=log, stderr=log).returncode
+        if code != 75:
+            break
+        if not said:
+            say("mbp2 can't take the job yet, trying again:", (job / "mbp2.log").read_text().strip()[-200:])
+            said = True
+        time.sleep(30)
+    out = job / "job/out"
+    if not (out / "results.json").exists():
+        raise RuntimeError(f"no results from mbp2 (exit {code}), see {job / 'mbp2.log'}:\n" + (job / "mbp2.log").read_text()[-1500:])
+    out.rename(job / "out")
+    shutil.rmtree(job / "job")
+    return json.loads((job / "out/results.json").read_text())
+
+
+def failed(found, plan):
+    """What failed or never ran: {device: [tests]}"""
+    bad = {}
+    for device, tests in plan.items():
+        got = found["results"].get(device, {})
+        names = [t for t, r in got.items() if r["status"] == "failed"] + [s for s in tests if not any(matches(s, t) for t in got)]
+        if names:
+            bad[device] = names
+    return bad
+
+
+def run_batch(requests):
+    stamp, base = time.strftime("%m%d-%H%M%S"), git("rev-parse", "HEAD").stdout.decode().strip()
+    patches = {r["id"]: r["patch"] for r in requests if r["patch"]}
+    what, refused = tree(base, patches)
+    for r in requests:
+        if r["id"] in refused:
+            if len(requests) == 1:
+                answer(r, 2, f"Your change doesn't apply to {base[:7]}:\n{refused[r['id']]}")
+                return
+            say(f"{r['who']}'s change doesn't fit with the others and waits for the next batch")
+    # Only its own batch can tell whether such a change fits the commit at all.
+    if refused:
+        requests, held = [r for r in requests if r["id"] not in refused], [r for r in requests if r["id"] in refused]
+        run_batch(requests)
+        for r in held:
+            run_batch([r])
+        return
+    plan = {}
+    for r in requests:
+        for d in r["devices"]:
+            plan[d] = sorted(set(plan.get(d, [])) | set(r["tests"]))
+        if r["core"]:
+            plan["core"] = ["core"]
+    # A class covers its own tests.
+    plan = {d: [t for t in ts if not any(t != c and matches(c, t) for c in ts)] for d, ts in plan.items()}
+    say(f"batch {stamp} on {base[:7]}: {', '.join(r['who'] for r in requests)}; {json.dumps(plan)}")
+    found = remote(stamp, what, plan)
+    if found["build"]:
+        if len(patches) > 1:
+            say("the changes don't build together, so each one runs alone")
+            for r in requests:
+                run_batch([r])
+            return
+        for r in requests:
+            answer(r, 2, f"It doesn't build ({base[:7]}{' plus the change of ' + r['who'] if patches else ''}):\n" + "\n".join(found["build"]))
+        return
+    bad, blame = failed(found, plan), {}
+    if bad and patches:
+        trials = {"": {}} | ({r["id"]: {r["id"]: r["patch"]} for r in requests if r["patch"]} if len(patches) > 1 else {})
+        for n, (who, some) in enumerate(trials.items()):
+            say("looking for the cause:", "without any change" if not who else "only the change of " + next(r["who"] for r in requests if r["id"] == who))
+            try:
+                blame[who] = remote(f"{stamp}-{n}", tree(base, some)[0], bad)
+            except RuntimeError as e:
+                blame[who] = {"build": [str(e)], "results": {}}
+    for r in requests:
+        report(r, requests, base, stamp, found, bad, blame)
+
+
+def verdict(found, device, test):
+    if found["build"]:
+        return "doesn't build"
+    return found["results"].get(device, {}).get(test, {"status": "not there"})["status"]
+
+
+def report(r, requests, base, stamp, found, bad, blame):
+    lines, code = [], 0
+    with_whom = [o["who"] for o in requests if o["patch"] and o["id"] != r["id"]]
+    lines.append(f"Batch {stamp}: {base[:7]}" + (" plus your change" if r["patch"] else "") + (f" plus the changes of {', '.join(with_whom)}" if with_whom else ""))
+    for device in r["devices"] + (["core"] if r["core"] else []):
+        wanted = r["tests"] if device != "core" else ["core"]
+        got = {t: v for t, v in found["results"].get(device, {}).items() if any(matches(s, t) for s in wanted)}
+        by = lambda status: [t for t, v in got.items() if v["status"] == status]
+        missing = [s for s in wanted if not any(matches(s, t) for t in got)]
+        lines.append(f"\n{device}: {len(by('passed'))} passed, {len(by('second try'))} passed on the second try, {len(by('failed'))} failed, {len(by('skipped'))} skipped")
+        if missing:
+            code = 1
+            lines.append("  DID NOT RUN: " + ", ".join(missing) + (f" ({found['trouble'][device]})" if device in found["trouble"] else ""))
+        for t in by("second try"):
+            lines.append(f"  second try: {t}: " + " | ".join(got[t]["errors"])[:400])
+        for t in by("skipped"):
+            lines.append(f"  skipped: {t}: " + " | ".join(got[t]["errors"])[:200])
+        for t in by("failed"):
+            # Passed with this change alone (or, with no change, on the plain commit): somebody else's broke it.
+            own = blame.get(r["id"] if r["patch"] else "")
+            fine = {who: verdict(trial, device, t) in ("passed", "second try") for who, trial in blame.items()}
+            together = len(fine) > 1 and all(fine.values())  # each change passes alone, so they only break it together
+            innocent = bool(with_whom) and own is not None and verdict(own, device, t) in ("passed", "second try") and not together
+            if together:
+                lines.append("  only fails with these changes together:")
+            code = code if innocent else 1
+            lines.append(("  not yours: " if innocent else "") + f"  FAILED twice: {t}: " + " | ".join(got[t]["errors"])[:900])
+            for who, trial in blame.items():
+                name = "without any change" if not who else "only the change of " + next(o["who"] for o in requests if o["id"] == who)
+                lines.append(f"    {name}: {verdict(trial, device, t)}")
+    lines.append(f"\nLogs and pictures: {RUNS / stamp / 'out'}")
+    answer(r, code, "\n".join(lines))
+
+
+def answer(r, code, text):
+    tmp = r["folder"] / "result.tmp"
+    tmp.write_text(json.dumps({"code": code, "text": text}))
+    tmp.rename(r["folder"] / "result.json")
+
+
+def wait_for(folder):
+    """Waits for the result. Whoever gets the lock runs the next batch for everybody."""
+    place = open(HOME / "lock", "w")
+    while not (folder / "result.json").exists():
+        try:
+            fcntl.flock(place, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            time.sleep(2)
+            continue
+        try:
+            if not (folder / "result.json").exists():
+                batch = choose(pending())
+                (HOME / "running.json").write_text(json.dumps({"pid": os.getpid(), "since": time.strftime("%H:%M:%S"), "who": [r["who"] for r in batch]}))
+                try:
+                    run_batch(batch)
+                except Exception as e:
+                    for r in batch:
+                        if not (r["folder"] / "result.json").exists():
+                            answer(r, 1, f"The run broke off, so nothing is known about your tests: {type(e).__name__}: {e}")
+        finally:
+            (HOME / "running.json").unlink(missing_ok=True)
+            fcntl.flock(place, fcntl.LOCK_UN)
+    result = json.loads((folder / "result.json").read_text())
+    print(result["text"])
+    return result["code"]
+
+
+def status():
+    running = HOME / "running.json"
+    if running.exists() and alive((now := json.loads(running.read_text()))["pid"]):
+        print(f"running since {now['since']}: {', '.join(now['who'])}")
+    for r in pending():
+        print(f"asked {r['at']}: {r['who']}: {','.join(r['devices'])} {' '.join(r['tests'])}{' + core' if r['core'] else ''}{' + a change' if r['patch'] else ''}")
+
+
+def main():
+    if "--worker" in sys.argv:
+        return worker()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("tests", nargs="*", help="Class or Class/test")
+    p.add_argument("-d", "--devices", default="", help="of " + ",".join(DEVICES) + ", or all")
+    p.add_argument("--core", action="store_true", help="also the core tests (swift test), which need no device")
+    p.add_argument("--files", nargs="+", default=[], help="changed, new or deleted files to take from this folder; put -- after them")
+    p.add_argument("--patch", help="a patch on the last commit")
+    p.add_argument("--name", default=os.environ.get("CLAUDE_CODE_SESSION_ID", "")[:8] or "somebody", help="who asks, for the others to see")
+    p.add_argument("--status", action="store_true")
+    a = p.parse_args()
+    for d in (QUEUE, RUNS):
+        d.mkdir(parents=True, exist_ok=True)
+    if a.status:
+        return status()
+    devices = list(DEVICES) if a.devices == "all" else [d for d in a.devices.split(",") if d]
+    tests = [t.removeprefix("ValerieUITests/") for t in a.tests]
+    if unknown := [d for d in devices if d not in DEVICES]:
+        p.error(f"unknown device {unknown[0]}")
+    if bool(devices) != bool(tests) or not (tests or a.core):
+        p.error("name tests and the devices for them, or only --core")
+    patch = (pathlib.Path(a.patch).read_bytes() if a.patch else b"") + (patch_of([os.path.abspath(f) for f in a.files]) if a.files else b"")
+    if (a.patch or a.files) and not patch.strip():
+        p.error("that change is empty")
+    for old in [*RUNS.iterdir(), *QUEUE.iterdir()]:  # both hold only what this script made
+        if time.time() - old.stat().st_mtime > 7 * 86400:
+            shutil.rmtree(old, ignore_errors=True)
+    name = f"{time.strftime('%m%d-%H%M%S')}-{os.getpid()}"
+    folder = QUEUE / name
+    folder.mkdir()
+    (folder / "patch").write_bytes(patch)
+    (folder / "request.tmp").write_text(json.dumps({"id": name, "who": a.name, "pid": os.getpid(), "at": time.strftime("%H:%M:%S"), "tests": tests, "devices": devices, "core": a.core}))
+    (folder / "request.tmp").rename(folder / "request.json")
+    say("in the queue as", name)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    return wait_for(folder)
+
+
+# ---- On mbp2: one build, then each device once ----
+
+HERE = pathlib.Path.cwd()
+OUT = HERE / "out"
+BUILT = HOME / "build"
+STOPPED = threading.Event()
+
+
+def sh(*args, log=None, env=None, timeout=None, cwd=None):
+    args = [str(a) for a in args]
+    if log:
+        with open(log, "a") as f:
+            return subprocess.run(args, stdout=f, stderr=subprocess.STDOUT, env={**os.environ, **(env or {})}, timeout=timeout, cwd=cwd).returncode
+    return subprocess.run(args, capture_output=True, text=True, env={**os.environ, **(env or {})}, timeout=timeout, cwd=cwd).stdout
+
+
+def simctl(*args, **kw):
+    return sh("xcrun", "simctl", *args, **kw)
+
+
+def booted():
+    """{name: udid} of every simulator that runs."""
+    found = json.loads(simctl("list", "devices", "booted", "-j"))["devices"]
+    return {d["name"]: d["udid"] for ds in found.values() for d in ds}
+
+
+def read_log(text):
+    """{test: {status, seconds, errors}} from xcodebuild's output."""
+    found = {}
+    for line in text.splitlines():
+        if m := re.search(r"Test Case '-\[ValerieUITests\.(\w+) (\w+)\]' (started|passed|failed|skipped)(?: \(([\d.]+) seconds\))?", line):
+            test = found.setdefault(f"{m[1]}/{m[2]}", {"status": "failed", "seconds": 0, "errors": []})
+            if m[3] != "started":
+                test |= {"status": m[3], "seconds": float(m[4] or 0)}
+                found[f"{m[1]}/{m[2]}"] = test
+        elif m := re.search(r"(?:error: -|: -)\[ValerieUITests\.(\w+) (\w+)\] : (.*)", line):
+            if f"{m[1]}/{m[2]}" in found:
+                found[f"{m[1]}/{m[2]}"]["errors"].append(m[3][:400])
+    for t in found.values():
+        if t["status"] == "failed" and not t["errors"]:
+            t["errors"].append("no reason in the log: it crashed, hung or was cut off")
+    return found
+
+
+def simulator(device):
+    """The device's own simulator, made when it isn't there. It stays between runs, switched off."""
+    kind, _, _ = DEVICES[device]
+    name = f"valerie-test-{device}"
+    for ds in json.loads(simctl("list", "devices", "available", "-j"))["devices"].values():
+        for d in ds:
+            if d["name"] == name:
+                return d["udid"]
+    types = json.loads(simctl("list", "devicetypes", "-j"))["devicetypes"]
+    of_kind = [t for t in types if t["name"] == kind or t["name"].startswith(kind)]
+    if not of_kind:
+        raise RuntimeError(f"no device type {kind}")
+    runtimes = [r for r in json.loads(simctl("list", "runtimes", "available", "-j"))["runtimes"] if any(t["identifier"] == of_kind[0]["identifier"] for t in r["supportedDeviceTypes"])]
+    newest = max(runtimes, key=lambda r: [int(x) for x in r["version"].split(".")])
+    made = simctl("create", name, of_kind[0]["identifier"], newest["identifier"]).strip()
+    if not made:
+        raise RuntimeError(f"could not make a {kind}")
+    return made
+
+
+def helper(udid, display, snap, hinge, stop):
+    """Does for the tests what XCTest can't: pictures, turning and folding a Duo, and opening another app (see Walk.swift)."""
+    seen = {"display": display}
+
+    def picture(to):
+        simctl("io", udid, "screenshot", *([f"--display={seen['display']}"] if seen["display"] else []), to)
+
+    def later(seconds, do):
+        t = threading.Timer(seconds, do)
+        t.daemon = True
+        t.start()
+
+    while not stop.is_set():
+        for f in list(snap.iterdir()):
+            if f.suffix == ".ask":
+                picture(f.with_suffix(".png"))
+            elif f.suffix == ".turn":
+                if f.stem in ("fold-0", "fold-180"):
+                    hinge("set", f.stem[5:], 4)
+                    seen["display"] = "1" if f.stem == "fold-0" else "3"
+                else:
+                    hinge("orient", f.stem)
+            elif f.suffix == ".away":
+                later(2.5, lambda: simctl("launch", udid, "com.apple.Preferences"))
+            elif f.suffix == ".later":
+                later(3, lambda f=f: picture(f.with_suffix(".png")))
+            else:
+                continue
+            f.unlink()
+        time.sleep(0.1)
+
+
+def on_device(device, tests, products):
+    _, angle, display = DEVICES[device]
+    out = OUT / device
+    snap, demo, github = out / "snap", out / "demo", out / "github"
+    snap.mkdir(parents=True)
+    shutil.copytree(HERE / "demo-sync", demo)
+    github.mkdir()
+    shutil.copy(HERE / "ios/fixtures/rust-key.json", github / "sync-key.json")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    udid, stop, stub = simulator(device), threading.Event(), None
+    hinge = lambda *a: simctl("spawn", udid, HERE / "hinge_helper", *a)
+    try:
+        stub = subprocess.Popen([sys.executable, str(HERE / "ios/ValerieUITests/github-stub.py"), str(github), str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        simctl("bootstatus", udid, "-b", timeout=600)
+        say(device, "started")
+        simctl("spawn", udid, "defaults", "write", "com.apple.keyboard.preferences", "DidShowContinuousPathIntroduction", "-bool", "true")
+        if angle is not None:
+            hinge("set", angle, 4)
+            time.sleep(6)
+        app = next(products.glob("*-iphonesimulator/Valerie.app"))
+        simctl("uninstall", udid, "dev.valerie.browser")
+        simctl("install", udid, app)
+        # The first start and the first drag after it are slow, so they happen before the tests.
+        simctl("launch", udid, "dev.valerie.browser", env={"SIMCTL_CHILD_VALERIE_PROFILE": "warm", "SIMCTL_CHILD_VALERIE_WELCOMED": "1"})
+        time.sleep(10)
+        simctl("terminate", udid, "dev.valerie.browser")
+        threading.Thread(target=helper, args=(udid, display, snap, hinge, stop), daemon=True).start()
+        env = {"TEST_RUNNER_SNAP": str(snap), "TEST_RUNNER_SYNC": str(demo), "TEST_RUNNER_DEVICE": device, "TEST_RUNNER_GITHUB": f"http://127.0.0.1:{port}"}
+
+        def run(some, n):
+            if STOPPED.is_set():
+                return {}
+            log = out / f"test-{n}.log"
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                sh("xcodebuild", "test-without-building", "-xctestrun", next(products.glob("*.xctestrun")), "-destination", f"id={udid}",
+                   "-derivedDataPath", HERE / f"dd-{device}", "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never",
+                   "-test-timeouts-enabled", "YES", "-maximum-test-execution-time-allowance", "900",
+                   *[f"-only-testing:ValerieUITests/{t}" for t in some], log=log, env=env, timeout=3 * 3600)
+            return read_log(log.read_text(errors="replace"))
+
+        found = run(tests, 1)
+        if again := [t for t, r in found.items() if r["status"] == "failed"]:
+            for t, r in run(again, 2).items():
+                if r["status"] == "passed":
+                    found[t] |= {"status": "second try"}
+                elif r["status"] == "failed":
+                    found[t]["errors"] += ["second try: " + e for e in r["errors"]]
+        if not found:
+            raise RuntimeError("no test ran: " + (out / "test-1.log").read_text(errors="replace").strip()[-400:])
+        return found
+    finally:
+        stop.set()
+        if stub:
+            stub.kill()
+        simctl("shutdown", udid)
+        say(device, "switched off")
+
+
+def core():
+    log, kit = OUT / "core.log", BUILT / "src/ios/ValerieKit"
+    code = sh("swift", "test", "-j", "4", "-c", "release", "-Xswiftc", "-enable-testing", "--scratch-path", BUILT / "core", log=log, cwd=kit, timeout=3600)
+    text = log.read_text(errors="replace")
+    errors = [l.strip()[:300] for l in text.splitlines() if re.search(r"error:|recorded an issue|failed after", l)][:20]
+    counted = re.findall(r"Test run with (\d+) tests?", text)
+    say("core tests:", counted or "none", "exit", code)
+    if not counted and not code:
+        code, errors = 1, ["no test ran"]
+    return {"core": {"status": "failed" if code else "passed", "seconds": 0, "errors": errors or (["exit " + str(code)] if code else [])}}
+
+
+def end_early(*_):
+    """Ends what runs, so that each device's own cleanup switches it off."""
+    STOPPED.set()
+    subprocess.Popen(["pkill", "-TERM", "-P", str(os.getpid())])
+
+
+def worker():
+    signal.signal(signal.SIGTERM, end_early)
+    signal.signal(signal.SIGHUP, end_early)
+    asked = json.loads((HERE / "plan.json").read_text())
+    plan, found = asked["plan"], {"build": [], "results": {}, "trouble": {}}
+    OUT.mkdir()
+    BUILT.mkdir(parents=True, exist_ok=True)
+    alone = open(HOME / "lock", "a+")
+    try:
+        fcntl.flock(alone, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        # Only one run at a time comes from the other Mac, so this one lost whoever asked for it.
+        alone.seek(0)
+        os.kill(int(alone.read()), signal.SIGTERM)
+        fcntl.flock(alone, fcntl.LOCK_EX)
+    alone.truncate(0)
+    alone.write(str(os.getpid()))
+    alone.flush()
+    for name, udid in booted().items():
+        if name.startswith("valerie-test-"):  # left over from a job that was killed
+            simctl("shutdown", udid)
+    (BUILT / "src").mkdir(exist_ok=True)
+    # By content, so that only changed files get a new time and the build compiles only those.
+    subprocess.run(["/usr/bin/rsync", "-a", "-c", "--delete", "--exclude", ".build", f"{HERE}/ios", f"{HERE}/config", f"{HERE}/src", f"{BUILT}/src/"], check=True)
+    devices = [d for d in plan if d != "core"]
+    if devices:
+        began, log = time.time(), OUT / "build.log"
+        shutil.rmtree(BUILT / "dd/Build/Products", ignore_errors=True) if not (BUILT / "dd/ok").exists() else None
+        (BUILT / "dd/ok").unlink(missing_ok=True)
+        code = sh("xcodebuild", "build-for-testing", "-project", BUILT / "src/ios/Valerie.xcodeproj", "-scheme", "Valerie", "-destination", "generic/platform=iOS Simulator",
+                  "-derivedDataPath", BUILT / "dd", "COMPILER_INDEX_STORE_ENABLE=NO", "ARCHS=arm64", "COMPILATION_CACHE_ENABLE_CACHING=YES", log=log, timeout=3600)
+        if code:
+            found["build"] = sorted({l.strip()[:400] for l in log.read_text(errors="replace").splitlines() if "error:" in l})[:20] or ["see build.log"]
+        else:
+            (BUILT / "dd/ok").touch()
+            sh("xcrun", "-sdk", "iphonesimulator", "clang", "-arch", "arm64", "-mios-simulator-version-min=17.0", "-O2", "-fobjc-arc", "-o", HERE / "hinge_helper", HERE / "hinge_helper.m",
+               *[x for f in ("IOKit", "CoreFoundation", "Foundation", "CoreMotion") for x in ("-framework", f)], log=OUT / "hinge.log")
+            sh("codesign", "-f", "-s", "-", HERE / "hinge_helper", log=OUT / "hinge.log")
+        say(f"built in {time.time() - began:.0f} s" if not code else "the build failed")
+    if not found["build"]:
+        slots, starting, busy = threading.Semaphore(asked["lanes"]), threading.Lock(), []
+
+        def lane(device):
+            with slots:
+                with starting:
+                    if STOPPED.is_set():
+                        raise RuntimeError("the run was ended")
+                    # Somebody else's simulator, or too little memory beside one of ours: wait, up to half an hour.
+                    for _ in range(180):
+                        others = [n for n in booted() if not n.startswith("valerie-test-")]
+                        free = int(sh("/usr/sbin/sysctl", "-n", "kern.memorystatus_level"))
+                        if not others and (not busy or free >= ROOM):
+                            break
+                        time.sleep(10)
+                    else:
+                        raise RuntimeError(f"no room for a simulator (others running: {others}, {free}% of memory free)")
+                    busy.append(device)
+                    if device != "core" and len(busy) > 1:
+                        time.sleep(20)  # two starting at once slow each other down
+                try:
+                    return core() if device == "core" else on_device(device, plan[device], BUILT / "dd/Build/Products")
+                finally:
+                    busy.remove(device)
+
+        with concurrent.futures.ThreadPoolExecutor(len(plan)) as pool:
+            for device, job in {d: pool.submit(lane, d) for d in plan}.items():
+                try:
+                    found["results"][device] = job.result()
+                except Exception as e:
+                    found["trouble"][device] = f"{type(e).__name__}: {e}"
+                    say(device, found["trouble"][device])
+    (OUT / "results.json").write_text(json.dumps(found, indent=1))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
