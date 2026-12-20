@@ -134,6 +134,14 @@ public struct CommandSearch: Sendable {
         return often?.0
     }
 
+    /// How many rows of saved sites fit by the empty field, with the list still showing some pages. `room` is what's free above
+    /// the keyboard.
+    public static func tileRows(room: Double, actions: Bool) -> Int {
+        // The field and the margins around the panel, then the page's actions.
+        let left = room - 86 - (actions ? 68 : 0)
+        return left < 76 ? 0 : left < 340 ? 1 : 2
+    }
+
     /// What you typed first, then the best matches, one row per page. With nothing typed, the latest; `skipping` leaves out
     /// pages that are on screen already.
     public func results(for text: String, limit: Int = 24, skipping: Set<String> = []) -> [CommandItem] {

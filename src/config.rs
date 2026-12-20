@@ -113,6 +113,7 @@ pub struct MobileConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MobileSearchConfig {
+    pub field: String,
     pub top_hit: bool,
     pub saved_first: bool,
     pub buttons: bool,

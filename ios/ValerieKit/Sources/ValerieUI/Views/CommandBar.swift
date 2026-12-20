@@ -3,22 +3,28 @@ import SwiftUI
 import ValerieCore
 import VisionKit
 
-/// Search, addresses, open tabs, saved tabs, history and other devices in one field. On a phone it grows up from the
-/// keyboard with the best match nearest your thumb; with more room it floats near the top like the desktop's.
+/// Search, addresses, open tabs, saved tabs, history and other devices in one field. It grows up from the keyboard, with the
+/// best match nearest your thumb. With `mobile.search.field: top` a big screen has it near the top, like the desktop.
 struct CommandBarLayer: View {
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var still
     @State private var away = true
+    /// An iPad's small keyboard is somewhere over the page, so the field can't stand on it.
+    @State private var loose = false
 
     var body: some View {
         ZStack {
             if let mode = browser.commandBar {
                 Color.black.opacity(look.light ? 0.2 : 0.45).ignoresSafeArea().onTapGesture { browser.commandBar = nil }
                     .accessibilityLabel("Close").accessibilityAddTraits(.isButton).transition(.opacity)
-                CommandBar(mode: mode, floats: width == .regular)
-                    .transition(width == .regular ? .scale(scale: 0.97).combined(with: .opacity) : .move(edge: .bottom).combined(with: .opacity))
+                let wide = width == .regular, top = wide && (loose || !browser.config.mobile.searchFieldLow)
+                LooseKeyboard(loose: $loose).ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+                CommandBar(mode: mode, wide: wide, top: top)
+                    .animation(still ? Motion.fade : Motion.move, value: top)
+                    .transition(still ? .opacity : top ? .scale(scale: 0.97).combined(with: .opacity) : .move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(Motion.fade, value: browser.commandBar)
@@ -36,9 +42,48 @@ struct CommandBarLayer: View {
     }
 }
 
+/// Says whether the keyboard floats instead of filling the bottom of the window.
+private struct LooseKeyboard: UIViewRepresentable {
+    @Binding var loose: Bool
+
+    final class Probe: UIView {
+        var changed: (Bool) -> Void = { _ in }
+        private let keys = UIView()
+        private var last = false
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            keyboardLayoutGuide.followsUndockedKeyboard = true
+            keys.isHidden = true
+            keys.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(keys)
+            let g = keyboardLayoutGuide
+            NSLayoutConstraint.activate([keys.topAnchor.constraint(equalTo: g.topAnchor), keys.bottomAnchor.constraint(equalTo: g.bottomAnchor),
+                                         keys.leadingAnchor.constraint(equalTo: g.leadingAnchor), keys.trailingAnchor.constraint(equalTo: g.trailingAnchor)])
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let k = keys.frame, now = k.height > 100 && k.width > 0 && k.width < bounds.width * 0.75
+            guard now != last, window != nil else { return }
+            last = now
+            Task { [changed] in changed(now) }
+        }
+    }
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ v: Probe, context: Context) { v.changed = { loose = $0 } }
+    static func dismantleUIView(_ v: Probe, coordinator: ()) { Task { [changed = v.changed] in changed(false) } }
+}
+
 private struct CommandBar: View {
     var mode: CommandBarMode
-    var floats: Bool
+    /// There's room around it: an open iPhone Duo, an iPad.
+    var wide: Bool
+    /// The field is at the top of the panel and the panel near the top of the screen; otherwise both are by the keyboard.
+    var top: Bool
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @State private var text = ""
@@ -51,14 +96,19 @@ private struct CommandBar: View {
     /// How tall the results are, and how much of that shows.
     @State private var listHeight: CGFloat = 0
     @State private var shownHeight: CGFloat = 0
+    /// What's free between the top of the screen and the keyboard.
+    @State private var room: CGFloat = 0
+
+    private enum Part { case actions, list, tiles, line, field }
 
     var body: some View {
         // The whole bar fits between the top of the screen and the keyboard, whatever is in it: the list gives way, never the
         // field.
         GeometryReader { g in
-            panel.padding(.horizontal, 8).padding(.bottom, floats ? 12 : 8).padding(.top, top(g))
-                .frame(width: g.size.width, height: g.size.height, alignment: floats ? .top : .bottom)
+            panel.padding(.horizontal, 8).padding(.bottom, wide ? 12 : 8).padding(.top, margin(g))
+                .frame(width: g.size.width, height: g.size.height, alignment: top ? .top : .bottom)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
         .onAppear {
             if mode == .thisTab { text = browser.activeTab.flatMap { browser.state.tabs[$0]?.url } ?? "" }
             search = CommandSearch(items(), savedFirst: browser.config.mobile.searchSavedFirst)
@@ -82,39 +132,24 @@ private struct CommandBar: View {
     }
 
     /// Never at the edge: clear of the clock where that's above, a wider margin where nothing is.
-    private func top(_ g: GeometryProxy) -> CGFloat {
-        if floats { return max(16, min(72, g.size.height * 0.1)) }
+    private func margin(_ g: GeometryProxy) -> CGFloat {
+        if top { return max(16, min(72, g.size.height * 0.1)) }
         return g.safeAreaInsets.top > 0 ? 8 : g.size.height < 260 ? 12 : 20
     }
 
     private var panel: some View {
-        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous), rows = results
-        let cut = listHeight > shownHeight + 1, saved = savedTiles
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous), parts: [Part] = [.actions, .list, .tiles, .line, .field]
         return VStack(spacing: 0) {
-            if floats { field; line }
-            if !floats { pageActions }
-            ScrollView {
-                VStack(spacing: 2) {
-                    if floats, !saved.isEmpty { SavedGrid(ids: saved) { open($0) } }
-                    ForEach(floats ? rows : rows.reversed()) { item in
-                        ResultRow(item: item, best: item.id == rows.first?.id && edited) { choose(item) }
-                    }
-                    if !floats, !saved.isEmpty { SavedGrid(ids: saved) { open($0) } }
+            // One list of parts in either order, so that the field stays the same one, with its text and keyboard, when it turns.
+            ForEach(top ? parts.reversed() : parts, id: \.self) { part in
+                switch part {
+                case .actions: pageActions
+                case .list: list
+                case .tiles: if !savedTiles.isEmpty { SavedGrid(ids: savedTiles) { open($0) }.padding(.horizontal, 8).layoutPriority(1) }
+                case .line: line
+                case .field: field
                 }
-                .padding(8)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
             }
-            .scrollIndicators(.hidden).defaultScrollAnchor(floats ? .top : .bottom).scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.never)
-            .frame(maxHeight: min(listHeight, floats ? 420 : 396))
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
-            // Rows fade out where the list goes on, instead of being cut through.
-            .mask(alignment: floats ? .bottom : .top) {
-                LinearGradient(stops: [.init(color: .black.opacity(cut ? 0 : 1), location: 0), .init(color: .black, location: cut ? min(0.5, 28 / max(1, shownHeight)) : 0)],
-                               startPoint: floats ? .bottom : .top, endPoint: floats ? .top : .bottom)
-            }
-            if floats { pageActions }
-            if !floats { line; field }
         }
         .background { Backdrop().clipShape(shape) }
         .overlay(shape.strokeBorder(look.light ? Color.white.opacity(0.7) : .white.opacity(0.12), lineWidth: 0.75).allowsHitTesting(false))
@@ -124,8 +159,37 @@ private struct CommandBar: View {
         .frame(maxWidth: 600)
     }
 
+    private var list: some View {
+        let rows = results, cut = listHeight > shownHeight + 1, near: UnitPoint = top ? .top : .bottom
+        return ScrollViewReader { reader in
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(top ? rows : rows.reversed()) { item in
+                        ResultRow(item: item, best: item.id == rows.first?.id && edited) { choose(item) }
+                    }
+                }
+                .padding(8).id("rows")
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+            }
+            .scrollIndicators(.hidden).defaultScrollAnchor(near).scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.never)
+            .frame(maxHeight: min(listHeight, wide ? 420 : 396))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+            // The best ones stay next to the field when the keyboard comes up or the list changes.
+            .onChange(of: [listHeight, shownHeight]) { reader.scrollTo("rows", anchor: near) }
+            .onChange(of: rows.map(\.id)) { reader.scrollTo("rows", anchor: near) }
+        }
+        // Rows fade out where the list goes on, instead of being cut through.
+        .mask(alignment: top ? .bottom : .top) {
+            LinearGradient(stops: [.init(color: .black.opacity(cut ? 0 : 1), location: 0), .init(color: .black, location: cut ? min(0.5, 28 / max(1, shownHeight)) : 0)],
+                           startPoint: top ? .bottom : .top, endPoint: top ? .top : .bottom)
+        }
+    }
+
+    private var showsActions: Bool { !edited && mode == .thisTab && browser.activeTab != nil }
+
     @ViewBuilder private var pageActions: some View {
-        if !edited, mode == .thisTab, browser.activeTab != nil { PageActions().layoutPriority(1) }
+        if showsActions { PageActions().layoutPriority(1) }
     }
 
     private var line: some View { Rectangle().fill(look.line).frame(height: 1) }
@@ -151,8 +215,9 @@ private struct CommandBar: View {
     /// The Mobile space's saved sites, as you know them from its start page, until you type.
     private var savedTiles: [TabID] {
         guard browser.config.mobile.searchSavedFirst, browser.space.kind == .mobile, query.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
-        // Two rows; the newest are the last, as in the Mobile space.
-        return Array(browser.state.tiles(in: browser.state.activeSpace).filter { $0 != browser.activeTab }.suffix(10))
+        // The first ones, in your order; the others are in the list.
+        let rows = CommandSearch.tileRows(room: room, actions: showsActions)
+        return Array(browser.state.tiles(in: browser.state.activeSpace).filter { $0 != browser.activeTab }.prefix(5 * rows))
     }
 
     private func complete(_ typed: String) -> CommandSearch.TopHit? { browser.config.mobile.searchTopHit ? search.topHit(for: typed) : nil }

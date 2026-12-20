@@ -118,6 +118,7 @@ enum Defaults {
       from_other_devices: true
       search_suggestions: true
       search:
+        field: bottom
         top_hit: true
         saved_first: true
         buttons: true

@@ -189,6 +189,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["full", "light", "off"].contains(&c.mobile.haptics.as_str()) {
                 problems.push(format!("mobile: haptics is {:?}; use full, light or off", c.mobile.haptics));
             }
+            if !["bottom", "top"].contains(&c.mobile.search.field.as_str()) {
+                problems.push(format!("mobile: search.field is {:?}; use bottom or top", c.mobile.search.field));
+            }
             if !["shown", "hidden"].contains(&c.mobile.sidebar.as_str()) {
                 problems.push(format!("mobile: sidebar is {:?}; use shown or hidden", c.mobile.sidebar));
             }

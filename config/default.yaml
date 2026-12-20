@@ -1412,6 +1412,8 @@ mobile:
   from_other_devices: true # show tabs open on your other devices ("From your Mac") in the Mobile space and the command bar. true | false
   search_suggestions: true # suggest searches from your search engine as you type (never in private tabs). true | false
   search:                  # the search field on the phone
+    field: bottom          # where the field is. one of: bottom (right above the keyboard, with the results above it) | top (on an iPad
+                           # or an open iPhone Duo, at the top of its panel with the results below it, as on a computer)
     top_hit: true          # what you type is completed to a saved site, or one you visit often, and Return opens it ("red" opens
                            # reddit.com). true | false (false always searches for exactly what you typed)
     saved_first: true      # saved sites come first: as tiles by the field in the Mobile space, and above open tabs as you type. true | false

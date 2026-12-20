@@ -49,6 +49,8 @@ public struct MobileConfig: Sendable, Equatable {
     public var liveTabs = 4
     public var fromOtherDevices = true
     public var searchSuggestions = true
+    /// The field is right above the keyboard on every screen, not at the top of its panel on big ones.
+    public var searchFieldLow = true
     public var searchTopHit = true
     public var searchSavedFirst = true
     public var searchButtons = true
@@ -161,6 +163,7 @@ public struct AppConfig: Sendable, Equatable {
         m.liveTabs = min(20, max(1, Int(pick(["mobile", "live_tabs"], \.double) ?? Double(m.liveTabs))))
         m.fromOtherDevices = pick(["mobile", "from_other_devices"], \.bool) ?? m.fromOtherDevices
         m.searchSuggestions = pick(["mobile", "search_suggestions"], \.bool) ?? m.searchSuggestions
+        m.searchFieldLow = pick(["mobile", "search", "field"]) { $0.string.flatMap { ["bottom": true, "top": false][$0] } } ?? m.searchFieldLow
         m.searchTopHit = pick(["mobile", "search", "top_hit"], \.bool) ?? m.searchTopHit
         m.searchSavedFirst = pick(["mobile", "search", "saved_first"], \.bool) ?? m.searchSavedFirst
         m.searchButtons = pick(["mobile", "search", "buttons"], \.bool) ?? m.searchButtons

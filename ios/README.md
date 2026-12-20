@@ -219,12 +219,13 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
 
 ## Searching and saving
 
-- **The search field** grows up from the keyboard on a phone, with the best match next to it, and stands near the top with more
-  room. It never touches the keys or the top of the screen: the list of results gives way (`Views/CommandBar.swift`).
+- **The search field** is right above the keyboard on every screen, with the best match next to it (`mobile.search.field`; `top` puts
+  it at the top of its panel on an iPad or an open iPhone Duo). It never touches the keys or the top of the screen: the list of
+  results gives way (`Views/CommandBar.swift`). While an iPad's keyboard floats, the field is at the top, out of its way.
 - **Return opens the top hit** (`mobile.search.top_hit`): a saved site, or a front page you visit often, whose address or name
   begins with what you typed. The rest goes in behind the caret, selected. Delete takes it away, and then Return searches.
 - **Saved sites come first** (`mobile.search.saved_first`): as tiles by the empty field in the Mobile space, and above open tabs
-  as you type.
+  as you type. The tiles are always in view, in one row or two, depending on the room (`CommandSearch.tileRows`).
 - **Paste, Scan and Speak** are in the empty field (`mobile.search.buttons`). Paste is the system's button, and Valerie only asks
   whether there is text, so iOS shows no notice.
 - **`mobile.search.keyboard_on_open`** brings up the keyboard as soon as the Mobile space's start page opens. It's off, so that

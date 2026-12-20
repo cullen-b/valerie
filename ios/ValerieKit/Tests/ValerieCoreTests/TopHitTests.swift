@@ -62,6 +62,18 @@ import Testing
         #expect(t.savedName == "Mine")
     }
 
+    @Test func savedSitesByTheFieldGiveWay() {
+        func rows(_ room: Double, _ actions: Bool = false) -> Int { CommandSearch.tileRows(room: room, actions: actions) }
+        // An upright iPhone, the closed and open Duo, and an iPhone on its side.
+        #expect(rows(462) == 2 && rows(365) == 1 && rows(403) == 1 && rows(170) == 1)
+        #expect(rows(462, true) == 1 && rows(170, true) == 0 && rows(0) == 0)
+    }
+
+    @Test func theFieldIsByTheKeyboard() {
+        #expect(AppConfig.standard.mobile.searchFieldLow)
+        #expect(!AppConfig(yaml: "mobile: {search: {field: top}}").mobile.searchFieldLow)
+    }
+
     @Test func startPageButtonsAreOneSettingAway() {
         #expect(!AppConfig.standard.mobile.spaceButtons)
         #expect(AppConfig(yaml: "mobile: {space: {buttons: true}}").mobile.spaceButtons)

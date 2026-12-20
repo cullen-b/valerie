@@ -53,7 +53,28 @@ import XCTest
         checkField("upright again")
     }
 
-    /// An iPad's small keyboard floats over the page, so the bar has the whole screen, as it does with a hardware keyboard.
+    /// The same on every screen: the field by the keys, saved sites right above it, then the list with the best result lowest.
+    func testFieldByTheKeyboard() throws {
+        try start("low")
+        openSearch()
+        checkField("empty")
+        let saved = app.buttons.matching(identifier: "saved-tile"), rows = app.buttons.matching(identifier: "result"), p = app.otherElements["command-bar"]
+        until("no saved sites by the field") { saved.count > 3 }
+        let first = saved.firstMatch.frame, low = saved.allElementsBoundByIndex.map(\.frame.maxY).max() ?? 0
+        check(p.frame.contains(first) && low <= field.frame.minY + 1 && field.frame.minY - low < 24, "the saved sites aren't right above the field: \(first), field \(field.frame)")
+        check(field.frame.maxY > p.frame.maxY - 12, "the field isn't at the bottom: \(field.frame) in \(p.frame)")
+        if rows.count > 0 {
+            let end = rows.allElementsBoundByIndex.map(\.frame.maxY).max() ?? 0
+            check(end <= first.minY + 1 && first.minY - end < 24, "the list doesn't end at the saved sites: \(end), \(first)")
+        }
+        field.typeText("wiki")
+        until("no best result") { best.exists }
+        checkField("with a match")
+        check(saved.count == 0, "the saved sites are still there")
+        check(best.frame.maxY <= field.frame.minY + 1 && field.frame.minY - best.frame.maxY < 24, "the best result isn't next to the field: \(best.frame), \(field.frame)")
+    }
+
+    /// An iPad's small keyboard floats over the page, so the field goes to the top, out of its way.
     func testFloatingKeyboard() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("only an iPad's keyboard floats") }
         try launch("floating", open: ["https://alpha.example.com/"])
