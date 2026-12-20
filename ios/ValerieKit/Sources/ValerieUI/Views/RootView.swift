@@ -8,6 +8,7 @@ public struct RootView: View {
     @Environment(\.scenePhase) private var phase
     /// Light or dark for the clock and the battery while a page is under them; nil when Valerie's own background is.
     @State private var clock: ColorScheme?
+    @State private var clockHidden = false
 
     public init(_ browser: Browser) { _browser = State(initialValue: browser) }
 
@@ -16,8 +17,9 @@ public struct RootView: View {
         let look = browser.look
         WindowReader { window in
             // Built after the first run, so that nothing behind it can be reached, by VoiceOver either.
-            if browser.device.welcomed { Stage(window: window, clock: $clock).transition(.identity) } else { Color.clear }
+            if browser.device.welcomed { Stage(window: window, clock: $clock, clockHidden: $clockHidden).transition(.identity) } else { Color.clear }
         }
+        .modifier(ClockPlace(mobile: browser.config.mobile)).statusBarHidden(clockHidden)
         .ignoresSafeArea(.keyboard)
         .background { OtherKeys() }
         .tour(browser)
@@ -77,6 +79,21 @@ enum LaunchClock {
     }
 }
 
+/// On an open iPhone Duo, asks for the clock in the window's top row, where the sidebar is, instead of in a strip of its own.
+/// Other devices ignore this, and a closed Duo would only lose room at the top.
+private struct ClockPlace: ViewModifier {
+    var mobile: MobileConfig
+    @Environment(\.horizontalSizeClass) private var width
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            content.toolbarVerticalBehavior(width == .regular && mobile.clockInSidebar && mobile.sidebarSide == .right && mobile.bar != .beside ? .disabled : .automatic)
+        } else {
+            content
+        }
+    }
+}
+
 /// Turns what the system says about the window into a `StageLayout.Window`.
 private struct WindowReader<Content: View>: View {
     @ViewBuilder var content: (StageLayout.Window) -> Content
@@ -98,6 +115,8 @@ private struct FoldAware<Content: View>: View {
     var content: (StageLayout.Window) -> Content
     @Environment(\.toolbarVerticalEdge) private var edge
     @State private var strip: CGRect?
+    /// Where the system lets a bar stand along the top: clear of the clock.
+    @State private var row: CGRect?
 
     var body: some View {
         GeometryReader { g in
@@ -108,12 +127,30 @@ private struct FoldAware<Content: View>: View {
                 w.barEdge = edge.map { $0 == .leading ? .leading : .trailing } ?? .bottom
                 w.fold = g.reservedRegions(kind: .division).first(where: \.isActive).map { move($0.frame) }
                 w.strip = edge == nil ? nil : strip
+                w.clock = edge == nil && regular ? clock(w) : nil
                 w.covered = g.reservedRegions(kind: .occlusion).filter(\.isActive).map { move($0.frame) }
             }()
             content(w).background {
-                if let edge { BarRoom(edge: edge == .leading ? .leading : .trailing) { if strip != $0 { strip = $0 } }.ignoresSafeArea().accessibilityHidden(true) }
+                Group {
+                    if let edge {
+                        BarRoom(edge: edge == .leading ? .leading : .trailing, extent: StageLayout.barThickness) { if strip != $0 { strip = $0 } }
+                    } else if regular {
+                        BarRoom(edge: .top, extent: StageLayout.button) { if row != $0 { row = $0 } }
+                    }
+                }
+                .ignoresSafeArea().accessibilityHidden(true)
             }
         }
+    }
+
+    /// Only an open iPhone Duo keeps this much room for the clock. The part of the row that isn't free for a bar is the clock's;
+    /// if the system only offers the space below the row (it does with some live activities), all of the row is.
+    private func clock(_ w: StageLayout.Window) -> CGRect? {
+        guard w.safe.top > 40 else { return nil }
+        let all = CGRect(x: 0, y: 0, width: w.size.width, height: w.safe.top)
+        guard let row, row.minY < w.safe.top - 20 else { return all }
+        if w.size.width - row.maxX > 40 { return CGRect(x: row.maxX, y: row.minY, width: w.size.width - row.maxX, height: row.height) }
+        return row.minX > 40 ? CGRect(x: 0, y: row.minY, width: row.minX, height: row.height) : all
     }
 }
 
@@ -121,6 +158,7 @@ private struct FoldAware<Content: View>: View {
 @available(iOS 27.1, *)
 private struct BarRoom: UIViewRepresentable {
     var edge: NSDirectionalRectEdge
+    var extent: CGFloat
     var found: (CGRect) -> Void
 
     func makeUIView(context: Context) -> Probe { Probe() }
@@ -129,7 +167,7 @@ private struct BarRoom: UIViewRepresentable {
         v.found = found
         guard v.edge != edge else { return }
         v.edge = edge
-        v.guide = v.layoutGuide(for: .bar(onEdge: edge, extent: StageLayout.barThickness))
+        v.guide = v.layoutGuide(for: .bar(onEdge: edge, extent: extent))
         v.setNeedsLayout()
     }
 
@@ -170,6 +208,7 @@ extension View {
 private struct Stage: View {
     var window: StageLayout.Window
     @Binding var clock: ColorScheme?
+    @Binding var clockHidden: Bool
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @Environment(\.layoutDirection) private var direction
@@ -256,6 +295,10 @@ private struct Stage: View {
             browser.showTabs(false)
         }
         .onChange(of: scheme, initial: true) { _, now in clock = now }
+        // Hidden, the clock has no place to tell it by any more, so a hidden one stays so until the bar is back.
+        .onChange(of: hidden(l) && !l.sidebarShows && (window.clock != nil || clockHidden)) { _, now in withAnimation(Motion.move) { clockHidden = now } }
+        .onChange(of: l.besideClock == 2, initial: true) { _, now in browser.gearInList = now }
+        .onChange(of: window.clock != nil || clockHidden, initial: true) { _, now in browser.clockHides = now }
         .onChange(of: size.width > size.height, initial: true) { _, wide in browser.shape = wide ? "wide" : "tall" }
     }
 

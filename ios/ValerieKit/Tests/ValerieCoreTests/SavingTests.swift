@@ -62,5 +62,6 @@ import Testing
         #expect(!Routing.samePage("https://a.com/b", "https://a.com/c") && !Routing.samePage("https://a.com/?q=1", "https://a.com/?q=2") && !Routing.samePage("https://mail.a.com", "https://a.com"))
         #expect(Routing.name("https://mail.google.com/x") == "Mail" && Routing.name("https://www.youtube.com") == "YouTube" && Routing.name("https://en.wikipedia.org/wiki/A") == "Wikipedia")
         #expect(Routing.name("http://10.0.0.1:80/") == "10.0.0.1" && Routing.name("about:blank") == "about:blank")
+        #expect(Routing.place("https://mac.example.ts.net:8443/a") == "mac.example.ts.net:8443" && Routing.place("https://www.a.com:443/") == "a.com" && Routing.place("http://a.com:80") == "a.com" && Routing.place("about:blank") == "", "two apps on one computer have their own icons")
     }
 }

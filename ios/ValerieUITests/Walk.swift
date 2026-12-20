@@ -56,6 +56,15 @@ import XCTest
         if let folder = env["SHOTS"] { try? s.pngRepresentation.write(to: URL(filePath: folder).appending(path: (env["DEVICE"].map { $0 + "-" } ?? "") + name + ".png")) }
     }
 
+    /// XCTest can't turn an open iPhone Duo. With TEST_RUNNER_SNAP, whoever runs the tests does it, and moves the `<pose>.turn` file away.
+    func turn(_ pose: String) {
+        guard let folder = env["SNAP"] else { return }
+        let ask = URL(filePath: folder).appending(path: pose + ".turn")
+        try? Data().write(to: ask)
+        for _ in 0..<80 where FileManager.default.fileExists(atPath: ask.path) { Thread.sleep(forTimeInterval: 0.1) }
+        settle(2.5)
+    }
+
     func wait(_ e: XCUIElement, _ seconds: Double = 20, file: StaticString = #filePath, line: UInt = #line) {
         if !e.waitForExistence(timeout: seconds) {
             shot("failed-" + (name.split(separator: " ").last.map { String($0.dropLast()) } ?? ""))

@@ -9,7 +9,7 @@ struct ConfigTests {
         #expect(c.spaces[0].icon == "✦")
         #expect(c.theme(forSpace: "School", at: 1).accent == RGB(hex: "#5fd39a"))
         #expect(c.mobile.spaceIcon == "●" && c.mobile.spaceSites.count == 6 && c.mobile.liveTabs == 4)
-        #expect(c.mobile.opensInMobile && c.mobile.edgeToEdge && c.mobile.sidebarSide == .right && c.mobile.bar == .auto && !c.mobile.swipesSpacesAnywhere)
+        #expect(c.mobile.opensInMobile && c.mobile.edgeToEdge && c.mobile.sidebarSide == .right && c.mobile.bar == .auto && c.mobile.spaceSwipe == .blank)
         #expect(c.trackingParams.contains("utm_*"))
         #expect(c.searchEngine.contains("%s"))
     }

@@ -127,7 +127,7 @@ final class TabList: UICollectionView {
             cell.backgroundConfiguration = .clear()
             cell.configurationUpdateHandler = { cell, state in
                 cell.contentConfiguration = UIHostingConfiguration {
-                    ListCell(item: item, space: space, pressed: state.isHighlighted, target: state.cellDropState == .targeted)
+                    ListCell(item: item, space: space, gear: !self.sheet, pressed: state.isHighlighted, target: state.cellDropState == .targeted)
                         .environment(browser).environment(self.swiper.row).environment(\.look, look)
                 }
                 .margins(.all, 0).minSize(width: 0, height: 0)
@@ -171,9 +171,15 @@ final class TabList: UICollectionView {
     /// The open or saved tab at a place in the list; not folders and tiles.
     func tab(at point: CGPoint) -> TabID? { indexPathForItem(at: point).flatMap { row(at: $0) }.flatMap { $0.folderOpen == nil ? $0.id : nil } }
 
-    /// Whether a sideways swipe starting here belongs to a row rather than to the space pager.
-    func rowTakesSwipe(at point: CGPoint, closing: Bool) -> Bool {
-        tab(at: point).map { swiper.rule(for: $0) }.map { (closing ? $0.close : $0.keep) != .none } ?? false
+    /// Whether a sideways swipe starting here goes to the next space. Never on a tab, a tile or a folder, whatever the setting.
+    func changesSpace(at point: CGPoint) -> Bool {
+        let how = browser.config.mobile.spaceSwipe
+        guard how != .controls else { return false }
+        switch indexPathForItem(at: point).flatMap({ source.itemIdentifier(for: $0) }) {
+        case nil, .title, .divider: return true
+        case .newTab: return how == .anywhere
+        case .tile, .row, .zone: return false
+        }
     }
 }
 
@@ -355,6 +361,8 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
 private struct ListCell: View {
     var item: ListItem
     var space: Int
+    /// The gear may stand on the line of the space's name: not in the sheet, which has its own.
+    var gear: Bool
     var pressed: Bool
     /// A drag is over it and would go inside.
     var target: Bool
@@ -389,13 +397,16 @@ private struct ListCell: View {
 
     private var title: some View {
         let s = browser.state.spaces.indices.contains(space) ? browser.state.spaces[space].name : ""
-        return HStack(spacing: 8) {
-            SpaceIcon(icon: browser.icon(at: space), name: s, size: 14).foregroundStyle(look.accentText)
-            Text(verbatim: s).font(.subheadline.weight(.semibold)).foregroundStyle(look.text)
-            Spacer(minLength: 0)
+        return HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                SpaceIcon(icon: browser.icon(at: space), name: s, size: 14).foregroundStyle(look.accentText)
+                Text(verbatim: s).font(.subheadline.weight(.semibold)).foregroundStyle(look.text)
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+            if gear, browser.gearInList { SettingsButton().foregroundStyle(look.text).buttonStyle(.press).padding(.trailing, -18) }
         }
         .padding(.horizontal, 10).frame(minHeight: 40)
-        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
 
     private var divider: some View {
@@ -494,8 +505,8 @@ private struct Row: View {
 
 // MARK: - Paging between spaces
 
-/// Every space's list side by side. They follow a swipe on the controls; with `mobile.space_swipe: anywhere`, dragging the
-/// lists themselves does it too.
+/// Every space's list side by side. They follow a swipe on the controls, and one on the lists themselves
+/// where `mobile.space_swipe` lets it.
 struct SpacePager: UIViewRepresentable {
     var height: Binding<CGFloat>?
     @Environment(Browser.self) private var browser
@@ -606,10 +617,8 @@ struct SpacePager: UIViewRepresentable {
         override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             // Two fingers on a trackpad always change space.
             guard g === panGestureRecognizer, g.numberOfTouches > 0, lists.indices.contains(active) else { return super.gestureRecognizerShouldBegin(g) }
-            guard browser.config.mobile.swipesSpacesAnywhere else { return false }
-            let v = panGestureRecognizer.velocity(in: self), closing = mirrored ? v.x > 0 : v.x < 0, list = lists[active]
-            if abs(v.x) > abs(v.y), list.rowTakesSwipe(at: g.location(in: list), closing: closing) { return false }
-            return super.gestureRecognizerShouldBegin(g)
+            let list = lists[active]
+            return list.changesSpace(at: list.swiper.landed) && super.gestureRecognizerShouldBegin(g)
         }
 
         func scrollViewDidScroll(_ s: UIScrollView) {

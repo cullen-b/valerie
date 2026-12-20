@@ -149,7 +149,7 @@ struct StartPageSwipes: UIViewRepresentable {
         private var sign: CGFloat { effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1 }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard browser.config.mobile.swipesSpacesAnywhere, browser.activeTab == nil, browser.sheet == nil, browser.commandBar == nil, browser.renaming == nil,
+            guard browser.config.mobile.spaceSwipe == .anywhere, browser.activeTab == nil, browser.sheet == nil, browser.commandBar == nil, browser.renaming == nil,
                   !browser.drawerOpen, browser.device.welcomed, let window else { return false }
             var p = touch.location(in: window)
             if sign < 0 { p.x = window.bounds.width - p.x }

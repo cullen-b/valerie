@@ -111,6 +111,13 @@ public enum Routing {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
+    /// The site with its port, unless that's the usual one: two apps on one computer are two sites, each with its own icon.
+    public static func place(_ url: String) -> String {
+        let c = URLComponents(string: url), name = site(url)
+        guard !name.isEmpty, let port = c?.port, port != (c?.scheme == "http" ? 80 : 443) else { return name }
+        return "\(name):\(port)"
+    }
+
     /// The site's name in a word: "mail.google.com" reads better as "Mail", and "youtube.com" as "YouTube".
     public static func name(_ url: String) -> String {
         let parts = site(url).split(separator: ".").filter { !["en", "m", "mobile"].contains($0) }

@@ -136,16 +136,28 @@ struct SpaceSwitcher: View {
     var settings = true
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
+    @State private var room: CGFloat = 0
+    @State private var all: CGFloat = 0
+
+    /// A narrow sidebar gives the place of the plus to the spaces: New Tab is in the list right above it.
+    private var plus: Bool { settings || all == 0 || all - 54 >= CGFloat(browser.state.spaces.count) * 40 }
+
+    /// As wide as makes the row end after a whole icon, never halfway through one.
+    private func iconWidth(_ count: Int) -> CGFloat {
+        let fit = max(1, (room / 40).rounded(.down))
+        return room > 0 ? min(46, room / min(fit, CGFloat(max(1, count)))) : 46
+    }
 
     var body: some View {
+        let offers = !browser.state.spaces.contains { $0.kind == .private }, width = iconWidth(browser.state.spaces.count + (offers ? 1 : 0))
         HStack(spacing: 2) {
             if settings { SettingsButton() }
             ScrollViewReader { reader in
                 ScrollView(.horizontal) {
-                    HStack(spacing: 2) {
-                        SpaceIcons(size: CGSize(width: 44, height: 44))
-                        if !browser.state.spaces.contains(where: { $0.kind == .private }) {
-                            Button { browser.startPrivate() } label: { Image(systemName: "eye.slash").font(.system(size: 14, weight: .medium)).opacity(0.75).target() }
+                    HStack(spacing: 0) {
+                        SpaceIcons(size: CGSize(width: width, height: 44))
+                        if offers {
+                            Button { browser.startPrivate() } label: { Image(systemName: "eye.slash").font(.system(size: 14, weight: .medium)).opacity(0.75).target(width, 44) }
                                 .accessibilityLabel("Private tabs")
                         }
                     }
@@ -156,17 +168,20 @@ struct SpaceSwitcher: View {
                 .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal).modifier(Centred())
                 .onAppear { reader.scrollTo(browser.space.key) }
                 // Also when it gets wider or narrower, as when an iPhone Duo unfolds.
-                .onGeometryChange(for: CGFloat.self, of: \.size.width) { _ in reader.scrollTo(browser.space.key) }
+                .onGeometryChange(for: CGFloat.self, of: \.size.width) { room = $0; reader.scrollTo(browser.space.key) }
                 .onChange(of: browser.state.activeSpace) { withAnimation { reader.scrollTo(browser.space.key) } }
             }
-            Button {
-                browser.home()
-                browser.commandBar = .newTab
-                browser.showTabs(false)
-            } label: { Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).target() }
-                .accessibilityLabel("New tab")
+            if plus {
+                Button {
+                    browser.home()
+                    browser.commandBar = .newTab
+                    browser.showTabs(false)
+                } label: { Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).target() }
+                    .accessibilityLabel("New tab")
+            }
         }
-        .foregroundStyle(look.text).buttonStyle(.press).padding(.horizontal, settings ? 10 : 4)
+        .foregroundStyle(look.text).buttonStyle(.press).padding(.horizontal, settings ? 10 : plus ? 4 : 2)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { all = $0 }
     }
 
 }
@@ -268,7 +283,7 @@ struct AddressButton: View {
 
     var body: some View {
         Button { browser.commandBar = browser.activeTab == nil ? .newTab : .thisTab } label: {
-            SiteName().font(.subheadline).frame(maxWidth: .infinity, minHeight: 44).padding(.horizontal, 12)
+            SiteName().font(.subheadline).minimumScaleFactor(0.8).frame(maxWidth: .infinity, minHeight: 44).padding(.horizontal, 12)
                 .background(look.pressed, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .contentShape(Rectangle())
         }
@@ -306,7 +321,7 @@ struct Sidebar: View {
         // Room at the end of the last row for the button that hides the sidebar.
         let button = layout.toggle == nil ? 4 : StageLayout.gap + StageLayout.barThickness
         VStack(spacing: 4) {
-            if strip { StripHeader() } else { header }
+            if strip { StripHeader() } else if let n = layout.besideClock { clockHeader(n) } else { header }
             SpacePager(height: nil).tourSpot(.list, layout.sidebarShows)
             SyncNotice()
             if !strip || !StripPlan(height: layout.bar?.height ?? 0, browser).allSpaces {
@@ -319,23 +334,80 @@ struct Sidebar: View {
         .accessibilityElement(children: .contain).accessibilityIdentifier("sidebar")
     }
 
+    /// The top of the sidebar on an open iPhone Duo: the system's clock has one end of the first row, and as many of the buttons
+    /// as fit stand next to it. The others get a row below it, never a place under the clock.
+    @ViewBuilder private func clockHeader(_ beside: Int) -> some View {
+        let m = StageLayout.margin, takes = layout.clockTakes
+        HStack(spacing: 0) {
+            if beside == 2 { turns } else { SettingsButton() }
+            if beside == 4 { steps }
+            if beside == 0 {
+                Spacer()
+                steps
+                save
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, takes.leading > 0 ? takes.leading : m).padding(.trailing, takes.trailing)
+        .frame(height: StageLayout.button).padding(.bottom, beside == 0 ? 0 : 4)
+        if beside == 1 {
+            HStack(spacing: 0) {
+                steps
+                Spacer(minLength: 0)
+                save
+            }
+            .padding(.horizontal, m)
+        }
+        HStack(spacing: 0) {
+            // The gear is on the line of the space's name then, so that more tabs fit below.
+            let ends = beside == 4 && saves || beside == 2
+            AddressButton().padding(.leading, 12).padding(.trailing, ends ? 2 : 12).tourSpot(.search, layout.sidebarShows)
+            if beside == 2 { reload }
+            if beside == 4 || beside == 2 { save }
+        }
+        .padding(.trailing, beside == 2 || beside == 4 && saves ? m : 0)
+    }
+
+    private var saves: Bool { browser.activePage != nil && browser.config.mobile.saveButton }
+
+    @ViewBuilder private var save: some View { if saves { SaveButton(width: 44, height: 44).tourSpot(.save, layout.sidebarShows) } }
+
     @ViewBuilder private var header: some View {
-        let page = browser.activePage
         HStack(spacing: 0) {
             SettingsButton()
             Spacer()
-            Button { page?.web.goBack() } label: { Image(systemName: "chevron.backward").target() }
-                .disabled(page?.canGoBack != true).accessibilityLabel("Back")
-            Button { page?.web.goForward() } label: { Image(systemName: "chevron.forward").target() }
-                .disabled(page?.canGoForward != true).accessibilityLabel("Forward")
-            Button { page.map { $0.loading ? $0.web.stopLoading() : $0.reload() } } label: {
-                Image(systemName: page?.loading == true ? "xmark" : "arrow.clockwise").contentTransition(.symbolEffect(.replace)).target()
-            }
-            .disabled(page == nil).accessibilityLabel(page?.loading == true ? "Stop" : "Reload")
-            if page != nil, browser.config.mobile.saveButton { SaveButton(width: 44, height: 44).tourSpot(.save, layout.sidebarShows) }
+            steps
+            save
         }
-        .font(.system(size: 16, weight: .medium)).padding(.horizontal, 6)
+        .padding(.horizontal, 6)
         AddressButton().padding(.horizontal, 12).tourSpot(.search, layout.sidebarShows)
+    }
+
+    private var steps: some View {
+        HStack(spacing: 0) {
+            turns
+            reload
+        }
+    }
+
+    private var turns: some View {
+        let page = browser.activePage
+        return HStack(spacing: 0) {
+            Button { page?.web.goBack() } label: { Image(systemName: "chevron.backward").opacity(page?.canGoBack == true ? 1 : 0.32).target() }
+                .disabled(page?.canGoBack != true).accessibilityLabel("Back")
+            Button { page?.web.goForward() } label: { Image(systemName: "chevron.forward").opacity(page?.canGoForward == true ? 1 : 0.32).target() }
+                .disabled(page?.canGoForward != true).accessibilityLabel("Forward")
+        }
+        .font(.system(size: 16, weight: .medium))
+    }
+
+    private var reload: some View {
+        let page = browser.activePage
+        return Button { page.map { $0.loading ? $0.web.stopLoading() : $0.reload() } } label: {
+            Image(systemName: page?.loading == true ? "xmark" : "arrow.clockwise").contentTransition(.symbolEffect(.replace)).opacity(page == nil ? 0.32 : 1).target()
+        }
+        .font(.system(size: 16, weight: .medium))
+        .disabled(page == nil).accessibilityLabel(page?.loading == true ? "Stop" : "Reload")
     }
 }
 

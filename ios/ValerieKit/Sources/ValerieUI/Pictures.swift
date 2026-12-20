@@ -81,7 +81,7 @@ import WebKit
     /// The icon if it's known; asks the site for it once when it isn't. With `fetches` off (private tabs, pages you only
     /// visited) it's only ever read from this phone.
     func icon(_ url: String, fetches: Bool = true) -> UIImage? {
-        let site = Routing.site(url)
+        let site = Routing.place(url)
         if let i = images[site] { return i }
         guard !site.isEmpty, asked.insert(fetches ? site : "kept:" + site).inserted else { return nil }
         let file = file(site), session = session
@@ -89,6 +89,7 @@ import WebKit
             if let i = await Task.detached(priority: .userInitiated, operation: { UIImage(contentsOfFile: file.path)?.preparingForDisplay() }).value {
                 images[site] = i
             } else if fetches, let front = Routing.frontPage(url) {
+                forgetShared(Routing.site(url), by: site)
                 var small: UIImage?
                 for name in ["apple-touch-icon.png", "favicon.ico"] {
                     guard let i = await Self.fetch(front.appending(path: name), session) else { continue }
@@ -100,6 +101,13 @@ import WebKit
             }
         }
         return nil
+    }
+
+    /// Icons used to be kept without the port, so the one for this name may be another app's. It's asked for again.
+    private func forgetShared(_ name: String, by site: String) {
+        guard site != name else { return }
+        (images[name], asked) = (nil, asked.subtracting([name, "kept:" + name]))
+        try? FileManager.default.removeItem(at: file(name))
     }
 
     private func set(_ image: UIImage, _ site: String, save: Bool) {
@@ -130,7 +138,7 @@ import WebKit
 
     /// A loaded page knows its own icons best.
     func learn(from web: WKWebView, url: String, save: Bool) async {
-        let site = Routing.site(url)
+        let site = Routing.place(url)
         guard images[site] == nil, !site.isEmpty else { return }
         let script = """
         return [...document.querySelectorAll('link[rel~="icon"],link[rel="apple-touch-icon"],link[rel="apple-touch-icon-precomposed"]')]

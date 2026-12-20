@@ -521,6 +521,11 @@ import WebKit
         }
     }
 
+    /// The clock goes away with the bar while you scroll, and takes its room at the top of the page with it.
+    @ObservationIgnored var clockHides = false
+    /// The sidebar's top row has the clock and no place for the settings gear, so the list has it.
+    var gearInList = false
+
     func toggleSidebar() {
         showTabs(false)
         feel(.snap)
@@ -595,7 +600,7 @@ import WebKit
         let began = ContinuousClock.now
         let space = state.place(of: id).map { state.spaces[$0.space] } ?? self.space
         let data = space.kind == .private ? engine.privateDataStore() : engine.store(profile: profile(of: space))
-        let p = Page(id: id, web: WKWebView(frame: .zero, configuration: engine.configuration(store: data)), browser: self)
+        let p = Page(id: id, web: PageWebView(frame: .zero, configuration: engine.configuration(store: data)), browser: self)
         add(p)
         let file = store
         p.start(state.tabs[id]?.url ?? "about:blank") { file.data("tabs/\(id).state") }
@@ -654,7 +659,7 @@ import WebKit
         leave()
         var new = 0
         edit { s in new = s.open(url, in: s.place(of: opener)?.space ?? s.activeSpace, after: opener) }
-        let p = Page(id: new, web: WKWebView(frame: .zero, configuration: configuration), browser: self)
+        let p = Page(id: new, web: PageWebView(frame: .zero, configuration: configuration), browser: self)
         add(p)
         return p.web
     }

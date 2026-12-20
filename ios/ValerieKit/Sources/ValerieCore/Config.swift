@@ -23,6 +23,8 @@ public struct Route: Sendable, Equatable {
 public struct MobileConfig: Sendable, Equatable {
     public enum Position: String, Sendable { case first, last }
     public enum Side: String, Sendable { case right, left }
+    /// Where a sideways swipe changes space: the controls always, then the tab list's blank space, then the rest of it but its tabs, and start pages.
+    public enum SpaceSwipe: String, Sendable { case controls, blank = "blank_space", anywhere }
     public enum Bar: String, Sendable { case auto, beside, bottom }
     /// A start from scratch shows the Mobile space, not the space you left.
     public var opensInMobile = true
@@ -40,8 +42,7 @@ public struct MobileConfig: Sendable, Equatable {
     public var saveButton = true
     public var reloadButton = false
     public var pullDownCloses = true
-    /// A sideways swipe changes space in the tab list and on start pages too, not only on the controls.
-    public var swipesSpacesAnywhere = false
+    public var spaceSwipe = SpaceSwipe.blank
     public var tabCloseButtons = true
     public var swipeCloses = true
     public var swipeKeeps = true
@@ -57,6 +58,8 @@ public struct MobileConfig: Sendable, Equatable {
     public var searchOpensKeyboard = false
     public var sidebarStartsShown = true
     public var sidebarSide = Side.right
+    /// On an open iPhone Duo.
+    public var clockInSidebar = true
     public var tour = true
 }
 
@@ -155,7 +158,7 @@ public struct AppConfig: Sendable, Equatable {
         m.saveButton = pick(["mobile", "bar", "save_button"], \.bool) ?? m.saveButton
         m.reloadButton = pick(["mobile", "bar", "reload_button"], \.bool) ?? m.reloadButton
         m.pullDownCloses = pick(["mobile", "pull_down_list"]) { $0.string.flatMap { ["close": true, "sync": false][$0] } } ?? m.pullDownCloses
-        m.swipesSpacesAnywhere = pick(["mobile", "space_swipe"]) { $0.string.flatMap { ["anywhere": true, "controls": false][$0] } } ?? m.swipesSpacesAnywhere
+        m.spaceSwipe = pick(["mobile", "space_swipe"]) { $0.string.flatMap(MobileConfig.SpaceSwipe.init) } ?? m.spaceSwipe
         m.tabCloseButtons = pick(["mobile", "tab_close_buttons"], \.bool) ?? m.tabCloseButtons
         m.swipeCloses = pick(["mobile", "swipe_closes"], \.bool) ?? m.swipeCloses
         m.swipeKeeps = pick(["mobile", "swipe_keeps"], \.bool) ?? m.swipeKeeps
@@ -170,6 +173,7 @@ public struct AppConfig: Sendable, Equatable {
         m.searchOpensKeyboard = pick(["mobile", "search", "keyboard_on_open"], \.bool) ?? m.searchOpensKeyboard
         m.sidebarStartsShown = pick(["mobile", "sidebar"]) { $0.string.flatMap { ["shown": true, "hidden": false][$0] } } ?? m.sidebarStartsShown
         m.sidebarSide = pick(["mobile", "sidebar_side"]) { $0.string.flatMap(MobileConfig.Side.init) } ?? m.sidebarSide
+        m.clockInSidebar = pick(["mobile", "clock_in_sidebar"], \.bool) ?? m.clockInSidebar
         m.tour = pick(["mobile", "tour"], \.bool) ?? m.tour
         mobile = m
     }

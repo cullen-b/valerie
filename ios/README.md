@@ -197,9 +197,15 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   Pages that ask for the whole screen (`viewport-fit=cover`) keep clear of its edges themselves, so `PageHost` tells WebKit what
   is covered already at the top and the sides (`obscuredContentInsets`, iOS 26). Otherwise they would leave that room free twice.
 - **An upright iPhone and an iPad** have one bar, centered at the bottom: the space, the page, the save button and the tabs.
-- **An iPhone Duo** has the controls in the strip at the side with its clock and camera, closed and open, with the sidebar shown
-  or hidden. `UIView.LayoutRegion.bar(onEdge:extent:)` (iOS 27.1) says where in that strip an app may put a bar. What doesn't
+- **A closed iPhone Duo** has the controls in the strip at the side with its clock and camera. So does an open one with
+  `mobile.clock_in_sidebar: false`, `sidebar_side: left` or `bar.position: beside`. `UIView.LayoutRegion.bar(onEdge:extent:)` (iOS 27.1) says where in that strip an app may put a bar. What doesn't
   fit goes in this order: Forward, New Tab, the row of all spaces, Reload (`StripPlan`). Each is also in a menu or the list.
+- **An open iPhone Duo** has no such strip (`toolbarVerticalBehavior(.disabled)`, iOS 27.1). The system then puts the clock and its
+  marks in the window's top row. `layoutGuide(for: .bar(onEdge: .top, …))` says which part of that row is free, and the
+  sidebar's buttons stand there: back and forward, or fewer if the clock takes more, and none where the system doesn't say (the
+  others go a row lower). Everything beside the page takes 28% of the width, but the sidebar is never
+  under 236 points. The settings gear is then on the line of the space's name, so that more tabs fit. The page has no empty band at its top while the clock is over the sidebar. With the
+  sidebar hidden, the controls are at the bottom, and the clock goes away with them while you scroll down.
 - **The sidebar** of an iPad or an open Duo is at the right (`mobile.sidebar_side`) and slides in over the page.
 
 `StageLayout` decides all of this from sizes and safe areas, and `LayoutTests` checks it for every shape and setting.
@@ -219,11 +225,13 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
 | The row of spaces under the tabs | Sideways the next or previous space, down closes the sheet | Its buttons |
 | A tab in the list, to the left | Closes it: a short swipe shows the button, a long one does it when you let go | Scrolling, unless you move clearly sideways |
 | A tab in the list, to the right | Keeps it, in the same two ways: a kept tab, or a tile in Mobile | The same |
+| Blank space in the list | Sideways the next or previous space | Scrolling, unless you move clearly sideways |
 | The list in the sheet, pulled down past its top | Moves the sheet, and closes it | Scrolling back to the top comes first |
 | A tab, tile, folder, space or link, held still | Lifts it after half a second; held longer, its menu opens | Scrolling wins if you move first |
 
 - **Changing space takes a clear move**: 92 points, or a flick of at least 31, in a direction that's mostly along the controls.
-  With `mobile.space_swipe: anywhere` the list and the start pages take that swipe too, where nothing else has it.
+  Blank space in the tab list takes that swipe too: below the tabs, the space's name and the Today line. A tab, a tile or a
+  folder never does. `mobile.space_swipe: controls` leaves it to the controls, `anywhere` adds New Tab and the start pages.
 - **A long swipe on a tab** acts from 60% of the way between your finger and the edge of the screen, at least 48 points and at
   most 42% of the row (`RowSwipe`). So it works from anywhere on the row. The button changes and there's a tap under your finger
   at that point; going back over it calls it off. A flick (900 points a second) acts too, and a slow short swipe only shows

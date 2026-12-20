@@ -107,12 +107,13 @@ enum Defaults {
         save_button: true
         reload_button: false
       pull_down_list: close
-      space_swipe: controls
+      space_swipe: blank_space
       tab_close_buttons: true
       swipe_closes: true
       swipe_keeps: true
       sidebar: shown
       sidebar_side: right
+      clock_in_sidebar: true
       haptics: full
       live_tabs: 4
       from_other_devices: true

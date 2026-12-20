@@ -112,16 +112,17 @@ struct PageProblem: Equatable {
 
     /// Down hides the bar, up brings it back, and it's always there at both ends of a page.
     private func scroll(_ s: UIScrollView) {
-        let y = s.contentOffset.y + s.adjustedContentInset.top
-        defer { lastY = y }
+        let y = s.contentOffset.y + s.adjustedContentInset.top, at = s.contentOffset.y
+        defer { lastY = at }
         let end = s.contentSize.height + s.adjustedContentInset.top + s.adjustedContentInset.bottom - s.bounds.height
-        guard browser?.config.mobile.hideBarOnScroll == true, end > 240, y > 24, y < end - 24 else {
+        guard browser?.config.mobile.hideBarOnScroll == true, end > 240, y > 24, at > 24 || browser?.clockHides != true, y < end - 24 else {
             if barHidden { barHidden = false }
             scrolled = 0
             return
         }
         guard s.isDragging || s.isDecelerating else { return }
-        let d = y - lastY
+        // From the offset alone: the room at the top changes when the clock goes.
+        let d = at - lastY
         scrolled = d * scrolled < 0 ? d : scrolled + d
         if scrolled > 28, !barHidden { barHidden = true }
         if scrolled < -18, barHidden { barHidden = false }

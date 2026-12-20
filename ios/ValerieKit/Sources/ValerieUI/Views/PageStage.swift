@@ -168,7 +168,7 @@ private struct PageSlot: View {
         let page = browser.page(id)
         ZStack {
             if !page.painted { Picture(id: id).transition(.opacity) }
-            PageHost(web: page.web, covered: layout.covered).opacity(page.painted && page.problem == nil ? 1 : 0.011)
+            PageHost(web: page.web, covered: layout.covered, noClock: layout.besideClock != nil && layout.inset.top == 0).opacity(page.painted && page.problem == nil ? 1 : 0.011)
             if let p = page.problem { ProblemView(problem: p, layout: layout) { page.reload() }.transition(.opacity) }
         }
         .animation(.easeOut(duration: 0.12), value: page.painted)

@@ -180,8 +180,8 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["close", "sync"].contains(&c.mobile.pull_down_list.as_str()) {
                 problems.push(format!("mobile: pull_down_list is {:?}; use close or sync", c.mobile.pull_down_list));
             }
-            if !["controls", "anywhere"].contains(&c.mobile.space_swipe.as_str()) {
-                problems.push(format!("mobile: space_swipe is {:?}; use controls or anywhere", c.mobile.space_swipe));
+            if !["blank_space", "controls", "anywhere"].contains(&c.mobile.space_swipe.as_str()) {
+                problems.push(format!("mobile: space_swipe is {:?}; use blank_space, controls or anywhere", c.mobile.space_swipe));
             }
             if !["right", "left"].contains(&c.mobile.sidebar_side.as_str()) {
                 problems.push(format!("mobile: sidebar_side is {:?}; use right or left", c.mobile.sidebar_side));

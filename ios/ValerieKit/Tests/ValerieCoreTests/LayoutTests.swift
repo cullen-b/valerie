@@ -2,6 +2,10 @@ import CoreGraphics
 import Testing
 @testable import ValerieCore
 
+private extension StageLayout.Window {
+    func clock(_ r: CGRect) -> Self { var w = self; w.clock = r; return w }
+}
+
 struct LayoutTests {
     typealias W = StageLayout.Window
 
@@ -11,6 +15,12 @@ struct LayoutTests {
     static let duoClosed = W(size: CGSize(width: 466, height: 678), safe: .init(trailing: 84), barEdge: .trailing, covered: [CGRect(x: 400, y: 25, width: 37, height: 122)],
                              strip: CGRect(x: 398, y: 170, width: 52, height: 490))
     static let duoOpen = W(size: CGSize(width: 951, height: 669), safe: .init(bottom: 20, trailing: 84), regular: true, sidebar: 1, barEdge: .trailing, strip: CGRect(x: 883, y: 100, width: 52, height: 550))
+
+    /// Open, with the clock in the top row: sideways, upright, upright with a live activity, and when the system doesn't say.
+    static let clockWide = W(size: CGSize(width: 951, height: 669), safe: .init(top: 82, bottom: 34), regular: true, sidebar: 1).clock(CGRect(x: 807, y: 26, width: 144, height: 44))
+    static let clockUpright = W(size: CGSize(width: 669, height: 951), safe: .init(top: 82, bottom: 34), regular: true, sidebar: 1).clock(CGRect(x: 525, y: 26, width: 144, height: 44))
+    static let clockLive = clockUpright.clock(CGRect(x: 467, y: 26, width: 202, height: 44))
+    static let clockUnknown = clockWide.clock(CGRect(x: 0, y: 0, width: 951, height: 82))
 
     static func with(_ w: W, _ change: (inout W) -> Void) -> W {
         var w = w
@@ -30,6 +40,8 @@ struct LayoutTests {
         W(size: CGSize(width: 669, height: 951), safe: .init(top: 24, bottom: 20), regular: true, sidebar: 1),
         W(size: CGSize(width: 951, height: 669), safe: .init(top: 24, bottom: 20), regular: true, sidebar: 1, fold: CGRect(x: 470, y: 0, width: 11, height: 669)),
         W(size: CGSize(width: 669, height: 951), safe: .init(top: 24, bottom: 20), regular: true, fold: CGRect(x: 0, y: 470, width: 669, height: 11)),
+        clockWide, clockUpright, clockLive, clockUnknown, with(clockWide) { $0.sidebar = 0 }, with(clockUpright) { $0.sidebar = 0 },
+        clockWide.clock(CGRect(x: 0, y: 26, width: 144, height: 44)),
         pad, with(pad) { $0.sidebar = 1 }, W(size: CGSize(width: 320, height: 500), regular: false),
     ])
     func everythingFits(_ shape: W) {
@@ -38,7 +50,7 @@ struct LayoutTests {
             let l = StageLayout(w), screen = CGRect(origin: .zero, size: w.size)
             let clear = CGRect(x: l.page.minX + l.inset.leading, y: l.page.minY + l.inset.top, width: l.page.width - l.inset.leading - l.inset.trailing, height: l.page.height - l.inset.top - l.inset.bottom)
             #expect(screen.contains(l.page) && clear.width > 200 && clear.height > 200)
-            #expect(clear.minY >= w.safe.top && clear.minX >= w.safe.leading && clear.maxX <= w.size.width - w.safe.trailing, "what you read stays clear of the clock and the camera")
+            #expect((clear.minY >= w.safe.top || w.clock.map { !$0.intersects(l.page) } == true) && clear.minX >= w.safe.leading && clear.maxX <= w.size.width - w.safe.trailing, "what you read stays clear of the clock and the camera")
             if let s = l.sidebar {
                 #expect(s.width >= 236 && !s.intersects(l.page))
                 #expect(l.sidebarShows ? screen.contains(s) : s.maxX <= 0 || s.minX >= w.size.width, "hidden means all the way out")
@@ -77,6 +89,28 @@ struct LayoutTests {
         }
         let b = StageLayout(Self.phone).bar!
         #expect(b.midX == 393 / 2 && b.maxY < 852 - 18)
+    }
+
+    /// An open iPhone Duo: the buttons stand next to the clock where there's room and never under it.
+    @Test func theClockSharesTheSidebarsTopRow() {
+        let wide = StageLayout(Self.clockWide), upright = StageLayout(Self.clockUpright), live = StageLayout(Self.clockLive), unknown = StageLayout(Self.clockUnknown)
+        #expect(wide.besideClock == 2 && upright.besideClock == 2 && live.besideClock == 0 && unknown.besideClock == 0)
+        for (w, l) in [(Self.clockWide, wide), (Self.clockUpright, upright), (Self.clockLive, live), (Self.clockUnknown, unknown)] {
+            let s = l.sidebar!, row = CGRect(x: s.minX + StageLayout.margin, y: s.minY, width: CGFloat(l.besideClock!) * 44, height: 44)
+            #expect(l.besideClock == 0 ? s.minY >= w.safe.top : !row.intersects(w.clock!) && row.midY == w.clock!.midY)
+        }
+        #expect(951 - wide.page.width == 266 && unknown.sidebar!.width == 266, "28% of the window, as the owner drew it")
+        #expect(669 - upright.page.width == StageLayout.narrowest)
+        for edge in [StageLayout.Edge.trailing, .leading] {
+            let l = StageLayout(Self.with(Self.duoOpen) { $0.sidebarEdge = edge })
+            #expect(l.sidebar!.width == StageLayout.narrowest && l.sidebar!.width + l.strip < 951 * 0.34, "with the strip, as little as rows can do with")
+        }
+        #expect(wide.page.minY == 0 && wide.inset.top == 0 && upright.inset.top == 0 && live.inset.top == 0, "the clock is over the sidebar")
+        #expect(unknown.inset.top == 82, "it may be over the page")
+        let hidden = StageLayout(Self.with(Self.clockWide) { $0.sidebar = 0 })
+        #expect(hidden.page == CGRect(x: 0, y: 0, width: 951, height: 669) && hidden.inset.top == 82 && hidden.barEdge == .bottom && hidden.bar != nil)
+        let other = StageLayout(Self.with(Self.clockWide) { $0.sidebarEdge = .leading })
+        #expect(other.inset.top == 82 && other.besideClock == 4 && other.clockTakes == (0, 0))
     }
 
     @Test func theStripDropsWhatMattersLeast() {

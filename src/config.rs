@@ -102,6 +102,7 @@ pub struct MobileConfig {
     pub swipe_keeps: bool,
     pub sidebar: String,
     pub sidebar_side: String,
+    pub clock_in_sidebar: bool,
     #[serde(deserialize_with = "haptics_level")]
     pub haptics: String,
     pub live_tabs: u32,

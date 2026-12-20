@@ -35,7 +35,7 @@ final class RowSwiper: NSObject, UIGestureRecognizerDelegate {
     /// On a tab. Sideways over anything else in the list does nothing, but it isn't a tap on it either.
     private var onTab = false
     /// Where the finger came down. The recognizer's own distance leaves out whatever happened before it was sure.
-    private var landed = CGPoint.zero
+    private(set) var landed = CGPoint.zero
 
     init(_ l: TabList) {
         list = l
@@ -61,7 +61,7 @@ final class RowSwiper: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if pan.state == .possible, pan.numberOfTouches == 0 { landed = touch.location(in: list) }
-        return list.tab(at: touch.location(in: list)) != nil || !list.browser.config.mobile.swipesSpacesAnywhere
+        return !list.changesSpace(at: touch.location(in: list))
     }
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {

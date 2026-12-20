@@ -2,21 +2,31 @@
 import SwiftUI
 import WebKit
 
+/// A web view that can leave out the room for the clock, for when the clock isn't above the page.
+final class PageWebView: WKWebView {
+    var noClock = false
+    override var safeAreaInsets: UIEdgeInsets {
+        var i = super.safeAreaInsets
+        if noClock { i.top = 0 }
+        return i
+    }
+}
+
 /// Holds whichever web view is on screen. The view is moved here as it is, never remade.
 struct PageHost: UIViewControllerRepresentable {
     var web: WKWebView
     /// What the floating bar covers at the bottom; pages get it as safe area and keep their own buttons clear of it.
     var covered: CGFloat
+    /// The clock stands over the sidebar, so the page has nothing at its top to keep clear of.
+    var noClock = false
 
     func makeUIViewController(context: Context) -> HostController { HostController() }
 
     func updateUIViewController(_ host: HostController, context: Context) {
+        let bottom = max(0, covered), changed = host.covered != bottom || host.noClock != noClock
+        (host.covered, host.noClock) = (bottom, noClock)
         host.show(web)
-        let bottom = max(0, covered)
-        if host.covered != bottom {
-            host.covered = bottom
-            host.view.setNeedsLayout()
-        }
+        if changed { host.view.setNeedsLayout() }
     }
 
     static func dismantleUIViewController(_ host: HostController, coordinator: ()) { host.release() }
@@ -25,6 +35,7 @@ struct PageHost: UIViewControllerRepresentable {
 final class HostController: UIViewController {
     private weak var web: WKWebView?
     var covered: CGFloat = 0
+    var noClock = false
 
     override func loadView() {
         view = UIView()
@@ -37,6 +48,7 @@ final class HostController: UIViewController {
         release()
         web = next
         next.frame = view.bounds
+        (next as? PageWebView)?.noClock = noClock
         next.overrideUserInterfaceStyle = UIScreen.main.traitCollection.userInterfaceStyle
         view.addSubview(next)
         view.setNeedsLayout()
@@ -53,11 +65,16 @@ final class HostController: UIViewController {
         // `covered` already counts the home indicator, so only the rest is added.
         let want = max(0, covered - (view.window == nil ? 0 : view.safeAreaInsets.bottom - additionalSafeAreaInsets.bottom))
         if abs(additionalSafeAreaInsets.bottom - want) > 0.5 { additionalSafeAreaInsets.bottom = want }
+        // The page leaves this point out too; it's there because only a real change makes the system ask the page again.
+        let top: CGFloat = noClock ? 1 : 0
+        (web as? PageWebView)?.noClock = noClock
+        if additionalSafeAreaInsets.top != top { additionalSafeAreaInsets.top = top }
         keepClear()
     }
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
+        view.setNeedsLayout()
         keepClear()
     }
 
@@ -68,6 +85,7 @@ final class HostController: UIViewController {
         var taken = view.safeAreaInsets
         // The bottom isn't counted twice, and with it WebKit puts a field there behind the keyboard's own toolbar.
         taken.bottom = 0
+        if noClock { taken.top = 0 }
         if web.obscuredContentInsets != taken { web.obscuredContentInsets = taken }
     }
 }
