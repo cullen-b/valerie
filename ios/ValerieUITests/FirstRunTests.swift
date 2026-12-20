@@ -62,8 +62,11 @@ import XCTest
         settle()
         check(!UIPasteboard.general.hasStrings, "the token is still on the clipboard")
         shot("first-passphrase")
+        // Valerie syncs by itself about ten seconds after the token, while you're still typing.
         field.tap()
-        field.typeText("not the passphrase\n")
+        field.typeText("not the ")
+        settle(14)
+        app.typeText("passphrase\n")
         says("not the passphrase")
         field.tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + "correct horse battery staple\n")
@@ -185,10 +188,19 @@ import XCTest
         wait(app.buttons["Settings"].firstMatch)
         seen("Settings").last?.tap()
         wait(app.navigationBars["Settings"])
-        // With sync on there's more above it than fits.
-        if !app.buttons["Take the Tour"].waitForExistence(timeout: 2) { app.collectionViews.containing(.button, identifier: "Sync Now").firstMatch.swipeUp() }
-        wait(app.buttons["Take the Tour"])
         settle()
+    }
+
+    /// On a short screen, or with sync on, Settings is longer than what you see.
+    private func reveal(_ label: String, down: Bool = true) -> XCUIElement {
+        let b = app.buttons[label]
+        for _ in 0..<3 where !(b.exists && b.isHittable) {
+            let (low, high) = (app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.85)), app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.45)))
+            if down { low.press(forDuration: 0.05, thenDragTo: high) } else { high.press(forDuration: 0.05, thenDragTo: low) }
+            settle()
+        }
+        wait(b)
+        return b
     }
 
     /// One tap and you're in, the tour runs once, and sync can be set up later the same way.
@@ -205,13 +217,12 @@ import XCTest
         check(!tourNext.exists && !app.buttons["Start Without Sync"].exists, "it started over")
         openSettings()
         shot("first-settings")
-        app.buttons["Set Up Sync"].tap()
+        reveal("Set Up Sync", down: false).tap()
         wait(app.buttons["Open GitHub"])
         settle()
         shot("first-later")
         app.navigationBars.buttons.firstMatch.tap()
-        wait(app.buttons["Take the Tour"])
-        app.buttons["Take the Tour"].tap()
+        reveal("Take the Tour").tap()
         wait(tourNext)
         app.buttons["Skip"].tap()
         until("the tour stayed") { !self.tourNext.exists }
@@ -240,7 +251,7 @@ import XCTest
     func testTourWithSync() throws {
         try launch("together", space: "Work")
         openSettings()
-        app.buttons["Take the Tour"].tap()
+        reveal("Take the Tour").tap()
         check(walkTheTour("tour-synced").contains { $0.hasPrefix("Open on ") }, "nothing about the other device")
     }
 
@@ -267,7 +278,7 @@ import XCTest
     func testTryingTheTour() throws {
         try launch("try", synced: false)
         openSettings()
-        app.buttons["Take the Tour"].tap()
+        reveal("Take the Tour").tap()
         wait(tourNext)
         settle()
         tourNext.tap()

@@ -41,6 +41,8 @@ private struct GitHubForm: View {
     @State private var problem: String?
     @State private var guide = false
     @State private var pasted: Int?
+    /// Waiting for the passphrase. A sync that runs by itself meanwhile doesn't take the field away while you type.
+    @State private var asking = false
 
     var body: some View {
         let sync = browser.sync!
@@ -48,6 +50,7 @@ private struct GitHubForm: View {
             switch sync.status {
             case .off: signIn
             case .locked: unlock
+            case .working where asking && !sync.unlocking: unlock
             default: connected
             }
             if let problem {
@@ -57,7 +60,10 @@ private struct GitHubForm: View {
         }
         .disabled(busy)
         .animation(Motion.fade, value: sync.status)
-        .onChange(of: sync.status) { problem = nil }
+        .onChange(of: sync.status, initial: true) { _, now in
+            if now == .working || now == .locked && asking { return }
+            (asking, problem) = (now == .locked, nil)
+        }
         .onChange(of: problem) { if let problem { browser.feel(.failed); UIAccessibility.post(notification: .announcement, argument: problem) } }
         .sheet(isPresented: $guide, onDismiss: { if pasted != nil { Task { await check() } } }) {
             GitHubGuide { (token, pasted) = ($0, $1) }.environment(browser).environment(\.look, look).tint(look.tint)

@@ -15,14 +15,13 @@ public struct RootView: View {
         @Bindable var browser = browser
         let look = browser.look
         WindowReader { window in
-            Stage(window: window, clock: $clock)
+            // Built after the first run, so that nothing behind it can be reached, by VoiceOver either.
+            if browser.device.welcomed { Stage(window: window, clock: $clock).transition(.identity) } else { Color.clear }
         }
         .ignoresSafeArea(.keyboard)
         .background { OtherKeys() }
         .tour(browser)
         .overlay { CommandBarLayer() }
-        // Nothing behind the first run can be reached, by VoiceOver either.
-        .accessibilityHidden(!browser.device.welcomed)
         .overlay { if !browser.device.welcomed { Welcome().transition(.opacity) } }
         .environment(browser)
         .environment(\.look, look)
