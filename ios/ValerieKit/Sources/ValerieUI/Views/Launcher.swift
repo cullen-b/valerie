@@ -275,7 +275,7 @@ private struct TileTouch: UIViewRepresentable {
 
         func dragInteraction(_ i: UIDragInteraction, itemsForBeginning session: UIDragSession) -> [UIDragItem] { [tile.browser.dragItem(for: tile.id)] }
         func dragInteraction(_ i: UIDragInteraction, previewForLifting item: UIDragItem, session: UIDragSession) -> UITargetedDragPreview? { lifted(i.view) }
-        func dragInteraction(_ i: UIDragInteraction, sessionWillBegin session: UIDragSession) { tile.browser.dragBegan(tile.id, fromPage: false) }
+        func dragInteraction(_ i: UIDragInteraction, sessionWillBegin session: UIDragSession) { tile.browser.dragBegan(tile.id, session, from: self, fromPage: false) }
         func dragInteraction(_ i: UIDragInteraction, session: UIDragSession, didEndWith operation: UIDropOperation) { tile.browser.dragEnded() }
 
         func contextMenuInteraction(_ i: UIContextMenuInteraction, configurationForMenuAtLocation p: CGPoint) -> UIContextMenuConfiguration? {

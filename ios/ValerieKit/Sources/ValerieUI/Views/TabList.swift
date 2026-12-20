@@ -293,7 +293,7 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     }
 
     func collectionView(_ view: UICollectionView, dragSessionWillBegin session: UIDragSession) {
-        if let id = session.items.first?.localObject as? TabID { browser.dragBegan(id, fromPage: false) }
+        if let id = session.items.first?.localObject as? TabID { browser.dragBegan(id, session, from: self, fromPage: false) }
     }
 
     func collectionView(_ view: UICollectionView, dragSessionDidEnd session: UIDragSession) { browser.dragEnded() }

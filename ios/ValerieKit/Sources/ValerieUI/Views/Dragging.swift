@@ -24,13 +24,20 @@ extension Browser {
         return item
     }
 
-    func dragBegan(_ id: TabID, fromPage: Bool) {
+    func dragBegan(_ id: TabID, _ session: any UIDragSession, from source: AnyObject, fromPage: Bool) {
         settleList()
         feel(.lift)
         (dragging, draggedFromPage) = (id, fromPage)
+        (dragSession, dragSource) = (session, source)
     }
 
-    func dragEnded() { (dragging, draggedFromPage) = (nil, false) }
+    func dragEnded() {
+        (dragging, draggedFromPage) = (nil, false)
+        (dragSession, dragSource) = (nil, nil)
+    }
+
+    /// Nobody said that the drag is over, but it is. Asked whenever a finger comes down: swipes and scrolling wait for its end.
+    func endLostDrag() { if dragging != nil, dragSession == nil { dragEnded() } }
 
     /// A page dragged out of a pair into a list or the bar: the other page gets the room back.
     func leaveSplitIfDraggedOut(_ id: TabID) {
@@ -229,7 +236,7 @@ struct PageHandle: UIViewRepresentable {
             return UITargetedDragPreview(view: UIImageView(image: image), parameters: p, target: UIDragPreviewTarget(container: v, center: CGPoint(x: v.bounds.midX, y: v.bounds.midY)))
         }
 
-        func dragInteraction(_ i: UIDragInteraction, sessionWillBegin session: UIDragSession) { handle.browser.dragBegan(handle.id, fromPage: true) }
+        func dragInteraction(_ i: UIDragInteraction, sessionWillBegin session: UIDragSession) { handle.browser.dragBegan(handle.id, session, from: self, fromPage: true) }
         func dragInteraction(_ i: UIDragInteraction, session: UIDragSession, didEndWith operation: UIDropOperation) { handle.browser.dragEnded() }
     }
 }

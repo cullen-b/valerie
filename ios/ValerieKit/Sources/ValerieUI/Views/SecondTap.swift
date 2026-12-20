@@ -60,6 +60,7 @@ struct SecondTap: UIViewRepresentable {
 
         override func hitTest(_ p: CGPoint, with event: UIEvent?) -> UIView? {
             guard let event, event.type == .touches else { return nil }
+            browser.endLostDrag()
             if browser.isSecondTap(p, event.timestamp) { return self }
             browser.touch = (p, event.timestamp)
             return nil

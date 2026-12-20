@@ -155,6 +155,16 @@ import XCTest
         TouchPath.play([CGPoint(x: p.x + 2, y: p.y + 1)], seconds: 0)
     }
 
+    /// Fingers that come down together and are each at a point at a time, in seconds. They lift at their last one.
+    func fingers(_ paths: [[(CGPoint, Double)]]) { TouchPath.play(paths) }
+
+    /// XCTest can't open another app while a finger is down. With TEST_RUNNER_SNAP, whoever runs the tests does it, about two seconds
+    /// after the `now.away` file shows up.
+    func callSoon() throws {
+        guard let folder = env["SNAP"] else { throw XCTSkip("nobody here to open another app") }
+        try Data().write(to: URL(filePath: folder).appending(path: "now.away"))
+    }
+
     /// A tap with two fingers, side by side.
     func twoFingerTap(_ p: CGPoint) { TouchPath.play([[CGPoint(x: p.x - 18, y: p.y)], [CGPoint(x: p.x + 18, y: p.y)]], seconds: 0) }
 
@@ -185,6 +195,17 @@ extension XCUIElement {
 
     /// Fingers that come down together. XCTest makes one jumping finger of paths that start at different times.
     static func play(_ fingers: [[CGPoint]], seconds: Double) {
+        play(fingers.map { points in
+            var t = 0.05, path = [(points[0], t)]
+            for p in points.dropFirst() {
+                path += [(p, t + seconds), (p, t + seconds + 0.15)]
+                t += seconds + 0.15
+            }
+            return path
+        })
+    }
+
+    static func play(_ fingers: [[(CGPoint, Double)]]) {
         typealias Begin = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>
         typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
         typealias Lift = @convention(c) (AnyObject, Selector, Double) -> Void
@@ -199,17 +220,15 @@ extension XCUIElement {
         let named = call(rawRecord, "initWithName:", as: Named.self), record = named.0(rawRecord, named.1, "stroke").takeUnretainedValue()
         for points in fingers {
             guard let rawPath = (pathClass as AnyObject).perform(alloc)?.takeUnretainedValue() else { return XCTFail("no touch paths in this Xcode") }
-            let begin = call(rawPath, "initForTouchAtPoint:offset:", as: Begin.self), path = begin.0(rawPath, begin.1, points[0], 0).takeUnretainedValue()
+            let begin = call(rawPath, "initForTouchAtPoint:offset:", as: Begin.self), path = begin.0(rawPath, begin.1, points[0].0, 0).takeUnretainedValue()
             let move = call(path, "moveToPoint:atOffset:", as: Move.self), lift = call(path, "liftUpAtOffset:", as: Lift.self)
-            var t = 0.05
-            for (a, b) in zip(points, points.dropFirst()) {
+            for ((a, from), (b, to)) in zip(points, points.dropFirst()) where a != b {
                 for i in 1...20 {
-                    t += seconds / 20
-                    move.0(path, move.1, CGPoint(x: a.x + (b.x - a.x) * CGFloat(i) / 20, y: a.y + (b.y - a.y) * CGFloat(i) / 20), t)
+                    let f = CGFloat(i) / 20
+                    move.0(path, move.1, CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f), from + (to - from) * Double(f))
                 }
-                t += 0.15
             }
-            lift.0(path, lift.1, t)
+            lift.0(path, lift.1, points.last!.1)
             _ = record.perform(NSSelectorFromString("addPointerEventPath:"), with: path)
         }
         let run = call(record, "synthesizeWithError:", as: Run.self)

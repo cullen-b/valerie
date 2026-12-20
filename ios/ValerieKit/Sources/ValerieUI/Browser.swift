@@ -60,6 +60,10 @@ import WebKit
     /// Something you carry is over the spaces' icons: their row keeps still under it.
     var overSpaces = false
     var draggedFromPage = false
+    /// That drag as the system has it, which lets go of it once it's over, also when it never says so.
+    @ObservationIgnored weak var dragSession: (any UIDragSession)?
+    /// Who the system tells that it's over, kept until then: a tile or a list can go away in mid-drag.
+    @ObservationIgnored var dragSource: AnyObject?
     var preview: URL?
     var renaming: TabID?
     /// The step of the tour on screen; nil when it isn't running.
@@ -769,6 +773,7 @@ import WebKit
     }
 
     public func becameActive() {
+        endLostDrag()
         var gone: [TabID] = []
         edit { s in
             if let id = s.spaces[s.activeSpace].active { s.tabs[id]?.lastActive = BrowserState.now() }

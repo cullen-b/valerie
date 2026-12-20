@@ -140,6 +140,87 @@ import XCTest
         until("alpha didn’t leave the folder") { self.row("alpha").frame.minY > self.app.buttons["Swift"].frame.minY }
     }
 
+    /// After any drag, however it ended: a swipe changes space, the next drag works, and a swipe closes a tab.
+    private func checkNothingIsStuck(_ after: String, closing last: String = "charlie") {
+        openTabs()
+        if currentSpace != "Personal" { app.buttons["Personal"].firstMatch.tap(); settle() }
+        wait(row(last))
+        settle(1.5)
+        shot("after-" + after)
+        // Something held over the folder on its way has opened it, which leaves no room for the tabs on a low screen.
+        if app.buttons["Kyoto"].exists { row("Trips").tap(); settle() }
+        // Each space's list has its own height.
+        // A busy simulator can lose a quick swipe; an app that is stuck takes none of them.
+        func slide(_ by: CGFloat, to space: String) {
+            for _ in 0..<3 where currentSpace != space {
+                let l = todayLine.frame
+                drag(point(l.midX - by / 2, l.midY), point(l.midX + by / 2, l.midY), speed: 900, hold: 0)
+                settle(1.5)
+            }
+            check(currentSpace == space, "\(after): a swipe doesn’t go to \(space)")
+        }
+        slide(-120, to: "Work")
+        slide(120, to: "Personal")
+        let first = row("alpha").frame.minY < row("bravo").frame.minY
+        carry(row("bravo"), to: row("alpha").at(0.5, first ? 0.05 : 0.95))
+        until("\(after): the next drag does nothing", 4) { (self.row("alpha").frame.minY < self.row("bravo").frame.minY) != first }
+        settle()
+        let list = app.collectionViews.firstMatch.frame, y = row(last).frame.midY
+        drag(point(list.maxX - 70, y), point(list.maxX - 70 - list.width * 0.65, y), speed: 400, hold: 0.2)
+        until("\(after): a swipe doesn’t close a tab", 4) { !self.row(last).exists }
+        settle()
+    }
+
+    private var screen: CGRect { app.windows.firstMatch.frame }
+    private func place(_ name: String) -> CGPoint { let f = app.buttons[name].firstMatch.frame; return CGPoint(x: f.midX, y: f.midY) }
+    private func middle(_ e: XCUIElement) -> CGPoint { CGPoint(x: e.frame.midX, y: e.frame.midY) }
+
+    /// A busy simulator can miss that something was picked up.
+    private func carryUntil(_ done: () -> Bool, _ path: [(CGPoint, Double)]) {
+        for _ in 0..<3 where !done() {
+            // First a little way, as a finger does: a quick start can count as scrolling.
+            let (p, t) = path[1]
+            fingers([path.prefix(2) + [(CGPoint(x: p.x, y: p.y + 14), t + 0.2)] + path.dropFirst(2)])
+            settle(2)
+        }
+    }
+
+    /// You carry something to another space and let go where nothing takes it: the place it came from is gone by then.
+    func testLettingGoInAnotherSpace() throws {
+        try start("stray")
+        try needsTouchPaths()
+        let nowhere = CGPoint(x: screen.midX, y: 70), work = place("Work"), personal = place("Personal"), a = middle(row("alpha"))
+        carryUntil({ self.currentSpace == "Work" }, [(a, 0), (a, 0.75), (work, 1.7), (work, 3.3), (nowhere, 3.9), (nowhere, 4.3)])
+        shot("stray-tab")
+        check(currentSpace == "Work", "it didn’t go to Work")
+        checkNothingIsStuck("tab")
+        // A tile of the start page, held over the controls until the list is there.
+        if sheetOpen { app.buttons["close-tabs"].firstMatch.tap(); settle() }
+        try launch("stray", fresh: false, space: "Mobile")
+        settle(2.5)
+        let tile = middle(app.buttons.matching(identifier: "tile").element(boundBy: 0))
+        var way = [(tile, 0.0), (tile, 0.75)]
+        if !sidebarShown { let t = place("tabs"); way += [(t, 1.5), (t, 3)] }
+        let t = way.last!.1
+        carryUntil({ self.currentSpace == "Personal" }, way + [(personal, t + 0.8), (personal, t + 2.4), (nowhere, t + 3), (nowhere, t + 3.4)])
+        shot("stray-tile")
+        check(currentSpace == "Personal", "it didn’t go to Personal")
+        checkNothingIsStuck("tile", closing: "bravo")
+    }
+
+    /// A call, or another app, while you carry a tab.
+    func testAnotherAppInMidDrag() throws {
+        try start("call")
+        try needsTouchPaths()
+        let a = middle(row("alpha")), b = middle(row("charlie"))
+        try callSoon()
+        fingers([[(a, 0), (a, 0.75), (b, 1.6), (b, 6)]])
+        check(XCUIApplication(bundleIdentifier: "com.apple.Preferences").wait(for: .runningForeground, timeout: 10), "no other app came")
+        app.activate()
+        settle(2)
+        checkNothingIsStuck("call")
+    }
+
     func testToAnotherSpace() throws {
         try start("space")
         carry(row("alpha"), to: app.buttons["Work"].firstMatch.middle, hold: 0.2)
@@ -243,6 +324,7 @@ import XCTest
 
     // MARK: with room for a sidebar
 
+    private func needsTouchPaths() throws { if wide { throw XCTSkip("touch paths don’t pick anything up beside a sidebar") } }
     private func needsWide() throws { if !wide { throw XCTSkip("this shape has no sidebar") } }
 
     func testHideAndShowSidebar() throws {
