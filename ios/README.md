@@ -120,6 +120,12 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   so that the number below one is never that of an older list. Build 786 and older ones went up in steps of one, so after an update the
   lists from before it keep their real number until their next edit. The number is 0 while a computer has the name in two cases
   (below).
+- **Beside another phone with an older version (build 786 or before), lists keep their real number**, because such a phone can take the
+  lower number for an older list, and then bring back what was removed from it. A phone's file says with `below` that its version knows
+  better. A file without it counts until it's 30 days older than the newest file in the repo. As long as it counts, a computer that
+  lost its saved state can lose tabs, as it could with those builds. If the old phone syncs again after that time, its file counts
+  again from this phone's next sync on. A tab that's removed or moved around that time can come back once, or be in two spaces. When
+  the old phone gets the update, each list keeps its real number until its next edit.
 - **A tab saved on the phone stays pending until another device's list shows it**, however long that takes; no time limit
   is involved. A removal is only pending until it has gone up once. If a newer list from another device still has the tab
   after that, the tab comes back on the phone, because someone may have saved it again. What has gone up is read from the
@@ -168,8 +174,15 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   because the phone reads before it sends. Only a change in the desktop app can prevent it.
 - **A computer that lost its saved state, or is back from a backup, gets its tabs again** from the phone's file, at its first sync. So what
   you save there after that is added to them. A tab that you removed there since the phone last looked comes back as well.
+  The file that a computer writes just before that still has the lists from the backup. The phone doesn't join those with its own, so
+  what was removed or moved since the backup stays that way. It does join them when it has edits that the computer hasn't seen
+  and fewer than half of the old list's tabs are still here, because the list may then be another space's.
   The phone's file has to be there. If it isn't, or you edit a list or delete or rename a space in the few seconds before that first
   sync is done, the phone takes what's missing there as removed. Those tabs are in its closed tabs.
+- **Three rare cases are still wrong.** One: the phone offers a list as N−1, and someone edits that list on a computer in the
+  one second that gives it the number N. The phone can't tell the two lists apart, and the edit can get lost. Two: what you
+  remove on a computer that lost its saved state comes back if the phone hadn't synced before. Three: a list that nobody ever edited
+  has the number 0, which never replaces anything, so a computer that lost such a list doesn't get it back.
 - **Names that differ only in case are one space**, as they are for the computer (A to Z only). If someone changes `work` to `Work`
   in the settings file by hand, the computer has both, and puts what the phone sends into the first. So the phone shows both lists
   as one and sends them together. A tab that you remove there comes back for as long as the computer's other one has it.
