@@ -24,6 +24,7 @@ DEVICES = {
 # Two at once on macOS 27.3 left 38% of mbp2's memory free, and each test took about 1.5 times as long.
 LANES = int(os.environ.get("VALERIE_TEST_LANES", "2"))  # simulators at once
 ROOM = 35  # free memory, in percent, that another simulator needs beside a running one
+WAIT = 30 * 60  # seconds that a bigger request waits at most while quick ones go first
 QUICK = 3  # a request with at most this many tests on one device goes before bigger ones
 HOME = pathlib.Path.home() / "Library/Caches/valerie-ui-tests"
 QUEUE, RUNS = HOME / "queue", HOME / "runs"
@@ -96,14 +97,15 @@ def is_quick(r):
     return len(r["devices"]) == 1 and not r["core"] and 0 < len(r["tests"]) <= QUICK and all("/" in t for t in r["tests"])
 
 
+def core_only(r):
+    return r["core"] and not r["devices"]
+
+
 def choose(requests):
-    """Quick ones first, but never twice in a row while a big one waits."""
-    quick, last = [r for r in requests if is_quick(r)], HOME / "last-was-quick"
-    if quick and len(quick) < len(requests) and not last.exists():
-        last.touch()
-        return quick
-    last.unlink(missing_ok=True)
-    return requests
+    """Quick ones first, unless a bigger one has waited half an hour: then everything that waits."""
+    quick = [r for r in requests if is_quick(r)]
+    oldest = min((r["folder"].stat().st_mtime for r in requests if not is_quick(r)), default=time.time())
+    return quick if quick and time.time() - oldest < WAIT else requests
 
 
 def remote(name, what, plan):
@@ -149,7 +151,7 @@ def failed(found, plan):
 
 
 def run_batch(requests):
-    stamp, base = time.strftime("%m%d-%H%M%S"), git("rev-parse", "HEAD").stdout.decode().strip()
+    stamp, base = time.strftime("%m%d-%H%M%S") + ("-core" if all(map(core_only, requests)) else ""), git("rev-parse", "HEAD").stdout.decode().strip()
     patches = {r["id"]: r["patch"] for r in requests if r["patch"]}
     what, refused = tree(base, patches)
     for r in requests:
@@ -244,8 +246,10 @@ def answer(r, code, text):
 
 
 def wait_for(folder):
-    """Waits for the result. Whoever gets the lock runs the next batch for everybody."""
-    place = open(HOME / "lock", "w")
+    """Waits for the result. Whoever gets the lock runs the next batch for everybody.
+    Core tests alone need no simulator, so they have a lane of their own and never wait for one."""
+    lane = "-core" if core_only(json.loads((folder / "request.json").read_text())) else ""
+    place = open(HOME / f"lock{lane}", "w")
     while not (folder / "result.json").exists():
         try:
             fcntl.flock(place, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -254,8 +258,9 @@ def wait_for(folder):
             continue
         try:
             if not (folder / "result.json").exists():
-                batch = choose(pending())
-                (HOME / "running.json").write_text(json.dumps({"pid": os.getpid(), "since": time.strftime("%H:%M:%S"), "who": [r["who"] for r in batch], "ids": [r["id"] for r in batch]}))
+                waiting = [r for r in pending() if bool(lane) == core_only(r)]
+                batch = waiting if lane else choose(waiting)
+                (HOME / f"running{lane}.json").write_text(json.dumps({"pid": os.getpid(), "since": time.strftime("%H:%M:%S"), "who": [r["who"] for r in batch], "ids": [r["id"] for r in batch]}))
                 try:
                     run_batch(batch)
                 except Exception as e:
@@ -263,7 +268,7 @@ def wait_for(folder):
                         if not (r["folder"] / "result.json").exists():
                             answer(r, 1, f"The run broke off, so nothing is known about your tests: {type(e).__name__}: {e}")
         finally:
-            (HOME / "running.json").unlink(missing_ok=True)
+            (HOME / f"running{lane}.json").unlink(missing_ok=True)
             fcntl.flock(place, fcntl.LOCK_UN)
     result = json.loads((folder / "result.json").read_text())
     print(result["text"])
@@ -271,11 +276,14 @@ def wait_for(folder):
 
 
 def status():
-    running = HOME / "running.json"
-    now = json.loads(running.read_text()) if running.exists() else {"pid": 0}
-    if now["pid"] and alive(now["pid"]):
-        print(f"running since {now['since']}: {', '.join(now['who'])}")
-    for r in [r for r in pending() if r["id"] not in now.get("ids", [])]:
+    ids = []
+    for lane in ("", "-core"):
+        running = HOME / f"running{lane}.json"
+        now = json.loads(running.read_text()) if running.exists() else {"pid": 0}
+        if now["pid"] and alive(now["pid"]):
+            print(f"running{lane and ' (core tests)'} since {now['since']}: {', '.join(now['who'])}")
+            ids += now.get("ids", [])
+    for r in [r for r in pending() if r["id"] not in ids]:
         print(f"asked {r['at']}: {r['who']}: {','.join(r['devices'])} {' '.join(r['tests'])}{' + core' if r['core'] else ''}{' + a change' if r['patch'] else ''}")
 
 
@@ -499,9 +507,12 @@ def worker():
     signal.signal(signal.SIGHUP, end_early)
     asked = json.loads((HERE / "plan.json").read_text())
     plan, found = asked["plan"], {"build": [], "results": {}, "trouble": {}}
+    global BUILT
+    lane = "-core" if set(plan) == {"core"} else ""
+    BUILT = HOME / f"build{lane}"  # the core lane has its own copy, so it never changes what a device run builds from
     OUT.mkdir()
     BUILT.mkdir(parents=True, exist_ok=True)
-    alone = open(HOME / "lock", "a+")
+    alone = open(HOME / f"lock{lane}", "a+")
     try:
         fcntl.flock(alone, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -513,9 +524,9 @@ def worker():
     alone.write(str(os.getpid()))
     alone.flush()
     # macOS unmounts runtimes that sat unused (seen after the 27.3 update), and then every device is "unavailable".
-    if '"isAvailable" : false' in simctl("list", "runtimes", "-j") or not json.loads(simctl("list", "runtimes", "available", "-j"))["runtimes"]:
+    if not lane and '"isAvailable" : false' in simctl("list", "runtimes", "-j") or not json.loads(simctl("list", "runtimes", "available", "-j"))["runtimes"]:
         say("mounting the simulator runtimes again:", simctl("runtime", "scan-and-mount", timeout=300).strip()[-200:])
-    for name, udid in booted().items():
+    for name, udid in booted().items() if not lane else []:
         if name.startswith("valerie-test-"):  # left over from a job that was killed
             simctl("shutdown", udid)
     (BUILT / "src").mkdir(exist_ok=True)
