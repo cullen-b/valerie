@@ -86,6 +86,15 @@ public struct MobileConfig: Sendable, Equatable {
     }
     public var doubleTapLink = LinkTap.backgroundTab
     public var twoFingerTapLink = LinkTap.backgroundTab
+    /// What two quick taps do where there's nothing to press.
+    public enum PageTap: String, Sendable {
+        case commandBar = "command_bar", zoom, off
+        init?(_ y: YAMLValue) {
+            guard let tap = y.bool.map({ $0 ? .commandBar : .off }) ?? y.string.flatMap({ PageTap(rawValue: $0) }) else { return nil }
+            self = tap
+        }
+    }
+    public var doubleTapPage = PageTap.commandBar
     public var haptics = HapticLevel.full
     public var liveTabs = 4
     public var fromOtherDevices = true
@@ -221,6 +230,7 @@ public struct AppConfig: Sendable, Equatable {
         m.swipeKeeps = pick(["mobile", "swipe_keeps"], \.bool) ?? m.swipeKeeps
         m.doubleTapLink = pick(["mobile", "double_tap_link"], MobileConfig.LinkTap.init) ?? m.doubleTapLink
         m.twoFingerTapLink = pick(["mobile", "two_finger_tap_link"], MobileConfig.LinkTap.init) ?? m.twoFingerTapLink
+        m.doubleTapPage = pick(["mobile", "double_tap_page"], MobileConfig.PageTap.init) ?? m.doubleTapPage
         m.haptics = pick(["mobile", "haptics"], HapticLevel.init) ?? m.haptics
         m.liveTabs = min(20, max(1, Int(pick(["mobile", "live_tabs"], \.double) ?? Double(m.liveTabs))))
         m.fromOtherDevices = pick(["mobile", "from_other_devices"], \.bool) ?? m.fromOtherDevices

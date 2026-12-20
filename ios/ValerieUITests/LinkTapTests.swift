@@ -1,13 +1,13 @@
 import Network
 import XCTest
 
-/// Two quick taps on a link, or one with two fingers. The pages come from a small server in here, which can be slow on purpose
+/// Two quick taps on a link or where there's nothing to press, or one tap with two fingers. The pages come from a small server in here, which can be slow on purpose
 /// and knows when the app asked for what.
 @MainActor final class LinkTapTests: Walk {
     private var site: Site!
 
     private func begin(_ body: String, phone: Bool = true, settings: String? = nil, slow: Double = 0, quick: Bool = false) async throws {
-        site = try await Site(main: (phone ? "<meta name=viewport content='width=device-width'>" : "") + "<title>First</title><body style='font:24px system-ui;margin:0;padding:80px 24px\(quick ? ";touch-action:manipulation" : "")'>" + body, slow: slow)
+        site = try await Site(main: (phone ? "<meta name=viewport content='width=device-width'>" : "") + "<title>First</title><body style='font:24px system-ui;margin:0;padding:80px 24px\(quick ? ";touch-action:manipulation" : "")'>" + times + body, slow: slow)
         try launch("linktaps", synced: false, open: [site.address + "/"], settings: settings)
         wait(app.webViews.firstMatch, 40)
         wait(app.webViews.staticTexts["The first page"], 40)
@@ -21,10 +21,12 @@ import XCTest
         return CGPoint(x: f.midX, y: f.midY)
     }
     private let head = "<p>The first page</p>"
+    /// The page tells the site when fingers come and go, so a late second tap shows as the test’s fault.
+    private let times = "<script>for(const k of ['touchstart','touchend'])addEventListener(k,()=>navigator.sendBeacon('/'+k+'-'+Math.round(performance.now())),{passive:true})</script>"
 
     /// One more tab, and you're still on the page.
     private func expectBehind(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
-        until("\(what): no tab opened, \(tabs)", 8, file: file, line: line) { self.tabs == 2 }
+        until("\(what): no tab opened", 8, file: file, line: line) { self.tabs == 2 }
         settle(2.5)
         print("LINKTAP \(what): \(tabs) tabs, on the first page \(onFirst), asked for \(site.asked)")
         check(tabs == 2, "\(what): \(tabs) tabs", file: file, line: line)
@@ -83,27 +85,108 @@ import XCTest
         until("it didn’t switch", 15) { self.app.webViews.staticTexts["The second page"].exists && self.tabs == 2 }
     }
 
-    func testPlainTextButtonsAndAnchors() async throws {
+    private var barOpen: Bool { app.textFields["address"].exists }
+
+    private func twoTaps(on e: XCUIElement) { twoTaps(CGPoint(x: e.frame.midX, y: e.frame.midY)) }
+
+    /// The search field is there, with the keyboard up, and the page is as it was.
+    private func expectBar(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        until("\(what): the command bar didn’t open", 8, file: file, line: line) { self.barOpen && self.app.keyboards.count > 0 }
+        check(app.textFields["address"].value(forKey: "hasKeyboardFocus") as? Bool == true, "\(what): the field isn’t focused", file: file, line: line)
+        print("LINKTAP \(what): the command bar is open")
+        // Just above its panel, which nearly fills a closed iPhone Duo.
+        let panel = app.descendants(matching: .any)["command-bar"].firstMatch.frame
+        print("LINKTAP \(what): the panel is at \(panel)")
+        point(panel.midX, panel.minY / 2).tap()
+        until("\(what): the command bar didn’t close", file: file, line: line) { !self.barOpen }
+        settle(0.8)
+        check(tabs == 1 && onFirst, "\(what): \(tabs) tabs", file: file, line: line)
+    }
+
+    func testTwoTapsOnNothingOpenTheCommandBar() async throws {
+        try await begin(head + "<p>Just some words</p><img alt='A picture' width=200 height=80 src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><rect width='200' height='80' fill='teal'/></svg>\"><iframe src='/words' style='display:block;width:100%;height:120px;border:0'></iframe>")
+        twoTaps(on: app.webViews.staticTexts["Just some words"])
+        shot("pagetap-bar")
+        expectBar("plain text")
+        twoTaps(on: app.webViews.images["A picture"])
+        expectBar("a picture")
+        twoTaps(on: app.webViews.staticTexts["Words in a frame"])
+        expectBar("text in a frame")
+        let f = app.webViews.staticTexts["Words in a frame"].frame
+        twoTaps(CGPoint(x: f.midX, y: f.maxY + 160))
+        expectBar("blank space")
+    }
+
+    /// Everything here takes taps in its own way, so the command bar stays away.
+    func testTwoTapsOnSomethingLeaveItAlone() async throws {
+        let things = [("A button", "<button>A button</button>"), ("An anchor", "<a href='#down'>An anchor</a>"), ("A script", "<a href='javascript:void 0'>A script</a>"),
+                      ("A label", "<label><input type=checkbox> A label</label>"), ("A role", "<span role=button>A role</span>"), ("A pointer", "<span style='cursor:pointer'>A pointer</span>"),
+                      ("An attribute", "<span onclick='1'>An attribute</span>"), ("A keeper", "<span id=keeper>A keeper</span>"), ("A changer", "<span id=changer>A changer</span><span id=n></span>"),
+                      ("A carousel", "<span style='display:block;touch-action:pan-y'>A carousel</span>"), ("An editor", "<span contenteditable>An editor</span>")]
+        for part in [things.prefix(6), things.suffix(5)] {
+            try await begin(head + part.map { "<p>\($0.1)</p>" }.joined() + """
+                <script>const at = (id, kind, f) => document.getElementById(id)?.addEventListener(kind, f, {passive: false});
+                at('keeper', 'touchend', e => e.preventDefault()); at('changer', 'click', () => n.textContent += '!');</script><p id=down>Down</p>
+                """, quick: true)
+            for (name, _) in part {
+                twoTaps(on: app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch)
+                settle(1.2)
+                print("LINKTAP \(name): bar \(barOpen), \(tabs) tabs")
+                check(!barOpen && tabs == 1 && onFirst, "\(name): bar \(barOpen), \(tabs) tabs")
+            }
+            app.terminate()
+        }
+    }
+
+    func testTwoTapsOnAVideoOrCanvas() async throws {
         try await begin(head + """
-            <p>Just some words</p><p><button onclick="this.textContent='Pressed ' + (window.n = (window.n||0) + 1)">A button</button></p>
-            <p><a href='#down'>An anchor</a></p><p><a href="javascript:void 0">A script</a></p><input value='fieldwords'><p id=down>Down</p>
+            <video controls playsinline style='display:block;width:300px;height:120px;background:#000'></video>
+            <div style='position:relative'><canvas style='display:block;width:300px;height:100px;background:#ccc'></canvas><div style='position:absolute;inset:0'>Over a canvas</div></div>
             """)
-        let words = app.webViews.staticTexts["Just some words"].frame
-        twoTaps(CGPoint(x: words.midX, y: words.midY))
-        expectNothing("plain text")
-        let button = app.webViews.buttons["A button"].frame
-        twoTaps(CGPoint(x: button.midX, y: button.midY))
-        expectNothing("a button")
-        twoTaps(middle("An anchor"))
-        expectNothing("an anchor")
-        twoTaps(middle("A script"))
-        expectNothing("javascript:")
+        let words = app.webViews.staticTexts["Over a canvas"], f = words.frame
+        twoTaps(on: words)
+        expectNothing("over a canvas")
+        check(!barOpen, "the command bar opened over a canvas")
+        twoTaps(CGPoint(x: 100, y: f.minY - 60))
+        expectNothing("a video")
+        check(!barOpen, "the command bar opened over a video")
+    }
+
+    func testTwoTapsInAFieldSelectTheWord() async throws {
+        try await begin(head + "<p><input value='fieldwords' style='font-size:24px;width:250px'></p>")
+        let field = app.webViews.textFields.firstMatch
+        field.tap()
+        settle(1)
+        twoTaps(CGPoint(x: field.frame.minX + 50, y: field.frame.midY))
+        settle(1)
+        check(!barOpen, "the command bar opened")
+        app.typeText("x")
+        print("LINKTAP the field says \(field.value as? String ?? "-")")
+        check(field.value as? String == "x", "the word wasn’t selected: \(field.value ?? "-")")
+    }
+
+    func testPageTapSettings() async throws {
+        for setting in ["zoom", "off"] {
+            try await begin(head + "<p>Just some words</p><a href='/two'>A link</a>", settings: "mobile: {double_tap_page: \(setting)}")
+            twoTaps(on: app.webViews.staticTexts["Just some words"])
+            settle(1.5)
+            check(!barOpen && tabs == 1 && onFirst, "\(setting): the command bar opened")
+            app.terminate()
+        }
+    }
+
+    func testTwoTapsOnTheStartPage() async throws {
+        try launch("linktaps-start", synced: false, space: "Mobile")
+        settle(2)
+        let f = app.windows.firstMatch.frame
+        twoTaps(CGPoint(x: f.midX, y: f.height * 0.16))
+        until("the command bar didn’t open", 8) { self.barOpen }
     }
 
     /// A button gets as many presses out of two quick taps as it does without all this.
     func testAButtonGetsItsTaps() async throws {
         var pressed: [String] = []
-        for settings in ["mobile: {double_tap_link: off, two_finger_tap_link: off}", "mobile: {}"] {
+        for settings in ["mobile: {double_tap_link: off, two_finger_tap_link: off, double_tap_page: off}", "mobile: {}"] {
             try await begin(head + "<p><button onclick=\"this.textContent='Pressed ' + (window.n = (window.n||0) + 1)\">A button</button></p>", settings: settings, quick: true)
             let f = app.webViews.buttons["A button"].frame
             twoTaps(CGPoint(x: f.midX, y: f.midY))
@@ -162,7 +245,8 @@ import XCTest
 
     /// A page made for computers: here WebKit itself waits for a second tap, to zoom.
     func testAPageThatZooms() async throws {
-        try await begin("<div style='width:940px;font-size:44px'><p>The first page</p><p><a href='/two'>A link</a></p><p style='width:420px'>Some words in a narrow column that a double tap makes bigger, as it always did.</p></div>", phone: false)
+        for setting in ["zoom", "command_bar"] {
+        try await begin("<div style='width:940px;font-size:44px'><p>The first page</p><p><a href='/two'>A link</a></p><p style='width:420px'>Some words in a narrow column that a double tap makes bigger, as it always did.</p></div>", phone: false, settings: "mobile: {double_tap_page: \(setting)}")
         let was = app.webViews.links["A link"].firstMatch.frame.width
         twoTaps(middle("A link"))
         expectBehind("a page that zooms")
@@ -171,8 +255,11 @@ import XCTest
         let before = words.frame
         twoTaps(CGPoint(x: before.midX, y: before.midY))
         settle(1.5)
-        print("LINKTAP zoom: \(before.width) to \(words.frame.width)")
-        check(words.frame.width > before.width * 1.2, "a double tap on words doesn’t zoom any more")
+        print("LINKTAP \(setting): \(before.width) to \(words.frame.width), bar \(barOpen)")
+        check(barOpen == (setting == "command_bar"), "\(setting): bar \(barOpen)")
+        check((words.frame.width > before.width * 1.2) == (setting == "zoom"), "\(setting): \(before.width) to \(words.frame.width)")
+        app.terminate()
+        }
     }
 
     func testALinkInAFrame() async throws {
@@ -183,18 +270,23 @@ import XCTest
         check(app.webViews.links["A link"].firstMatch.exists, "the frame went somewhere else")
     }
 
-    /// From when the finger is played to when the app asks for the page, with these taps and without them.
+    /// From when the finger is played to when the page asks the site for something, with these taps and without them.
     func testOneTapIsAsFastAsBefore() async throws {
         var found: [String: [Double]] = [:]
         for round in 0..<2 {
-            for (name, settings) in [("off", "mobile: {double_tap_link: off, two_finger_tap_link: off}"), ("on", "mobile: {}")] {
-                try await begin(head + "<p><a href='/two'>A link</a></p>", settings: settings)
+            for (name, settings) in [("off", "mobile: {double_tap_link: off, two_finger_tap_link: off, double_tap_page: off}"), ("on", "mobile: {}")] {
+                try await begin(head + "<p><a href='/two'>A link</a></p><p><button onclick=\"fetch('/pressed')\">A button</button></p>", settings: settings)
                 for _ in 0..<(round == 0 ? 7 : 6) {
-                    let p = middle("A link"), from = Date()
-                    site.forget()
-                    taps(p, times: 1, every: 0.1)
+                    let button = app.webViews.buttons["A button"].frame
+                    for (what, path, p) in [("button", "/pressed", CGPoint(x: button.midX, y: button.midY)), ("link", "/two", middle("A link"))] {
+                        site.forget()
+                        let from = Date()
+                        taps(p, times: 1, every: 0.1)
+                        until("the \(what) did nothing", 15) { self.site.asked.contains { $0.path == path } }
+                        if let at = site.asked.first(where: { $0.path == path })?.at { found["\(what) \(name)", default: []].append(at.timeIntervalSince(from) * 1000) }
+                        settle(0.5)
+                    }
                     until("the link didn’t open", 15) { self.app.webViews.staticTexts["The second page"].exists }
-                    if let at = site.asked.first(where: { $0.path == "/two" })?.at { found[name, default: []].append(at.timeIntervalSince(from) * 1000) }
                     app.buttons["Back"].firstMatch.tap()
                     wait(app.webViews.links["A link"].firstMatch)
                     settle(0.8)
@@ -202,10 +294,12 @@ import XCTest
                 app.terminate()
             }
         }
-        func usual(_ v: [Double]) -> Double { v.sorted()[v.count / 2] }
-        let off = usual(found["off"] ?? [0]), on = usual(found["on"] ?? [0])
-        print("LINKTAP time from tap to request: without \(Int(off)) ms, with \(Int(on)) ms; all \(found.mapValues { $0.map { Int($0) } })")
-        check(on < off + 40, "one tap got slower: \(off) to \(on) ms")
+        for what in ["link", "button"] {
+            func usual(_ name: String) -> Double { let v = (found["\(what) \(name)"] ?? [0]).sorted(); return v[v.count / 2] }
+            print("LINKTAP time from tap to request, a \(what): without \(Int(usual("off"))) ms, with \(Int(usual("on"))) ms")
+            check(usual("on") < usual("off") + 40, "one tap on a \(what) got slower: \(usual("off")) to \(usual("on")) ms")
+        }
+        print("LINKTAP all: \(found.mapValues { $0.map { Int($0) } })")
     }
 }
 
@@ -222,6 +316,7 @@ private nonisolated final class Site: @unchecked Sendable {
     init(main: String, slow: Double) async throws {
         let phone = "<meta name=viewport content='width=device-width'>"
         pages = ["/": main, "/frame": phone + "<body style='font:24px system-ui'><p><a href='/two'>A link</a></p>",
+                 "/words": phone + "<body style='font:24px system-ui'><p>Words in a frame</p>", "/pressed": "ok",
                  "/two": phone + "<title>Second</title><body style='font:24px system-ui;padding:80px 24px'><p>The second page</p>",
                  "/route": phone + "<title>Second</title><p>The route’s own page</p>"]
         self.slow = slow

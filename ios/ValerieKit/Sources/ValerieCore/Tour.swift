@@ -33,6 +33,8 @@ public struct TourPlace: Sendable, Equatable {
     public var mobile: String?
     /// Whether swiping a tab closes or keeps it.
     public var swipes: Bool
+    /// Whether two quick taps on a page open the search field.
+    public var doubleTap = true
 
     public init(controls: Controls = .bottom, sidebar: Bool = false, device: String? = nil, saveButton: Bool = true, spaces: Int = 2, mobile: String? = "Mobile", swipes: Bool = true) {
         (self.controls, self.sidebar, self.device, self.saveButton, self.spaces, self.mobile, self.swipes) = (controls, sidebar, device, saveButton, spaces, mobile, swipes)
@@ -44,7 +46,7 @@ extension TourStep {
     public static func steps(in p: TourPlace) -> [TourStep] {
         let bottom = p.controls == .bottom, row = p.controls == .inSidebar
         var out = [TourStep(id: .search, title: "Search from here",
-                            text: "Tap to search or type an address. It finds your tabs and the pages you’ve been to as well.", spot: .search, move: .tap)]
+                            text: "Tap to search or type an address. It finds your tabs and the pages you’ve been to as well." + (p.doubleTap ? " Two quick taps on a page, not on a link or button, do it too." : ""), spot: .search, move: .tap)]
         if p.spaces > 1 {
             let how = row ? "Swipe this row left or right" : bottom ? "Swipe the bar left or right" : "Swipe along these controls, up or down,"
             out.append(TourStep(id: .spaces, title: "Swipe to change space", text: "Each space has its own tabs and colors. \(how) to go to the next one.",

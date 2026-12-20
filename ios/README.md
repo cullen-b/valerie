@@ -252,6 +252,7 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
 | The sidebar's inner edge, sidebar shown | Pushes it away | The page's swipe there: the sidebar is in front |
 | The page | Scrolls and swipes whatever the site made; pulling down at the top reloads. It never changes space | Valerie |
 | A link, two quick taps or one with two fingers | Opens it in a tab behind the page, right after this one | WebKit's zoom, only on a link. One tap never waits |
+| A page where there's nothing to press, two quick taps | Opens the search field. On the Mobile start page too | WebKit's zoom. One tap never waits |
 | The controls, along them (sideways on the bar, up or down on a Duo) | The next or previous space | Their buttons, once the finger moves |
 | The controls, toward the page | Pulls out the tabs, or the sidebar of an open Duo | The same |
 | The row of spaces under the tabs | Sideways the next or previous space, down closes the sheet | Its buttons |
@@ -270,6 +271,12 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
   `javascript:`, `mailto:`, `tel:` and downloads stay as they are, and so do buttons and text. It can't take back what else a site's
   script did on the first tap, or an address that a site replaced instead of adding one. A page that's open gets a setting that was
   off after it's opened again.
+- **Two taps on a page** (`mobile.double_tap_page`: `command_bar`, `zoom` or `off`) open the search field only where the page's
+  script finds nothing to press, at both taps: no link, button, field, label, role, `onclick`, hand cursor, video, canvas or frame
+  under the finger, no selected text, and no `touch-action` that says the place moves by itself. A script's own listeners don't show,
+  so it also watches what the first tap does: if the page keeps the event, changes, or goes somewhere, the second tap is the page's.
+  It can't know about a listener that does nothing visible to one tap, such as a bare `dblclick` listener. In a frame, also from
+  another site, the script inside it decides in the same way; where no script runs (a PDF), nothing happens.
 - **A long swipe on a tab** acts from 60% of the way between your finger and the edge of the screen, at least 48 points and at
   most 42% of the row (`RowSwipe`). So it works from anywhere on the row. The button changes and there's a tap under your finger
   at that point; going back over it calls it off. A flick (900 points a second) acts too, and a slow short swipe only shows

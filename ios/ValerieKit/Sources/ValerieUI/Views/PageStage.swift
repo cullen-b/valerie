@@ -271,6 +271,11 @@ struct EmptyStage: View {
             .modifier(Clear(layout: layout))
         }
         .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            guard browser.config.mobile.doubleTapPage == .commandBar else { return }
+            browser.feel(.snap)
+            browser.commandBar = .newTab
+        }
         .onDrop(of: BarDrop.types, isTargeted: nil) { items in
             if let id = browser.dragging { browser.go(to: id) } else { browser.take(items) { browser.open($0) } }
             return true

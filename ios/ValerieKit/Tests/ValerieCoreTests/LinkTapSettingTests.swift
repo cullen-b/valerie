@@ -11,4 +11,14 @@ struct LinkTapSettingTests {
         let n = AppConfig(yaml: "mobile: {double_tap_link: \"off\", two_finger_tap_link: split}").mobile
         #expect(n.doubleTapLink == .off && n.twoFingerTapLink == .backgroundTab)
     }
+
+    @Test func whatTwoTapsOnAPageDo() {
+        func page(_ s: String) -> MobileConfig.PageTap { AppConfig(yaml: "mobile: {double_tap_page: \(s)}").mobile.doubleTapPage }
+        #expect(AppConfig.standard.mobile.doubleTapPage == .commandBar)
+        #expect(page("zoom") == .zoom && page("off") == .off && page("\"off\"") == .off && page("command_bar") == .commandBar && page("search") == .commandBar)
+        func says(_ p: TourPlace) -> Bool { TourStep.steps(in: p)[0].text.contains("Two quick taps") }
+        var without = TourPlace()
+        without.doubleTap = false
+        #expect(says(TourPlace()) && !says(without))
+    }
 }

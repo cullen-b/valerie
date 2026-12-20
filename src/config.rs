@@ -118,6 +118,8 @@ pub struct MobileConfig {
     pub double_tap_link: String,
     #[serde(deserialize_with = "link_tap")]
     pub two_finger_tap_link: String,
+    #[serde(deserialize_with = "page_tap")]
+    pub double_tap_page: String,
     #[serde(deserialize_with = "haptics_level")]
     pub haptics: String,
     pub live_tabs: u32,
@@ -1423,6 +1425,14 @@ fn title_scroll_mode<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Res
 fn link_tap<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
     Ok(match network_log_mode(d)?.as_str() {
         "always" => "background_tab".into(),
+        "never" => "off".into(),
+        s => s.into(),
+    })
+}
+
+fn page_tap<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    Ok(match network_log_mode(d)?.as_str() {
+        "always" => "command_bar".into(),
         "never" => "off".into(),
         s => s.into(),
     })

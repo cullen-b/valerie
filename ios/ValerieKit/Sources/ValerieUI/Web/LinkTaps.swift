@@ -4,10 +4,11 @@ import UIKit.UIGestureRecognizerSubclass
 import ValerieCore
 import WebKit
 
-/// Two quick taps on a link, or one with two fingers, open it in a tab behind the page you're on.
+/// Two quick taps on a link, or one with two fingers, open it in a tab behind the page you're on. Two quick taps where there's
+/// nothing to press open the command bar.
 ///
 /// No tap waits for this. The first of two goes to the page at once, as any tap does, and when the second one comes, what the
-/// first did is taken back. The page's script only says which link a finger was on.
+/// first did is taken back. The page's script only says what a finger was on.
 final class LinkTaps: NSObject, WKScriptMessageHandler {
     /// The last single tap, which may turn out to be the first of two.
     private struct Tap {
@@ -19,12 +20,17 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
         /// The link right under the finger, and the one that the page's click went to: a tap may miss by a little.
         var touched: URL?, clicked: URL?
         var known = false
+        /// Nothing under the finger takes taps, as far as the page's script can see.
+        var empty = false
+        /// The page did something with the tap after all.
+        var acted = false
         /// It started a navigation, or opened a tab by itself.
         var went = false
         var opened: TabID?
         /// The second tap came before a busy page could say what the first one was on.
         var twice = false
         var link: URL? { clicked ?? touched }
+        var didNothing: Bool { known && empty && !acted && !went && opened == nil && link == nil }
     }
 
     /// A link that was opened behind its page. What the page still does because of the tap doesn't count any more.
@@ -38,6 +44,8 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
     }
 
     private var first: Tap?
+    /// The second tap's finger, whose own place counts as well: a button may be right next to nothing.
+    private var second: (known: Bool, empty: Bool, up: Bool, fingers: LinkTapRecognizer)?
     private var taken: Taken?
     private var both: (page: ObjectIdentifier, link: URL?)?
     private var waiting: Page?
@@ -47,7 +55,7 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
     private static let name = "valerieLinkTaps"
     private static let script = """
     (() => {
-      const say = (kind, link) => webkit.messageHandlers.valerieLinkTaps.postMessage({ kind, link });
+      const say = (kind, link, empty) => webkit.messageHandlers.valerieLinkTaps.postMessage({ kind, link, empty });
       const linkAt = node => {
         for (; node; node = node.parentNode || node.host) {
           if (node.nodeType !== 1) continue;
@@ -65,19 +73,65 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
         return null;
       };
       const under = e => linkAt(e.composedPath()[0]);
+
+      const presses = new Set(['a', 'area', 'button', 'input', 'select', 'option', 'textarea', 'label', 'summary', 'map', 'object', 'embed']);
+      const shows = new Set(['video', 'audio', 'canvas', 'object', 'embed', 'iframe', 'model-viewer']);
+      const roles = /^(button|link|checkbox|radio|switch|tab|menuitem[a-z]*|option|slider|spinbutton|textbox|searchbox|combobox|listbox|treeitem|scrollbar|application)$/;
+      const handlers = ['onclick', 'ondblclick', 'onmousedown', 'onmouseup', 'onpointerdown', 'onpointerup', 'ontouchstart', 'ontouchend'];
+      // It moves or zooms by itself under a finger: a carousel, a map, a game.
+      const moves = t => t === 'none' || t === 'pinch-zoom' || /pan-(x|left|right)/.test(t) !== /pan-(y|up|down)/.test(t);
+      // Whether a tap here presses nothing. Anything in doubt counts as something.
+      const isEmpty = (node, x, y) => {
+        if (getSelection()?.isCollapsed === false) return false;
+        // Some sites put a hand over the whole page, which says nothing about one place.
+        const cursor = getComputedStyle(node).cursor;
+        if (!/^(auto|default|text|vertical-text)$/.test(cursor) && cursor !== getComputedStyle(document.body ?? node).cursor) return false;
+        // A player's own controls often lie over the video instead of in it.
+        if (document.elementsFromPoint(x, y).some(n => shows.has(n.localName))) return false;
+        for (let n = node; n; n = n.parentNode || n.host) {
+          if (n.nodeType !== 1) continue;
+          if (n.isContentEditable || presses.has(n.localName) || shows.has(n.localName) || roles.test(n.getAttribute('role') || '')) return false;
+          // What a site sets on its whole page says nothing about this place, except that it takes every touch itself.
+          const whole = n === document.body || n === document.documentElement, touch = getComputedStyle(n).touchAction;
+          if (touch === 'none' || !whole && (moves(touch) || handlers.some(h => n.hasAttribute(h)))) return false;
+        }
+        return true;
+      };
+      // Scripts' own listeners don't show from here, but what they do does: they keep the event, or they change the page.
+      const passed = new WeakSet();
+      let changes;
+      const acted = e => setTimeout(() => { if (e.defaultPrevented || !passed.has(e)) say('acted'); }, 0);
+      for (const kind of ['touchstart', 'touchend', 'click']) addEventListener(kind, e => { passed.add(e); }, { passive: true });
+      addEventListener('touchend', e => { if (e.isTrusted) acted(e); }, { capture: true, passive: true });
+      addEventListener('mousedown', e => {
+        if (!e.isTrusted) return;
+        changes?.disconnect();
+        changes = new MutationObserver(() => say('acted'));
+        changes.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+      }, { capture: true, passive: true });
       addEventListener('touchstart', e => {
         if (!e.isTrusted || e.touches.length > 2) return;
-        if (e.touches.length === 1) return say('touch', under(e));
+        if (e.touches.length === 1) {
+          const { clientX, clientY } = e.touches[0];
+          say('touch', under(e), isEmpty(e.composedPath()[0], clientX, clientY));
+          return acted(e);
+        }
         const [a, b] = e.touches, x = (a.clientX + b.clientX) / 2, y = (a.clientY + b.clientY) / 2;
         say('both', linkAt(document.elementFromPoint(x, y)) ?? linkAt(a.target) ?? linkAt(b.target));
       }, { capture: true, passive: true });
-      addEventListener('click', e => { if (e.isTrusted) say('click', under(e)); }, { capture: true, passive: true });
+      addEventListener('click', e => {
+        if (!e.isTrusted) return;
+        say('click', under(e));
+        acted(e);
+        const watching = changes;
+        setTimeout(() => watching?.disconnect(), 0);
+      }, { capture: true, passive: true });
     })();
     """
 
-    /// With both settings off, pages get neither the script nor the recognizer.
+    /// With all of it off, pages get neither the script nor the recognizer.
     func watch(_ page: Page) {
-        guard let m = page.browser?.config.mobile, m.doubleTapLink != .off || m.twoFingerTapLink != .off else { return }
+        guard let m = page.browser?.config.mobile, m.doubleTapLink != .off || m.twoFingerTapLink != .off || m.doubleTapPage == .commandBar else { return }
         let c = page.web.configuration.userContentController
         // A window that a page opened shares its opener's.
         if !c.userScripts.contains(where: { $0.source == Self.script }) {
@@ -94,7 +148,14 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
         case "touch" where first?.page?.web === web && first?.known == false:
             first?.touched = link
             first?.known = true
+            first?.empty = body["empty"] as? Bool ?? false
             if first?.twice == true { tappedTwice() }
+        case "touch" where second?.known == false:
+            second?.known = true
+            second?.empty = body["empty"] as? Bool ?? false
+            guard opensBar else { break }
+            if second?.up == true { openBar() } else { second?.fingers.take() }
+        case "acted" where first?.page?.web === web && second?.known != true: first?.acted = true
         case "click" where first?.page?.web === web && first?.clicked == nil: first?.clicked = link
         case "both":
             both = (ObjectIdentifier(web), link)
@@ -107,7 +168,7 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
 
     fileprivate func begin(_ page: Page, at: CGPoint) {
         first = Tap(page: page, at: at, before: page.web.backForwardList.currentItem)
-        (both, waiting) = (nil, nil)
+        (both, waiting, second) = (nil, nil, nil)
     }
 
     /// The one finger is up again. Whatever link it was on is meant this time, so nothing is held back any more.
@@ -116,24 +177,42 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
         taken = nil
     }
 
-    fileprivate func forget() { first = nil }
+    fileprivate func forget() { (first, second) = (nil, nil) }
 
     /// Whether a finger that comes down now makes it two taps, in the page or in the tab that the first one opened.
-    fileprivate func isSecond(_ page: Page, at: CGPoint, time: TimeInterval) -> Bool {
+    fileprivate func isSecond(_ page: Page, at: CGPoint, time: TimeInterval, _ fingers: LinkTapRecognizer) -> Bool {
         guard let f = first, let up = f.up, time - up < 0.3, hypot(at.x - f.at.x, at.y - f.at.y) < 40 else { return false }
-        return (f.page === page || f.opened == page.id) && (f.link != nil || !f.known) && page.browser?.config.mobile.doubleTapLink != .off
+        guard f.page === page || f.opened == page.id, let m = page.browser?.config.mobile else { return false }
+        guard f.link != nil ? m.doubleTapLink != .off : m.doubleTapPage == .commandBar && f.didNothing || !f.known else { return false }
+        second = (false, false, false, fingers)
+        return true
     }
 
-    fileprivate var onLink: Bool { first?.link != nil }
+    fileprivate var onLink: Bool { first?.link != nil && first?.page?.browser?.config.mobile.doubleTapLink != .off }
+
+    /// Both taps were on nothing, as far as the page has said by now.
+    private var opensBar: Bool { first?.didNothing == true && second?.empty == true && first?.page?.browser?.config.mobile.doubleTapPage == .commandBar }
+
+    private func openBar() {
+        guard let browser = first?.page?.browser else { return }
+        forget()
+        browser.feel(.snap)
+        browser.commandBar = .newTab
+    }
 
     fileprivate func tappedTwice() {
         if first?.known == false {
             first?.twice = true
             return
         }
-        defer { first = nil }
+        if first?.link == nil {
+            second?.up = true
+            return opensBar ? openBar() : ()
+        }
+        defer { forget() }
         guard let f = first, let link = f.link, let page = f.page, let browser = page.browser else { return }
         let how = browser.config.mobile.doubleTapLink
+        guard how != .off else { return }
         taken = Taken(page: page, link: link, before: f.before)
         // The first tap opened a tab by itself (target=_blank), so that's the one.
         if let tab = f.opened, browser.state.tabs[tab] != nil {
@@ -182,7 +261,8 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
     /// Whether a page may go where it wants to. Not to a link that has just been opened behind it.
     func allows(_ page: Page, _ action: WKNavigationAction) -> Bool {
         if action.navigationType != .backForward, holds(page, action) { return false }
-        if first?.page === page { first?.went = true }
+        // Not a frame that loads by itself just then, such as an ad.
+        if first?.page === page, action.navigationType == .linkActivated || action.targetFrame?.isMainFrame != false { first?.went = true }
         return true
     }
 
@@ -226,7 +306,7 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
 }
 
 /// Watches fingers on a page without holding any of them up. It only ever stops one thing: the page's own answer to the
-/// second of two taps on a link, which would be a click, a zoom or a selected word.
+/// second of two taps on a link or on nothing, which would be a click, a zoom or a selected word.
 private final class LinkTapRecognizer: UIGestureRecognizer {
     private let taps: LinkTaps
     private weak var page: Page?
@@ -253,13 +333,16 @@ private final class LinkTapRecognizer: UIGestureRecognizer {
         fingers = max(fingers, down.count)
         if starts {
             began = t.timestamp
-            second = fingers == 1 && taps.isSecond(page, at: t.location(in: nil), time: t.timestamp)
+            second = fingers == 1 && taps.isSecond(page, at: t.location(in: nil), time: t.timestamp, self)
             if !second { taps.begin(page, at: t.location(in: nil)) }
         }
         // A finger that only stops the page from scrolling taps nothing.
         if fingers > 2 || second && fingers > 1 || page.web.scrollView.isDecelerating { return stop() }
         if second, taps.onLink, state == .possible { state = .began }
     }
+
+    /// The page has said that both taps are on nothing, so this one isn't for WebKit, which would zoom.
+    func take() { if second, !down.isEmpty, state == .possible { state = .began } }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         for t in touches {
@@ -274,9 +357,9 @@ private final class LinkTapRecognizer: UIGestureRecognizer {
         guard down.isEmpty, let page, let t = touches.first else { return }
         guard t.timestamp - began < 0.35 else { return stop() }
         if second {
-            let known = taps.onLink
+            let takes = taps.onLink || state != .possible
             taps.tappedTwice()
-            return state = known ? .ended : .failed
+            return state = takes ? .ended : .failed
         }
         if fingers == 2 {
             taps.forget()
