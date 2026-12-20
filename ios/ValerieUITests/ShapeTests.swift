@@ -49,14 +49,22 @@ import XCTest
     func testSpaceSwipesOnlyOnTheControls() throws {
         try start("where")
         let list = app.collectionViews.firstMatch.frame, w = min(120, list.width * 0.5)
-        func swipe(_ a: XCUICoordinate, _ dx: CGFloat) { drag(a, a.withOffset(CGVector(dx: dx, dy: 0)), speed: 1200); settle(0.6) }
-        for (name, spot) in [("a tile", app.buttons["Wikipedia"].middle), ("the Today line", app.buttons["Close today’s tabs"].at(-1, 0.5)), ("a tab", row("alpha").at(0.7, 0.5)), ("a tab", row("alpha").at(0.2, 0.5))] {
+        func swipe(_ a: XCUICoordinate, _ dx: CGFloat) { drag(a, a.withOffset(CGVector(dx: dx, dy: 0)), speed: 1200); settle(0.9) }
+        // Nor is a swipe a tap on what's under it: on New Tab it would open the search field.
+        for (name, spot) in [("a tile", app.buttons["Wikipedia"].middle), ("the Today line", app.buttons["Close today’s tabs"].at(-1, 0.5)), ("New Tab", row("New Tab").middle)] {
             for dx in [-w, w] {
                 swipe(spot, dx)
                 XCTAssertEqual(currentSpace, "Personal", "swiping \(name) changed the space")
+                check((sidebarShown || sheetOpen) && !app.textFields["address"].exists, "swiping \(name) opened something")
             }
         }
-        check(sidebarShown || sheetOpen, "a swipe on the list closed it")
+        // On a tab it closes or keeps that tab, and nothing more.
+        swipe(row("alpha").middle, -w)
+        until("the swipe didn’t close it") { !self.row("alpha").exists }
+        swipe(row("bravo").middle, w)
+        check(row("bravo").exists && row("bravo").frame.maxY <= app.buttons["Close today’s tabs"].frame.minY + 4, "the swipe didn’t keep it")
+        XCTAssertEqual(currentSpace, "Personal", "swiping a tab changed the space")
+        check(sidebarShown || sheetOpen, "a swipe on a tab closed the list")
         if !strip {
             // Mobile is before it, Work after it.
             let spaces = app.buttons["Personal"].firstMatch.middle
@@ -109,7 +117,19 @@ import XCTest
     /// Where a swipe starts with the whole row ahead of it. The row's button is only as wide as its title.
     private func onRow(_ name: String, closing: Bool) -> CGPoint {
         let list = app.collectionViews.firstMatch.frame
-        return CGPoint(x: closing ? list.maxX - 70 : list.minX + 40, y: row(name).frame.midY)
+        return CGPoint(x: closing ? list.maxX - 70 : list.minX + 40, y: still(name).midY)
+    }
+
+    /// A row's place once the list has stopped moving: the sheet gets shorter after a tab closes, and the rows move down with it.
+    private func still(_ name: String) -> CGRect {
+        var was = row(name).frame
+        for _ in 0..<20 {
+            settle(0.25)
+            let now = row(name).frame
+            if now == was { break }
+            was = now
+        }
+        return was
     }
 
     /// Past the point where letting go does it.
@@ -134,6 +154,7 @@ import XCTest
         slide("alpha", -60)
         shown.tap()
         until("the button didn’t close it") { !self.row("alpha").exists }
+        settle(0.7)
         slide("bravo", far)
         until("a long swipe didn’t close it") { !self.row("bravo").exists && !shown.exists }
         // Out past the point and back again: nothing.
@@ -151,14 +172,15 @@ import XCTest
         try start("swipe-far", open: ["alpha", "bravo", "charlie", "delta", "echo"].map { "https://\($0).example.com/" })
         let today = app.buttons["Close today’s tabs"], r = row("alpha").frame, right = app.buttons["Close alpha.example.com"].frame.maxX
         func go(_ name: String, from x: CGFloat, by dx: CGFloat, speed: XCUIGestureVelocity, hold: Double) {
-            let a = point(x, row(name).frame.midY)
+            let a = point(x, still(name).midY)
             drag(a, a.withOffset(CGVector(dx: dx, dy: 0)), speed: speed, hold: hold)
             settle(0.7)
         }
-        // Near the left edge there is little way to the left; near the right one, little to the right.
-        go("alpha", from: r.minX + 70, by: -min(64, r.minX + 64), speed: 400, hold: 0.2)
+        // Near the left edge there can be little way to the left; near the right one, little to the right. A finger may go on
+        // past the list, up to the edge of the screen.
+        go("alpha", from: r.minX + 70, by: -min(140, r.minX + 62), speed: 400, hold: 0.2)
         until("a swipe from near the left edge didn’t close it") { !self.row("alpha").exists }
-        go("bravo", from: right - 60, by: min(54, window.width - right + 54), speed: 400, hold: 0.2)
+        go("bravo", from: right - 60, by: min(140, window.width - right + 52), speed: 400, hold: 0.2)
         until("a swipe from near the right edge didn’t keep it") { self.row("bravo").exists && self.row("bravo").frame.maxY <= today.frame.minY + 4 }
         go("charlie", from: r.midX, by: -70, speed: 2500, hold: 0)
         until("a flick didn’t close it") { !self.row("charlie").exists }

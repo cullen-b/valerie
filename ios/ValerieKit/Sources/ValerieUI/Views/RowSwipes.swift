@@ -32,6 +32,8 @@ final class RowSwiper: NSObject, UIGestureRecognizerDelegate {
     private unowned let list: TabList
     private var rule = RowSwipe(width: 0, close: .none, keep: .none)
     private var tick = Crossing()
+    /// On a tab. Sideways over anything else in the list does nothing, but it isn't a tap on it either.
+    private var onTab = false
     /// Where the finger came down. The recognizer's own distance leaves out whatever happened before it was sure.
     private var landed = CGPoint.zero
 
@@ -59,32 +61,34 @@ final class RowSwiper: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if pan.state == .possible, pan.numberOfTouches == 0 { landed = touch.location(in: list) }
-        return list.tab(at: touch.location(in: list)) != nil
+        return list.tab(at: touch.location(in: list)) != nil || !list.browser.config.mobile.swipesSpacesAnywhere
     }
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         let v = pan.velocity(in: list)
-        return abs(v.x) > abs(v.y) * 1.2 && list.browser.dragging == nil && list.tab(at: landed) != nil
+        return abs(v.x) > abs(v.y) * 1.2 && list.browser.dragging == nil
     }
 
     @objc private func moved() {
         func distance() -> CGFloat { rule.distance((pan.location(in: list).x - landed.x) * sign) }
         switch pan.state {
         case .began:
-            guard let id = list.tab(at: landed) else { return }
+            let tab = list.tab(at: landed)
+            onTab = tab != nil
+            guard let id = tab else { return _ = putBack() }
             if row.id != id { putBack(animated: false) }
             rule = rule(for: id, from: landed.x, start: row.id == id ? row.offset : 0)
             (row.id, row.gone, tick) = (id, false, Crossing())
             list.browser.feelSoon(.threshold)
         case .changed:
-            guard row.id != nil else { return }
+            guard onTab, row.id != nil else { return }
             let d = distance()
             row.offset = rule.offset(d)
             let armed = rule.armed(d) != nil
             if tick.moved(past: armed) { list.browser.feel(.threshold) }
             if armed != row.armed { withAnimation(Motion.space) { row.armed = armed } }
         case .ended:
-            guard row.id != nil else { return }
+            guard onTab, row.id != nil else { return }
             let d = distance(), speed = pan.velocity(in: list).x * sign, end = rule.end(d, speed: speed)
             #if DEBUG
             Log.line("swipe", "row let go at \(Int(d)) (recognized \(Int(pan.translation(in: list).x * sign))) of \(Int(rule.far(d < 0 ? .close : .keep))), \(Int(speed)) pt/s: \(end)")
