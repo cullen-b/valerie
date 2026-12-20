@@ -582,7 +582,6 @@ struct SpacePager: UIViewRepresentable {
         private var laidOut = CGSize.zero
         private var stops = 0
         private var held = false
-        private var travelling = false
         /// In the space at the end, towards the side with no space: puts the list away.
         private let away = UIPanGestureRecognizer()
         private lazy var leaving = BeginsIf { [unowned self] in lists.indices.contains(active) && leaves(lists[active]) }
@@ -630,15 +629,22 @@ struct SpacePager: UIViewRepresentable {
                 l.heightChanged = { [weak self] in if let self, self.active == i { heightChanged() } }
                 l.show(space: i, look: browser.theme(at: i))
             }
-            guard changed, !isDragging, !isDecelerating else { return }
-            setNeedsLayout()
-            layoutIfNeeded()
-            let x = offset(for: active), near = abs(contentOffset.x - x) <= bounds.width * 1.01
-            if abs(contentOffset.x - x) > 0.5 {
-                travelling = window != nil && near && !UIAccessibility.isReduceMotionEnabled
-                setContentOffset(CGPoint(x: x, y: 0), animated: travelling)
+            guard !isDragging, !isDecelerating else { return }
+            if changed {
+                setNeedsLayout()
+                layoutIfNeeded()
             }
-            heightChanged()
+            rest(slides: changed)
+            if changed { heightChanged() }
+        }
+
+        /// With no finger on them, the lists are at the space you're in. Their place changes at once and only the picture slides there,
+        /// so nothing that happens meanwhile can leave them at another space.
+        private func rest(slides: Bool = false) {
+            let x = offset(for: active), far = abs(contentOffset.x - x)
+            guard far > 0.5 else { return }
+            guard slides, window != nil, far <= bounds.width * 1.01, !UIAccessibility.isReduceMotionEnabled else { return contentOffset = CGPoint(x: x, y: 0) }
+            UIView.animate(withDuration: 0.3, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { self.contentOffset = CGPoint(x: x, y: 0) } completion: { [weak self] _ in self?.refreshPlaces() }
         }
 
         func hold(_ holds: Bool) {
@@ -667,7 +673,13 @@ struct SpacePager: UIViewRepresentable {
             contentSize = CGSize(width: bounds.width * CGFloat(lists.count), height: bounds.height)
             if resized {
                 laidOut = bounds.size
-                if !isDragging { contentOffset = CGPoint(x: offset(for: active), y: 0) }
+                if isDecelerating {
+                    // This stops it, and then nobody says that the swipe is over.
+                    setContentOffset(CGPoint(x: offset(for: active), y: 0), animated: false)
+                    Task { [weak self] in self?.settle() }
+                } else if !isDragging {
+                    contentOffset = CGPoint(x: offset(for: active), y: 0)
+                }
             }
         }
 
@@ -701,19 +713,14 @@ struct SpacePager: UIViewRepresentable {
             if isTracking || isDragging || isDecelerating {
                 browser.between = position
                 browser.feelSpaces(position - Double(active), point: 0.5)
-            } else if !travelling, laidOut == bounds.size, abs(contentOffset.x - offset(for: active)) > 0.5 {
+            } else if laidOut == bounds.size {
                 // The system scrolls sideways by itself when a tab is carried near the side; only a finger changes space.
-                contentOffset.x = offset(for: active)
+                rest()
             }
         }
 
         func scrollViewDidEndDragging(_ s: UIScrollView, willDecelerate: Bool) { if !willDecelerate { settle() } }
         func scrollViewDidEndDecelerating(_ s: UIScrollView) { settle() }
-        func scrollViewWillBeginDragging(_ s: UIScrollView) { travelling = false }
-        func scrollViewDidEndScrollingAnimation(_ s: UIScrollView) {
-            travelling = false
-            refreshPlaces()
-        }
 
         private func settle() {
             let i = min(max(Int(position.rounded()), 0), max(0, lists.count - 1))

@@ -47,6 +47,87 @@ import XCTest
         XCTAssertEqual(currentSpace, "Mobile")
     }
 
+    /// The list is always the one of the space you're in, however you got there and whatever happened on the way: while the app
+    /// opens, the sidebar still grows to its width.
+    func testListBelongsToTheSpace() throws {
+        let first = ["Personal": "Swift", "Work": "Apple Developer", "Garden": "Tomato"]
+        var wrong: [String] = []
+        /// The space's own tab is in the list you see, not beside it.
+        func look(_ space: String, _ when: String) {
+            let r = row(first[space]!), area = sidebarShown ? app.otherElements["sidebar"].firstMatch.frame : app.windows.firstMatch.frame
+            var ok = false
+            for _ in 0..<12 where !ok {
+                ok = currentSpace == space && r.exists && area.contains(CGPoint(x: r.frame.midX, y: r.frame.midY))
+                if !ok { settle(0.25) }
+            }
+            print("LIST \(env["DEVICE"] ?? "") \(when): \(ok ? "right" : "WRONG"), in \(currentSpace), \(r.exists ? r.frame : .zero) in \(area)")
+            if !ok { wrong.append(when); shot("list-wrong-\(wrong.count)") }
+        }
+        func icon(_ name: String) -> XCUICoordinate { app.buttons[name].firstMatch.middle }
+        for space in ["Work", "Work"] {
+            try launch("belongs", space: space)
+            openTabs()
+            settle(1)
+            look(space, "opening in \(space)")
+        }
+        shot("list-belongs")
+
+        try start("belongs", open: [tabs[0]])
+        look("Personal", "opening in Personal")
+        for space in ["Work", "Garden", "Work", "Personal"] {
+            icon(space).tap()
+            look(space, "its icon, to \(space)")
+        }
+        let w = min(150, app.collectionViews.firstMatch.frame.width * 0.55)
+        drag(todayLine.middle, todayLine.middle.withOffset(CGVector(dx: -w, dy: 0)), speed: 1200)
+        look("Work", "a swipe on")
+        drag(todayLine.middle, todayLine.middle.withOffset(CGVector(dx: w, dy: 0)), speed: 1200)
+        look("Personal", "a swipe back")
+
+        // Quick taps, without waiting for the slide. They don't turn with an open iPhone Duo's screen, so there this finds out which way.
+        let size = app.windows.firstMatch.frame.size
+        let turns: [(CGPoint) -> CGPoint] = [{ $0 }, { CGPoint(x: size.height - $0.y, y: $0.x) }, { CGPoint(x: $0.y, y: size.width - $0.x) }]
+        func at(_ e: XCUIElement) -> CGPoint { CGPoint(x: e.frame.midX, y: e.frame.midY) }
+        let work = at(app.buttons["Work"].firstMatch), personal = at(app.buttons["Personal"].firstMatch)
+        let turn = turns.first { t in
+            taps(t(work), times: 1, every: 1)
+            return currentSpace == "Work"
+        }
+        if let turn {
+            // The icons move to keep the space in the middle, so each tap is where its icon was before.
+            look("Work", "a quick tap")
+            let back = at(app.buttons["Personal"].firstMatch), on = at(app.buttons["Garden"].firstMatch)
+            for round in 1...2 {
+                taps(turn(on), times: 1, every: 0.1)
+                taps(turn(round == 1 ? back : personal), times: 1, every: 0.1)
+                settle(1.2)
+                look(currentSpace, "two icons in a row, \(round)")
+                icon("Work").tap()
+                look("Work", "back in Work, \(round)")
+            }
+            if sidebarShown {
+                // The sidebar goes and comes while the list slides.
+                let t = at(toggle)
+                taps(turn(on), times: 1, every: 0)
+                taps(turn(t), times: 1, every: 0.15)
+                settle(1.5)
+                openTabs()
+                look("Garden", "the sidebar hidden on the way")
+                icon("Work").tap()
+                look("Work", "and back")
+            }
+            icon("Personal").tap()
+            look("Personal", "back in Personal")
+        } else { print("LIST \(env["DEVICE"] ?? "") no quick taps here") }
+
+        // Carried near the side, where the system would scroll to the next space by itself.
+        let list = app.collectionViews.firstMatch.frame, a = row("alpha")
+        carry(a, to: point((sidebarShown ? app.otherElements["sidebar"].firstMatch.frame.maxX : list.maxX) - 10, a.frame.midY), hold: 1.5)
+        settle(1)
+        look("Personal", "a tab carried to the side")
+        XCTAssertEqual(wrong, [])
+    }
+
     /// With `space_swipe: controls`, only the controls and the row of spaces change space.
     func testSpaceSwipesOnlyOnTheControls() throws {
         try launch("where", synced: false, open: tabs, settings: "mobile: {space_swipe: controls}\nspaces: [{name: Personal}, {name: Work}]")
