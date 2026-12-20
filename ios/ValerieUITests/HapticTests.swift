@@ -22,7 +22,8 @@ import XCTest
                                  "VALERIE_SPACE": space, "VALERIE_UNDO_STAYS": "30", "VALERIE_SYNC_FOLDER": folder.path, "VALERIE_HAPTICS": log.path]
         if open != [] { app.launchEnvironment["VALERIE_OPEN"] = (open ?? sites).joined(separator: " ") }
         app.launch()
-        wait(bar.exists ? bar : app.buttons["search"].firstMatch, 40)
+        // A pad starts with the sidebar, which has no bar and no search button.
+        until("the app never showed its controls", 40) { self.bar.exists || self.app.buttons["search"].firstMatch.exists || self.toggle.exists }
         settle(2.5)
         // From here on, sync can read but not write.
         if broken {

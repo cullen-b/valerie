@@ -31,7 +31,8 @@ import XCTest
         check(app.keyboards.firstMatch.exists, "\(what): no keyboard", file: file, line: line)
         check(!app.buttons["Share"].exists, "\(what): it’s still about this page", file: file, line: line)
         field.typeText("zebra")
-        check(field.value as? String == "zebra", "\(what): typing went elsewhere: \(field.value ?? "")", file: file, line: line)
+        // A busy simulator shows the typed text a moment later.
+        until("\(what): typing went elsewhere", 5, file: file, line: line) { self.field.value as? String == "zebra" }
     }
 
     private func dismiss() {
