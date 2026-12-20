@@ -62,6 +62,11 @@ import Testing
         #expect(t.savedName == "Mine")
     }
 
+    @Test func pasteAndSpeakAreOneSettingAway() {
+        #expect(!AppConfig.standard.mobile.pasteAndSpeak)
+        #expect(AppConfig(yaml: "mobile: {space: {paste_and_speak: true}}").mobile.pasteAndSpeak)
+    }
+
     /// What a phone with a long history does on every key.
     @Test func quickWithALongHistory() {
         let words = ["swift", "garden", "kyoto", "mail", "recipe", "train", "weather", "news", "bread", "river"]

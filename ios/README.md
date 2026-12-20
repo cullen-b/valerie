@@ -222,7 +222,10 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
   the tiles have room.
 - **The bookmark in the bar saves the page** (`mobile.bar.save_button`): in the Mobile space as a tile for exactly this page,
   elsewhere as a pinned tab. Tapped again, it takes the page out.
-- **Tiles move under your finger**: hold and drag one to another place, or down to Remove. VoiceOver has the same as actions.
+- **The start page has no Paste and Speak buttons** (`mobile.space.paste_and_speak`): both are in the open search field. Scan stays
+  under the tiles on devices that can read codes, which a simulator can't.
+- **Tiles move under your finger**: hold and drag one to another place, or onto Remove, which shows above them meanwhile. VoiceOver
+  has the same as actions. A message such as "Saved to Mobile" lifts the tiles while it shows, so it never covers one.
 - When the field closes, the log says how quick it was (`speed`, `search: …`). `testSearchSpeed` measures that with a long
   history, if whoever runs it puts one in `Application Support/Test-speed/history.json`.
 

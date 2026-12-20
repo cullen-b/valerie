@@ -1386,6 +1386,8 @@ mobile:
       - https://www.youtube.com
       - https://www.reddit.com
       - https://en.wikipedia.org
+    paste_and_speak: false # Paste and Speak buttons under the tiles. true | false (the open search field has both either way,
+                           # see search.buttons)
   bar:                     # the bar with the space, the site and your tabs
     position: auto         # where it sits. one of: auto (at the bottom; on an iPhone Duo, in the strip at the side with the clock
                            # and camera) | beside (as auto, but next to that strip instead of in it) | bottom

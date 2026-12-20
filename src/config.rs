@@ -128,6 +128,7 @@ pub struct MobileSpaceConfig {
     pub position: String,
     pub archive_after_hours: f64,
     pub sites: Vec<String>,
+    pub paste_and_speak: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

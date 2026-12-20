@@ -100,6 +100,7 @@ enum Defaults {
           - https://www.youtube.com
           - https://www.reddit.com
           - https://en.wikipedia.org
+        paste_and_speak: false
       bar:
         position: auto
         hide_on_scroll: true

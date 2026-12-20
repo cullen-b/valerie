@@ -78,9 +78,20 @@ import XCTest
     /// The Mobile space's start page, with its first tiles.
     private func start(_ profile: String, open: [String] = []) throws {
         XCUIDevice.shared.orientation = .portrait
-        try launch(profile, open: open, space: "Mobile")
+        try launch(profile, open: open, undoStays: 30, space: "Mobile")
         if open.isEmpty { until("no tiles", 20) { tiles.count > 3 } } else { wait(app.buttons["save-page"]) }
         settle()
+    }
+
+    private var tilesEnd: CGFloat { tiles.allElementsBoundByIndex.map(\.frame.maxY).max() ?? 0 }
+
+    /// The tiles are right above the bar or the page's own search field, with no buttons in between.
+    func testStartPage() throws {
+        try start("startpage")
+        shot("start")
+        check(!app.buttons["Paste"].exists && !app.buttons["Search by voice"].exists, "Paste and Speak are still there")
+        let next = app.buttons["start-search"].exists ? app.buttons["start-search"].frame.minY : bar.frame.minY
+        check((8...40).contains(next - tilesEnd), "\(next - tilesEnd) points between the tiles and the search field")
     }
 
     func testReturnOpensWhatYouSaved() throws {
@@ -148,6 +159,8 @@ import XCTest
         until("its tile isn't there") { names.last?.contains("Example") == true }
         settle()
         shot("saved-tile")
+        let undo = app.buttons["Undo"].frame
+        check(undo.minY >= tilesEnd && undo.height > 0, "the message covers a tile: \(undo), tiles to \(tilesEnd)")
     }
 
     func testRearrangeAndRemove() throws {
@@ -156,8 +169,7 @@ import XCTest
         carry(tiles.element(boundBy: 0), to: tiles.element(boundBy: 2).middle)
         until("the first tile didn't move: \(names)") { Array(names.prefix(3)) == [before[1], before[2], before[0]] }
         shot("rearranged")
-        let place = app.buttons["Search by voice"].firstMatch.frame
-        carry(tiles.element(boundBy: 1), to: point(app.windows.firstMatch.frame.midX, place.midY))
+        carry(tiles.element(boundBy: 1), to: point(app.windows.firstMatch.frame.midX, tiles.element(boundBy: 0).frame.minY - 41))
         until("the tile wasn't removed: \(names)") { names.count == before.count - 1 && !names.contains(before[2]) }
         shot("removed")
         wait(app.buttons["Undo"])

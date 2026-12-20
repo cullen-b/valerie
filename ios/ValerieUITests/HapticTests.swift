@@ -140,6 +140,8 @@ import XCTest
         app = XCUIApplication()
         app.resetAuthorizationStatus(for: .microphone)
         try begin(open: [], space: "Mobile")
+        app.buttons["Search or go to a site"].firstMatch.tap()
+        wait(app.buttons["Search by voice"])
         app.buttons["Search by voice"].firstMatch.tap()
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let got = feel(2) {
