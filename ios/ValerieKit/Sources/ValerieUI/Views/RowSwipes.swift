@@ -79,6 +79,7 @@ final class RowSwiper: NSObject, UIGestureRecognizerDelegate {
             if row.id != id { putBack(animated: false) }
             rule = rule(for: id, from: landed.x, start: row.id == id ? row.offset : 0)
             (row.id, row.gone, tick) = (id, false, Crossing())
+            if list.browser.closingTabs { list.browser.holdList(resting: false) }
             list.browser.feelSoon(.threshold)
         case .changed:
             guard onTab, row.id != nil else { return }
@@ -93,6 +94,7 @@ final class RowSwiper: NSObject, UIGestureRecognizerDelegate {
             #if DEBUG
             Log.line("swipe", "row let go at \(Int(d)) (recognized \(Int(pan.translation(in: list).x * sign))) of \(Int(rule.far(d < 0 ? .close : .keep))), \(Int(speed)) pt/s: \(end)")
             #endif
+            if list.browser.closingTabs { list.browser.holdList() }
             // A flick never got to the point, so it ticks as the finger lifts.
             if case .does = end, tick.ended(acts: true) { list.browser.feel(.threshold) }
             switch end {
@@ -100,7 +102,9 @@ final class RowSwiper: NSObject, UIGestureRecognizerDelegate {
             case .shows(let side): withAnimation(Motion.move) { (row.offset, row.armed) = (side == .close ? -RowSwipe.button : RowSwipe.button, false) }
             case .does(let side): act(side, swiped: true)
             }
-        case .cancelled, .failed: putBack()
+        case .cancelled, .failed:
+            if list.browser.closingTabs { list.browser.holdList() }
+            putBack()
         default: break
         }
     }
@@ -115,7 +119,10 @@ final class RowSwiper: NSObject, UIGestureRecognizerDelegate {
             return side == .close ? browser.close(id, quietly: swiped) : browser.keep(id)
         }
         row.gone = true
-        withAnimation(.easeOut(duration: UIAccessibility.isReduceMotionEnabled ? 0.01 : 0.16)) { row.offset = -rule.width - 24 } completion: { browser.close(id, quietly: swiped) }
+        withAnimation(.easeOut(duration: UIAccessibility.isReduceMotionEnabled ? 0.01 : 0.16)) { row.offset = -rule.width - 24 } completion: {
+            browser.holdList()
+            browser.close(id, quietly: swiped)
+        }
     }
 
     /// Whether a row stood aside, so that a tap only puts it back.

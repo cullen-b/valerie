@@ -31,6 +31,9 @@ import WebKit
     var drawerOpen = false
     /// Goes up when the sheet or the sidebar has stopped moving.
     var listsStopped = 0
+    /// Tabs are being closed one after another: the list keeps its height, so the next one comes to your finger.
+    private(set) var closingTabs = false
+    @ObservationIgnored private var closingEnds: Task<Void, Never>?
     /// How many points of the tabs sheet show while a finger holds it; nil when it rests.
     var drawerPull: CGFloat? {
         didSet { if drawerSwipe.moved(past: drawerPull.map { ($0 > drawerExtent * 0.5) != drawerOpen } ?? false) { feel(.threshold) } }
@@ -272,6 +275,7 @@ import WebKit
 
     func go(toSpace i: Int) {
         guard state.spaces.indices.contains(i), i != state.activeSpace else { return }
+        settleList()
         leave()
         edit { $0.activeSpace = i }
         feel(.snap)
@@ -328,6 +332,21 @@ import WebKit
         if !quietly { feel(.snap) }
         endPrivateIfEmpty()
         arrived()
+    }
+
+    /// The list keeps its height until a second after this, or for as long as a finger is on a row.
+    func holdList(resting: Bool = true) {
+        closingTabs = true
+        closingEnds?.cancel()
+        closingEnds = resting ? Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { self?.settleList() }
+        } : nil
+    }
+
+    func settleList() {
+        closingEnds?.cancel()
+        if closingTabs { closingTabs = false }
     }
 
     /// Whether closing would do anything: a saved tab that rests at its own address is closed already.
@@ -476,6 +495,7 @@ import WebKit
 
     func showTabs(_ open: Bool) {
         guard drawerOpen != open || drawerPull != nil else { return }
+        settleList()
         withAnimation(Motion.move) { (drawerOpen, drawerPull) = (open, nil) } completion: { [self] in listsStopped += 1 }
     }
 

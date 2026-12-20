@@ -116,6 +116,21 @@ import XCTest
         until("the second x didn’t close it") { !self.row("bravo").exists }
     }
 
+    /// The x of the next tab comes to your finger, and the list only gets shorter once you stop.
+    func testClosingSeveralInOnePlace() throws {
+        try start("closing", open: ["alpha", "bravo", "charlie", "delta"].map { "https://\($0).example.com/" })
+        let x = app.buttons["Close alpha.example.com"]
+        wait(x)
+        let f = x.frame, before = row("New Tab").frame.minY
+        taps(CGPoint(x: f.midX, y: f.midY), times: 3)
+        until("three taps didn’t close three tabs") { !self.row("alpha").exists && !self.row("bravo").exists && !self.row("charlie").exists }
+        check(row("delta").exists && !app.textFields["address"].exists && (sidebarShown || sheetOpen), "the taps did something else too")
+        settle(2)
+        shot("closed-three")
+        // Only the sheet at the bottom is as tall as what's in it.
+        if sheetOpen, !strip { check(row("New Tab").frame.minY > before + 100, "the sheet kept its height") }
+    }
+
     /// Where a swipe starts with the whole row ahead of it. The row's button is only as wide as its title.
     private func onRow(_ name: String, closing: Bool) -> CGPoint {
         let list = app.collectionViews.firstMatch.frame

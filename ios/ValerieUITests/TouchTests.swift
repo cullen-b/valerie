@@ -293,21 +293,22 @@ import XCTest
         check(app.buttons["tabs"].isHittable, "the swipe did something else too")
     }
 
-    /// Again and again, quick and slow: a swipe that only works most of the time is a broken one. Says how each went.
+    /// Again and again: a swipe that only works most of the time is a broken one. Says how each went. Only quick ones, because
+    /// in a simulator the system ignores slower made-up swipes, in Safari too.
     func testBackSwipeEveryTime() throws {
         try launch("backmany", open: [linkPage])
         if wide { throw XCTSkip("the sidebar's own test covers this") }
         let first = app.webViews.links["A link to carry"], second = app.webViews.links["IANA-managed Reserved Domains"]
         wait(first, 40)
         var went: [String] = []
-        for (n, speed) in [2500.0, 700, 2500, 700, 2500, 700, 2500, 700].enumerated() {
+        for (n, speed) in [2500.0, 3000, 2500, 3000, 2500, 3000].enumerated() {
             first.tap()
             wait(second, 40)
             // The page before it has to be one to go back to, and gone from the screen.
             until("the link didn’t open", 30) { self.app.buttons["Back"].exists && !first.exists }
             settle(1)
             let from = Date()
-            drag(point(0, 300), point(speed > 1000 ? 240 : 280, 300), speed: XCUIGestureVelocity(speed))
+            drag(point(0, 300), point(240, 300), speed: XCUIGestureVelocity(speed))
             let swiped = Date(), end = swiped.addingTimeInterval(6)
             while !first.exists, Date() < end { Thread.sleep(forTimeInterval: 0.1) }
             let ok = first.exists

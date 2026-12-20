@@ -61,6 +61,17 @@ final class TabList: UICollectionView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// While tabs are being closed, a list that's scrolled to its end doesn't come down to fill the room they leave.
+    func keepRoom(_ keeps: Bool) {
+        guard keeps != (contentInset.bottom > 0) else { return }
+        if keeps { return contentInset.bottom = bounds.height }
+        let low = max(0, contentSize.height - bounds.height)
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled || window == nil ? 0 : 0.3) { [self] in
+            contentInset.bottom = 0
+            if !isTracking, contentOffset.y > low { contentOffset.y = low }
+        }
+    }
+
     func nudge() {
         guard !isTracking, !isDecelerating, !hasActiveDrag else { return }
         let o = contentOffset
@@ -192,7 +203,10 @@ extension TabList: UICollectionViewDelegate {
 
     private var pullCloses: Bool { sheet && browser.config.mobile.pullDownCloses }
 
-    func scrollViewWillBeginDragging(_ s: UIScrollView) { swiper.putBack() }
+    func scrollViewWillBeginDragging(_ s: UIScrollView) {
+        swiper.putBack()
+        browser.settleList()
+    }
 
     func scrollViewDidScroll(_ s: UIScrollView) {
         guard pullCloses, isTracking, browser.drawerOpen, pulledFrom != nil || contentOffset.y < 0 else { return }
@@ -461,7 +475,10 @@ private struct Row: View {
         .padding(.trailing, closes ? 36 : 0)
         .overlay(alignment: .trailing) {
             if closes {
-                Button { withAnimation(Motion.move) { browser.close(row.id) } } label: {
+                Button {
+                    browser.holdList()
+                    withAnimation(Motion.move) { browser.close(row.id) }
+                } label: {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(look.dim).target()
                 }
                 .buttonStyle(.press).accessibilityLabel(Text(verbatim: "Close \(tab?.displayTitle ?? "")")).accessibilityIdentifier("close-tab")
@@ -490,11 +507,13 @@ struct SpacePager: UIViewRepresentable {
         pager.heightChanged = { [weak pager] in
             // Looked up when it's used: a list that shrinks and grows again in one go has only its last height to tell.
             Task {
-                guard let binding, let h = pager?.listHeight, abs(binding.wrappedValue - h) > 0.5 else { return }
+                guard let binding, let h = pager?.listHeight, abs(binding.wrappedValue - h) > 0.5, h > binding.wrappedValue || !browser.closingTabs else { return }
                 withAnimation(Motion.move) { binding.wrappedValue = h } completion: { browser.listsStopped += 1 }
             }
         }
         pager.stopped(browser.listsStopped)
+        // First, so that a list at its end stays where it is when its rows go.
+        pager.hold(browser.closingTabs)
         pager.show(browser.state, active: browser.state.activeSpace)
     }
 
@@ -505,6 +524,7 @@ struct SpacePager: UIViewRepresentable {
         private var active = 0
         private var laidOut = CGSize.zero
         private var stops = 0
+        private var held = false
         private var travelling = false
         var heightChanged: () -> Void = {}
         var listHeight: CGFloat? { lists.indices.contains(active) ? lists[active].contentSize.height : nil }
@@ -551,6 +571,13 @@ struct SpacePager: UIViewRepresentable {
                 setContentOffset(CGPoint(x: x, y: 0), animated: travelling)
             }
             heightChanged()
+        }
+
+        func hold(_ holds: Bool) {
+            if lists.indices.contains(active) { lists[active].keepRoom(holds) }
+            guard holds != held else { return }
+            held = holds
+            if !holds { heightChanged() }
         }
 
         func stopped(_ n: Int) {

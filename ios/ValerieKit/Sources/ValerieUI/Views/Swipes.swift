@@ -5,6 +5,7 @@ import ValerieCore
 extension Browser {
     /// Moves the whole app `by` spaces from the one you're in, as a finger does: one space at most, with a soft stop at the ends.
     func pullSpaces(_ by: Double) {
+        settleList()
         between = spacePosition(by)
         feelSpaces(by, point: 0.42)
     }

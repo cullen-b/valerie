@@ -113,6 +113,14 @@ import XCTest
     /// One finger along several points: out and back again, which a plain drag can't do.
     func stroke(_ points: [CGPoint], seconds: Double = 0.5) { TouchPath.play(points, seconds: seconds) }
 
+    /// Quick taps in one place, which single taps can't be: each of those waits until the app is idle.
+    func taps(_ p: CGPoint, times: Int, every: Double = 0.3) {
+        for _ in 0..<times {
+            TouchPath.play([p], seconds: 0.06)
+            settle(every)
+        }
+    }
+
     func go(_ text: String) {
         let field = app.textFields["address"]
         wait(field)
@@ -136,6 +144,7 @@ extension XCUIElement {
 
 /// XCTest has this inside but no public name for it.
 @MainActor private enum TouchPath {
+    /// One finger after another, each with when it comes down and where it goes.
     static func play(_ points: [CGPoint], seconds: Double) {
         typealias Begin = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>
         typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
@@ -143,12 +152,13 @@ extension XCUIElement {
         typealias Named = @convention(c) (AnyObject, Selector, NSString) -> Unmanaged<AnyObject>
         typealias Run = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<NSError?>?) -> Bool
         let alloc = NSSelectorFromString("alloc")
-        guard let pathClass = NSClassFromString("XCPointerEventPath"), let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
-              let rawPath = (pathClass as AnyObject).perform(alloc)?.takeUnretainedValue(), let rawRecord = (recordClass as AnyObject).perform(alloc)?.takeUnretainedValue() else { return XCTFail("no touch paths in this Xcode") }
+        guard let pathClass = NSClassFromString("XCPointerEventPath"), let recordClass = NSClassFromString("XCSynthesizedEventRecord"), let rawRecord = (recordClass as AnyObject).perform(alloc)?.takeUnretainedValue() else { return XCTFail("no touch paths in this Xcode") }
         func call<T>(_ o: AnyObject, _ s: String, as: T.Type) -> (T, Selector) {
             let sel = NSSelectorFromString(s)
             return (unsafeBitCast(o.method(for: sel), to: T.self), sel)
         }
+        let named = call(rawRecord, "initWithName:", as: Named.self), record = named.0(rawRecord, named.1, "stroke").takeUnretainedValue()
+        guard let rawPath = (pathClass as AnyObject).perform(alloc)?.takeUnretainedValue() else { return XCTFail("no touch paths in this Xcode") }
         let begin = call(rawPath, "initForTouchAtPoint:offset:", as: Begin.self), path = begin.0(rawPath, begin.1, points[0], 0).takeUnretainedValue()
         let move = call(path, "moveToPoint:atOffset:", as: Move.self), lift = call(path, "liftUpAtOffset:", as: Lift.self)
         var t = 0.05
@@ -160,7 +170,6 @@ extension XCUIElement {
             t += 0.15
         }
         lift.0(path, lift.1, t)
-        let named = call(rawRecord, "initWithName:", as: Named.self), record = named.0(rawRecord, named.1, "stroke").takeUnretainedValue()
         _ = record.perform(NSSelectorFromString("addPointerEventPath:"), with: path)
         let run = call(record, "synthesizeWithError:", as: Run.self)
         var error: NSError?

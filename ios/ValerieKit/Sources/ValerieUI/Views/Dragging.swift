@@ -25,6 +25,7 @@ extension Browser {
     }
 
     func dragBegan(_ id: TabID, fromPage: Bool) {
+        settleList()
         feel(.lift)
         (dragging, draggedFromPage) = (id, fromPage)
     }

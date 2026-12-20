@@ -208,6 +208,8 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
   the button. `mobile.swipe_closes` and `mobile.swipe_keeps` turn them off.
 - **The x** (`mobile.tab_close_buttons`) is only on Today's tabs. Closing a saved tab leaves its row where it is, so an x there
   would look as if it didn't work; swipe it or use its menu to put its page away.
+- **Closing several tabs in a row**: the sheet keeps its height while you do, so the next tab comes up to your finger. It gets
+  shorter a second after the last one, or at once when you scroll, drag or leave (`Browser.holdList`).
 - **Swiping between tabs** isn't there on purpose: sideways on the controls is for spaces.
 - **A hidden sidebar** never takes a swipe from a page that can use it. The button that shows and hides it stays in the
   same place. Each device remembers the choice, apart for each shape (an open and a closed iPhone Duo are
