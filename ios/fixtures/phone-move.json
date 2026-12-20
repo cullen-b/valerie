@@ -378,7 +378,7 @@
         "kept" : [
 
         ],
-        "modified" : 1000001,
+        "modified" : 0,
         "name" : "Work",
         "pinned" : [
           {
@@ -393,6 +393,7 @@
         "tabs" : [
 
         ],
+        "theirs" : 1000001,
         "tree" : [
           {
             "custom_title" : null,
@@ -550,7 +551,7 @@
         "kept" : [
 
         ],
-        "modified" : 1000001,
+        "modified" : 0,
         "name" : "Work",
         "pinned" : [
           {
@@ -565,6 +566,7 @@
         "tabs" : [
 
         ],
+        "theirs" : 1000001,
         "tree" : [
           {
             "custom_title" : null,
@@ -662,7 +664,7 @@
         "kept" : [
 
         ],
-        "modified" : 1003601,
+        "modified" : 0,
         "name" : "Personal",
         "pinned" : [
           {
@@ -681,6 +683,7 @@
         "tabs" : [
 
         ],
+        "theirs" : 1003601,
         "tree" : [
           {
             "custom_title" : null,

@@ -232,6 +232,21 @@ struct PhoneEdits {
         p.reconcile(with: settings("Personal"))
         let deleted = mac([node("Mail")], modified: 1_000)
         out.append(Case(name: "a space deleted on the Mac isn't made again", mac: deleted, phone: sync(&p, [deleted]), expected: deleted))
+
+        // The Mac deleted Work and gave its name to Yard, which was edited longer ago. The phone's file is from before that.
+        let spaces = Names.mac([Names.space("Work", ["Wiki"], 1_200), Names.space("Yard", [], kept: ["Rose"], 1_100)])
+        p = Names.phone("Work", "Yard", with: spaces)
+        let reused = Names.mac([Names.space("Work", [], kept: ["Rose"], 1_100)])
+        out.append(Case(name: "a name that went to another space keeps that one's tabs", mac: reused, phone: sync(&p, [spaces]), expected: reused))
+
+        // Someone changed `work` to `Work` in the settings file, so the Mac has both, and takes what's sent for either into the first.
+        p = Names.phone("work", with: Names.mac([Names.space("work", ["Wiki"], 1_100)]))
+        let cased = Names.mac([Names.space("work", ["Wiki"], 1_100), Names.space("Work", ["New"], 3_000)])
+        p.reconcile(with: Names.settings(["Work"]))
+        out.append(Case(name: "two names that differ only in case", mac: cased, phone: sync(&p, [cased]), expected: cased))
+        Names.save("Trip", &p, in: "Work")
+        out.append(Case(name: "and an edit of the one that the phone makes of them", mac: cased, phone: sync(&p, [cased]),
+                        expected: Names.mac([Names.space("work", ["Wiki", "New"], kept: ["Trip"], 3_001), Names.space("Work", ["New"], 3_000)])))
         return out
     }
 
@@ -516,11 +531,12 @@ struct PhoneEdits {
                 var best: SyncedSpace?
                 for s in others.flatMap(\.spaces) where s.name == name && s.modified >= best?.modified ?? 0 { best = s }
                 guard let best, best.modified > 0 else { continue }
-                if !file.spaces.contains(where: { $0.name == name }) {
+                // Into the first of its spaces with that name in any case, as the desktop does (`space_index`).
+                if !file.spaces.contains(where: { $0.name.lowercased() == name.lowercased() }) {
                     if best.tree.isEmpty { continue }
                     file.spaces.append(SyncedSpace(name: name))
                 }
-                let i = file.spaces.firstIndex { $0.name == name }!
+                let i = file.spaces.firstIndex { $0.name.lowercased() == name.lowercased() }!
                 if best.modified > file.spaces[i].modified { (file.spaces[i].tree, file.spaces[i].kept, file.spaces[i].modified) = (best.tree, best.kept, best.modified) }
             }
             for d in others where d.favorites_modified > file.favorites_modified { (file.favorites, file.favorites_modified) = (d.favorites, d.favorites_modified) }

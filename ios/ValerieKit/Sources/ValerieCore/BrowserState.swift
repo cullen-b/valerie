@@ -87,6 +87,8 @@ public struct BrowserState: Codable, Sendable, Equatable {
     var moved: [Moved] = []
     /// When each computer last wrote its file, by its own clock, without those that have been silent for long.
     var heard: [String: Int] = [:]
+    /// The time in the last file that was about to go up. A later one there means that this phone is back from a backup.
+    var sentAt: Int?
     /// Closed and archived tabs, newest first.
     public var closed: [ClosedTab] = []
     /// The order you dragged the spaces into on this device, by name. Empty = the order in the settings.
@@ -95,7 +97,7 @@ public struct BrowserState: Codable, Sendable, Equatable {
     public var hiddenMobile: Space?
 
     enum CodingKeys: CodingKey {
-        case tabs, spaces, activeSpace, nextID, favorites, favoritesModified, favoritesHash, favoritesElsewhere, syncedWith, moved, heard, closed, order, hiddenMobile
+        case tabs, spaces, activeSpace, nextID, favorites, favoritesModified, favoritesHash, favoritesElsewhere, syncedWith, moved, heard, sentAt, closed, order, hiddenMobile
     }
 
     public init() {}
@@ -123,13 +125,13 @@ public struct BrowserState: Codable, Sendable, Equatable {
     public mutating func reconcile(with config: AppConfig) {
         let active = spaces.indices.contains(activeSpace) ? spaces[activeSpace] : nil
         var old = spaces, out: [Space] = []
-        for sc in config.spaces {
-            if let i = old.firstIndex(where: { $0.kind == .shared && $0.name == sc.name }) {
-                out.append(old.remove(at: i))
-            } else {
-                out.append(Space(name: sc.name))
-            }
-            out[out.count - 1].inSettings = true
+        for sc in config.spaces where !out.contains(where: { Self.sameName($0.name, sc.name) }) {
+            var all = old.filter { $0.kind == .shared && Self.sameName($0.name, sc.name) }
+            old.removeAll { $0.kind == .shared && Self.sameName($0.name, sc.name) }
+            var s = all.isEmpty ? Space(name: sc.name) : all.removeFirst()
+            for x in all { (s.pinned, s.kept, s.today) = (s.pinned + x.pinned, s.kept + x.kept, s.today + x.today) }
+            (s.name, s.inSettings) = (sc.name, true)
+            out.append(s)
         }
         out += old.filter { $0.kind == .shared && !$0.isEmpty }.map { s in
             var s = s
@@ -147,15 +149,15 @@ public struct BrowserState: Codable, Sendable, Equatable {
         }
         out = arranged(out) + old.filter { $0.kind == .private }
         spaces = out
-        activeSpace = active.flatMap { a in out.firstIndex { $0.kind == a.kind && ($0.kind != .shared || $0.name == a.name) } } ?? 0
+        activeSpace = active.flatMap { a in out.firstIndex { $0.kind == a.kind && ($0.kind != .shared || Self.sameName($0.name, a.name)) } } ?? 0
         dropUnusedTabs()
     }
 
     /// Your own order first; a space it doesn't know comes after the one it follows in the settings.
     private func arranged(_ list: [Space]) -> [Space] {
         guard !order.isEmpty else { return list }
-        var out = order.compactMap { n in list.first { $0.name == n } }
-        for (i, s) in list.enumerated() where !order.contains(s.name) {
+        var out = order.compactMap { n in list.first { Self.sameName($0.name, n) } }
+        for (i, s) in list.enumerated() where !order.contains(where: { Self.sameName($0, s.name) }) {
             let after = i == 0 ? nil : out.firstIndex { $0.name == list[i - 1].name }
             out.insert(s, at: after.map { $0 + 1 } ?? 0)
         }
@@ -189,9 +191,20 @@ public struct BrowserState: Codable, Sendable, Equatable {
         tabs = tabs.filter { live.contains($0.key) }
     }
 
+    /// Whether a computer takes both for the same space: it ignores the case of A to Z and nothing else (`eq_ignore_ascii_case`).
+    static func sameName(_ a: String, _ b: String) -> Bool {
+        func key(_ s: String) -> [UInt8] { s.utf8.map { 65...90 ~= $0 ? $0 + 32 : $0 } }
+        return key(a) == key(b)
+    }
+
+    /// The same for a list's name, which is nil for the favorites.
+    static func sameList(_ a: String?, _ b: String?) -> Bool {
+        if let a, let b { sameName(a, b) } else { a == nil && b == nil }
+    }
+
     /// Spaces the desktop knows, by name ignoring case (`space_index`); the Mobile and private spaces never match.
     public func sharedSpace(named name: String) -> Int? {
-        spaces.firstIndex { $0.kind == .shared && $0.name.lowercased() == name.lowercased() }
+        spaces.firstIndex { $0.kind == .shared && Self.sameName($0.name, name) }
     }
 
     public func place(of id: TabID) -> (space: Int, section: TabPlace)? {

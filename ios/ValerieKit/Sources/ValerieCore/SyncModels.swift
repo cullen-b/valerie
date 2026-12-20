@@ -47,6 +47,9 @@ public struct SyncedSpace: Codable, Sendable, Equatable {
     public var tree: [SyncNode]
     public var kept: [SyncNode]
     public var modified: Int
+    /// In a phone's file: the number this list has on the computer that it came from, when no computer needs it from the phone.
+    /// `modified` then says 0, so that none takes its own old list back. Computers skip this field.
+    public var theirs: Int?
 
     public init(name: String, pinned: [SyncedTab] = [], tabs: [SyncedTab] = [], tree: [SyncNode] = [], kept: [SyncNode] = [], modified: Int = 0) {
         (self.name, self.pinned, self.tabs, self.tree, self.kept, self.modified) = (name, pinned, tabs, tree, kept, modified)
@@ -60,6 +63,7 @@ public struct SyncedSpace: Codable, Sendable, Equatable {
         tree = try c.decodeIfPresent([SyncNode].self, forKey: .tree) ?? []
         kept = try c.decodeIfPresent([SyncNode].self, forKey: .kept) ?? []
         modified = try c.decodeIfPresent(Int.self, forKey: .modified) ?? 0
+        theirs = try c.decodeIfPresent(Int.self, forKey: .theirs)
     }
 }
 

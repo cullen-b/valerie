@@ -113,6 +113,10 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   (`ValerieCore/Replay.swift`), and numbers its edit one above that list instead of using the time. An edit made on a
   computer in the meantime is then always the newer one. Until the phone has seen another device's list of a space, it
   sends its own with 0, which never replaces anything.
+- **A list with no edit of the phone's own goes up with 0 too**, and with its real number in `theirs`, which computers ignore. With
+  the real one in `modified`, a computer would take its own old list back after it gave the space's name to another space. The
+  number is in `modified` only while a computer needs the list from the phone: when its own is older, or it's new, and no other
+  computer's file has the list.
 - **A tab saved on the phone stays pending until another device's list shows it**, however long that takes; no time limit
   is involved. A removal is only pending until it has gone up once. If a newer list from another device still has the tab
   after that, the tab comes back on the phone, because someone may have saved it again. What has gone up is read from the
@@ -125,23 +129,41 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   newest one. If someone deletes the new one of the two on a computer in the meantime, or the whole space it's in, the old
   one stays. If both spaces are deleted, the tab goes with them.
 - **The phone's own file can know more than the phone**, after it was restored from an older backup or lost what it had
-  saved. Then that file joins the merge like another device's, so tabs that were saved since then stay. This also works before
-  the phone has met a computer, when its lists have no number yet. Then the file can only add tabs.
+  saved. Then what's in the file is the phone's own edit again, before it looks at anything else. So tabs that were saved since the
+  backup stay, also when their space was renamed or deleted in the meantime, or no computer's file is there. What was removed
+  between the backup and the file stays removed. Two things can come back: a tab that a computer removed after it had taken it
+  from the phone (with several computers, any tab that one of them removed since the file went up), and, when the phone lost all
+  that it had saved, a tab that a computer removed from a list that never had a number. The file has no saved tabs for a space
+  that the settings dropped, so a tab that was only there is lost with the phone's memory.
 - **A saved tab that's missing from a newer list** counts as removed only if the device that sent the list was seen to have
   had the tab while it was up to date with the others. Otherwise the phone adds it again, and a tab that was really removed
-  comes back once. With one computer that only happens to a tab that was just saved or moved on the phone, and was removed
-  on the computer before the phone heard that it had arrived. With several it also happens when the one that removed it
-  was behind another computer the last time the phone saw its file. Every saved tab that a sync does take away goes in
-  the phone's list of closed tabs, where it can be reopened.
+  comes back once. With one computer that happens only when both sides changed something before they had synced, for example to a
+  tab that was just saved or moved on the phone, and was removed on the computer before the phone heard that it had arrived.
+- **With two or more computers, a tab that you removed can come back**, also in ordinary use: when you remove it on a computer that
+  was behind another one the last time the phone saw its file. The phone can't tell that from a computer that never had the tab, and
+  it keeps the tab, because removing it again is a smaller nuisance than losing it. Every saved tab that a sync does take away
+  goes in the phone's list of closed tabs, where it can be reopened.
 - **Spaces follow the computers.** A space that the settings no longer name, and that the computer that synced last no longer
   has, goes away on the phone too. If it was renamed, its tabs and pending edits move to the new name. The phone
-  tells by its tabs and by the list's number, which stays the same in a rename. If it was deleted, its tabs can be
-  reopened, and a tab that the phone had saved there before any computer heard of it goes to the first space.
+  tells by the list's number, which stays the same in a rename, and by its tabs. If it was deleted, its tabs can be
+  reopened, and a tab that the phone had saved there before any computer heard of it goes to the first space. A space that was
+  renamed and lost over half of its tabs before the phone looked counts as deleted. Nothing is lost then, but what was on its way to
+  it goes to the first space.
   The phone never sends saved tabs for a space that the settings dropped. A computer makes a space again when another
   device's file still has pinned tabs in it, so one that was just deleted or renamed can come back there.
+- **A name can be used again for another space.** A computer's numbers for a list only go up. If one shows a lower number than
+  before, or the same one with other tabs, another space has the name now, or the computer is back from a backup. With one
+  computer, the phone follows the space that got the name. Where it can't tell, it keeps the tabs of both, so tabs that were
+  removed with the old space can come back. **One case can still cost a computer tabs:** on the computer you delete or rename a
+  space and give its name to another one, and before the phone has read of that, you edit the old space on the phone. The
+  computer then takes the phone's list over the other space's tabs, because it goes by the name and the number. Those that the
+  phone had seen are in its closed tabs. Only a change in the desktop app can prevent that.
+- **Names that differ only in case are one space**, as they are for the computer (A to Z only). If someone changes `work` to `Work`
+  in the settings file by hand, the computer has both, and puts what the phone sends into the first. So the phone shows both lists
+  as one and sends them together. A tab that you remove there comes back for as long as the computer's other one has it.
 - **Several computers can still lose tabs to each other**, because the newest list replaces the others. The phone adds what it
   knows of, but not what it never saw. `SpaceTests.swift` and `PhoneEditTests.swift` count such tabs apart from the ones that the phone is to blame for.
-- **Stop Syncing cuts the link**: the phone forgets what the other devices had. Connecting again, to the same repo too, joins
+- **Stop Syncing cuts the link**: the phone forgets what the other devices had, and which computers there were. Connecting again, to the same repo too, joins
   the lists as the first sync did, so nothing that was removed in between goes away on a computer. "Use Another Token"
   only swaps the token, and sync goes on where it was, unless the app closes before there's a new one.
 - **A sync that fails is tried again** while the app is in front: after 15 seconds, then each time twice as long, up to 5

@@ -3,8 +3,8 @@ import Testing
 @testable import ValerieCore
 
 /// Spaces that are made, renamed and deleted on up to three Macs while one or two phones save, move and remove tabs, files
-/// that go missing, and Macs that sync between a phone's reading and its writing. `PhoneEdits.noSavedTabIsEverLost` has what
-/// two Macs do to each other and phones that come back from a backup.
+/// that go missing, phones that come back from a backup, names that are used again or change their case, and Macs that sync
+/// between a phone's reading and its writing. `PhoneEdits.noSavedTabIsEverLost` has what two Macs do to each other.
 struct Spaces {
     typealias Mac = PhoneEdits.Mac
 
@@ -20,12 +20,20 @@ struct Spaces {
     /// a space that one Mac deleted or renamed and another Mac or phone kept.
     /// Nor is it, with several Macs, once a Mac's file went missing that a phone hadn't read: another Mac may have taken a list
     /// from it that never had the tab, and to the phone that looks like a removal. COUNT=1 prints what's lost that way.
+    /// Nor are tabs in a space that got a name under which the phone edited another space before it read of that: the only Mac takes the
+    /// phone's list over them (see the README). Names are used again with one Mac only, because several would do the same to each other.
+    /// 3. With one Mac and one phone that take turns, a tab whose last copy was removed doesn't come back. Where both edit before they
+    ///    sync, a phone is restored, or a file goes missing, it may.
     @Test(arguments: (Int(ProcessInfo.processInfo.environment["FROM"] ?? "") ?? 0)..<(Int(ProcessInfo.processInfo.environment["RUNS"] ?? "") ?? 3_000)) func noTabIsLostWhenSpacesComeAndGo(seed: Int) {
         var dice = PhoneEdits.Dice(state: UInt64(seed)), clock = 1_000_000, step = 0
         func roll(_ n: Int) -> Int { Int.random(in: 0..<n, using: &dice) }
         let macCount = 1 + seed % 3, phoneCount = seed % 8 == 7 ? 2 : 1
         /// Whether Macs edit lists that they haven't synced for a while.
         let stale = macCount == 1 || seed % 2 == 0
+        /// Which of the rarer things happen in this history.
+        let again = macCount == 1 && seed % 2 == 1, cases = again && seed % 4 == 1, backups = seed % 5 < 2
+        /// Everyone syncs between one device's edits and the other's.
+        let turns = macCount == 1 && phoneCount == 1 && seed % 4 > 1
         let start = PhoneEdits.mac([node("Mail"), node("Plan")], kept: [node("Low")], modified: 999_000, favorites: [node("Star")], favoritesModified: 999_000,
                                    [SyncedSpace(name: "Work", tree: [node("Wiki"), .folder(name: "F", children: [node("Docs")])], modified: 999_100),
                                     SyncedSpace(name: "Yard", tree: [], kept: [node("Rose")], modified: 999_200)])
@@ -52,15 +60,24 @@ struct Spaces {
         }
         /// Tabs that were only in a space when the settings dropped it, which other devices may still have.
         var adrift = Set<String>(), lostFiles = false
+        /// When the Mac gave each name to a space, when each phone first read of it, and what the Mac lost because it took the list of a
+        /// phone that hadn't.
+        var named: [String: Int] = [:], told: [String: [String: Int]] = [:], overwritten = Set<String>()
+        func fresh(_ m: Int) -> String {
+            let used = (macs[m].file.spaces.map(\.name) + config).map { cases ? $0 : $0.lowercased() }
+            return again ? ["Work", "Yard", "Garden", "Attic", "work", "yard"].filter { !used.contains(cases ? $0 : $0.lowercased()) }.randomElement(using: &dice) ?? "R\(step)" : "R\(step)"
+        }
+        /// What a restored phone can't know of any more. Its next edit takes such a tab from the Mac until it has read the Mac's file.
+        var forgotten = Set<String>()
         /// When each phone last read the files, and whether one went missing that a phone hadn't read.
         var read = phones.map { _ in 0 }, unread = false
         func lose(_ id: String) {
             if macCount > 1, let d = repo[id], d.mobile == nil, read.contains(where: { $0 < d.updated }) { unread = true }
             (repo[id], lostFiles) = (nil, true)
         }
-        func free(_ t: String) -> Bool { removed.contains(t) || macCount + phoneCount > 2 && adrift.contains(t) || macCount > 1 && (stale || lostFiles) && doneOnMac.contains(t) }
+        func free(_ t: String) -> Bool { removed.contains(t) || overwritten.contains(t) || macCount + phoneCount > 2 && adrift.contains(t) || macCount > 1 && (stale || lostFiles) && doneOnMac.contains(t) }
         /// A Mac may lack it because of what another one did.
-        func byMacs(_ t: String) -> Bool { removed.contains(t) || macCount + phoneCount > 2 && adrift.contains(t) || macCount > 1 && doneOnMac.contains(t) }
+        func byMacs(_ t: String) -> Bool { removed.contains(t) || overwritten.contains(t) || macCount + phoneCount > 2 && adrift.contains(t) || macCount > 1 && doneOnMac.contains(t) }
         func check(_ what: String) {
             let there = Set(macs.flatMap { all($0.file) } + phones.flatMap(shown))
             made.formUnion(there)
@@ -82,6 +99,7 @@ struct Spaces {
         }
         func syncMac(_ m: Int) {
             clock += 1
+            // A Mac doesn't delete its last space.
             for c in changes[m] {
                 if let from = c.from {
                     for d in macs.map(\.file) + phones.map({ $0.deviceTabs(name: "", id: "") }) {
@@ -89,17 +107,22 @@ struct Spaces {
                         adrift.formUnion(Set(inIt).subtracting(d.spaces.filter { $0.name != from }.flatMap { titles($0) } + PhoneEdits.titles(d.favorites)))
                     }
                 }
-                if let from = c.from, let i = config.firstIndex(of: from) { if let to = c.to { config[i] = to } else { config.remove(at: i) } } else if c.from == nil, let to = c.to { config.append(to) }
+                if let from = c.from, let i = config.firstIndex(of: from) { if let to = c.to { config[i] = to } else if config.count > 1 { config.remove(at: i) } } else if c.from == nil, let to = c.to { config.append(to) }
             }
             changes[m] = []
             // Where it came from and where it went are both deleted.
             for x in phones.flatMap(\.moved) where ![x.from, x.to].contains(where: { $0 == nil || config.contains($0!) }) { removed.formUnion(made.filter { x.url == "https://\($0.lowercased()).example.com/" }) }
             for name in config where !macs[m].file.spaces.contains(where: { $0.name == name }) { macs[m].file.spaces.append(SyncedSpace(name: name)) }
+            for s in macs[m].file.spaces {
+                for d in repo.values where d.mobile != nil && named[s.name].map({ at in (told[d.id]?[s.name]).map { $0 < at || $0 > d.updated } ?? true }) ?? false {
+                    if let x = d.spaces.first(where: { $0.name.lowercased() == s.name.lowercased() }), x.modified > s.modified { overwritten.formUnion(titles(s)) }
+                }
+            }
             let before = Set(all(macs[m].file))
             macs[m].sync(&repo, clock)
             // Another Mac still has it in a space that the settings dropped.
             let kept = Set(macs.flatMap { $0.file.spaces.filter { !config.contains($0.name) }.flatMap(titles) })
-            for t in before.subtracting(all(macs[m].file)).subtracting(kept) where !unread && !byMacs(t) && !((savedOnPhone.contains(t) || copies[t] != nil) && phones.contains { shown($0).contains(t) }) {
+            for t in before.subtracting(all(macs[m].file)).subtracting(kept) where !unread && !byMacs(t) && !forgotten.contains(t) && !((savedOnPhone.contains(t) || copies[t] != nil) && phones.contains { shown($0).contains(t) }) {
                 Issue.record("seed \(seed), step \(step): \(t) left \(macs[m].file.id)")
             }
         }
@@ -107,6 +130,7 @@ struct Spaces {
         func syncPhone(_ n: Int, _ luck: Int = 9) {
             let id = "phone\(n)", others = repo.values.filter { $0.id != id }.sorted { $0.id < $1.id }, own = repo[id]
             read[n] = clock
+            for d in others where d.mobile == nil { for s in d.spaces { if let at = named[s.name], at < d.updated, told[id]?[s.name] ?? 0 < at { told[id, default: [:]][s.name] = clock } } }
             phones[n].reconcile(with: settings())
             phones[n].applyRemote(others, own: own, from: "me/valerie-sync")
             var file = phones[n].deviceTabs(name: id, id: id, now: clock)
@@ -116,6 +140,18 @@ struct Spaces {
             if luck > 0 { repo[id] = file }
             if luck > 1 { phones[n].uploaded(file) }
         }
+        /// The phone is back as it was. What only it knew of is gone with it, and so is the memory of a move, and then one of the two that
+        /// was removed may have been the last.
+        func restore(_ n: Int) {
+            let there = Set(repo.values.flatMap(all) + macs.flatMap { all($0.file) })
+            removed.formUnion(Set(shown(phones[n])).subtracting(there))
+            // Its own file went missing as well: nothing that the phone can read tells it of these.
+            forgotten.formUnion(Set(shown(phones[n])).subtracting((repo["phone\(n)"].map(all) ?? []) + shown(backup[n])))
+            if macCount > 1 { doneOnMac.formUnion(forgotten) }
+            removed.formUnion(made.filter { t in phones[n].moved.contains { $0.url == "https://\(t.lowercased()).example.com/" } })
+            phones[n] = backup[n]
+            syncPhone(n)
+        }
         func editMac(_ m: Int) {
             func take(_ t: String, _ i: Int) {
                 let s = macs[m].file.spaces[i]
@@ -123,7 +159,7 @@ struct Spaces {
                 macs[m].edited.insert(s.name)
             }
             let count = macs[m].file.spaces.count, i = roll(count), name = macs[m].file.spaces[i].name
-            switch roll(12) {
+            switch roll(16) {
             case 0, 1, 2:
                 let t = "T\(step)"
                 doneOnMac.insert(t)
@@ -149,13 +185,37 @@ struct Spaces {
                 for t in there { took(t, all(macs[m].file)) }
             case 9:
                 guard name != "Personal" else { break }
-                macs[m].file.spaces[i].name = "R\(step)"
-                if macs[m].edited.remove(name) != nil { macs[m].edited.insert("R\(step)") }
-                changes[m].append((name, "R\(step)"))
+                let new = fresh(m)
+                macs[m].file.spaces[i].name = new
+                named[new] = clock
+                if macs[m].edited.remove(name) != nil { macs[m].edited.insert(new) }
+                changes[m].append((name, new))
+            case 10:
+                macs[m].file.favorites.append(node("V\(step)"))
+                doneOnMac.insert("V\(step)")
+                macs[m].edited.insert(nil)
+            case 11, 12:
+                guard let t = PhoneEdits.titles(macs[m].file.favorites).randomElement(using: &dice) else { break }
+                macs[m].file.favorites = PhoneEdits.dropping(t, macs[m].file.favorites)
+                macs[m].edited.insert(nil)
+                if roll(2) == 0 { took(t, all(macs[m].file)) } else {
+                    doneOnMac.insert(t)
+                    macs[m].file.spaces[i].kept.append(node(t))
+                    macs[m].edited.insert(name)
+                }
+            case 13 where cases && config.contains(name) && changes[m].isEmpty:
+                // By hand in the settings file: the Mac then has both.
+                let new = name == name.lowercased() ? name.capitalized : name.lowercased()
+                guard !macs[m].file.spaces.contains(where: { $0.name == new }) else { break }
+                macs[m].file.spaces.insert(SyncedSpace(name: new), at: i + roll(2))
+                named[new] = clock
+                config[config.firstIndex(of: name)!] = new
             default:
                 guard count < 5 else { break }
-                macs[m].file.spaces.append(SyncedSpace(name: "S\(step)"))
-                changes[m].append((nil, "S\(step)"))
+                let new = again ? fresh(m) : "S\(step)"
+                macs[m].file.spaces.append(SyncedSpace(name: new))
+                named[new] = clock
+                changes[m].append((nil, new))
             }
         }
         func editPhone(_ n: Int) {
@@ -179,9 +239,26 @@ struct Spaces {
 
         for m in macs.indices { syncMac(m) }
         for n in phones.indices { syncPhone(n) }
+        var backup = phones
         for _ in 0..<60 {
             (clock, step) = (clock + 2 + roll(500), step + 1)
             let m = roll(macCount), n = roll(phoneCount), awake = clock >= sleeps[m]
+            if turns {
+                let onMac = roll(2) == 0
+                for _ in 0...roll(3) {
+                    step += 1
+                    if onMac { editMac(0) } else { editPhone(0) }
+                }
+                for _ in 0..<6 {
+                    clock += 2
+                    syncMac(0)
+                    syncPhone(0)
+                }
+                trace("")
+                check("")
+                for t in lastOne.intersection(all(macs[0].file) + shown(phones[0])).sorted() where said.insert(t).inserted { Issue.record("seed \(seed), step \(step): \(t) was removed and is back") }
+                continue
+            }
             switch roll(20) {
             case 0..<5 where stale: if awake || roll(4) == 0 { editMac(m) }
             case 0..<5 where awake:
@@ -196,6 +273,8 @@ struct Spaces {
             case 15:
                 lose(roll(3) == 0 ? "phone\(n)" : "m\(m)")
             case 16 where roll(4) == 0: for id in repo.keys { lose(id) }
+            case 17 where backups && roll(2) == 0: backup[n] = phones[n]
+            case 18 where backups && roll(2) == 0: restore(n)
             default: syncPhone(n, roll(10))
             }
             trace("")
@@ -210,6 +289,7 @@ struct Spaces {
             }
         }
         trace("end")
+
         let dropped = Set(macs.flatMap { $0.file.spaces.filter { !config.contains($0.name) }.flatMap(titles) } + phones.flatMap { p in p.spaces.filter { $0.inSettings == false }.flatMap { BrowserState.ids(in: $0.pinned + $0.kept) }.map { p.tabs[$0]!.title } })
         if ProcessInfo.processInfo.environment["COUNT"] != nil {
             let back = lastOne.intersection(macs.flatMap { all($0.file) } + phones.flatMap(shown))

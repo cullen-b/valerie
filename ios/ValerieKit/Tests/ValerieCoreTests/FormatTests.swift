@@ -91,6 +91,8 @@ struct FormatTests {
     @Test func mergesLikeTheMac() throws {
         for c in try json([MergeCase].self, "merge.json") {
             var s = state(c.local, from: c.devices.map(\.id))
+            // The lists that it starts with came from yet another device.
+            for i in s.spaces.indices { s.spaces[i].elsewhere.shown = [:] }
             s.applyRemote(c.devices)
             #expect(s.spaces.map(\.name) == c.expected.map(\.name), "\(c.name)")
             for (got, want) in zip(s.spaces, c.expected) {

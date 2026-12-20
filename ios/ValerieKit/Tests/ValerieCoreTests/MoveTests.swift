@@ -26,7 +26,8 @@ struct Moves {
     /// What a Mac has after it took everything that the phone sent.
     func took(_ file: DeviceTabs, id: String = "mac", updated: Int = 1) -> DeviceTabs {
         func list(_ n: String) -> SyncedSpace { file.spaces.first { $0.name == n }! }
-        return Self.mac(list("Personal").tree + list("Personal").kept, list("Personal").modified, list("Work").tree + list("Work").kept, list("Work").modified,
+        func number(_ n: String) -> Int { list(n).theirs ?? list(n).modified }
+        return Self.mac(list("Personal").tree + list("Personal").kept, number("Personal"), list("Work").tree + list("Work").kept, number("Work"),
                         favorites: file.favorites, file.favorites_modified, id: id, updated: updated)
     }
 
@@ -235,7 +236,7 @@ struct Moves {
         p.reconcile(with: Self.settings("Personal", "Garden"))
         let file = Edits.sync(&p, [now])
         #expect(shown(p, "Garden") == ["Docs", "Rose", "Wiki"] && p.sharedSpace(named: "Work") == nil && p.sharedSpace(named: "Yard") == nil)
-        #expect(file.spaces.first { $0.name == "Garden" }?.modified == 1_100)
+        #expect(file.spaces.first { $0.name == "Garden" }?.theirs == 1_100)
     }
 
     /// The Mac that renamed it hadn't heard of the newest edit on the other one.

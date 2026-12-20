@@ -6,6 +6,10 @@ public struct SavedCopy: Codable, Sendable, Equatable {
     public var kept: [SyncNode] = []
     public var modified = 0
 
+    init(pinned: [SyncNode] = [], kept: [SyncNode] = [], modified: Int = 0) { (self.pinned, self.kept, self.modified) = (pinned, kept, modified) }
+
+    init(_ s: SyncedSpace) { self.init(pinned: s.tree, kept: s.kept, modified: s.modified) }
+
     var isEmpty: Bool { pinned.isEmpty && kept.isEmpty }
     var hash: String { BrowserState.treeHash(pinned + [.folder(name: "\u{1}kept", children: kept)]) }
 
@@ -71,8 +75,12 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     /// What it sent without a number, because it had seen no other device's copy: the one that's there, and later ones that
     /// may be there by now.
     public var untimed: [String] = []
+    /// The number and content that each computer last had.
+    var shown: [String: Shown] = [:]
+    /// Whether a computer may need `synced` from this phone, because its own list is older and no other computer has this one.
+    var wanted = true
 
-    enum CodingKeys: CodingKey { case synced, sent, seen, from, delivered, untimed }
+    enum CodingKeys: CodingKey { case synced, sent, seen, from, delivered, untimed, shown, wanted }
     public init() {}
 
     var lastSent: Int { sent.keys.max() ?? 0 }
@@ -92,18 +100,26 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     }
 
     /// Whether this list from the phone's own file is one that this phone doesn't remember sending: it has a higher number,
-    /// or the same one as another list that it was about to send before it was restored.
+    /// or the same one as another list that it was about to send before it was restored. One without a number can only be told by
+    /// its content.
     func isUnknown(_ copy: SavedCopy) -> Bool {
-        copy.modified > lastSent || sent[copy.modified].map { !$0.isEmpty && $0 != copy.hash } ?? false
+        if copy.modified == 0 { return !copy.isEmpty && !untimed.contains(copy.hash) }
+        return copy.modified > lastSent || sent[copy.modified].map { !$0.isEmpty && $0 != copy.hash } ?? false
     }
 
-    /// `mine` with what's in the phone's own file, for one without a number that this phone doesn't remember sending. It can
-    /// only add: whether something was removed before or after it can't be told.
-    func joining(_ there: SavedCopy, to mine: SavedCopy) -> SavedCopy? {
-        guard there.modified == 0, !there.isEmpty, !untimed.contains(there.hash) else { return nil }
-        let knew = synced.map { there.keeping($0.addresses, folders: Outline($0).folderNames) } ?? SavedCopy()
-        let out = Outline.replay(there, since: knew, onto: mine)
-        return out.hash == mine.hash ? nil : out
+    /// `mine` after what's `there` in the phone's own file, for one that this phone doesn't remember sending. It becomes this phone's
+    /// own edit again, of `others`, if that was there before it or is the same. What's only in `mine` is added (with `own`); a
+    /// removal isn't done again, because everything that this phone remembers is older than the file.
+    mutating func recall(_ there: SavedCopy, to mine: SavedCopy, own: Bool, _ others: SavedCopy?) -> SavedCopy? {
+        guard isUnknown(there) else { return nil }
+        let have = mine.addresses
+        let base = synced.map { s in s.keeping(s.addresses.reduce(into: [:]) { $0[$1.key] = min($1.value, have[$1.key] ?? 0) }, folders: Outline(mine).folderNames) }
+        var new = own ? Outline.replay(mine, since: base ?? SavedCopy(), onto: there) : there
+        new.modified = there.modified > 0 && new.hash == there.hash ? there.modified : max(synced?.modified ?? 0, lastSent, there.modified) + 1
+        if let others, others.modified < there.modified || others.modified == there.modified && others.hash == there.hash,
+           others.modified > synced?.modified ?? -1 { take(others, from: there.modified) }
+        seen = [:]
+        return new
     }
 
     private mutating func reserve(_ number: Int) { if number > lastSent { sent[number] = "" } }
@@ -132,14 +148,12 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     /// delivered are left out too, so that they come back with a newer list that has them.
     func agreed(with best: SavedCopy, _ copies: [DeviceCopy]) -> SavedCopy {
         guard let synced else { return SavedCopy() }
-        let news = copies.filter { $0.list.modified > synced.modified && !$0.own }.map { (had: seen[$0.device] ?? [:], has: $0.list.addresses) }
-        let own = copies.first { $0.own && $0.list.modified > synced.modified }?.list.addresses
+        let news = copies.filter { $0.list.modified > synced.modified }.map { (had: seen[$0.device] ?? [:], has: $0.list.addresses) }
         let there = best.addresses
         var keep = synced.addresses
         for (url, n) in keep where there[url] ?? 0 < n {
             let removed = news.filter { $0.has[url] ?? 0 < n }.map { ($0.had[url] ?? 0) - ($0.has[url] ?? 0) }.min() ?? 0
-            // Out of this phone's own newer file it went because it was removed, here or by a device that had it.
-            keep[url] = min(n, (there[url] ?? 0) + max(0, removed, own.map { n - ($0[url] ?? 0) } ?? 0))
+            keep[url] = min(n, (there[url] ?? 0) + max(0, removed))
         }
         for (url, out) in delivered { if let n = synced.addresses[url] { keep[url] = min(keep[url] ?? 0, n - out) } }
         return keep == synced.addresses ? synced : synced.keeping(keep, folders: Outline(best).folderNames)
@@ -177,12 +191,36 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     }
 }
 
+struct Shown: Codable, Sendable, Equatable { var modified: Int, hash: String }
+
+extension Elsewhere {
+    /// Whether a computer that shows `copy` now has another space under this name, or is back from a backup: its numbers only go up,
+    /// and a list that changed has a new one.
+    func isOther(_ copy: SavedCopy, on device: String) -> Bool {
+        guard let was = shown[device] else { return false }
+        return copy.modified < was.modified || copy.modified > 0 && copy.modified == was.modified && copy.hash != was.hash
+    }
+}
+
 /// One device's copy of a list.
 struct DeviceCopy {
     var device: String
     var list: SavedCopy
-    /// This phone's own file, with more in it than the phone remembers.
-    var own = false
+}
+
+extension DeviceTabs {
+    /// What this device has saved in a space. A computer can have two whose names differ only in case, if someone changed the name
+    /// in the settings file by hand. It puts what others send under either name into the first, so here they are one list.
+    func list(named name: String) -> SavedCopy? {
+        let all = spaces.filter { BrowserState.sameName($0.name, name) }.map { SavedCopy($0) }
+        guard var out = all.first else { return nil }
+        for x in all.dropFirst() {
+            let number = max(out.modified, x.modified)
+            if !x.isEmpty { out = Outline.replay(x, since: SavedCopy(), onto: out) }
+            out.modified = number
+        }
+        return out
+    }
 }
 
 /// Tabs and folders by what they are instead of where they are, so a change can be repeated on another tree.

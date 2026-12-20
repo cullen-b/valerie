@@ -101,7 +101,7 @@ extension BrowserState {
         // What was on its way here is now on its way there; back in the list it came from, it's simply there again.
         for id in Self.ids(in: [node]) where tabs[id]?.leaving == nil {
             let url = tabs[id]?.pinnedURL ?? tabs[id]?.url ?? ""
-            let older = leaving.filter { $0.url == url && $0.to?.lowercased() == from?.lowercased() && ($0.to == nil) == (from == nil) }
+            let older = leaving.filter { $0.url == url && Self.sameList($0.to, from) }
             func isHome(_ x: TabID) -> Bool {
                 guard let to else { return favorites.contains(x) }
                 return sharedSpace(named: to).map { Self.ids(in: spaces[$0].pinned + spaces[$0].kept).contains(x) } ?? false
@@ -162,13 +162,11 @@ extension BrowserState {
     }
 
     private static func count(_ url: String, on d: DeviceTabs, in list: String?) -> Int {
-        let s = d.spaces.first { $0.name.lowercased() == list?.lowercased() }
-        return SavedCopy(pinned: list == nil ? d.favorites : s?.tree ?? [], kept: s?.kept ?? []).addresses[url] ?? 0
+        (list.map { d.list(named: $0) ?? SavedCopy() } ?? SavedCopy(pinned: d.favorites)).addresses[url] ?? 0
     }
 
     private static func number(of list: String?, on d: DeviceTabs) -> Int? {
-        guard let list else { return d.favorites_modified }
-        return d.spaces.first { $0.name.lowercased() == list.lowercased() }?.modified
+        list.map { d.list(named: $0)?.modified } ?? d.favorites_modified
     }
 
     /// Before a sync: what you removed from the list it went to goes from the old one too.
@@ -179,7 +177,7 @@ extension BrowserState {
 
     /// The lists that what's gone from `list`, or went with it, had just left.
     func oldPlaces(outOf list: String?) -> [(space: String?, list: SavedCopy)] {
-        moved.filter { $0.to?.lowercased() == list?.lowercased() }.map { ($0.from, SavedCopy(kept: [.tab(title: "", url: $0.url, customTitle: nil)])) }
+        moved.filter { Self.sameList($0.to, list) }.map { ($0.from, SavedCopy(kept: [.tab(title: "", url: $0.url, customTitle: nil)])) }
     }
 
     /// After a sync: forgets the moves that every computer has heard of. That the tab isn't in a computer's old list only
