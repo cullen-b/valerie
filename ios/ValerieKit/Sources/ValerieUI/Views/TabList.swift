@@ -28,6 +28,13 @@ final class TabList: UICollectionView {
     private var pulledFrom: CGFloat?
     /// Where a drag would land now, and whether inside what's there.
     private var hovered: (IndexPath, Bool)?
+    /// The tiles that a drag is over, and whether it's in the free room after the last one.
+    private var overTiles: (section: ListSection, beside: Bool)? {
+        didSet { if overTiles?.section != oldValue?.section || overTiles?.beside != oldValue?.beside { placeSlots() } }
+    }
+    /// While you drag a tab: the free place after the last tile. Drawn over the list, so nothing in the list makes room for it.
+    private var slots: [ListSection: UIView & UIContentView] = [:]
+    private static let columns = 4, tileGap: CGFloat = 8
     private let pullToSync = UIRefreshControl()
     /// Two taps where there's nothing to tap.
     private lazy var onBlank = BeginsIf { [unowned self] in
@@ -96,6 +103,7 @@ final class TabList: UICollectionView {
 
     func show(space: Int, look: Theme) {
         guard browser.state.spaces.indices.contains(space) else { return }
+        defer { placeSlots() }
         let moved = space != self.space || look != self.look
         (self.space, self.look) = (space, look)
         pullToSync.tintColor = UIColor(look.fg).withAlphaComponent(0.6)
@@ -156,7 +164,7 @@ final class TabList: UICollectionView {
         UICollectionViewCompositionalLayout { [weak self] i, env in
             guard let self, let section = source.sectionIdentifier(for: i) else { return nil }
             if section == .favorites || section == .pinned {
-                let gap: CGFloat = 8, columns = 4
+                let gap = Self.tileGap, columns = Self.columns
                 let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(columns)), heightDimension: .fractionalHeight(1)))
                 let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(54)), repeatingSubitem: item, count: columns)
                 group.interItemSpacing = .fixed(gap)
@@ -317,17 +325,21 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     }
 
     func collectionView(_ view: UICollectionView, dropSessionDidUpdate session: UIDropSession, withDestinationIndexPath path: IndexPath?) -> UICollectionViewDropProposal {
-        let id = dragged(in: session), p = proposal(session, path, of: id)
+        let id = dragged(in: session), room = room(at: session.location(in: self), path), path = room ?? path
+        let p = proposal(session, path, of: id, inRoom: room != nil)
+        let section = path.flatMap { source.sectionIdentifier(for: $0.section) }
+        overTiles = p.operation == .cancel ? nil : section.flatMap { $0 == .favorites || $0 == .pinned ? ($0, room != nil) : nil }
         feelPlace(path, p, of: id)
         return p
     }
 
-    private func proposal(_ session: UIDropSession, _ path: IndexPath?, of id: TabID?) -> UICollectionViewDropProposal {
+    private func proposal(_ session: UIDropSession, _ path: IndexPath?, of id: TabID?, inRoom: Bool) -> UICollectionViewDropProposal {
         let how: UIDropOperation = id == nil ? .copy : .move
         guard let path, let section = source.sectionIdentifier(for: path.section) else { return UICollectionViewDropProposal(operation: how, intent: .unspecified) }
         if section == .pinZone || section == .keepZone { return UICollectionViewDropProposal(operation: how, intent: .insertIntoDestinationIndexPath) }
         // Folders are saved things: they have no place among the tiles or in Today.
         if let id, browser.state.tabs[id] == nil, section != .saved, !(section == .today && path.item == 0) { return UICollectionViewDropProposal(operation: .cancel) }
+        if inRoom { return UICollectionViewDropProposal(operation: how, intent: .unspecified) }
         if let r = row(at: path), r.folderOpen != nil, r.id != id, let cell = cellForItem(at: path) {
             // A tab goes into a folder unless you aim right above it, so the folder never slides away from under you.
             // Folders themselves mostly trade places, and only nest when held over the middle.
@@ -337,18 +349,58 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
         return UICollectionViewDropProposal(operation: how, intent: .insertAtDestinationIndexPath)
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if browser.dragging != nil { placeSlots() }
+    }
+
+    private func placeSlots() {
+        for section in [ListSection.favorites, .pinned] {
+            let over = overTiles?.section == section ? overTiles : nil
+            // Over a tile, the tiles themselves make room.
+            guard let id = browser.dragging, browser.state.tabs[id] != nil, browser.state.spaces[space].kind != .private, over?.beside != false,
+                  let last = lastTile(of: section), (last.item + 1) % Self.columns != 0, let f = layoutAttributesForItem(at: last)?.frame else {
+                slots.removeValue(forKey: section)?.removeFromSuperview()
+                continue
+            }
+            let content = UIHostingConfiguration { [look] in Slot(target: over != nil).environment(\.look, look) }.margins(.all, 0).minSize(width: 0, height: 0)
+            let v = slots[section] ?? content.makeContentView()
+            v.configuration = content
+            v.isUserInteractionEnabled = false
+            v.frame = f.offsetBy(dx: (f.width + Self.tileGap) * (mirrored ? -1 : 1), dy: 0)
+            if v.superview == nil { addSubview(v) }
+            slots[section] = v
+        }
+    }
+
+    private var mirrored: Bool { effectiveUserInterfaceLayoutDirection == .rightToLeft }
+
+    private func lastTile(of section: ListSection) -> IndexPath? {
+        guard let i = source.index(for: section), i < numberOfSections, numberOfItems(inSection: i) > 0 else { return nil }
+        return IndexPath(item: numberOfItems(inSection: i) - 1, section: i)
+    }
+
+    /// After the last tile there's no item, so the system names no place there, or one in another section. The last tile's place then.
+    private func room(at p: CGPoint, _ path: IndexPath?) -> IndexPath? {
+        [ListSection.favorites, .pinned].compactMap { lastTile(of: $0) }.first { last in
+            guard path?.section != last.section, let f = layoutAttributesForItem(at: last)?.frame else { return false }
+            return f.minY...f.maxY ~= p.y && (mirrored ? p.x < f.minX : p.x > f.maxX)
+        }
+    }
+
     func collectionView(_ view: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
-        let path = coordinator.destinationIndexPath ?? IndexPath(item: numberOfItems(inSection: numberOfSections - 1), section: numberOfSections - 1)
-        let into = coordinator.proposal.intent == .insertIntoDestinationIndexPath
+        let room = room(at: coordinator.session.location(in: self), coordinator.destinationIndexPath)
+        let path = room ?? coordinator.destinationIndexPath ?? IndexPath(item: numberOfItems(inSection: numberOfSections - 1), section: numberOfSections - 1)
+        let into = room == nil && coordinator.proposal.intent == .insertIntoDestinationIndexPath
         guard let item = coordinator.items.first?.dragItem, let id = item.localObject as? TabID else {
-            let place = landing(path, into: into, of: nil), space = space
+            let place = landing(path, into: into, atEnd: room != nil, of: nil), space = space
             return browser.take(coordinator.session.items.map(\.itemProvider)) { [browser] url in
                 let new = browser.open(url, in: space, activate: false)
                 browser.edit { place(&$0, new) }
             }
         }
         browser.leaveSplitIfDraggedOut(id)
-        let place = landing(path, into: into, of: id), target = into ? cellForItem(at: path) : nil
+        let place = landing(path, into: into, atEnd: room != nil, of: id), target = into ? cellForItem(at: path) : nil
         browser.move(id) { place(&$0, id) }
         browser.dragEnded()
         show(space: space, look: look)
@@ -369,21 +421,21 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
         hovered = (path, into)
     }
 
-    func collectionView(_ view: UICollectionView, dropSessionDidExit session: UIDropSession) { hovered = nil }
-    func collectionView(_ view: UICollectionView, dropSessionDidEnd session: UIDropSession) { hovered = nil }
+    func collectionView(_ view: UICollectionView, dropSessionDidExit session: UIDropSession) { (hovered, overTiles) = (nil, nil) }
+    func collectionView(_ view: UICollectionView, dropSessionDidEnd session: UIDropSession) { (hovered, overTiles) = (nil, nil) }
 
     private func path(of id: TabID) -> IndexPath? {
         source.indexPath(for: .tile(id)) ?? source.snapshot().itemIdentifiers.first { if case .row(let r) = $0 { r.id == id } else { false } }.flatMap { source.indexPath(for: $0) }
     }
 
     /// What dropping at a place in the list means, worked out before anything moves.
-    private func landing(_ path: IndexPath, into: Bool, of id: TabID?) -> (inout BrowserState, TabID) -> Void {
+    private func landing(_ path: IndexPath, into: Bool, atEnd: Bool, of id: TabID?) -> (inout BrowserState, TabID) -> Void {
         let section = source.sectionIdentifier(for: path.section) ?? .today, space = space
         if into, let folder = row(at: path) { return { $0.move($1, to: folder.section, in: space, folder: folder.id) } }
         // Dropping further down its own section means "after the row that moved up to make room".
         var before = path
         if let from = id.flatMap({ self.path(of: $0) }), from.section == path.section, from.item < path.item { before.item += 1 }
-        let other = self.id(at: before), saved = row(at: before)?.section ?? .kept, atTop = path.item <= 2, aboveToday = path.item == 0
+        let other = atEnd ? nil : self.id(at: before), saved = row(at: before)?.section ?? .kept, atTop = path.item <= 2, aboveToday = path.item == 0
         return { s, id in
             switch section {
             case .title, .pinZone: s.move(id, before: s.tiles(in: space).first, in: .pinned, space: space)
@@ -398,6 +450,21 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
 }
 
 // MARK: - Cells
+
+private struct Slot: View {
+    /// A drag would land here.
+    var target: Bool
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        Image(systemName: "pin").font(.system(size: 16, weight: .semibold)).foregroundStyle(target ? look.accentText : look.dim)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { if target { shape.fill(look.active) } }
+            .overlay(shape.strokeBorder(target ? look.accentText : look.dim.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: target ? [] : [5, 4])))
+            .accessibilityHidden(true)
+    }
+}
 
 private struct ListCell: View {
     var item: ListItem

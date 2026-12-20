@@ -93,6 +93,26 @@ import XCTest
         shot("pinned")
     }
 
+    /// The room beside the last tile pins too, next to it and at the end of the row. Work has two tiles.
+    func testPinInTheRoomBesideTheTiles() throws {
+        for (profile, x) in [("beside", 1.6), ("rowend", 2.7)] {
+            try launch(profile, open: tabs, space: "Work")
+            settle(1.5)
+            openTabs()
+            let last = app.buttons["crates.io"], bravo = row("bravo")
+            wait(last)
+            wait(bravo)
+            settle(0.8)
+            carry(bravo, to: last.at(x, 0.5))
+            until("bravo isn’t a tile after the last one (\(profile))") { abs(bravo.frame.midY - last.frame.midY) < 2 && bravo.frame.minX > last.frame.maxX && abs(bravo.frame.width - last.frame.width) < 2 }
+            shot("pinned-\(profile)")
+            // A tile that's dropped there goes to the end and stays pinned.
+            let first = app.buttons["Rust"]
+            carry(first, to: bravo.at(1.6, 0.5))
+            until("the first tile isn’t the last (\(profile))") { abs(first.frame.midY - last.frame.midY) < 2 && first.frame.minX > bravo.frame.maxX }
+        }
+    }
+
     /// Taking a kept tab or a whole folder out can be undone. Undo stays longer here: on iOS 27 the test tool waits a minute
     /// around each menu.
     func testUndoRemoving() throws {
