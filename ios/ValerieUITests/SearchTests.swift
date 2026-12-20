@@ -219,7 +219,8 @@ import XCTest
             settle(0.5)
             field.typeText("garden kyoto")
             settle(1.5)
-            point(app.windows.firstMatch.frame.midX, 4).tap()
+            app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 3, dy: 300)).tap()
+            until("the field is still open") { !self.field.exists }
             settle(0.8)
             app.terminate()
         }
