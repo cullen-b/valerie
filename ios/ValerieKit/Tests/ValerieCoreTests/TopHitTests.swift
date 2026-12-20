@@ -62,9 +62,9 @@ import Testing
         #expect(t.savedName == "Mine")
     }
 
-    @Test func pasteAndSpeakAreOneSettingAway() {
-        #expect(!AppConfig.standard.mobile.pasteAndSpeak)
-        #expect(AppConfig(yaml: "mobile: {space: {paste_and_speak: true}}").mobile.pasteAndSpeak)
+    @Test func startPageButtonsAreOneSettingAway() {
+        #expect(!AppConfig.standard.mobile.spaceButtons)
+        #expect(AppConfig(yaml: "mobile: {space: {buttons: true}}").mobile.spaceButtons)
     }
 
     /// What a phone with a long history does on every key.

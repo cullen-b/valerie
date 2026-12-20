@@ -155,7 +155,10 @@ import XCTest
         until("Undo didn't take it out") { save.label == "Save to Mobile" }
         save.tap()
         until("not saved again") { save.label == "Remove from Mobile" }
-        app.buttons["Mobile space"].firstMatch.tap()
+        // The bar's button, or the space's icon in an iPhone Duo's strip: tapped in the space itself, each goes to its start page.
+        let ways = [bar.buttons["Mobile space"].firstMatch, bar.buttons["Mobile"].firstMatch]
+        until("no way to the start page") { ways.contains { $0.exists } }
+        ways.first { $0.exists }?.tap()
         until("its tile isn't there") { names.last?.contains("Example") == true }
         settle()
         shot("saved-tile")

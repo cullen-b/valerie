@@ -34,7 +34,7 @@ public struct MobileConfig: Sendable, Equatable {
     public var spacePosition = Position.first
     public var spaceArchiveAfterHours = 6.0
     public var spaceSites: [String] = []
-    public var pasteAndSpeak = false
+    public var spaceButtons = false
     public var bar = Bar.auto
     public var hideBarOnScroll = true
     public var saveButton = true
@@ -147,7 +147,7 @@ public struct AppConfig: Sendable, Equatable {
         m.spacePosition = pick(["mobile", "space", "position"]) { $0.string.flatMap(MobileConfig.Position.init) } ?? m.spacePosition
         m.spaceArchiveAfterHours = max(0, pick(["mobile", "space", "archive_after_hours"], \.double) ?? m.spaceArchiveAfterHours)
         m.spaceSites = pick(["mobile", "space", "sites"], \.strings) ?? []
-        m.pasteAndSpeak = pick(["mobile", "space", "paste_and_speak"], \.bool) ?? m.pasteAndSpeak
+        m.spaceButtons = pick(["mobile", "space", "buttons"], \.bool) ?? m.spaceButtons
         m.bar = pick(["mobile", "bar", "position"]) { $0.string.flatMap(MobileConfig.Bar.init) } ?? m.bar
         m.hideBarOnScroll = pick(["mobile", "bar", "hide_on_scroll"], \.bool) ?? m.hideBarOnScroll
         m.saveButton = pick(["mobile", "bar", "save_button"], \.bool) ?? m.saveButton

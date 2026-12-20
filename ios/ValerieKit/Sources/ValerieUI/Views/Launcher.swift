@@ -62,10 +62,10 @@ struct Launcher: View {
                     }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("launcher")) } action: { grid = $0 }
                     .padding(.horizontal, 20)
-                    let buttons = browser.config.mobile.pasteAndSpeak || DataScannerViewController.isSupported
+                    let buttons = browser.config.mobile.spaceButtons
                     if buttons || covered == 0 {
                         VStack(spacing: 10) {
-                            if buttons { QuickActions(all: browser.config.mobile.pasteAndSpeak) }
+                            if buttons { QuickActions() }
                             // Where the bar at the bottom isn't the search field, the page has its own, in reach of your thumb.
                             if covered == 0 { SearchField() }
                         }
@@ -304,8 +304,6 @@ extension Browser {
 }
 
 private struct QuickActions: View {
-    /// Paste and Speak too, not only Scan.
-    var all: Bool
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
@@ -314,14 +312,12 @@ private struct QuickActions: View {
             if DataScannerViewController.isSupported {
                 action("Scan", "qrcode.viewfinder", "Scan a QR code") { browser.sheet = .scanner }
             }
-            if all {
-                // The system's own paste button, so there's no "allow paste" question.
-                PasteButton(payloadType: String.self) { texts in
-                    if let t = texts.first?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { Task { browser.go(String(t.prefix(2000)), newTab: true) } }
-                }
-                .buttonBorderShape(.capsule).controlSize(.large).tint(look.pasteTint).labelStyle(.titleAndIcon).frame(maxWidth: .infinity)
-                action("Speak", "mic", "Search by voice") { browser.sheet = .voice }
+            // The system's own paste button, so there's no "allow paste" question.
+            PasteButton(payloadType: String.self) { texts in
+                if let t = texts.first?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { Task { browser.go(String(t.prefix(2000)), newTab: true) } }
             }
+            .buttonBorderShape(.capsule).controlSize(.large).tint(look.pasteTint).labelStyle(.titleAndIcon).frame(maxWidth: .infinity)
+            action("Speak", "mic", "Search by voice") { browser.sheet = .voice }
         }
     }
 
