@@ -54,6 +54,17 @@ public struct MobileConfig: Sendable, Equatable {
     public var privateButton = false
     public var swipeCloses = true
     public var swipeKeeps = true
+    /// What two quick taps on a link do, and one tap with two fingers.
+    public enum LinkTap: String, Sendable {
+        case backgroundTab = "background_tab", newTab = "new_tab", off
+        // YAML reads a bare `off` as false.
+        init?(_ y: YAMLValue) {
+            guard let tap = y.bool.map({ $0 ? .backgroundTab : .off }) ?? y.string.flatMap({ LinkTap(rawValue: $0) }) else { return nil }
+            self = tap
+        }
+    }
+    public var doubleTapLink = LinkTap.backgroundTab
+    public var twoFingerTapLink = LinkTap.backgroundTab
     public var haptics = HapticLevel.full
     public var liveTabs = 4
     public var fromOtherDevices = true
@@ -182,6 +193,8 @@ public struct AppConfig: Sendable, Equatable {
         m.tabCloseButtons = pick(["mobile", "tab_close_buttons"], \.bool) ?? m.tabCloseButtons
         m.swipeCloses = pick(["mobile", "swipe_closes"], \.bool) ?? m.swipeCloses
         m.swipeKeeps = pick(["mobile", "swipe_keeps"], \.bool) ?? m.swipeKeeps
+        m.doubleTapLink = pick(["mobile", "double_tap_link"], MobileConfig.LinkTap.init) ?? m.doubleTapLink
+        m.twoFingerTapLink = pick(["mobile", "two_finger_tap_link"], MobileConfig.LinkTap.init) ?? m.twoFingerTapLink
         m.haptics = pick(["mobile", "haptics"], HapticLevel.init) ?? m.haptics
         m.liveTabs = min(20, max(1, Int(pick(["mobile", "live_tabs"], \.double) ?? Double(m.liveTabs))))
         m.fromOtherDevices = pick(["mobile", "from_other_devices"], \.bool) ?? m.fromOtherDevices

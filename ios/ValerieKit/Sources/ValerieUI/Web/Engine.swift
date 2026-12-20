@@ -5,6 +5,7 @@ import WebKit
 
 /// What every page shares: a data store per profile, the blocking rules and the web view settings.
 final class Engine {
+    let taps = LinkTaps()
     private(set) var rules: WKContentRuleList?
     private var stores: [String: WKWebsiteDataStore] = [:]
     private var privateStore: WKWebsiteDataStore?

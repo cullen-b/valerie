@@ -122,6 +122,8 @@ enum Defaults {
       sidebar_save_button: false
       hidden_sidebar_opens: sidebar
       clock_in_sidebar: true
+      double_tap_link: background_tab
+      two_finger_tap_link: background_tab
       haptics: full
       live_tabs: 4
       from_other_devices: true

@@ -110,6 +110,10 @@ pub struct MobileConfig {
     pub sidebar_save_button: bool,
     pub hidden_sidebar_opens: String,
     pub clock_in_sidebar: bool,
+    #[serde(deserialize_with = "link_tap")]
+    pub double_tap_link: String,
+    #[serde(deserialize_with = "link_tap")]
+    pub two_finger_tap_link: String,
     #[serde(deserialize_with = "haptics_level")]
     pub haptics: String,
     pub live_tabs: u32,
@@ -1408,6 +1412,15 @@ fn default_tool_sets() -> Vec<String> {
 
 fn title_scroll_mode<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
     network_log_mode(d)
+}
+
+/// The phone reads a bare `off` as false, so false is `off` here too.
+fn link_tap<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    Ok(match network_log_mode(d)?.as_str() {
+        "always" => "background_tab".into(),
+        "never" => "off".into(),
+        s => s.into(),
+    })
 }
 
 /// `mobile.haptics` was true or false before it had levels.

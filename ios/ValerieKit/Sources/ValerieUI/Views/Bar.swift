@@ -170,6 +170,7 @@ struct SiteName: View {
 
 struct TabCount: View {
     var height: CGFloat = 52
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
@@ -179,6 +180,10 @@ struct TabCount: View {
             Text(verbatim: "\(n)").font(.system(size: 13, weight: .bold, design: .rounded)).monospacedDigit().contentTransition(.numericText())
                 .padding(.horizontal, 5).frame(minWidth: 24, minHeight: 24)
                 .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(look.text, lineWidth: 1.8))
+                .keyframeAnimator(initialValue: 1.0, trigger: browser.tabsOpenedBehind) { $0.scaleEffect(reduceMotion ? 1 : $1) } keyframes: { _ in
+                    SpringKeyframe(1.28, duration: 0.14)
+                    SpringKeyframe(1, duration: 0.3)
+                }
                 .target(52, height)
         }
         .contextMenu {

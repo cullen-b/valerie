@@ -233,6 +233,7 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
 | The grip at the screen's edge, sidebar hidden | Pulls the sidebar in | The page's forward swipe, only along the grip's 96 points |
 | The sidebar's inner edge, sidebar shown | Pushes it away | The page's swipe there: the sidebar is in front |
 | The page | Scrolls and swipes whatever the site made; pulling down at the top reloads. It never changes space | Valerie |
+| A link, two quick taps or one with two fingers | Opens it in a tab behind the page, right after this one | WebKit's zoom, only on a link. One tap never waits |
 | The controls, along them (sideways on the bar, up or down on a Duo) | The next or previous space | Their buttons, once the finger moves |
 | The controls, toward the page | Pulls out the tabs, or the sidebar of an open Duo | The same |
 | The row of spaces under the tabs | Sideways the next or previous space, down closes the sheet | Its buttons |
@@ -245,6 +246,12 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
 - **Changing space takes a clear move**: 92 points, or a flick of at least 31, in a direction that's mostly along the controls.
   Blank space in the tab list takes that swipe too: below the tabs, the space's name and the line above the open tabs. A tab, a tile or a
   folder never does. `mobile.space_swipe: controls` leaves it to the controls, `anywhere` adds New Tab and the start pages.
+- **Two taps on a link** (`mobile.double_tap_link`, `mobile.two_finger_tap_link`: `background_tab`, `new_tab` or `off`) never hold
+  up one tap. The first goes to the page at once; when a second lands within 0.3 seconds and 40 points, `LinkTaps` takes back what
+  the first one did (it stops the load, or goes back) and opens the link behind the page. Links to a place on the same page,
+  `javascript:`, `mailto:`, `tel:` and downloads stay as they are, and so do buttons and text. It can't take back what else a site's
+  script did on the first tap, or an address that a site replaced instead of adding one. A page that's open gets a setting that was
+  off after it's opened again.
 - **A long swipe on a tab** acts from 60% of the way between your finger and the edge of the screen, at least 48 points and at
   most 42% of the row (`RowSwipe`). So it works from anywhere on the row. The button changes and there's a tap under your finger
   at that point; going back over it calls it off. A flick (900 points a second) acts too, and a slow short swipe only shows

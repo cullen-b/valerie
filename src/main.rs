@@ -195,6 +195,11 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["right", "left"].contains(&c.mobile.sidebar_side.as_str()) {
                 problems.push(format!("mobile: sidebar_side is {:?}; use right or left", c.mobile.sidebar_side));
             }
+            for (name, v) in [("double_tap_link", &c.mobile.double_tap_link), ("two_finger_tap_link", &c.mobile.two_finger_tap_link)] {
+                if !["background_tab", "new_tab", "off"].contains(&v.as_str()) {
+                    problems.push(format!("mobile: {name} is {v:?}; use background_tab, new_tab or off"));
+                }
+            }
             if !["full", "light", "off"].contains(&c.mobile.haptics.as_str()) {
                 problems.push(format!("mobile: haptics is {:?}; use full, light or off", c.mobile.haptics));
             }

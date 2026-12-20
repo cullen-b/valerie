@@ -88,6 +88,7 @@ struct PageProblem: Equatable {
         setRules()
         watch()
         swipes = PageSwipes(self)
+        browser.engine.taps.watch(self)
     }
 
     private func watch() {
@@ -104,7 +105,10 @@ struct PageProblem: Equatable {
         on(\.themeColor) { $1.underPageBackgroundColor = $1.themeColor.flatMap { $0.cgColor.alpha > 0.9 ? $0 : nil } }
         on(\.underPageBackgroundColor) { p, web in if let c = web.underPageBackgroundColor, c != p.tone { p.tone = c } }
         on(\.title) { p, _ in p.report() }
-        on(\.url) { p, _ in p.report() }
+        on(\.url) { p, _ in
+            p.report()
+            p.browser?.engine.taps.moved(p)
+        }
         watching.append(web.scrollView.observe(\.contentOffset) { [weak self] s, _ in
             MainActor.assumeIsolated { self?.scroll(s) }
         })
@@ -238,7 +242,7 @@ struct PageProblem: Equatable {
 extension Page: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
-        guard let browser, let url = action.request.url else { return decisionHandler(.cancel, preferences) }
+        guard let browser, let url = action.request.url, browser.engine.taps.allows(self, action) else { return decisionHandler(.cancel, preferences) }
         if browser.state.tabs[id]?.desktopSite == true { preferences.preferredContentMode = .desktop }
         if action.shouldPerformDownload { return decisionHandler(.download, preferences) }
         let scheme = url.scheme?.lowercased() ?? ""
@@ -347,7 +351,9 @@ extension Page: WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        browser?.openWindow(from: id, configuration: configuration, url: action.request.url?.absoluteString ?? "about:blank")
+        guard let browser, browser.engine.taps.allowsWindow(self, action) else { return nil }
+        defer { browser.engine.taps.openedWindow(self) }
+        return browser.openWindow(from: id, configuration: configuration, url: action.request.url?.absoluteString ?? "about:blank")
     }
 
     func webViewDidClose(_ webView: WKWebView) { browser?.close(id, quietly: true) }

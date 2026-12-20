@@ -66,6 +66,8 @@ import WebKit
 
     @ObservationIgnored let store: Store
     @ObservationIgnored let engine = Engine()
+    /// Goes up with each link that opens behind the page, so that the tab count can show it.
+    var tabsOpenedBehind = 0
     @ObservationIgnored let icons: IconStore
     @ObservationIgnored let pictures: PictureStore
     @ObservationIgnored private(set) var sync: SyncController!

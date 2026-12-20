@@ -1426,6 +1426,9 @@ mobile:
                            # forward and reload, so pages get more room; with the sidebar hidden, the controls are at the bottom.
                            # true | false (false keeps clock and controls in a strip at the side, as sidebar_side: left and
                            # bar.position: beside always do)
+  double_tap_link: background_tab # what two quick taps on a link do. One tap opens it as always, without waiting for a second.
+                           # one of: background_tab (open it behind the page you're on) | new_tab (open it and switch) | off
+  two_finger_tap_link: background_tab # what a tap with two fingers on a link does. one of: background_tab | new_tab | off
   haptics: full            # small taps you feel as you use the app. one of: full | light (only when something is saved, finished or
                            # failed, and at the point of a swipe where letting go does it) | off. true means full, false means off
   live_tabs: 4             # how many pages stay loaded at once, from 1 to 20; older ones come back where you left them
