@@ -64,7 +64,7 @@ struct SettingsView: View {
                 Section {
                     Button("Clear History and Website Data", role: .destructive) { clearing = true }
                 } footer: {
-                    Text(verbatim: "Valerie \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
+                    Text(verbatim: "Valerie \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))")
                 }
                 .listRowBackground(look.tile)
             }
