@@ -21,6 +21,8 @@ public struct RootView: View {
         .background { OtherKeys() }
         .tour(browser)
         .overlay { CommandBarLayer() }
+        // Nothing behind the first run can be reached, by VoiceOver either.
+        .accessibilityHidden(!browser.device.welcomed)
         .overlay { if !browser.device.welcomed { Welcome().transition(.opacity) } }
         .environment(browser)
         .environment(\.look, look)

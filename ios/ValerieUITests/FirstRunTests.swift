@@ -7,18 +7,26 @@ import XCTest
     /// In the shape of GitHub's own tokens, because Valerie sends nothing else there.
     private func token(_ name: String) -> String { "github_pat_" + name + String(repeating: "_", count: 40) }
 
-    /// The button you can see: the system's menus have a Settings and a Paste of their own, which are nowhere on the screen,
-    /// and the form behind GitHub's page has one too. The one in front comes last.
-    private func seen(_ label: String) -> XCUIElement {
+    /// The buttons on the screen: the system's menus have a Settings and a Paste of their own, which are nowhere on it.
+    private func seen(_ label: String) -> [XCUIElement] {
         let screen = app.windows.firstMatch.frame
-        return app.buttons.matching(identifier: label).allElementsBoundByIndex.last { $0.frame.width > 1 && screen.contains($0.frame) } ?? app.buttons[label].firstMatch
+        return app.buttons.matching(identifier: label).allElementsBoundByIndex.filter { $0.frame.width > 1 && screen.contains($0.frame) }
     }
 
+    /// Their order doesn't say which one is in front, so there may only be one.
     private func paste(_ text: String) {
         UIPasteboard.general.string = text
         wait(app.buttons["Paste"].firstMatch)
-        until("Paste never turned on") { self.seen("Paste").isEnabled }
-        seen("Paste").tap()
+        until("Paste never turned on") { self.seen("Paste").first?.isEnabled == true }
+        check(seen("Paste").count == 1, "a Paste button behind this one can be reached too")
+        seen("Paste")[0].tap()
+    }
+
+    /// The form behind GitHub's page has a Paste button too: this one is in the row of Next step.
+    private func pasteInGuide() {
+        let row = app.buttons["Next step"].frame.midY
+        until("no Paste button beside the steps") { self.seen("Paste").contains { abs($0.frame.midY - row) < 12 } }
+        seen("Paste").first { abs($0.frame.midY - row) < 12 }?.tap()
     }
 
     private func begin(_ profile: String) throws {
@@ -29,6 +37,7 @@ import XCTest
         wait(app.buttons["Sync Through GitHub"], 40)
         app.buttons["Sync Through GitHub"].tap()
         wait(app.buttons["Open GitHub"])
+        check(!app.buttons["tabs"].exists && !toggle.exists, "the app behind the first run can be reached")
     }
 
     private func says(_ words: String) { wait(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch) }
@@ -144,12 +153,12 @@ import XCTest
         wait(web.buttons["Copy token"])
         shows("Copy the new token")
         UIPasteboard.general.string = "something else"
-        seen("Paste").tap()
+        pasteInGuide()
         shows("isn’t a GitHub token")
         web.buttons["Copy token"].tap()
         wait(web.buttons["Copied!"])
         shot("guide-4-copy")
-        seen("Paste").tap()
+        pasteInGuide()
         wait(app.secureTextFields["Passphrase"])
         check(!UIPasteboard.general.hasStrings, "the token is still on the clipboard")
     }
@@ -173,7 +182,8 @@ import XCTest
 
     private func openSettings() {
         openTabs()
-        seen("Settings").tap()
+        wait(app.buttons["Settings"].firstMatch)
+        seen("Settings").last?.tap()
         wait(app.navigationBars["Settings"])
         // With sync on there's more above it than fits.
         if !app.buttons["Take the Tour"].waitForExistence(timeout: 2) { app.collectionViews.containing(.button, identifier: "Sync Now").firstMatch.swipeUp() }
