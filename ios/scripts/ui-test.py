@@ -80,14 +80,28 @@ def patch_of(files):
         return git("diff", "--cached", "--binary", "HEAD", env=env).stdout
 
 
+def held():
+    """Ids of the requests that a running batch holds."""
+    ids = set()
+    for lane in ("", "-core"):
+        try:
+            now = json.loads((HOME / f"running{lane}.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if alive(now["pid"]):
+            ids |= set(now.get("ids", []))
+    return ids
+
+
 def pending():
-    found = []
+    found, busy = [], held()
     for f in sorted(QUEUE.glob("*/request.json")):
         if (f.parent / "result.json").exists():
             continue
         request = json.loads(f.read_text())
-        if not alive(request["pid"]):  # whoever asked is gone
-            shutil.rmtree(f.parent, ignore_errors=True)
+        if not alive(request["pid"]):  # whoever asked is gone; a running batch still writes into its folder
+            if request["id"] not in busy:
+                shutil.rmtree(f.parent, ignore_errors=True)
             continue
         found.append(request | {"folder": f.parent, "patch": (f.parent / "patch").read_bytes()})
     return found
@@ -241,6 +255,7 @@ def report(r, requests, base, stamp, found, bad, blame):
 
 
 def answer(r, code, text):
+    r["folder"].mkdir(parents=True, exist_ok=True)  # in case its asker gave up and the folder went
     tmp = r["folder"] / "result.tmp"
     tmp.write_text(json.dumps({"code": code, "text": text}))
     tmp.rename(r["folder"] / "result.json")
