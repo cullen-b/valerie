@@ -172,6 +172,8 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 - **Pages reach every edge of the screen** (`mobile.edge_to_edge`). The web view has the whole screen, and the system insets
   what's in it, so text stays clear of the clock, the camera and the home indicator while the page's background runs on
   behind them. Behind the clock is a band in the page's own color, and the clock turns dark or light to match it.
+  Pages that ask for the whole screen (`viewport-fit=cover`) keep clear of its edges themselves, so `PageHost` tells WebKit what
+  is covered already at the top and the sides (`obscuredContentInsets`, iOS 26). Otherwise they would leave that room free twice.
 - **An upright iPhone and an iPad** have one bar, centered at the bottom: the space, the page, the save button and the tabs.
 - **An iPhone Duo** has the controls in the strip at the side with its clock and camera, closed and open, with the sidebar shown
   or hidden. `UIView.LayoutRegion.bar(onEdge:extent:)` (iOS 27.1) says where in that strip an app may put a bar. What doesn't

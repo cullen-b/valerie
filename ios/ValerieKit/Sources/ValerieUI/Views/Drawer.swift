@@ -174,6 +174,8 @@ struct SpaceSwitcher: View {
 /// Every space's icon, for a row or a column of them: tap to go, drag tabs onto them, drag them into your own order.
 struct SpaceIcons: View {
     var size: CGSize
+    /// How big the circle on the space you're in is.
+    var mark: CGFloat = 38
     /// Tapping the space you're in goes to its start page.
     var goesHome = false
     @Environment(Browser.self) private var browser
@@ -191,9 +193,9 @@ struct SpaceIcons: View {
         Button { if goesHome, here, browser.drawerOpen == false { browser.home() } else { browser.go(toSpace: i) } } label: {
             SpaceIcon(icon: browser.icon(at: i), name: s.name, size: 17)
                 .foregroundStyle(here ? look.accentText : look.dim)
-                .frame(width: 38, height: min(38, size.height - 2))
-                .background(here ? look.active : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .overlay { if over == i { RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(look.accentText, lineWidth: 2) } }
+                .frame(width: mark, height: mark)
+                .background(here ? look.active : .clear, in: Circle())
+                .overlay { if over == i { Circle().strokeBorder(look.accentText, lineWidth: 2) } }
                 .scaleEffect(over == i ? 1.12 : 1)
                 .target(size.width, size.height)
         }

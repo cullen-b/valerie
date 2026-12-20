@@ -87,6 +87,15 @@ struct LayoutTests {
         #expect(StripPlan(height: 490, spaces: 12).height <= 490)
     }
 
+    @Test func theMarkOnASpaceFitsTheRoundEnd() {
+        // A circle inside the group's half circle: both have one middle, so the edge between them is as wide everywhere.
+        let round = StageLayout.barThickness / 2
+        #expect(StripPlan.space / 2 + StripPlan.inset == round)
+        // A closed iPhone Duo has room for five spaces with back, reload, save, search and the tabs.
+        let five = StripPlan(height: 480, spaces: 5)
+        #expect(five.allSpaces && five.reload && five.height <= 480)
+    }
+
     @Test(arguments: [StageLayout.Edge.trailing, .leading]) func theSidebarButtonNeverMovesAndThePageResizesOnce(_ side: StageLayout.Edge) {
         for size in [CGSize(width: 1210, height: 834), CGSize(width: 951, height: 669), CGSize(width: 669, height: 951)] {
             func at(_ f: CGFloat, sliding: Bool = false) -> StageLayout {

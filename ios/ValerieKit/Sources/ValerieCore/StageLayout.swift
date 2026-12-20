@@ -170,14 +170,16 @@ public struct StageLayout: Equatable, Sendable {
 /// What fits in the strip at the side of an iPhone Duo. The rest is one tap further away: in the page's menu, the space's
 /// menu and the tab list.
 public struct StripPlan: Equatable, Sendable {
-    public static let item: CGFloat = 46, space: CGFloat = 40, gap: CGFloat = 10
+    public static let item: CGFloat = 46, gap: CGFloat = 10
+    /// The mark on the space you're in fits the round end of its group: the same distance from it all around.
+    public static let inset: CGFloat = 5, space: CGFloat = StageLayout.barThickness - 2 * inset
     public private(set) var forward = true, newTab = true, allSpaces = true, reload = true
     public private(set) var height: CGFloat = 0
 
     public init(height room: CGFloat, spaces: Int, save: Bool = true) {
         func need() -> CGFloat {
             let page = 1 + (forward ? 1 : 0) + (reload ? 1 : 0) + (save ? 1 : 0), tabs = 2 + (newTab ? 1 : 0)
-            return CGFloat(page + tabs) * Self.item + (allSpaces ? CGFloat(spaces) * Self.space + 6 : Self.item) + 2 * Self.gap
+            return CGFloat(page + tabs) * Self.item + (allSpaces ? CGFloat(spaces) * Self.space + 2 * Self.inset : Self.item) + 2 * Self.gap
         }
         height = need()
         for drop in [\StripPlan.forward, \.newTab, \.allSpaces, \.reload] as [WritableKeyPath<StripPlan, Bool>] where height > room {

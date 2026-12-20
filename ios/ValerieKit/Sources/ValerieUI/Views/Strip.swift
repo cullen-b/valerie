@@ -27,7 +27,7 @@ struct Strip: View {
             Spacer(minLength: StripPlan.gap)
             Group {
                 if plan.allSpaces {
-                    SpaceIcons(size: CGSize(width: 52, height: StripPlan.space), goesHome: true).padding(.vertical, 3)
+                    SpaceIcons(size: CGSize(width: 52, height: StripPlan.space), mark: StripPlan.space, goesHome: true).padding(.vertical, StripPlan.inset)
                 } else {
                     SpaceButton(height: StripPlan.item)
                 }
@@ -83,7 +83,7 @@ struct Strip: View {
     private struct Grouped: ViewModifier {
         @Environment(\.look) private var look
         func body(content: Content) -> some View {
-            let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+            let shape = Capsule(style: .circular)
             VStack(spacing: 0) { content }.frame(width: 52).clipShape(shape).glass(shape, look: look)
         }
     }

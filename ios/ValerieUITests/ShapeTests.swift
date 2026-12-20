@@ -4,6 +4,8 @@ import XCTest
 @MainActor final class ShapeTests: Walk {
     private let tabs = ["https://alpha.example.com/", "https://bravo.example.com/", "https://charlie.example.com/"]
     private let linkPage = "data:text/html," + ("<meta name=viewport content='width=device-width'><body style='font:28px system-ui;padding:80px 24px;background:#fff'><a href='https://www.iana.org/help/example-domains'>A link to carry</a><p>" + String(repeating: "Words to read. ", count: 60) + "</p>").addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+    /// Asks for the whole screen and keeps clear of its edges by itself, as Google does.
+    private let coverPage = "data:text/html," + ("<meta name=viewport content='width=device-width,viewport-fit=cover'><style>body{margin:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);font:17px system-ui;background:#203050;color:#fff}button,input{box-sizing:border-box;width:100%;height:50px;font:17px system-ui;border:0;border-radius:0;background:#c33;color:#fff}div{position:fixed;left:0;right:0;bottom:env(safe-area-inset-bottom);height:50px}input{background:#383}</style><button>Wide</button><p>" + String(repeating: "Words to read. ", count: 200) + "</p><div><input aria-label=Reply placeholder=Reply></div>").addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
     private var window: CGRect { app.windows.firstMatch.frame }
     /// An iPhone Duo's controls stand at the side.
     private var strip: Bool { bar.exists && bar.frame.height > bar.frame.width }
@@ -186,7 +188,7 @@ import XCTest
         until("a flick didn’t close it") { !self.row("charlie").exists }
         go("delta", from: r.midX, by: 70, speed: 2500, hold: 0)
         until("a flick didn’t keep it") { self.row("delta").exists && self.row("delta").frame.maxY <= today.frame.minY + 4 }
-        go("echo", from: r.midX, by: -60, speed: 200, hold: 0.2)
+        go("echo", from: right - 60, by: -60, speed: 200, hold: 0.2)
         check(row("echo").exists && app.buttons["swipe-close"].exists, "a slow short drag should only show the button")
     }
 
@@ -252,6 +254,44 @@ import XCTest
         } else {
             XCTAssertEqual(bar.frame.midX, window.midX, accuracy: 1)
             check(bar.frame.maxY < window.height - 8 && bar.frame.minY > window.height - 110, "the bar isn’t at the bottom: \(bar.frame)")
+        }
+    }
+
+    /// A page that looks after the edges itself gets all the room up to the controls, and leaves none of it free twice.
+    func testPagesUseAllTheRoom() throws {
+        try launch("room", open: [coverPage])
+        let wide = app.webViews.buttons["Wide"], reply = app.webViews.textFields["Reply"]
+        wait(wide, 40)
+        settle(1.5)
+        if toggle.exists, sidebarShown { toggle.tap(); settle(1.5) }
+        shot("room")
+        let right = strip ? bar.frame.minX : window.maxX, w = wide.frame
+        check(w.minX < 1 && w.maxX <= right + 1 && w.maxX >= right - 12, "the page is \(w.minX) to \(w.maxX) wide, the controls start at \(right)")
+        check(w.minY < 70, "the page starts at \(w.minY)")
+        let low = strip ? window.maxY : bar.frame.minY
+        check(reply.frame.maxY <= low + 1 && reply.frame.maxY >= low - 44, "what the page keeps at the bottom ends at \(reply.frame.maxY) of \(low)")
+        reply.tap()
+        settle(1.5)
+        let keys = app.keyboards.firstMatch
+        shot("room-typing")
+        if keys.exists, keys.frame.height > 100 { check(reply.frame.maxY <= keys.frame.minY + 1, "the keyboard at \(keys.frame.minY) covers the field, which ends at \(reply.frame.maxY)") }
+        // The keyboard's own toolbar floats above it.
+        let done = app.buttons["Done"].firstMatch
+        if done.exists { check(reply.frame.maxY <= done.frame.minY + 8, "the toolbar at \(done.frame.minY) covers the field, which ends at \(reply.frame.maxY)") } else { print("no toolbar over the keyboard") }
+    }
+
+    /// The mark on the space you're in: first, in the middle and last.
+    func testSpaceMark() throws {
+        try launch("mark", space: "Mobile")
+        settle(1.5)
+        if !strip { openTabs() }
+        for name in ["Mobile", "Work", "Reading"] {
+            let b = (strip ? bar : app).buttons[name].firstMatch
+            guard b.exists else { continue }
+            b.tap()
+            until("\(name) isn’t marked") { b.isSelected }
+            settle(0.7)
+            shot("mark-" + name)
         }
     }
 

@@ -53,6 +53,22 @@ final class HostController: UIViewController {
         // `covered` already counts the home indicator, so only the rest is added.
         let want = max(0, covered - (view.window == nil ? 0 : view.safeAreaInsets.bottom - additionalSafeAreaInsets.bottom))
         if abs(additionalSafeAreaInsets.bottom - want) > 0.5 { additionalSafeAreaInsets.bottom = want }
+        keepClear()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        keepClear()
+    }
+
+    /// Pages are laid out clear of the clock and of the controls at the side, and are told that nothing is left to avoid there.
+    /// Without this, one that asks for the whole screen (`viewport-fit=cover`, as Google does) leaves that room free a second time.
+    private func keepClear() {
+        guard #available(iOS 26.0, *), let web else { return }
+        var taken = view.safeAreaInsets
+        // The bottom isn't counted twice, and with it WebKit puts a field there behind the keyboard's own toolbar.
+        taken.bottom = 0
+        if web.obscuredContentInsets != taken { web.obscuredContentInsets = taken }
     }
 }
 #endif
