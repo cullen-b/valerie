@@ -80,7 +80,7 @@ struct Strip: View {
                 SpaceButton(height: StripPlan.item)
             }
         }
-        .modifier(Grouped()).padding(.vertical, StripPlan.gap)
+        .modifier(Grouped()).tourSpot(.spaces).padding(.vertical, StripPlan.gap)
         if sideways {
             group.background { SpaceSwipes(browser: browser).padding(.leading, -layout.reach.leading).padding(.trailing, -layout.reach.trailing) }
         } else {

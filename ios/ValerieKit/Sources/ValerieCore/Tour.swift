@@ -35,6 +35,8 @@ public struct TourPlace: Sendable, Equatable {
     public var swipes: Bool
     /// Whether two quick taps on a page open the search field.
     public var doubleTap = true
+    /// In the controls at the side, whether the spaces' icons are swiped sideways.
+    public var iconsSideways = true
 
     public init(controls: Controls = .bottom, sidebar: Bool = false, device: String? = nil, saveButton: Bool = true, spaces: Int = 2, mobile: String? = "Mobile", swipes: Bool = true) {
         (self.controls, self.sidebar, self.device, self.saveButton, self.spaces, self.mobile, self.swipes) = (controls, sidebar, device, saveButton, spaces, mobile, swipes)
@@ -44,13 +46,13 @@ public struct TourPlace: Sendable, Equatable {
 extension TourStep {
     /// Searching, swiping and saving first: that's what a phone is for.
     public static func steps(in p: TourPlace) -> [TourStep] {
-        let bottom = p.controls == .bottom, row = p.controls == .inSidebar
+        let bottom = p.controls == .bottom, row = p.controls == .inSidebar, icons = !bottom && !row && p.iconsSideways
         var out = [TourStep(id: .search, title: "Search from here",
                             text: "Tap to search or type an address. It finds your tabs and the pages you’ve been to as well." + (p.doubleTap ? " Two quick taps on a page, not on a link or button, do it too." : ""), spot: .search, move: .tap)]
         if p.spaces > 1 {
-            let how = row ? "Swipe this row left or right" : bottom ? "Swipe the bar left or right" : "Swipe along these controls, up or down,"
+            let how = row ? "Swipe this row left or right" : bottom ? "Swipe the bar left or right" : icons ? "Swipe these icons left or right" : "Swipe along these controls, up or down,"
             out.append(TourStep(id: .spaces, title: "Swipe to change space", text: "Each space has its own tabs and colors. \(how) to go to the next one.",
-                                spot: row ? .spaces : .bar, move: row || bottom ? .sideways : .along))
+                                spot: row || icons ? .spaces : .bar, move: row || bottom || icons ? .sideways : .along))
         }
         if p.saveButton {
             let text = p.mobile.map { "With a page open, tap the bookmark: the page becomes a tile in \($0). In other spaces, the pin there keeps it in your tabs." }
@@ -61,9 +63,9 @@ extension TourStep {
         if p.sidebar {
             out.append(TourStep(id: .tabs, title: "Your tabs", text: tidy, spot: .list))
         } else {
-            let how = bottom ? "Swipe the bar up" : "Swipe from these controls toward the page"
+            let how = bottom ? "Swipe the bar up" : icons ? "Swipe from the search button toward the page" : "Swipe from these controls toward the page"
             out.append(TourStep(id: .tabs, title: "See all your tabs", text: "\(how). \(tidy)",
-                                spot: .bar, move: bottom ? .up : p.controls == .right ? .left : .right))
+                                spot: icons ? .search : .bar, move: bottom ? .up : p.controls == .right ? .left : .right))
         }
         if let d = p.device {
             let place = p.mobile.map { "in \($0) and when you search" } ?? "when you search"

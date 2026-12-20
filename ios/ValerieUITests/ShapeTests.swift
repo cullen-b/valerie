@@ -86,7 +86,8 @@ import XCTest
         }
         if sheetOpen { close() }
         guard bar.exists else { return }
-        func along(_ d: CGFloat) { let m = bar.middle; drag(m, m.withOffset(strip ? CGVector(dx: 0, dy: d) : CGVector(dx: d, dy: 0)), speed: 900); settle(0.7) }
+        // In a strip the spaces' icons scroll that way, so this is on the buttons below them.
+        func along(_ d: CGFloat) { let m = strip ? app.buttons["search"].firstMatch.middle : bar.middle; drag(m, m.withOffset(strip ? CGVector(dx: 0, dy: d) : CGVector(dx: d, dy: 0)), speed: 900); settle(0.7) }
         along(-130)
         until("the controls didn’t change space") { self.currentSpace == "Work" }
         along(130)
@@ -200,7 +201,9 @@ import XCTest
         settle(2)
         shot("closed-three")
         // Only the sheet at the bottom is as tall as what's in it.
-        if sheetOpen { check(row("New Tab").frame.minY > before + 100, "the sheet kept its height") }
+        // A closed iPhone Duo's has reached its limit with four tabs, so it shrinks by less.
+        let lower = row("New Tab").frame.minY - before
+        if sheetOpen { check(lower > (strip ? 60 : 100), "the sheet kept its height: \(lower)") }
     }
 
     /// Where a swipe starts with the whole row ahead of it. The row's button is only as wide as its title.

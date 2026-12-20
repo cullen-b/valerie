@@ -62,6 +62,7 @@ private struct TourLayer: View {
                          sidebar: browser.canSplit, device: browser.fromOtherDevices.first?.device, saveButton: controls == .inSidebar ? m.sidebarSaveButton : m.saveButton, spaces: browser.state.spaces.count,
                          mobile: m.spaceEnabled ? m.spaceName : nil, swipes: m.swipeCloses && m.swipeKeeps)
         place.doubleTap = m.doubleTapPage == .commandBar
+        place.iconsSideways = m.stripSwipesSideways
         return place
     }
 
@@ -223,10 +224,13 @@ private struct Finger: View {
         }
     }
 
+    /// Far enough to see on the narrow controls at the side too.
+    private var aside: CGFloat { min(70, max(30, spot.width * 0.25)) }
+
     private var from: CGSize {
         switch move {
         case .tap: .zero
-        case .sideways: CGSize(width: min(70, spot.width * 0.25), height: 0)
+        case .sideways: CGSize(width: aside, height: 0)
         case .along: CGSize(width: 0, height: 60)
         default: .zero
         }
@@ -235,7 +239,7 @@ private struct Finger: View {
     private var to: CGSize {
         switch move {
         case .tap: .zero
-        case .sideways: CGSize(width: -min(70, spot.width * 0.25), height: 0)
+        case .sideways: CGSize(width: -aside, height: 0)
         case .along: CGSize(width: 0, height: -60)
         case .up: CGSize(width: 0, height: -110)
         case .left: CGSize(width: -110, height: 0)

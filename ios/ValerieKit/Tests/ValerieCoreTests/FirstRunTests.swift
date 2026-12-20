@@ -37,8 +37,14 @@ struct FirstRunTests {
             }
         }
         #expect(TourStep.steps(in: TourPlace(controls: .inSidebar, sidebar: true)).first { $0.id == .spaces }?.spot == .spaces)
-        let duo = TourStep.steps(in: TourPlace(controls: .right))
-        #expect(duo.first { $0.id == .tabs }?.move == .left && duo.first { $0.id == .spaces }?.move == .along)
+        // On the spaces' icons at the side a swipe changes space, so the one for the tabs starts below them.
+        func duo(_ id: TourStep.ID, sideways: Bool) -> TourStep? {
+            var p = TourPlace(controls: .right)
+            p.iconsSideways = sideways
+            return TourStep.steps(in: p).first { $0.id == id }
+        }
+        #expect(duo(.spaces, sideways: true)?.spot == .spaces && duo(.spaces, sideways: true)?.move == .sideways && duo(.spaces, sideways: false)?.move == .along)
+        #expect(duo(.tabs, sideways: true)?.spot == .search && duo(.tabs, sideways: false)?.spot == .bar && duo(.tabs, sideways: true)?.move == .left)
     }
 
     @Test func tourCardStaysClearOfWhatItShows() {

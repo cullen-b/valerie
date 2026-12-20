@@ -289,7 +289,7 @@ import XCTest
         tourNext.tap()
         settle()
         if bar.exists {
-            if bar.frame.width > bar.frame.height { drag(bar.at(0.7, 0.5), bar.at(0.2, 0.5)) } else { drag(bar.at(0.5, 0.7), bar.at(0.5, 0.3)) }
+            if bar.frame.width > bar.frame.height { drag(bar.at(0.7, 0.5), bar.at(0.2, 0.5)) } else { drag(app.buttons["School"].middle, app.buttons["School"].at(-1.5, 0.5)) }
         } else {
             let a = app.buttons["School"].middle
             drag(a, a.withOffset(CGVector(dx: -110, dy: 0)))
