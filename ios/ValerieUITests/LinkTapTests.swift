@@ -18,6 +18,7 @@ import XCTest
     private var onFirst: Bool { app.webViews.staticTexts["The first page"].exists }
     private func middle(_ link: String) -> CGPoint {
         let f = app.webViews.links[link].firstMatch.frame
+        check(app.windows.firstMatch.frame.insetBy(dx: 0, dy: 30).contains(CGPoint(x: f.midX, y: f.midY)), "the link \(link) is off the screen: \(f)")
         return CGPoint(x: f.midX, y: f.midY)
     }
     private let head = "<p>The first page</p>"
@@ -39,11 +40,13 @@ import XCTest
         check(tabs == 1 && onFirst, "\(what): \(tabs) tabs", file: file, line: line)
     }
 
+    /// The link is in view on every screen, also a closed iPhone Duo's.
+    private let near = "<p><a href='/two'>A link</a></p><div style='height:2500px'></div>"
     private let long = "<div style='height:500px'></div><p><a href='/two'>A link</a></p><div style='height:2500px'></div>"
 
     /// This page doesn't zoom on a double tap, so WebKit lets the first one go at once: mostly it has already opened the link.
     func testDoubleTapAfterTheLinkOpened() async throws {
-        try await begin(head + long, quick: true)
+        try await begin(head + near, quick: true)
         let y = middle("A link")
         twoTaps(y)
         expectBehind("already open")
@@ -68,7 +71,7 @@ import XCTest
 
     /// The second page takes two seconds, so the first tap is still on its way.
     func testDoubleTapOnASlowSite() async throws {
-        try await begin(head + long, slow: 2, quick: true)
+        try await begin(head + near, slow: 2, quick: true)
         let y = middle("A link")
         twoTaps(y)
         expectBehind("a slow page")
@@ -80,7 +83,7 @@ import XCTest
     }
 
     func testNewTabSetting() async throws {
-        try await begin(head + long, settings: "mobile: {double_tap_link: new_tab}")
+        try await begin(head + near, settings: "mobile: {double_tap_link: new_tab}")
         twoTaps(middle("A link"))
         until("it didn’t switch", 15) { self.app.webViews.staticTexts["The second page"].exists && self.tabs == 2 }
     }
@@ -97,7 +100,7 @@ import XCTest
         // Just above its panel, which nearly fills a closed iPhone Duo.
         let panel = app.descendants(matching: .any)["command-bar"].firstMatch.frame
         print("LINKTAP \(what): the panel is at \(panel)")
-        point(panel.midX, panel.minY / 2).tap()
+        if panel.minY > 40 { point(panel.midX, panel.minY / 2).tap() } else { point(panel.maxX + 20, panel.midY).tap() }
         until("\(what): the command bar didn’t close", file: file, line: line) { !self.barOpen }
         settle(0.8)
         check(tabs == 1 && onFirst, "\(what): \(tabs) tabs", file: file, line: line)
@@ -237,7 +240,7 @@ import XCTest
     }
 
     func testBothOff() async throws {
-        try await begin(head + long, settings: "mobile: {double_tap_link: off, two_finger_tap_link: off}")
+        try await begin(head + near, settings: "mobile: {double_tap_link: off, two_finger_tap_link: off}")
         twoTaps(middle("A link"))
         until("the link didn’t open", 15) { self.app.webViews.staticTexts["The second page"].exists }
         check(tabs == 1, "\(tabs) tabs")
