@@ -99,12 +99,16 @@ def pending():
     for f in sorted(QUEUE.glob("*/request.json")):
         if (f.parent / "result.json").exists():
             continue
-        request = json.loads(f.read_text())
+        try:
+            request = json.loads(f.read_text())
+            patch = (f.parent / "patch").read_bytes()
+        except (OSError, ValueError):
+            continue  # just taken away, or still being written
         if not alive(request["pid"]):  # whoever asked is gone; a running batch still writes into its folder
             if request["id"] not in busy:
                 shutil.rmtree(f.parent, ignore_errors=True)
             continue
-        found.append(request | {"folder": f.parent, "patch": (f.parent / "patch").read_bytes()})
+        found.append(request | {"folder": f.parent, "patch": patch})
     return found
 
 
@@ -126,6 +130,8 @@ def choose(requests):
 def remote(name, what, plan):
     """Runs the plan, {device: [tests]}, on mbp2 with that tree. Returns what worker() found."""
     job = RUNS / name
+    while job.exists():  # two batches in one second
+        job = job.with_name(job.name + "+")
     (job / "job").mkdir(parents=True)
     tar = subprocess.Popen(["git", "-C", str(REPO), "archive", what, "ios", "config", "src/config.rs", ":(exclude)ios/screenshots"], stdout=subprocess.PIPE)
     subprocess.run(["tar", "-x", "-C", str(job / "job")], stdin=tar.stdout, check=True)
@@ -177,7 +183,8 @@ def run_batch(requests):
     # Only its own batch can tell whether such a change fits the commit at all.
     if refused:
         requests, held = [r for r in requests if r["id"] not in refused], [r for r in requests if r["id"] in refused]
-        run_batch(requests)
+        if requests:
+            run_batch(requests)
         for r in held:
             run_batch([r])
         return
@@ -243,7 +250,7 @@ def report(r, requests, base, stamp, found, bad, blame):
             own = blame.get(r["id"] if r["patch"] else "")
             fine = {who: verdict(trial, device, t) in ("passed", "second try") for who, trial in blame.items()}
             together = len(fine) > 1 and all(fine.values())  # each change passes alone, so they only break it together
-            innocent = bool(with_whom) and own is not None and verdict(own, device, t) in ("passed", "second try") and not together
+            innocent = bool(with_whom) and own is not None and verdict(own, device, t) in ("passed", "second try") and not (together and r["patch"])
             if together:
                 lines.append("  only fails with these changes together:")
             code = code if innocent else 1
@@ -580,13 +587,14 @@ def worker():
     except BlockingIOError:
         # Only one run at a time comes from the other Mac, so this one lost whoever asked for it.
         alone.seek(0)
-        os.kill(int(alone.read()), signal.SIGTERM)
+        with contextlib.suppress(ValueError, ProcessLookupError):
+            os.kill(int(alone.read()), signal.SIGTERM)
         fcntl.flock(alone, fcntl.LOCK_EX)
     alone.truncate(0)
     alone.write(str(os.getpid()))
     alone.flush()
     # macOS unmounts runtimes that sat unused (seen after the 27.3 update), and then every device is "unavailable".
-    if not lane and '"isAvailable" : false' in simctl("list", "runtimes", "-j") or not json.loads(simctl("list", "runtimes", "available", "-j"))["runtimes"]:
+    if not lane and ('"isAvailable" : false' in simctl("list", "runtimes", "-j") or not json.loads(simctl("list", "runtimes", "available", "-j"))["runtimes"]):
         say("mounting the simulator runtimes again:", simctl("runtime", "scan-and-mount", timeout=300).strip()[-200:])
     for name, udid in booted().items() if not lane else []:
         if name.startswith("valerie-test-"):  # left over from a job that was killed
@@ -613,6 +621,8 @@ def worker():
         slots, starting, busy = threading.Semaphore(asked["lanes"]), threading.Lock(), []
 
         def lane(device, unit, tests):
+            if device == "core":
+                return core()
             with slots:
                 with starting:
                     if STOPPED.is_set():
