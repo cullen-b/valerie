@@ -122,6 +122,7 @@
     },
     "name" : "closing pinned, kept and favorite tabs keeps them on the Mac",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -409,6 +410,7 @@
     },
     "name" : "removing a saved tab takes away that one only",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -769,6 +771,7 @@
     },
     "name" : "an old phone's edits join the Mac's newer pins",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -1200,6 +1203,7 @@
     },
     "name" : "the phone is back online before the Mac",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -1585,6 +1589,7 @@
     },
     "name" : "and adds its pin once the Mac is back too",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -2008,6 +2013,7 @@
     },
     "name" : "a folder removed on the phone stays for what the Mac put in it",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -2341,6 +2347,7 @@
     },
     "name" : "a phone that has seen no other device never overrides one",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -2604,6 +2611,7 @@
     },
     "name" : "a phone with pins joins a Mac whose pins have no time",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -2911,6 +2919,7 @@
     },
     "name" : "an empty phone takes pins that have no time",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -3220,6 +3229,7 @@
     },
     "name" : "its first edit adds to pins that have no time",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -3539,6 +3549,7 @@
     },
     "name" : "pins without a time that turn up later count too",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -3790,6 +3801,7 @@
     },
     "name" : "connecting to the same repo again brings nothing back",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -3998,6 +4010,7 @@
     },
     "name" : "connecting again keeps an edit that wasn't sent yet",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -4243,6 +4256,7 @@
     },
     "name" : "another repo is met for the first time: the phone's tabs join",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -4569,6 +4583,7 @@
     },
     "name" : "tabs moved between spaces, and from the favorites, are in both places at first",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -4887,6 +4902,7 @@
     },
     "name" : "and leave the old ones once the Mac has them in the new ones",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -5180,6 +5196,7 @@
     },
     "name" : "a saved tab put in Mobile, or beside a page in another space, stays saved",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -5550,6 +5567,7 @@
     },
     "name" : "a folder renamed on the phone keeps what the Mac put in it",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -5888,6 +5906,7 @@
     },
     "name" : "removing one of several copies takes away one",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -6148,6 +6167,7 @@
     },
     "name" : "a folder and a favorite are removed on the phone",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -6426,6 +6446,7 @@
     },
     "name" : "a removal that went up isn't repeated when the Mac saves the tabs again",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -6746,6 +6767,7 @@
     },
     "name" : "nor when the phone never heard that it went up",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -7066,6 +7088,7 @@
     },
     "name" : "nor after the phone is restored from an old backup",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -7380,6 +7403,7 @@
     },
     "name" : "a removal that never went up is made on the Mac's newer list",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -7683,6 +7707,7 @@
     },
     "name" : "what was removed while sync was off stays on the Mac after connecting again",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -8068,6 +8093,7 @@
     },
     "name" : "also when the Mac has changed since",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -8496,6 +8522,7 @@
       }
     ],
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -8859,6 +8886,7 @@
       }
     ],
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -9222,6 +9250,7 @@
       }
     ],
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -9591,6 +9620,7 @@
       }
     ],
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -9970,6 +10000,7 @@
       }
     ],
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -10361,6 +10392,7 @@
       }
     ],
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -10747,6 +10779,7 @@
       }
     ],
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -11122,6 +11155,7 @@
       }
     ],
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -11370,6 +11404,7 @@
     },
     "name" : "a phone that sent a tab",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -11615,6 +11650,7 @@
     },
     "name" : "and is restored from a backup without it doesn't take it off the Mac",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -11866,6 +11902,7 @@
     },
     "name" : "also with a tab saved and one removed that the backup hadn't sent",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -12127,6 +12164,7 @@
     },
     "name" : "also when the backup had used that number for something else",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -12382,6 +12420,7 @@
     },
     "name" : "nor one that lost everything it had saved",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -12633,6 +12672,7 @@
     },
     "name" : "and it adds the tab to a newer list that never had it",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -12864,6 +12904,7 @@
     },
     "name" : "what it had removed and sent before that stays removed",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -13125,6 +13166,7 @@
     },
     "name" : "a deleted space: the moved tab is in both at first",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -13345,6 +13387,7 @@
     },
     "name" : "a deleted space: a Mac that deleted it takes the old one without the tab, and doesn't make it again",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -13554,6 +13597,7 @@
     },
     "name" : "a deleted space: the phone puts the tab back in the old one",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -13788,6 +13832,7 @@
     },
     "name" : "a tab moved to a space that the Mac doesn't have yet stays in its list",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
         {
@@ -14098,6 +14143,7 @@
     },
     "name" : "a space renamed on the Mac isn't made again",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -14312,6 +14358,7 @@
     },
     "name" : "a space deleted on the Mac isn't made again",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -14524,6 +14571,7 @@
     },
     "name" : "a name that went to another space: the Mac takes the old one's list, which is newer",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -14791,6 +14839,7 @@
     },
     "name" : "and the phone adds that space's tabs again",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -15063,6 +15112,7 @@
     },
     "name" : "a Mac without its state takes the phone's lists",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -15362,6 +15412,7 @@
     },
     "name" : "a Mac from a backup takes the ones that are newer",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -15666,6 +15717,7 @@
     },
     "name" : "two names that differ only in case",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 
@@ -15966,6 +16018,7 @@
     },
     "name" : "and an edit of the one that the phone makes of them",
     "phone" : {
+      "below" : true,
       "device" : "Phone",
       "favorites" : [
 

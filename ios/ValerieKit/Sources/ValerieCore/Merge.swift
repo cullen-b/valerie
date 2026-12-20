@@ -183,8 +183,16 @@ extension BrowserState {
     /// The tiles that a new phone starts with aren't edits.
     private func hasOwn(_ i: Int) -> Bool { spaces[i].kind == .mobile ? spaces[i].pinnedModified > 0 : !saved(in: i).isEmpty }
 
-    private mutating func take(_ copies: [DeviceCopy], in i: Int) -> [TabID] {
-        spaces[i].elsewhere.startAgain(with: copies, newest: Self.newest(copies.map(\.list)))
+    /// `offered` is what this phone's own file has. A computer with a lower number took that right after it wrote its file, so an old list
+    /// from a backup is over. Over an edit made here, one that shares less than half of its tabs with this list may be another space's.
+    private mutating func take(_ copies: [DeviceCopy], in i: Int, offered: SyncedSpace? = nil) -> [TabID] {
+        // One that took this list back has it, whatever the number says.
+        let known = spaces[i].elsewhere, copies = copies.map { known.tookBack($0.list) ? DeviceCopy(device: $0.device, list: known.synced!) : $0 }
+        if let newest = Self.newest(copies.map(\.list)) {
+            let there = newest.addresses.keys, mine = saved(in: i).addresses
+            let over = newest.modified < offered?.modified ?? 0 && (offered?.theirs != nil || there.count { mine[$0] != nil } * 2 >= there.count)
+            if !over { spaces[i].elsewhere.startAgain(with: copies, newest: newest) }
+        }
         return Self.settle(saved(in: i), own: hasOwn(i), &spaces[i].elsewhere, copies).map { replace(i, with: $0) } ?? []
     }
 
@@ -208,7 +216,7 @@ extension BrowserState {
         }
         let computers = Self.computers(devices).all
         hear(computers)
-        var (gone, before, unheard) = followSpaces(devices), names: [String] = []
+        var (gone, before, unheard) = followSpaces(devices, own), names: [String] = []
         removed += gone
         /// What other devices have in each list: newer copies that lost to one that's newer still, then the newest.
         var others: [(space: String?, list: SavedCopy)] = []
@@ -230,7 +238,9 @@ extension BrowserState {
             guard let i = sharedSpace(named: name) else { continue }
             let copies = devices.compactMap { d in d.list(named: name).map { DeviceCopy(device: d.id, list: $0) } }
             passed(copies, spaces[i].elsewhere, spaces[i].name)
-            removed += take(copies, in: i)
+            // A computer that has the name twice gets the list with 0, so it won't take it.
+            let twice = computers.contains { $0.spaces.count { Self.sameName($0.name, name) } > 1 }
+            removed += take(copies, in: i, offered: twice ? nil : own?.spaces.first { Self.sameName($0.name, name) })
         }
         let mobiles = devices.compactMap { d in d.mobile.flatMap { $0.modified > 0 ? DeviceCopy(device: d.id, list: SavedCopy($0)) : nil } }
         if let i = spaces.firstIndex(where: { $0.kind == .mobile }) { removed += take(mobiles, in: i) }
@@ -246,6 +256,10 @@ extension BrowserState {
             }
         }
 
+        let last = (devices + [own].compactMap { $0 }).map(\.updated).max() ?? 0
+        if devices.contains(where: { $0.mobile != nil && $0.below != true && $0.updated >= last - Self.patience }) {
+            for i in spaces.indices { spaces[i].elsewhere.closeUpTo = max(spaces[i].elsewhere.closeUpTo, spaces[i].elsewhere.synced?.modified ?? 0) }
+        }
         finishMoves(computers)
         others += spaces.filter { $0.kind == .shared }.compactMap { s in s.elsewhere.synced.map { (s.name, $0) } } + [favoritesElsewhere.synced].compactMap { $0.map { (nil, $0) } }
         var still = Set(savedTabs.filter { $0.space.map { sharedSpace(named: $0) != nil } ?? true }.map { $0.tab.pinnedURL ?? $0.tab.url })
@@ -351,12 +365,14 @@ extension BrowserState {
     /// A space that the settings no longer name, and that the computer that synced last no longer has, was renamed or
     /// deleted there. A renamed one keeps its tabs and pending edits under its new name; `saved` is what was in the deleted ones,
     /// and `unheard` what this phone put there that no list from elsewhere has shown: whoever deleted the space didn't know of it.
-    private mutating func followSpaces(_ devices: [DeviceTabs]) -> (gone: [TabID], saved: [(tab: Tab, space: String?)], unheard: Set<TabID>) {
+    private mutating func followSpaces(_ devices: [DeviceTabs], _ own: DeviceTabs?) -> (gone: [TabID], saved: [(tab: Tab, space: String?)], unheard: Set<TabID>) {
         let (all, latest) = Self.computers(devices)
         var gone: [TabID] = [], saved: [(tab: Tab, space: String?)] = [], unheard = Set<TabID>()
         guard !latest.isEmpty else { return (gone, saved, unheard) }
         let alone = devices.count == 1 && heard.count == 1, only = all.count == 1 && heard.count == 1
         func has(_ d: DeviceTabs, _ s: Space) -> Bool { d.spaces.contains { Self.sameName($0.name, s.name) } }
+        /// Whether the settings didn't name it at the last sync: then it went up without a number.
+        func wasOut(_ s: Space) -> Bool { own?.spaces.contains { Self.sameName($0.name, s.name) && $0.modified == 0 } ?? true }
         // One that was never in the settings was made on a computer, and others may not know it yet.
         let left = spaces.filter { s in
             s.kind == .shared && s.inSettings != true && s.elsewhere.synced != nil
@@ -384,7 +400,7 @@ extension BrowserState {
             func likeness(_ n: SyncedSpace) -> Int {
                 let now = SavedCopy(n), same = tabsThen.intersection(now.addresses.keys).count
                 guard isFree(n) else { return 0 }
-                if n.modified == was.modified, n.modified > 0, now.hash == was.hash { return 3 }
+                if n.modified == was.modified && n.modified > 0 && now.hash == was.hash || s.elsewhere.tookBack(now) { return 3 }
                 // The whole list of another one that left.
                 if left.contains(where: { $0.name != s.name && $0.elsewhere.synced?.modified == n.modified && $0.elsewhere.synced?.hash == now.hash }) { return 0 }
                 return (!alone || n.modified >= was.modified) && same > 0 && same * 2 >= tabsThen.count ? n.modified >= was.modified ? 2 : 1 : 0
@@ -417,8 +433,9 @@ extension BrowserState {
                     spaces.remove(at: i)
                     activeSpace = onScreen ? at - (at > i ? 1 : 0) : spaces.firstIndex { $0.name == other } ?? 0
                 }
-            } else if only, let x = spaces.firstIndex(where: { x in x.kind == .shared && all[0].list(named: x.name).map { x.elsewhere.tookBack($0) } == true }) {
-                // The computer may have given the name of `x` to this space, and then taken this phone's old list over it. Both stay.
+            } else if only, let x = spaces.firstIndex(where: { x in x.kind == .shared && (x.inSettings != false || wasOut(s)) && all[0].list(named: x.name).map { x.elsewhere.tookBack($0) } == true }) {
+                // The computer may have given the name of `x` to this space, and then taken this phone's old list over it. Both stay. The
+                // settings name `x` then, or didn't name this one before either. If not, the computer deleted `x` too, and made it again.
                 spaces[x] = joined(spaces[x], spaces[i])
                 spaces.remove(at: i)
                 if activeSpace >= i, activeSpace > 0 { activeSpace -= 1 }
@@ -471,7 +488,9 @@ extension BrowserState {
         let mobile = (spaces.first { $0.kind == .mobile } ?? hiddenMobile).map {
             SyncedSpace(name: $0.name, tree: syncTree($0.pinned), kept: syncTree($0.kept), modified: $0.pinnedModified)
         }
-        return DeviceTabs(device: name, id: id, updated: now, spaces: listed, favorites: favorites.compactMap(syncTab),
+        var file = DeviceTabs(device: name, id: id, updated: now, spaces: listed, favorites: favorites.compactMap(syncTab),
                           favoritesModified: favoritesElsewhere.synced == nil ? 0 : favoritesModified, mobile: mobile)
+        file.below = true
+        return file
     }
 }

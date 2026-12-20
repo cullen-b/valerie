@@ -77,7 +77,8 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     public var untimed: [String] = []
     /// What each computer last had of a space's list.
     var shown: [String: Shown] = [:]
-    /// Up to here a number of this phone's can be one above the list before it: older versions counted that way.
+    /// Lists up to here keep their real number when they go up as they were: older versions count in steps of one, and on another phone
+    /// they'd take a lower number for an older list.
     var closeUpTo = 0
 
     enum CodingKeys: CodingKey { case synced, sent, seen, from, delivered, untimed, shown, closeUpTo }
@@ -220,8 +221,8 @@ extension Elsewhere {
 
     /// Forgets what was there if the newest list is another space's that has the name now, or an old one from a backup. There's nothing
     /// to compare it with, so the two join. That computer may still take what this phone sent over it.
-    mutating func startAgain(with copies: [DeviceCopy], newest: SavedCopy?) {
-        guard let newest, let number = synced?.modified,
+    mutating func startAgain(with copies: [DeviceCopy], newest: SavedCopy) {
+        guard let number = synced?.modified,
               copies.contains(where: { $0.list == newest && isOther(newest, on: $0.device) }) else { return }
         let before = sent
         forget(above: number)

@@ -75,6 +75,8 @@ public struct DeviceTabs: Codable, Sendable, Equatable {
     public var favorites_modified: Int
     /// The Mobile space's saved sites. Only phones write and read it; the desktop skips fields it doesn't know.
     public var mobile: SyncedSpace?
+    /// In a phone's file: this version knows that a list can go up one below its number, with the real one in `theirs`.
+    public var below: Bool?
 
     public init(device: String, id: String, updated: Int, spaces: [SyncedSpace], favorites: [SyncNode] = [], favoritesModified: Int = 0, mobile: SyncedSpace? = nil) {
         (self.device, self.id, self.updated, self.spaces) = (device, id, updated, spaces)
@@ -89,6 +91,7 @@ public struct DeviceTabs: Codable, Sendable, Equatable {
         spaces = try c.decode([SyncedSpace].self, forKey: .spaces)
         favorites = try c.decodeIfPresent([SyncNode].self, forKey: .favorites) ?? []
         favorites_modified = try c.decodeIfPresent(Int.self, forKey: .favorites_modified) ?? 0
+        below = try c.decodeIfPresent(Bool.self, forKey: .below)
         mobile = (try? c.decodeIfPresent(SyncedSpace.self, forKey: .mobile)) ?? nil
     }
 }

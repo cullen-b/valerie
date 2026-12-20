@@ -266,6 +266,7 @@
     "updated" : 1
   },
   "phoneMoves" : {
+    "below" : true,
     "device" : "Phone",
     "favorites" : [
 
@@ -429,6 +430,7 @@
     "updated" : 1
   },
   "phoneRepeats" : {
+    "below" : true,
     "device" : "Phone",
     "favorites" : [
 
@@ -602,6 +604,7 @@
     "updated" : 1
   },
   "phoneSettles" : {
+    "below" : true,
     "device" : "Phone",
     "favorites" : [
 
