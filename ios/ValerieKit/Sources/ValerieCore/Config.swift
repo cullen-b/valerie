@@ -42,9 +42,16 @@ public struct MobileConfig: Sendable, Equatable {
     public var saveButton = true
     public var reloadButton = true
     public var spaceButton = false
+    /// On a closed iPhone Duo, whose controls are at the side, the tab list comes up from the bottom all the same.
+    public var tabListFromBottom = true
     public var pullDownCloses = true
     public var spaceSwipe = SpaceSwipe.blank
     public var tabCloseButtons = true
+    /// The words on the line above today's tabs.
+    public var todayLabels = false
+    /// How many spaces' icons show at once under the tabs; 0 is all of them.
+    public var spaceIcons = 3
+    public var privateButton = false
     public var swipeCloses = true
     public var swipeKeeps = true
     public var haptics = HapticLevel.full
@@ -59,6 +66,10 @@ public struct MobileConfig: Sendable, Equatable {
     public var searchOpensKeyboard = false
     public var sidebarStartsShown = true
     public var sidebarSide = Side.right
+    public var sidebarSpaceName = false
+    public var sidebarSaveButton = false
+    /// While the sidebar is hidden, the controls at the bottom bring the sheet instead of the sidebar.
+    public var hiddenSidebarOpensSheet = false
     /// On an open iPhone Duo.
     public var clockInSidebar = true
     public var tour = true
@@ -159,6 +170,13 @@ public struct AppConfig: Sendable, Equatable {
         m.saveButton = pick(["mobile", "bar", "save_button"], \.bool) ?? m.saveButton
         m.reloadButton = pick(["mobile", "bar", "reload_button"], \.bool) ?? m.reloadButton
         m.spaceButton = pick(["mobile", "bar", "space_button"], \.bool) ?? m.spaceButton
+        m.tabListFromBottom = pick(["mobile", "tab_list_from"]) { $0.string.flatMap { ["bottom": true, "side": false][$0] } } ?? m.tabListFromBottom
+        m.todayLabels = pick(["mobile", "today_labels"], \.bool) ?? m.todayLabels
+        m.spaceIcons = min(20, max(0, Int(pick(["mobile", "space_icons"], \.double) ?? Double(m.spaceIcons))))
+        m.privateButton = pick(["mobile", "private_button"], \.bool) ?? m.privateButton
+        m.sidebarSpaceName = pick(["mobile", "sidebar_space_name"], \.bool) ?? m.sidebarSpaceName
+        m.sidebarSaveButton = pick(["mobile", "sidebar_save_button"], \.bool) ?? m.sidebarSaveButton
+        m.hiddenSidebarOpensSheet = pick(["mobile", "hidden_sidebar_opens"]) { $0.string.flatMap { ["sheet": true, "sidebar": false][$0] } } ?? m.hiddenSidebarOpensSheet
         m.pullDownCloses = pick(["mobile", "pull_down_list"]) { $0.string.flatMap { ["close": true, "sync": false][$0] } } ?? m.pullDownCloses
         m.spaceSwipe = pick(["mobile", "space_swipe"]) { $0.string.flatMap(MobileConfig.SpaceSwipe.init) } ?? m.spaceSwipe
         m.tabCloseButtons = pick(["mobile", "tab_close_buttons"], \.bool) ?? m.tabCloseButtons

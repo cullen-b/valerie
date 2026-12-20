@@ -94,9 +94,10 @@ struct LayoutTests {
     /// An open iPhone Duo: the buttons stand next to the clock where there's room and never under it.
     @Test func theClockSharesTheSidebarsTopRow() {
         let wide = StageLayout(Self.clockWide), upright = StageLayout(Self.clockUpright), live = StageLayout(Self.clockLive), unknown = StageLayout(Self.clockUnknown)
-        #expect(wide.besideClock == 2 && upright.besideClock == 2 && live.besideClock == 0 && unknown.besideClock == 0)
+        #expect(wide.besideClock == 3 && upright.besideClock == 2 && live.besideClock == 0 && unknown.besideClock == 0)
+        #expect(wide.clockButton == 39 && upright.clockButton == 44 && unknown.clockButton == 44, "a little narrower when that gets reload into the row")
         for (w, l) in [(Self.clockWide, wide), (Self.clockUpright, upright), (Self.clockLive, live), (Self.clockUnknown, unknown)] {
-            let s = l.sidebar!, row = CGRect(x: s.minX + StageLayout.margin, y: s.minY, width: CGFloat(l.besideClock!) * 44, height: 44)
+            let s = l.sidebar!, row = CGRect(x: s.minX + StageLayout.margin, y: s.minY, width: CGFloat(l.besideClock!) * l.clockButton, height: 44)
             #expect(l.besideClock == 0 ? s.minY >= w.safe.top : !row.intersects(w.clock!) && row.midY == w.clock!.midY)
         }
         #expect(951 - wide.page.width == 266 && unknown.sidebar!.width == 266, "28% of the window, as the owner drew it")
@@ -110,7 +111,10 @@ struct LayoutTests {
         let hidden = StageLayout(Self.with(Self.clockWide) { $0.sidebar = 0 })
         #expect(hidden.page == CGRect(x: 0, y: 0, width: 951, height: 669) && hidden.inset.top == 82 && hidden.barEdge == .bottom && hidden.bar != nil)
         let other = StageLayout(Self.with(Self.clockWide) { $0.sidebarEdge = .leading })
-        #expect(other.inset.top == 82 && other.besideClock == 4 && other.clockTakes == (0, 0))
+        #expect(other.inset.top == 82 && other.besideClock == 3 && other.clockButton == 44 && other.clockTakes == (0, 0))
+        // A finger that brings the sidebar from the bar keeps the bar until it lets go.
+        let pulled = StageLayout(Self.with(Self.clockWide) { ($0.sidebar, $0.sliding, $0.pulledByBar) = (0.4, true, true) })
+        #expect(pulled.bar == hidden.bar && pulled.sidebarShows && StageLayout(Self.with(Self.clockWide) { ($0.sidebar, $0.sliding) = (0.4, true) }).bar == nil)
     }
 
     @Test func theStripDropsWhatMattersLeast() {

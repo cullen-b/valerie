@@ -24,8 +24,8 @@ struct Bar: View {
         .clipShape(Capsule())
         .glass(Capsule(), look: look)
         .contentShape(Capsule())
-        .modifier(BarSwipes(edge: .bottom))
-        .onDrop(of: BarDrop.types, delegate: BarDrop(browser: browser, timer: timer) { browser.showTabs(true) })
+        .modifier(BarSwipes(edge: .bottom, pulls: browser.listIsSidebar ? .sidebar(width: 240) : .tabs))
+        .onDrop(of: BarDrop.types, delegate: BarDrop(browser: browser, timer: timer) { browser.showList(true) })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bar")
         .modifier(SpaceActions())
@@ -175,7 +175,7 @@ struct TabCount: View {
 
     var body: some View {
         let n = browser.space.today.count
-        Button { browser.showTabs(!browser.drawerOpen) } label: {
+        Button { browser.showList(!browser.drawerOpen) } label: {
             Text(verbatim: "\(n)").font(.system(size: 13, weight: .bold, design: .rounded)).monospacedDigit().contentTransition(.numericText())
                 .padding(.horizontal, 5).frame(minWidth: 24, minHeight: 24)
                 .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(look.text, lineWidth: 1.8))
@@ -226,6 +226,9 @@ struct PageMenu: View {
 
     var body: some View {
         if let id = browser.activeTab, let tab = browser.state.tabs[id], let page = browser.activePage {
+            if browser.canSavePage, browser.space.kind == .mobile {
+                Button(browser.pageSaved ? "Remove from \(browser.space.name)" : "Save to \(browser.space.name)", systemImage: browser.pageSaved ? "bookmark.slash" : "bookmark") { browser.savePage() }
+            }
             Button("Copy Link", systemImage: "doc.on.doc") { browser.copy(tab.url) }
             Button("Share…", systemImage: "square.and.arrow.up") { page.share() }
             Button("Find on Page", systemImage: "doc.text.magnifyingglass") { page.find() }

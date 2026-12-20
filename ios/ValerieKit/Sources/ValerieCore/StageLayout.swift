@@ -21,6 +21,8 @@ public struct StageLayout: Equatable, Sendable {
         public var sidebar: CGFloat
         /// A finger is moving the sidebar right now: the page only takes its new width at the end.
         public var sliding = false
+        /// That finger is on the bar at the bottom, so the bar has to stay until it lets go.
+        public var pulledByBar = false
         /// Where the system docks its own bars right now.
         public var barEdge: Edge
         /// The fold, while the device is half open.
@@ -68,8 +70,10 @@ public struct StageLayout: Equatable, Sendable {
     public private(set) var strip: CGFloat = 0
     /// How far past the controls at the side a swipe still counts: to the page on one side, to the edge of the screen on the other.
     public private(set) var reach = Insets()
-    /// How many of the sidebar's buttons stand in the clock's row: all four, back and forward, settings, or none. Nil: they share no row with it.
+    /// How many of back, forward and reload stand in the clock's row: all three, the first two, or none. Nil: they share no row with it.
     public private(set) var besideClock: Int?
+    /// How wide each of them is.
+    public private(set) var clockButton: CGFloat = button
     /// What the clock takes from the two ends of that row.
     public private(set) var clockTakes: (leading: CGFloat, trailing: CGFloat) = (0, 0)
     /// How much of the page's bottom the floating bar covers.
@@ -77,6 +81,8 @@ public struct StageLayout: Equatable, Sendable {
 
     public static func sidebarWidth(_ window: CGFloat) -> CGFloat { min(300, max(236, (window * 0.3).rounded())) }
     public static let button: CGFloat = 44, margin: CGFloat = 4
+    /// The least that a button next to the clock may have: they touch each other, so a finger still finds the right one.
+    public static let narrowButton: CGFloat = 36
     /// What an open iPhone Duo gives to everything beside the page, as long as the sidebar's rows stay readable.
     public static let beside: CGFloat = 0.28, narrowest: CGFloat = 236
 
@@ -158,7 +164,8 @@ public struct StageLayout: Equatable, Sendable {
                 let s = sidebarEdge == .leading ? 0...width : size.width - width...size.width
                 clears = s.contains(c.minX) && s.contains(c.maxX)
                 let before = c.minX - s.lowerBound, after = s.upperBound - c.maxX, free = clears ? max(before, after) - Self.margin : c.maxX < s.lowerBound || c.minX > s.upperBound ? width : 0
-                besideClock = [4, 2, 1].first { free >= CGFloat($0) * Self.button } ?? 0
+                besideClock = free >= 3 * Self.narrowButton ? 3 : free >= 2 * Self.button ? 2 : 0
+                if besideClock == 3 { clockButton = min(Self.button, (free / 3).rounded(.down)) }
                 if clears, besideClock != 0 { clockTakes = before > after ? (0, width - before) : (width - after, 0) }
                 if besideClock != 0 { top = c.midY - Self.button / 2 }
             }
@@ -185,7 +192,7 @@ public struct StageLayout: Equatable, Sendable {
             if w.barEdge == .bottom { toggle = CGRect(x: sidebarEdge == .leading ? left + gap : right - gap - thick, y: barY, width: thick, height: thick) }
             let inner = sidebarEdge == .leading ? sidebar!.maxX : sidebar!.minX
             handle = CGRect(x: f > 0 ? inner - 22 : sidebarEdge == .leading ? left : right - 44, y: y + (end - y) * 0.6 - 48, width: 44, height: 96)
-            if f > 0 || w.sliding { return }
+            if (f > 0 || w.sliding) && !w.pulledByBar { return }
         }
         guard w.barEdge == .bottom else { return }
 

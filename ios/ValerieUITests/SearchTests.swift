@@ -100,6 +100,8 @@ import XCTest
     private func start(_ profile: String, open: [String] = []) throws {
         XCUIDevice.shared.orientation = .portrait
         try launch(profile, open: open, undoStays: 30, space: "Mobile")
+        // The sidebar has no save button.
+        if !open.isEmpty { showBar() }
         if open.isEmpty { until("no tiles", 20) { tiles.count > 3 } } else { wait(app.buttons["save-page"]) }
         settle()
     }
@@ -178,7 +180,7 @@ import XCTest
         until("not saved again") { save.label == "Remove from Mobile" }
         // The space's icon in an iPhone Duo's strip, or the menu of the tab count in the bar at the bottom.
         let icon = bar.buttons["Mobile"].firstMatch
-        if icon.exists { icon.tap() } else if !app.buttons["tabs"].exists { app.buttons["Mobile"].firstMatch.tap() } else {
+        if icon.exists { icon.tap() } else {
             app.buttons["tabs"].press(forDuration: 0.9)
             wait(app.buttons["Start Page"])
             app.buttons["Start Page"].tap()

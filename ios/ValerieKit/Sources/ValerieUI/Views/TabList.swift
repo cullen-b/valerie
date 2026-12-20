@@ -91,8 +91,10 @@ final class TabList: UICollectionView {
         if syncs != (refreshControl != nil) { refreshControl = syncs ? pullToSync : nil }
         let s = browser.state, kind = s.spaces[space].kind
         var snap = NSDiffableDataSourceSnapshot<ListSection, ListItem>()
-        snap.appendSections([.title])
-        snap.appendItems([.title])
+        if sheet || browser.config.mobile.sidebarSpaceName {
+            snap.appendSections([.title])
+            snap.appendItems([.title])
+        }
         if kind == .shared, !s.shownFavorites.isEmpty {
             snap.appendSections([.favorites])
             snap.appendItems(s.shownFavorites.map(ListItem.tile))
@@ -127,7 +129,7 @@ final class TabList: UICollectionView {
             cell.backgroundConfiguration = .clear()
             cell.configurationUpdateHandler = { cell, state in
                 cell.contentConfiguration = UIHostingConfiguration {
-                    ListCell(item: item, space: space, gear: !self.sheet, pressed: state.isHighlighted, target: state.cellDropState == .targeted)
+                    ListCell(item: item, space: space, pressed: state.isHighlighted, target: state.cellDropState == .targeted)
                         .environment(browser).environment(self.swiper.row).environment(\.look, look)
                 }
                 .margins(.all, 0).minSize(width: 0, height: 0)
@@ -148,7 +150,8 @@ final class TabList: UICollectionView {
                 group.interItemSpacing = .fixed(gap)
                 let s = NSCollectionLayoutSection(group: group)
                 s.interGroupSpacing = gap
-                s.contentInsets = .init(top: 0, leading: 12, bottom: 8, trailing: 12)
+                // With no name above them, the tiles keep the same gap to the address as to each other.
+                s.contentInsets = .init(top: i == 0 ? gap - 4 : 0, leading: 12, bottom: 8, trailing: 12)
                 return s
             }
             var list = UICollectionLayoutListConfiguration(appearance: .plain)
@@ -237,10 +240,30 @@ extension TabList: UICollectionViewDelegate {
     }
 
     func collectionView(_ view: UICollectionView, contextMenuConfigurationForItemsAt paths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
-        guard let path = paths.first, let id = id(at: path) else { return nil }
+        guard let path = paths.first, let item = source.itemIdentifier(for: path) else { return nil }
+        let id = id(at: path)
+        guard id != nil || !entries(for: item).isEmpty else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            UIMenu(children: self?.browser.menu(for: id).map(\.element) ?? [])
+            guard let self else { return nil }
+            return UIMenu(children: (id.map(browser.menu(for:)) ?? entries(for: item)).map(\.element))
         }
+    }
+
+    /// What holding New Tab, or the line above it, offers.
+    private func entries(for item: ListItem) -> [MenuEntry] {
+        guard item == .newTab || item == .divider, browser.state.spaces.indices.contains(space) else { return [] }
+        var out: [MenuEntry] = []
+        if item == .newTab, !browser.state.spaces.contains(where: { $0.kind == .private }) {
+            out.append(MenuEntry(title: "New Private Tab", symbol: "eye.slash") { [browser] in
+                browser.startPrivate()
+                browser.commandBar = .newTab
+                browser.showTabs(false)
+            })
+        }
+        if !browser.state.spaces[space].today.isEmpty {
+            out.append(MenuEntry(title: "Close Today’s Tabs", symbol: "xmark", destructive: true) { [browser, space] in withAnimation(Motion.move) { browser.clearToday(in: space) } })
+        }
+        return out
     }
 }
 
@@ -361,8 +384,6 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
 private struct ListCell: View {
     var item: ListItem
     var space: Int
-    /// The gear may stand on the line of the space's name: not in the sheet, which has its own.
-    var gear: Bool
     var pressed: Bool
     /// A drag is over it and would go inside.
     var target: Bool
@@ -397,21 +418,26 @@ private struct ListCell: View {
 
     private var title: some View {
         let s = browser.state.spaces.indices.contains(space) ? browser.state.spaces[space].name : ""
-        return HStack(spacing: 0) {
-            HStack(spacing: 8) {
-                SpaceIcon(icon: browser.icon(at: space), name: s, size: 14).foregroundStyle(look.accentText)
-                Text(verbatim: s).font(.subheadline.weight(.semibold)).foregroundStyle(look.text)
-                Spacer(minLength: 0)
-            }
-            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-            if gear, browser.gearInList { SettingsButton().foregroundStyle(look.text).buttonStyle(.press).padding(.trailing, -18) }
+        return HStack(spacing: 8) {
+            SpaceIcon(icon: browser.icon(at: space), name: s, size: 14).foregroundStyle(look.accentText)
+            Text(verbatim: s).font(.subheadline.weight(.semibold)).foregroundStyle(look.text)
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 10).frame(minHeight: 40)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
 
-    private var divider: some View {
+    @ViewBuilder private var divider: some View {
         let today = browser.state.spaces.indices.contains(space) ? browser.state.spaces[space].today : []
-        return HStack(spacing: 10) {
+        if browser.config.mobile.todayLabels { labels(today) } else {
+            Rectangle().fill(look.line).frame(height: 1).padding(.horizontal, 10).frame(minHeight: 28).contentShape(Rectangle())
+                .accessibilityElement().accessibilityLabel("Today").accessibilityAddTraits(.isHeader).accessibilityIdentifier("today-line")
+                .accessibilityActions { if !today.isEmpty { Button("Close Today’s Tabs") { withAnimation(Motion.move) { browser.clearToday(in: space) } } } }
+        }
+    }
+
+    private func labels(_ today: [TabID]) -> some View {
+        HStack(spacing: 10) {
             Text("Today").font(.caption.weight(.medium)).foregroundStyle(look.dim).accessibilityAddTraits(.isHeader)
             Rectangle().fill(look.line).frame(height: 1)
             if !today.isEmpty {
@@ -422,6 +448,7 @@ private struct ListCell: View {
             }
         }
         .padding(.leading, 10).padding(.trailing, 4).frame(minHeight: 44)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("today-line")
     }
 }
 

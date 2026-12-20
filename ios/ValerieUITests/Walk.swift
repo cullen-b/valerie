@@ -99,8 +99,9 @@ import XCTest
 
     func openTabs() {
         if sidebarShown || sheetOpen { return }
-        if toggle.exists, !app.buttons["tabs"].exists {
+        if toggle.exists {
             toggle.tap()
+            until("the sidebar didn’t come") { self.sidebarShown }
             return settle()
         }
         wait(app.buttons["tabs"])
@@ -108,6 +109,22 @@ import XCTest
         until("the tabs didn’t open") { self.sheetOpen }
         settle(0.5)
     }
+
+    /// The line above today's tabs, in the list you see: the other spaces' lists have one too.
+    var todayLine: XCUIElement {
+        let all = app.descendants(matching: .any).matching(identifier: "today-line"), screen = app.windows.firstMatch.frame
+        return all.allElementsBoundByIndex.first { screen.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) } ?? all.firstMatch
+    }
+
+    /// Holds the line above today's tabs, which closes them all.
+    func clearToday() {
+        todayLine.press(forDuration: 0.9)
+        wait(app.buttons["Close Today’s Tabs"])
+        app.buttons["Close Today’s Tabs"].tap()
+    }
+
+    /// With the sidebar away, the controls are at the bottom.
+    func showBar() { if sidebarShown { toggle.tap(); settle() } }
 
     /// A tab, tile or folder in the list (not the page's name in the bar).
     func row(_ name: String) -> XCUIElement { app.collectionViews.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ AND NOT identifier IN {'close-tab', 'swipe-close', 'swipe-keep'}", name)).firstMatch }

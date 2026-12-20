@@ -107,13 +107,20 @@ enum Defaults {
         save_button: true
         reload_button: true
         space_button: false
+      tab_list_from: bottom
       pull_down_list: close
       space_swipe: blank_space
       tab_close_buttons: true
+      today_labels: false
+      space_icons: 3
+      private_button: false
       swipe_closes: true
       swipe_keeps: true
       sidebar: shown
       sidebar_side: right
+      sidebar_space_name: false
+      sidebar_save_button: false
+      hidden_sidebar_opens: sidebar
       clock_in_sidebar: true
       haptics: full
       live_tabs: 4

@@ -57,8 +57,9 @@ private struct TourLayer: View {
 
     private var place: TourPlace {
         let bar = spots[.bar].flatMap { onScreen($0) ? $0 : nil }, m = browser.config.mobile
-        return TourPlace(controls: bar.map { $0.width >= $0.height ? .bottom : $0.midX > size.width / 2 ? .right : .left } ?? (browser.canSplit ? .inSidebar : .bottom),
-                         sidebar: browser.canSplit, device: browser.fromOtherDevices.first?.device, saveButton: m.saveButton, spaces: browser.state.spaces.count,
+        let controls: TourPlace.Controls = bar.map { $0.width >= $0.height ? .bottom : $0.midX > size.width / 2 ? .right : .left } ?? (browser.canSplit ? .inSidebar : .bottom)
+        return TourPlace(controls: controls,
+                         sidebar: browser.canSplit, device: browser.fromOtherDevices.first?.device, saveButton: controls == .inSidebar ? m.sidebarSaveButton : m.saveButton, spaces: browser.state.spaces.count,
                          mobile: m.spaceEnabled ? m.spaceName : nil, swipes: m.swipeCloses && m.swipeKeeps)
     }
 

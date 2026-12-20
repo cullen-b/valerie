@@ -10,6 +10,10 @@ struct ConfigTests {
         #expect(c.theme(forSpace: "School", at: 1).accent == RGB(hex: "#5fd39a"))
         #expect(c.mobile.spaceIcon == "●" && c.mobile.spaceSites.count == 6 && c.mobile.liveTabs == 4)
         #expect(c.mobile.opensInMobile && c.mobile.edgeToEdge && c.mobile.sidebarSide == .right && c.mobile.bar == .auto && c.mobile.spaceSwipe == .blank)
+        #expect(c.mobile.reloadButton && !c.mobile.spaceButton && c.mobile.tabListFromBottom && !c.mobile.todayLabels && c.mobile.spaceIcons == 3 && !c.mobile.privateButton)
+        #expect(!c.mobile.sidebarSpaceName && !c.mobile.sidebarSaveButton && !c.mobile.hiddenSidebarOpensSheet)
+        let old = AppConfig(yaml: "mobile: {tab_list_from: side, today_labels: true, space_icons: 0, private_button: true, sidebar_space_name: true, sidebar_save_button: true, hidden_sidebar_opens: sheet}").mobile
+        #expect(!old.tabListFromBottom && old.todayLabels && old.spaceIcons == 0 && old.privateButton && old.sidebarSpaceName && old.sidebarSaveButton && old.hiddenSidebarOpensSheet)
         #expect(c.trackingParams.contains("utm_*"))
         #expect(c.searchEngine.contains("%s"))
     }

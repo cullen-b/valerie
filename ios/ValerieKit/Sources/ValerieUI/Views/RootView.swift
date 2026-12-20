@@ -223,7 +223,7 @@ private struct Stage: View {
         let window = {
             var w = window
             w.sidebar = browser.sidebarPull ?? (browser.sidebarShown ? 1 : 0)
-            w.sliding = browser.sidebarPull != nil
+            (w.sliding, w.pulledByBar) = (browser.sidebarPull != nil, browser.barPulls)
             let m = browser.config.mobile
             if m.bar == .bottom { w.barEdge = .bottom }
             (w.beside, w.edgeToEdge) = (m.bar == .beside, m.edgeToEdge)
@@ -264,10 +264,11 @@ private struct Stage: View {
                 }
                 .placed(b, in: size)
                 .modifier(Away(hidden: hidden(l), by: size.height - b.minY + 12))
+                .opacity(l.barEdge == .bottom && browser.listIsSidebar ? 1 - 0.9 * window.sidebar : 1)
                 .transition(.opacity.animation(Motion.fade))
                 .zIndex(l.barEdge == .bottom ? 0 : 2)
             }
-            if !l.sidebarShows, l.sidebar == nil || l.barEdge == .bottom {
+            if !l.sidebarShows, l.sidebar == nil || l.barEdge == .bottom && !browser.listIsSidebar {
                 // Its own for each edge, so it never flies across when the bar moves.
                 Drawer(open: browser.drawerOpen, pull: browser.drawerPull, layout: l, safe: window.safe, size: size).id(l.barEdge).zIndex(1).transition(.identity)
             }
@@ -297,7 +298,6 @@ private struct Stage: View {
         .onChange(of: scheme, initial: true) { _, now in clock = now }
         // Hidden, the clock has no place to tell it by any more, so a hidden one stays so until the bar is back.
         .onChange(of: hidden(l) && !l.sidebarShows && (window.clock != nil || clockHidden)) { _, now in withAnimation(Motion.move) { clockHidden = now } }
-        .onChange(of: l.besideClock == 2, initial: true) { _, now in browser.gearInList = now }
         .onChange(of: window.clock != nil || clockHidden, initial: true) { _, now in browser.clockHides = now }
         .onChange(of: size.width > size.height, initial: true) { _, wide in browser.shape = wide ? "wide" : "tall" }
     }
@@ -305,7 +305,7 @@ private struct Stage: View {
     /// Light or dark for the clock when the page is under it; nil when it's Valerie's own background.
     private func clockScheme(_ l: StageLayout) -> ColorScheme? {
         guard l.corners == .none, browser.commandBar == nil, browser.between == nil, browser.device.welcomed, let page = browser.activePage, page.problem == nil else { return nil }
-        if l.barEdge != .bottom { return l.strip > 0 && (l.sidebarShows && l.sidebarEdge == l.barEdge || browser.drawerOpen) ? nil : page.scheme }
+        if l.barEdge != .bottom { return l.strip > 0 && (l.sidebarShows && l.sidebarEdge == l.barEdge || browser.drawerOpen && !browser.config.mobile.tabListFromBottom) ? nil : page.scheme }
         // With the sidebar shown the battery stands on it and the time on the page: one colour has to do for both.
         return l.sidebarShows ? nil : page.scheme
     }

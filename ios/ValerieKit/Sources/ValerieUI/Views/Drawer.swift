@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import ValerieCore
 
-/// The space's tabs, pulled out from the controls: from the bottom, or from the side when that's where they are. The sheet
+/// The space's tabs, pulled out from the controls: from the bottom, or from the side when that's where they are and you want it so. The sheet
 /// is only as tall as what's in it, and stays under your finger the whole way.
 struct Drawer: View {
     // Handed in: read here, SwiftUI can draw the old value when a tab switch changes it too, and never ask again.
@@ -20,7 +20,9 @@ struct Drawer: View {
 
     private static let footer: CGFloat = 60
     private static let grip: CGFloat = 22
-    private var edge: StageLayout.Edge { layout.barEdge }
+    private var edge: StageLayout.Edge { browser.config.mobile.tabListFromBottom ? .bottom : layout.barEdge }
+    /// What controls at the side keep of the bottom sheet's width: it comes up next to them.
+    private var strip: CGFloat { side ? 0 : layout.strip }
     private var side: Bool { edge != .bottom }
     private var bottom: CGFloat { max(safe.bottom - 10, 6) }
     private var most: CGFloat { (size.height - safe.top) * 0.86 - Self.footer - Self.grip - bottom }
@@ -47,6 +49,7 @@ struct Drawer: View {
                 PulledOut(edge: edge, by: shows ? visible : nil, over: over) {
                     panel.allowsHitTesting(shows).accessibilityHidden(!open)
                 }
+                .padding(layout.barEdge == .leading ? .leading : .trailing, strip)
             }
         }
         .onChange(of: extent, initial: true) { browser.drawerExtent = extent }
@@ -75,7 +78,7 @@ struct Drawer: View {
         }
         .padding(.top, side ? max(safe.top, 10) : 0).padding(.bottom, bottom)
         .padding(edge == .leading ? .leading : .trailing, side ? layout.strip : 0)
-        .frame(width: side ? extent : min(size.width, 560), height: side ? size.height : nil)
+        .frame(width: side ? extent : min(size.width - strip, 560), height: side ? size.height : nil)
         .overlay(alignment: !side ? .top : edge == .leading ? .trailing : .leading) { grip }
         .background {
             // Runs on past the edge of the screen, for when it's pulled a little too far.
@@ -130,7 +133,8 @@ private struct PulledOut: Layout {
     }
 }
 
-/// The row of spaces, with a new tab at the end. Tap to go, drag tabs onto them, drag them into your own order.
+/// The row of spaces, with a new tab at the end. Tap to go, drag tabs onto them, drag them into your own order. Only a few show at
+/// once, with the one you're in among them.
 struct SpaceSwitcher: View {
     /// In the sheet, settings sit here too; the sidebar has them at the top.
     var settings = true
@@ -149,41 +153,56 @@ struct SpaceSwitcher: View {
     }
 
     var body: some View {
-        let offers = !browser.state.spaces.contains { $0.kind == .private }, width = iconWidth(browser.state.spaces.count + (offers ? 1 : 0))
+        let count = browser.state.spaces.count, most = browser.config.mobile.spaceIcons, few = most > 0 && most < count
+        let offers = browser.config.mobile.privateButton && !browser.state.spaces.contains { $0.kind == .private }, width = iconWidth(few ? most : count + (offers ? 1 : 0))
         HStack(spacing: 2) {
             if settings { SettingsButton() }
             ScrollViewReader { reader in
                 ScrollView(.horizontal) {
                     HStack(spacing: 0) {
                         SpaceIcons(size: CGSize(width: width, height: 44))
-                        if offers {
-                            Button { browser.startPrivate() } label: { Image(systemName: "eye.slash").font(.system(size: 14, weight: .medium)).opacity(0.75).target(width, 44) }
-                                .accessibilityLabel("Private tabs")
-                        }
+                        if offers, !few { PrivateButton(width: width) }
                     }
                     .frame(maxWidth: .infinity)
                 }
-                // A swipe here changes space and the row follows; it only scrolls by itself under a tab you carry.
-                .scrollDisabled(browser.dragging == nil)
+                // A swipe here changes space and the row follows. A full row scrolls by itself under a tab you carry; a short one would
+                // only slip to the next space under your finger.
+                .scrollDisabled(few || browser.dragging == nil)
                 .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal).modifier(Centred())
-                .onAppear { reader.scrollTo(browser.space.key) }
+                .frame(maxWidth: few ? width * CGFloat(most) : .infinity).accessibilityElement(children: .contain).accessibilityIdentifier("spaces")
+                .frame(maxWidth: .infinity)
+                .onAppear { reader.scrollTo(browser.space.key, anchor: few ? .center : nil) }
                 // Also when it gets wider or narrower, as when an iPhone Duo unfolds.
-                .onGeometryChange(for: CGFloat.self, of: \.size.width) { room = $0; reader.scrollTo(browser.space.key) }
-                .onChange(of: browser.state.activeSpace) { withAnimation { reader.scrollTo(browser.space.key) } }
+                .onGeometryChange(for: CGFloat.self, of: \.size.width) { room = $0; reader.scrollTo(browser.space.key, anchor: few ? .center : nil) }
+                .onChange(of: browser.state.activeSpace) { if !browser.overSpaces { withAnimation { reader.scrollTo(browser.space.key, anchor: few ? .center : nil) } } }
+                // A moment later, because going from one icon to the next leaves the first one too.
+                .task(id: browser.overSpaces) {
+                    guard !browser.overSpaces, (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+                    withAnimation { reader.scrollTo(browser.space.key, anchor: few ? .center : nil) }
+                }
             }
+            if offers, few { PrivateButton(width: 44) }
             if plus {
                 Button {
                     browser.home()
                     browser.commandBar = .newTab
                     browser.showTabs(false)
                 } label: { Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).target() }
-                    .accessibilityLabel("New tab")
+                    .accessibilityLabel("New tab").contextMenu { NewTabMenu() }
             }
         }
         .foregroundStyle(look.text).buttonStyle(.press).padding(.horizontal, settings ? 10 : plus ? 4 : 2)
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { all = $0 }
     }
+}
 
+private struct PrivateButton: View {
+    var width: CGFloat
+    @Environment(Browser.self) private var browser
+    var body: some View {
+        Button { browser.startPrivate() } label: { Image(systemName: "eye.slash").font(.system(size: 14, weight: .medium)).opacity(0.75).target(width, 44) }
+            .accessibilityLabel("Private tabs")
+    }
 }
 
 /// Every space's icon, for a row or a column of them: tap to go, drag tabs onto them, drag them into your own order.
@@ -265,9 +284,8 @@ struct StripHeader: View {
         HStack(spacing: 0) {
             SettingsButton()
             AddressButton()
-            if !browser.state.spaces.contains(where: { $0.kind == .private }) {
-                Button { browser.startPrivate() } label: { Image(systemName: "eye.slash").font(.system(size: 15, weight: .medium)).target() }
-                    .accessibilityLabel("Private tabs")
+            if browser.config.mobile.privateButton, !browser.state.spaces.contains(where: { $0.kind == .private }) {
+                PrivateButton(width: 44)
             } else {
                 Color.clear.frame(width: 12, height: 1)
             }
@@ -287,7 +305,7 @@ struct AddressButton: View {
                 .background(look.pressed, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .contentShape(Rectangle())
         }
-        .contextMenu { PageMenu() }
+        .accessibilityIdentifier("search-sidebar").contextMenu { PageMenu() }
     }
 }
 
@@ -334,41 +352,27 @@ struct Sidebar: View {
         .accessibilityElement(children: .contain).accessibilityIdentifier("sidebar")
     }
 
-    /// The top of the sidebar on an open iPhone Duo: the system's clock has one end of the first row, and as many of the buttons
-    /// as fit stand next to it. The others get a row below it, never a place under the clock.
+    /// The top of the sidebar on an open iPhone Duo: the system's clock has one end of the first row, and as many of back, forward
+    /// and reload as fit stand next to it. What doesn't fit goes a row lower, never under the clock.
     @ViewBuilder private func clockHeader(_ beside: Int) -> some View {
         let m = StageLayout.margin, takes = layout.clockTakes
         HStack(spacing: 0) {
-            if beside == 2 { turns } else { SettingsButton() }
-            if beside == 4 { steps }
-            if beside == 0 {
-                Spacer()
-                steps
-                save
-            }
+            turns(layout.clockButton)
+            if beside != 2 { reload(layout.clockButton) }
             Spacer(minLength: 0)
         }
         .padding(.leading, takes.leading > 0 ? takes.leading : m).padding(.trailing, takes.trailing)
         .frame(height: StageLayout.button).padding(.bottom, beside == 0 ? 0 : 4)
-        if beside == 1 {
-            HStack(spacing: 0) {
-                steps
-                Spacer(minLength: 0)
-                save
-            }
-            .padding(.horizontal, m)
-        }
         HStack(spacing: 0) {
-            // The gear is on the line of the space's name then, so that more tabs fit below.
-            let ends = beside == 4 && saves || beside == 2
-            AddressButton().padding(.leading, 12).padding(.trailing, ends ? 2 : 12).tourSpot(.search, layout.sidebarShows)
-            if beside == 2 { reload }
-            if beside == 4 || beside == 2 { save }
+            AddressButton().padding(.leading, 12).padding(.trailing, 2).tourSpot(.search, layout.sidebarShows)
+            if beside == 2 { reload() }
+            save
+            SettingsButton()
         }
-        .padding(.trailing, beside == 2 || beside == 4 && saves ? m : 0)
+        .padding(.trailing, m)
     }
 
-    private var saves: Bool { browser.activePage != nil && browser.config.mobile.saveButton }
+    private var saves: Bool { browser.activePage != nil && browser.config.mobile.sidebarSaveButton }
 
     @ViewBuilder private var save: some View { if saves { SaveButton(width: 44, height: 44).tourSpot(.save, layout.sidebarShows) } }
 
@@ -385,26 +389,26 @@ struct Sidebar: View {
 
     private var steps: some View {
         HStack(spacing: 0) {
-            turns
-            reload
+            turns()
+            reload()
         }
     }
 
-    private var turns: some View {
+    private func turns(_ width: CGFloat = StageLayout.button) -> some View {
         let page = browser.activePage
         return HStack(spacing: 0) {
-            Button { page?.web.goBack() } label: { Image(systemName: "chevron.backward").opacity(page?.canGoBack == true ? 1 : 0.32).target() }
+            Button { page?.web.goBack() } label: { Image(systemName: "chevron.backward").opacity(page?.canGoBack == true ? 1 : 0.32).target(width) }
                 .disabled(page?.canGoBack != true).accessibilityLabel("Back")
-            Button { page?.web.goForward() } label: { Image(systemName: "chevron.forward").opacity(page?.canGoForward == true ? 1 : 0.32).target() }
+            Button { page?.web.goForward() } label: { Image(systemName: "chevron.forward").opacity(page?.canGoForward == true ? 1 : 0.32).target(width) }
                 .disabled(page?.canGoForward != true).accessibilityLabel("Forward")
         }
         .font(.system(size: 16, weight: .medium))
     }
 
-    private var reload: some View {
+    private func reload(_ width: CGFloat = StageLayout.button) -> some View {
         let page = browser.activePage
         return Button { page.map { $0.loading ? $0.web.stopLoading() : $0.reload() } } label: {
-            Image(systemName: page?.loading == true ? "xmark" : "arrow.clockwise").contentTransition(.symbolEffect(.replace)).opacity(page == nil ? 0.32 : 1).target()
+            Image(systemName: page?.loading == true ? "xmark" : "arrow.clockwise").contentTransition(.symbolEffect(.replace)).opacity(page == nil ? 0.32 : 1).target(width)
         }
         .font(.system(size: 16, weight: .medium))
         .disabled(page == nil).accessibilityLabel(page?.loading == true ? "Stop" : "Reload")

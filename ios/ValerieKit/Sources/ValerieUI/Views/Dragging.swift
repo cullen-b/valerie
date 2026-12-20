@@ -72,13 +72,17 @@ struct SpaceDrop: DropDelegate {
 
     func dropEntered(info: DropInfo) {
         withAnimation(Motion.move) { over = index }
+        browser.overSpaces = true
         if !isSpace(info) || moving != index { browser.feel(.snap) }
         if !isSpace(info) { timer.start(0.6) { browser.go(toSpace: index) } }
     }
 
     func dropExited(info: DropInfo) {
         timer.stop()
-        withAnimation(Motion.move) { if over == index { over = nil } }
+        // The next icon may have taken over already.
+        guard over == index else { return }
+        withAnimation(Motion.move) { over = nil }
+        browser.overSpaces = false
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: isSpace(info) || browser.dragging != nil ? .move : .copy) }
@@ -86,6 +90,7 @@ struct SpaceDrop: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         timer.stop()
         over = nil
+        browser.overSpaces = false
         if isSpace(info) {
             guard let from = moving else { return false }
             moving = nil

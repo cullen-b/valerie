@@ -1397,11 +1397,19 @@ mobile:
                            # reloads it too; the strip on an iPhone Duo always has the button). true | false
     space_button: false    # the icon of the space you're in at the left end of the bar at the bottom: tap it for the space's start
                            # page, hold it for all spaces. true | false
+  tab_list_from: bottom    # where the tab list comes from on a closed iPhone Duo, whose controls are at the side (elsewhere it's always
+                           # the bottom). one of: bottom | side
   pull_down_list: close    # what pulling down does at the top of the tab list on a phone. one of: close | sync
   space_swipe: blank_space # where a sideways swipe changes space; on a tab it never does. one of: blank_space (the controls, and
                            # blank space in the tab list) | controls (only the bar, or the strip on an iPhone Duo, and the row
                            # of spaces under the tab list) | anywhere (all of these, the New Tab row and start pages)
   tab_close_buttons: true  # an x at the end of each open tab in the tab list, to close it. true | false
+  today_labels: false      # the words "Today" and "Clear" on the line above the open tabs. true | false (without them, hold the line
+                           # or New Tab to close all of today's tabs)
+  space_icons: 3           # how many spaces' icons show at once under the tab list; the row follows the space you're in.
+                           # A number from 1 to 20 (0 = as many as fit)
+  private_button: false    # a button for private tabs (an eye with a line through it) next to those icons. true | false (hold New Tab
+                           # or the tab count to open a private tab)
   swipe_closes: true       # in the tab list, a long swipe to the left closes the tab as you let go. true | false (false only
                            # shows the Close button, as a short swipe does)
   swipe_keeps: true        # in the tab list, swipe a tab to the right to keep it: as a tile in the Mobile space, under the
@@ -1409,8 +1417,13 @@ mobile:
   sidebar: shown           # how the sidebar starts on an iPad or an open iPhone Duo. Once you hide or show it there, that
                            # device remembers your choice. one of: shown | hidden
   sidebar_side: right      # the side of the screen that sidebar is on. one of: right | left
-  clock_in_sidebar: true   # on an open iPhone Duo, show the clock and the battery in the top row of the sidebar, next to back and
-                           # forward, so pages get more room; with the sidebar hidden, the controls are at the bottom.
+  sidebar_space_name: false # the line with the space's name at the top of that sidebar. true | false
+  sidebar_save_button: false # a button that saves the page at the top of that sidebar, as bar.save_button has in the bar. true |
+                           # false (hold the address to save the page, or swipe its tab to the right)
+  hidden_sidebar_opens: sidebar # while that sidebar is hidden, what a swipe up on the bar or a tap on the tab count brings. one of:
+                           # sidebar | sheet (the tab list that comes up from the bottom, as on a phone)
+  clock_in_sidebar: true   # on an open iPhone Duo, show the clock and the battery in the top row of the sidebar, next to back,
+                           # forward and reload, so pages get more room; with the sidebar hidden, the controls are at the bottom.
                            # true | false (false keeps clock and controls in a strip at the side, as sidebar_side: left and
                            # bar.position: beside always do)
   haptics: full            # small taps you feel as you use the app. one of: full | light (only when something is saved, finished or

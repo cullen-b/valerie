@@ -52,12 +52,12 @@ import XCTest
         try launch("where", synced: false, open: tabs, settings: "mobile: {space_swipe: controls}\nspaces: [{name: Personal}, {name: Work}]")
         settle(1.5)
         openTabs()
-        wait(app.buttons["Close today’s tabs"])
+        wait(todayLine)
         settle(0.8)
         let list = app.collectionViews.firstMatch.frame, w = min(120, list.width * 0.5)
         func swipe(_ a: XCUICoordinate, _ dx: CGFloat) { drag(a, a.withOffset(CGVector(dx: dx, dy: 0)), speed: 1200); settle(0.9) }
         // Nor is a swipe a tap on what's under it: on New Tab it would open the search field.
-        for (name, spot) in [("the Today line", app.buttons["Close today’s tabs"].at(-1, 0.5)), ("New Tab", row("New Tab").middle)] {
+        for (name, spot) in [("the Today line", todayLine.middle), ("New Tab", row("New Tab").middle)] {
             for dx in [-w, w] {
                 swipe(spot, dx)
                 XCTAssertEqual(currentSpace, "Personal", "swiping \(name) changed the space")
@@ -71,7 +71,7 @@ import XCTest
         settle(0.5)
         _ = still("bravo")
         swipe(row("bravo").middle, w)
-        check(row("bravo").exists && row("bravo").frame.maxY <= app.buttons["Close today’s tabs"].frame.minY + 4, "the swipe didn’t keep it")
+        check(row("bravo").exists && row("bravo").frame.maxY <= todayLine.frame.minY + 4, "the swipe didn’t keep it")
         XCTAssertEqual(currentSpace, "Personal", "swiping a tab changed the space")
         check(sidebarShown || sheetOpen, "a swipe on a tab closed the list")
         if !strip {
@@ -107,14 +107,14 @@ import XCTest
             }
         }
         check(row("alpha").exists && (sidebarShown || sheetOpen) && !app.textFields["address"].exists, "a swipe did something else")
-        var spots = [("the Today line", app.buttons["Close today’s tabs"].at(-1, 0.5))]
+        var spots = [("the Today line", todayLine.middle)]
         let below = row("alpha").frame.maxY + 60
-        if below < list.maxY - 20, sidebarShown || strip { spots.append(("below the tabs", point(list.midX, below))) }
+        if below < list.maxY - 20, sidebarShown { spots.append(("below the tabs", point(list.midX, below))) }
         for (name, spot) in spots {
             swipe(spot, -w)
             until("\(name) didn’t change the space") { self.currentSpace == "Work" }
             check(sidebarShown || sheetOpen, "\(name) closed the list")
-            swipe(point(list.midX, sidebarShown || strip ? below : app.staticTexts["Today"].frame.midY), w)
+            swipe(point(list.midX, sidebarShown ? below : todayLine.frame.midY), w)
             until("\(name) didn’t go back") { self.currentSpace == "Personal" }
         }
         print("BLANK " + spots.map(\.0).joined(separator: ", "))
@@ -124,10 +124,9 @@ import XCTest
         try launch("anywhere", synced: false, open: tabs, settings: "mobile: {space_swipe: anywhere}")
         settle(1.5)
         openTabs()
-        let line = app.buttons["Close today’s tabs"]
-        wait(line)
+        wait(todayLine)
         settle(0.8)
-        let a = line.at(-1, 0.5)
+        let a = todayLine.middle
         drag(a, a.withOffset(CGVector(dx: -120, dy: 0)), speed: 1200)
         until("the list didn’t change space") { self.currentSpace == "School" }
     }
@@ -164,7 +163,7 @@ import XCTest
         settle(2)
         shot("closed-three")
         // Only the sheet at the bottom is as tall as what's in it.
-        if sheetOpen, !strip { check(row("New Tab").frame.minY > before + 100, "the sheet kept its height") }
+        if sheetOpen { check(row("New Tab").frame.minY > before + 100, "the sheet kept its height") }
     }
 
     /// Where a swipe starts with the whole row ahead of it. The row's button is only as wide as its title.
@@ -223,7 +222,7 @@ import XCTest
     /// From anywhere on the row: near either edge, and as a flick. A slow short drag only shows the button.
     func testSwipesFromAnywhere() throws {
         try start("swipe-far", open: ["alpha", "bravo", "charlie", "delta", "echo"].map { "https://\($0).example.com/" })
-        let today = app.buttons["Close today’s tabs"], r = row("alpha").frame, right = app.buttons["Close alpha.example.com"].frame.maxX
+        let today = todayLine, r = row("alpha").frame, right = app.buttons["Close alpha.example.com"].frame.maxX
         func go(_ name: String, from x: CGFloat, by dx: CGFloat, speed: XCUIGestureVelocity, hold: Double) {
             let a = point(x, still(name).midY)
             drag(a, a.withOffset(CGVector(dx: dx, dy: 0)), speed: speed, hold: hold)
@@ -245,7 +244,7 @@ import XCTest
 
     func testSwipeKeeps() throws {
         try start("swipe-keep")
-        let shown = app.buttons["swipe-keep"], far = past, today = app.buttons["Close today’s tabs"]
+        let shown = app.buttons["swipe-keep"], far = past, today = todayLine
         slide("alpha", 60)
         check(shown.exists, "a short swipe should show the button")
         shot("swipe-keep")
@@ -380,14 +379,100 @@ import XCTest
         try launch("mark", space: "Mobile")
         settle(1.5)
         if !strip { openTabs() }
-        for name in ["Mobile", "Work", "Reading"] {
-            let b = (strip ? bar : app).buttons[name].firstMatch
+        // One after another: only the space's neighbours show beside it.
+        for name in ["Mobile", "Personal", "Work", "Garden", "Reading"] {
+            let b = (strip ? bar : app.descendants(matching: .any)["spaces"].firstMatch).buttons[name].firstMatch
             guard b.exists else { continue }
             b.tap()
             until("\(name) isn’t marked") { b.isSelected }
             settle(0.7)
             shot("mark-" + name)
         }
+    }
+
+    /// At most three spaces show under the tabs, with the one you're in among them, and no button for private tabs.
+    func testThreeSpaces() throws {
+        try start("three")
+        let row = app.descendants(matching: .any)["spaces"].firstMatch, all = ["Mobile", "Personal", "Work", "Garden", "Reading"]
+        func seen() -> [String] { let r = row.frame.insetBy(dx: -2, dy: -2); return all.filter { let b = row.buttons[$0]; return b.exists && r.contains(b.frame) } }
+        check(!app.buttons["Private tabs"].exists, "the button for private tabs is still there")
+        for (name, want) in [("Personal", ["Mobile", "Personal", "Work"]), ("Work", ["Personal", "Work", "Garden"]), ("Garden", ["Work", "Garden", "Reading"]), ("Reading", ["Work", "Garden", "Reading"])] {
+            if currentSpace != name { row.buttons[name].tap() }
+            until("\(name) didn’t open") { self.currentSpace == name }
+            settle(0.8)
+            XCTAssertEqual(seen(), want, "in \(name)")
+        }
+        shot("three-spaces")
+        self.row("New Tab").press(forDuration: 0.9)
+        wait(app.buttons["New Private Tab"])
+        app.buttons["New Private Tab"].tap()
+        wait(app.textFields["address"])
+        XCTAssertEqual(currentSpace, "Private")
+    }
+
+    /// Only a line stands above today's tabs. Hold it to close them all.
+    func testTodayIsALine() throws {
+        try start("line")
+        // VoiceOver still calls the line Today.
+        check(app.staticTexts.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Today", "today-line")).count == 0 && !app.buttons["Close today’s tabs"].exists, "the words are still there")
+        XCTAssertEqual(app.staticTexts["Personal"].exists, !sidebarShown, "the space’s name is in the sheet and not in the sidebar")
+        check(todayLine.frame.height < 34, "the line takes \(todayLine.frame.height) points")
+        clearToday()
+        until("today’s tabs are still open") { !self.row("alpha").exists && !self.row("charlie").exists }
+        check(row("Swift").exists, "it closed a kept tab too")
+        app.buttons["Undo"].tap()
+        until("Undo didn’t bring them back") { self.row("alpha").exists }
+    }
+
+    /// With room for the sidebar, it's the only tab list: a swipe up on the bar and the tab count bring it too.
+    func testOneTabListWhenWide() throws {
+        try launch("one-list", open: tabs)
+        settle(1.5)
+        guard toggle.exists else { throw XCTSkip("no room for a sidebar") }
+        showBar()
+        guard !strip else { throw XCTSkip("the controls are at the side") }
+        app.buttons["tabs"].tap()
+        until("the tab count didn’t bring the sidebar") { self.sidebarShown }
+        settle()
+        check(!sheetOpen && !bar.exists, "the sheet came too")
+        shot("list-sidebar")
+        showBar()
+        let b = bar.middle
+        drag(b, b.withOffset(CGVector(dx: 0, dy: -40)), speed: 200, hold: 0.5)
+        settle()
+        check(!sidebarShown && !sheetOpen && bar.isHittable, "a small pull that stops should go back")
+        drag(b, b.withOffset(CGVector(dx: 0, dy: -200)), speed: 500, hold: 0.2)
+        until("pulling the bar up didn’t bring the sidebar") { self.sidebarShown }
+        settle()
+        check(!sheetOpen && !app.textFields["address"].exists, "the pull did something else too")
+        showBar()
+        drag(b, b.withOffset(CGVector(dx: 0, dy: -90)), speed: 1800, hold: 0)
+        until("a flick didn’t bring the sidebar") { self.sidebarShown }
+
+        try launch("one-list-off", synced: false, open: tabs, settings: "mobile: {hidden_sidebar_opens: sheet}")
+        settle(1.5)
+        showBar()
+        app.buttons["tabs"].tap()
+        until("the setting doesn’t bring the sheet back") { self.sheetOpen && !self.sidebarShown }
+    }
+
+    /// A closed iPhone Duo: the list comes up from the bottom, next to the controls.
+    func testSheetBesideTheStrip() throws {
+        try launch("beside-strip", open: tabs)
+        settle(1.5)
+        guard strip, !toggle.exists else { throw XCTSkip("only a closed iPhone Duo") }
+        openTabs()
+        settle(0.8)
+        let w = window, sheet = app.descendants(matching: .any)["sheet"].firstMatch
+        shot("list-sheet")
+        check(sheet.frame.minY > 80 && sheet.frame.maxX <= w.width - 80 && sheet.frame.maxY >= w.height - 1, "the sheet isn’t at the bottom next to the controls: \(sheet.frame)")
+        for b in [sheet.buttons["Settings"], sheet.buttons["New tab"]] { check(b.frame.minY > w.height - 110 && b.frame.maxX < w.width - 84, "not in the sheet’s last row: \(b.frame)") }
+        close()
+        try launch("beside-strip-off", synced: false, open: tabs, settings: "mobile: {tab_list_from: side}")
+        settle(1.5)
+        openTabs()
+        settle(0.8)
+        check(sheet.frame.minY < 1 && sheet.frame.height >= w.height - 1, "the setting doesn’t bring the old place back: \(sheet.frame)")
     }
 
     func testStripHasTheControls() throws {
@@ -422,15 +507,19 @@ import XCTest
             let w = window, name = w.width > w.height ? "wide" : "upright", side = app.otherElements["sidebar"]
             seen.insert(name)
             shot("clock-\(name)")
-            let all = ["Settings", "Back", "Forward", "Reload"].map { side.buttons[$0].frame }
+            let all = ["Back", "Forward", "Reload", "Settings"].map { side.buttons[$0].frame }, address = side.buttons["search-sidebar"].frame
             print("CLOCKROW \(name) window \(w) sidebar \(side.frame) web \(web.frame) buttons \(all)")
             for (i, a) in all.enumerated() {
-                check(a.width > 43.9 && a.height > 43.9 && side.frame.insetBy(dx: -1, dy: -1).contains(a), "\(name): a button is too small or outside: \(a)")
+                check(a.width > (name == "wide" ? 35.9 : 43.9) && a.height > 43.9 && side.frame.insetBy(dx: -1, dy: -1).contains(a), "\(name): a button is too small or outside: \(a)")
                 // The clock and its mark stand at the right end of the first row.
                 check(a.minY >= 70 || a.maxX <= w.width - 120, "\(name): a button is under the clock: \(a)")
                 for b in all[(i + 1)...] { check(!a.insetBy(dx: 1, dy: 1).intersects(b.insetBy(dx: 1, dy: 1)), "\(name): buttons overlap") }
             }
-            check(all[1].minY < 70 && abs(all[1].midY - all[2].midY) < 1, "\(name): Back and Forward aren’t next to the clock: \(all)")
+            check(all[0].minY < 70 && abs(all[0].midY - all[1].midY) < 1, "\(name): Back and Forward aren’t next to the clock: \(all)")
+            // Held upright, the sidebar is too narrow for a third button next to the clock.
+            check(abs(all[2].midY - (name == "wide" ? all[0] : address).midY) < 1, "\(name): Reload is in the wrong row: \(all)")
+            check(abs(all[3].midY - address.midY) < 1 && all[3].minX > address.maxX - 1, "\(name): the gear isn’t next to the address: \(all[3]), \(address)")
+            check(!side.buttons["save-page"].exists && !side.staticTexts["Personal"].exists, "\(name): something is still at the top")
             if name == "wide" { check(w.width - web.frame.width < w.width * 0.285, "the sidebar takes \(w.width - web.frame.width) points") }
             let link = app.webViews.links.firstMatch, top = link.frame.minY
             check(abs(web.frame.minY) < 1 && top < 130, "\(name): an empty band above the page: \(top)")
@@ -483,7 +572,7 @@ import XCTest
         try launch("pull", open: (1...24).map { "https://site\($0).example.com/" })
         settle(1.5)
         openTabs()
-        guard sheetOpen, !strip else { throw XCTSkip("no sheet at the bottom") }
+        guard sheetOpen else { throw XCTSkip("no sheet at the bottom") }
         settle(0.6)
         let list = app.collectionViews.firstMatch, top = point(window.midX, list.frame.minY + 60)
         drag(top, top.withOffset(CGVector(dx: 0, dy: 60)), speed: 200, hold: 0.5)
@@ -513,7 +602,7 @@ import XCTest
     }
 
     private func close() {
-        app.buttons["close-tabs"].firstMatch.coordinate(withNormalizedOffset: strip ? CGVector(dx: 0.03, dy: 0.5) : CGVector(dx: 0.5, dy: 0.08)).tap()
+        app.buttons["close-tabs"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.08)).tap()
         until("the list stayed open") { !self.sheetOpen }
         settle(0.5)
     }

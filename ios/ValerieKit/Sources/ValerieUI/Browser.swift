@@ -51,6 +51,8 @@ import WebKit
     var shape = "wide"
     /// The tab or folder you're dragging, and whether you took it from the page itself instead of a list.
     var dragging: TabID?
+    /// Something you carry is over the spaces' icons: their row keeps still under it.
+    var overSpaces = false
     var draggedFromPage = false
     var preview: URL?
     var renaming: TabID?
@@ -513,9 +515,10 @@ import WebKit
         let move = sidebarMove
         if sidebarPull == nil { sidebarPull = sidebarShown ? 1 : 0 } else if sidebarSwipe.ended(acts: shown != sidebarShown) { feel(.threshold) }
         device.sidebar[shape] = shown
+        if shown { barPulls = false }
         Task {
             withAnimation(UIAccessibility.isReduceMotionEnabled ? Motion.fade : Motion.move) { sidebarPull = shown ? 1 : 0 } completion: { [self] in
-                if move == sidebarMove { sidebarPull = nil }
+                if move == sidebarMove { (sidebarPull, barPulls) = (nil, false) }
                 listsStopped += 1
             }
         }
@@ -523,8 +526,18 @@ import WebKit
 
     /// The clock goes away with the bar while you scroll, and takes its room at the top of the page with it.
     @ObservationIgnored var clockHides = false
-    /// The sidebar's top row has the clock and no place for the settings gear, so the list has it.
-    var gearInList = false
+    /// A finger on the bar at the bottom is bringing the sidebar.
+    var barPulls = false
+    /// Where there's room for the sidebar, it's the only tab list, unless you want the sheet as well.
+    var listIsSidebar: Bool { canSplit && !config.mobile.hiddenSidebarOpensSheet }
+
+    /// Brings the tab list this shape has, or puts it away.
+    func showList(_ open: Bool) {
+        guard listIsSidebar else { return showTabs(open) }
+        guard open != sidebarShown else { return }
+        feel(.snap)
+        slideSidebar(to: open)
+    }
 
     func toggleSidebar() {
         showTabs(false)

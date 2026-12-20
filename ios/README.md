@@ -205,11 +205,21 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   fit goes in this order: Forward, New Tab, the row of all spaces, Reload (`StripPlan`). Each is also in a menu or the list.
 - **An open iPhone Duo** has no such strip (`toolbarVerticalBehavior(.disabled)`, iOS 27.1). The system then puts the clock and its
   marks in the window's top row. `layoutGuide(for: .bar(onEdge: .top, …))` says which part of that row is free, and the
-  sidebar's buttons stand there: back and forward, or fewer if the clock takes more, and none where the system doesn't say (the
-  others go a row lower). Everything beside the page takes 28% of the width, but the sidebar is never
-  under 236 points. The settings gear is then on the line of the space's name, so that more tabs fit. The page has no empty band at its top while the clock is over the sidebar. With the
+  sidebar's buttons stand there: back, forward and reload on its side (39 points wide, to fit), back and forward when it's
+  upright, and none where the system doesn't say (what doesn't fit goes a row lower). Everything beside the page takes 28% of the width, but the sidebar is never
+  under 236 points. The gear is next to the address. The page has no empty band at its top while the clock is over the sidebar. With the
   sidebar hidden, the controls are at the bottom, and the clock goes away with them while you scroll down.
-- **The sidebar** of an iPad or an open Duo is at the right (`mobile.sidebar_side`) and slides in over the page.
+- **The sidebar** of an iPad or an open Duo is at the right (`mobile.sidebar_side`) and slides in over the page. It's the only tab
+  list there: while it's hidden, a swipe up on the bar or a tap on the tab count brings it. `mobile.hidden_sidebar_opens: sheet`
+  brings the phone's sheet instead. The sidebar doesn't say the space's name (`mobile.sidebar_space_name`) and has no save button
+  (`mobile.sidebar_save_button`): hold the address to save the page, or swipe its tab to the right.
+- **The tab list on a phone** is a sheet from the bottom, on a closed iPhone Duo too, where it stands next to the strip
+  (`mobile.tab_list_from: side` brings it from the strip's side instead).
+- **Above the open tabs is only a line.** Hold it, or New Tab, to close all of today's tabs. `mobile.today_labels` brings back
+  "Today" and "Clear".
+- **Under the tabs are three spaces** (`mobile.space_icons`): the one you're in and its neighbors. The row keeps still while
+  you hold a tab over it: hold it over the last one to go there, move off the row, and the next one shows. Private tabs have no button there (`mobile.private_button`): hold New Tab, the plus or
+  the tab count.
 
 `StageLayout` decides all of this from sizes and safe areas, and `LayoutTests` checks it for every shape and setting.
 
@@ -233,7 +243,7 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
 | A tab, tile, folder, space or link, held still | Lifts it after half a second; held longer, its menu opens | Scrolling wins if you move first |
 
 - **Changing space takes a clear move**: 92 points, or a flick of at least 31, in a direction that's mostly along the controls.
-  Blank space in the tab list takes that swipe too: below the tabs, the space's name and the Today line. A tab, a tile or a
+  Blank space in the tab list takes that swipe too: below the tabs, the space's name and the line above the open tabs. A tab, a tile or a
   folder never does. `mobile.space_swipe: controls` leaves it to the controls, `anywhere` adds New Tab and the start pages.
 - **A long swipe on a tab** acts from 60% of the way between your finger and the edge of the screen, at least 48 points and at
   most 42% of the row (`RowSwipe`). So it works from anywhere on the row. The button changes and there's a tap under your finger

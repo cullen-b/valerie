@@ -177,6 +177,15 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["auto", "beside", "bottom"].contains(&c.mobile.bar.position.as_str()) {
                 problems.push(format!("mobile: bar.position is {:?}; use auto, beside or bottom", c.mobile.bar.position));
             }
+            if !["bottom", "side"].contains(&c.mobile.tab_list_from.as_str()) {
+                problems.push(format!("mobile: tab_list_from is {:?}; use bottom or side", c.mobile.tab_list_from));
+            }
+            if !["sidebar", "sheet"].contains(&c.mobile.hidden_sidebar_opens.as_str()) {
+                problems.push(format!("mobile: hidden_sidebar_opens is {:?}; use sidebar or sheet", c.mobile.hidden_sidebar_opens));
+            }
+            if c.mobile.space_icons > 20 {
+                problems.push(format!("mobile: space_icons is {}; use a number from 0 to 20", c.mobile.space_icons));
+            }
             if !["close", "sync"].contains(&c.mobile.pull_down_list.as_str()) {
                 problems.push(format!("mobile: pull_down_list is {:?}; use close or sync", c.mobile.pull_down_list));
             }

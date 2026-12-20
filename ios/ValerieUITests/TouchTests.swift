@@ -163,9 +163,11 @@ import XCTest
     func testReorderSpaces() throws {
         try start("spaces")
         let personal = app.buttons["Personal"].firstMatch, work = app.buttons["Work"].firstMatch
-        let before = personal.frame.minX < work.frame.minX
+        // One above the other in an iPhone Duo's strip, side by side everywhere else.
+        func first() -> Bool { let a = personal.frame, b = work.frame; return abs(a.minX - b.minX) > 4 ? a.minX < b.minX : a.minY < b.minY }
+        let before = first()
         carry(work, to: personal.middle, hold: 0.4)
-        until("the spaces didn’t trade places") { (personal.frame.minX < work.frame.minX) != before }
+        until("the spaces didn’t trade places") { first() != before }
     }
 
     /// Scrolling and quick swipes must never pick a tab up, and a drag must never close the sheet.
@@ -200,7 +202,7 @@ import XCTest
         pull(upright ? 260 : 300, hold: 0.4)
         until("a long pull didn’t open the sheet") { self.sheetOpen }
         check(!app.textFields["address"].exists, "the pull also pressed a button")
-        app.buttons["close-tabs"].firstMatch.coordinate(withNormalizedOffset: upright ? CGVector(dx: 0.03, dy: 0.5) : CGVector(dx: 0.5, dy: 0.15)).tap()
+        app.buttons["close-tabs"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.1)).tap()
         until("a tap outside didn’t close the sheet") { !self.sheetOpen }
         // A flick is enough.
         drag(b, b.withOffset(upright ? CGVector(dx: -90, dy: 0) : CGVector(dx: 0, dy: -90)), speed: 1800, hold: 0)

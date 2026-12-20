@@ -88,7 +88,9 @@ struct BarSwipes: ViewModifier {
         switch pulls {
         // The list starts behind the controls, so it catches up with the finger first and then stays with it.
         case .tabs: browser.drawerPull = browser.drawerOpen ? browser.drawerExtent + d : max(0, d + min(64, d))
-        case .sidebar(let width): browser.pullSidebar(min(1, max(0, start + d / width)))
+        case .sidebar(let width):
+            if edge == .bottom { browser.barPulls = true }
+            browser.pullSidebar(min(1, max(0, start + d / width)))
         case .nothing: break
         }
     }

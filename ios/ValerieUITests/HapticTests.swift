@@ -92,7 +92,7 @@ import XCTest
         expect([], "typing") { app.textFields["address"].typeText("delta.example.com") }
         expect(["snap"], "opening a new tab", after: 2) { app.textFields["address"].typeText("\n") }
         openTabs()
-        expect(["heavy"], "clearing Today") { app.buttons["Close today’s tabs"].firstMatch.tap() }
+        expect(["heavy"], "clearing Today") { clearToday() }
         expect(["snap"], "undoing that") { app.buttons["Undo"].tap() }
     }
 
@@ -206,7 +206,7 @@ import XCTest
         until("the second page never came", 30) { !link.exists && self.app.webViews.staticTexts.count > 0 }
         settle(1.5)
         expect([], "a short swipe back") { drag(point(1, y), point(w * 0.25, y), speed: 250, hold: 0.5) }
-        expect(["threshold"], "a long swipe back", after: 1.5) { drag(point(1, y), point(w * 0.8, y), speed: 500, hold: 0.2) }
+        expect(["threshold"], "a long swipe back", after: 1.5) { drag(point(1, y), point(w * 0.8, y), speed: 2500, hold: 0) }
         until("it didn’t go back", 15) { link.exists }
         if !upright { expect(["threshold"], "forward with a flick", after: 1.5) { drag(point(w - 1, y), point(w * 0.4, y), speed: 2500, hold: 0) } }
     }
@@ -268,7 +268,7 @@ import XCTest
         expect([], "but its end is") { alongBar(130) }
         alongBar(-130)
         openTabs()
-        expect([], "and so is Clear") { app.buttons["Close today’s tabs"].firstMatch.tap() }
+        expect([], "and so is closing today’s tabs") { clearToday() }
     }
 
     func testOff() throws {
@@ -278,7 +278,7 @@ import XCTest
         alongBar(130)
         alongBar(-130)
         openTabs()
-        app.buttons["Close today’s tabs"].firstMatch.tap()
+        clearToday()
         settle()
         XCTAssertEqual(felt, [])
     }
