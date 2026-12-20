@@ -1440,6 +1440,8 @@ mobile:
   two_finger_tap_link: background_tab # what a tap with two fingers on a link does. one of: background_tab | new_tab | off
   double_tap_page: command_bar # what two quick taps on a page do where there's nothing to press. one of: command_bar (open the search
                            # field) | zoom (the page zooms, as in other browsers) | off (Valerie leaves them to the page too)
+  double_tap_controls: command_bar # what two quick taps on a blank part of the tab list, the sidebar button, the tab count or the address do:
+                           # command_bar (a new search) | off. One tap never waits for a second
   haptics: full            # small taps you feel as you use the app. one of: full | light (only when something is saved, finished or
                            # failed, and at the point of a swipe where letting go does it) | off. true means full, false means off
   live_tabs: 4             # how many pages stay loaded at once, from 1 to 20; older ones come back where you left them

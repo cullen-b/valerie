@@ -22,6 +22,7 @@ public struct RootView: View {
         .modifier(ClockPlace(mobile: browser.config.mobile)).statusBarHidden(clockHidden)
         .ignoresSafeArea(.keyboard)
         .background { OtherKeys() }
+        .background { SecondTap(browser: browser).allowsHitTesting(false).accessibilityHidden(true) }
         .tour(browser)
         .overlay { CommandBarLayer() }
         .overlay { if !browser.device.welcomed { Welcome().transition(.opacity) } }

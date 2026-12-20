@@ -130,6 +130,7 @@ enum Defaults {
       double_tap_link: background_tab
       two_finger_tap_link: background_tab
       double_tap_page: command_bar
+      double_tap_controls: command_bar
       haptics: full
       live_tabs: 4
       from_other_devices: true

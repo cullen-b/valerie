@@ -29,6 +29,17 @@ final class TabList: UICollectionView {
     /// Where a drag would land now, and whether inside what's there.
     private var hovered: (IndexPath, Bool)?
     private let pullToSync = UIRefreshControl()
+    /// Two taps where there's nothing to tap.
+    private lazy var onBlank = BeginsIf { [unowned self] in
+        browser.config.mobile.doubleTapSearches && browser.dragging == nil && part(at: twice.location(in: self)) == .blank
+    }
+    private lazy var twice: UITapGestureRecognizer = {
+        let t = UITapGestureRecognizer(target: self, action: #selector(tappedTwice))
+        t.numberOfTapsRequired = 2
+        (t.cancelsTouchesInView, t.delaysTouchesEnded) = (false, false)
+        t.delegate = onBlank
+        return t
+    }()
     var heightChanged: () -> Void = {}
 
     init(browser: Browser, sheet: Bool) {
@@ -48,6 +59,7 @@ final class TabList: UICollectionView {
         source = makeSource()
         setCollectionViewLayout(makeLayout(), animated: false)
         _ = swiper
+        addGestureRecognizer(twice)
         pullToSync.addAction(UIAction { [weak self] _ in
             Task {
                 await self?.browser.sync.runByHand()
@@ -174,15 +186,22 @@ final class TabList: UICollectionView {
     /// The open or saved tab at a place in the list; not folders and tiles.
     func tab(at point: CGPoint) -> TabID? { indexPathForItem(at: point).flatMap { row(at: $0) }.flatMap { $0.folderOpen == nil ? $0.id : nil } }
 
+    @objc private func tappedTwice() {
+        // Nothing to take back: the first tap did nothing here.
+        browser.tapped = nil
+        browser.newSearch()
+    }
+
     /// Whether a sideways swipe starting here goes to the next space.
-    func changesSpace(at point: CGPoint) -> Bool {
-        let part: MobileConfig.ListPart = switch indexPathForItem(at: point).flatMap({ source.itemIdentifier(for: $0) }) {
+    func changesSpace(at point: CGPoint) -> Bool { browser.config.mobile.changesSpace(part(at: point)) }
+
+    private func part(at point: CGPoint) -> MobileConfig.ListPart {
+        switch indexPathForItem(at: point).flatMap({ source.itemIdentifier(for: $0) }) {
         case nil, .title, .divider: .blank
         case .newTab: .newTab
         case .row(let r): r.folderOpen == nil ? .tab : .folder
         case .tile, .zone: .tile
         }
-        return browser.config.mobile.changesSpace(part)
     }
 }
 

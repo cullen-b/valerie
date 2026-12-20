@@ -125,7 +125,7 @@ import XCTest
         try start("folders", open: [tabs[0]])
         let w = min(130, app.collectionViews.firstMatch.frame.width * 0.5)
         func swipe(_ a: XCUICoordinate, _ dx: CGFloat) { drag(a, a.withOffset(CGVector(dx: dx, dy: 0)), speed: 1200); settle(0.9) }
-        let folder = row("Trips"), spot = folder.middle, inside = row("Lisbon")
+        let folder = row("Trips"), inside = row("Lisbon"), x = app.collectionViews.firstMatch.frame.midX, spot = point(x, folder.frame.midY)
         swipe(spot, -w)
         until("left on the folder didn’t go to Work") { self.currentSpace == "Work" }
         swipe(todayLine.middle, w)
@@ -142,7 +142,7 @@ import XCTest
         shot("folder-open")
         // Nothing to close or keep on a saved tab that isn't open, but the swipe is still the tab's.
         for dx in [-w, w] {
-            swipe(inside.middle, dx)
+            swipe(point(x, inside.frame.midY), dx)
             XCTAssertEqual(currentSpace, "Personal", "a swipe on a tab in the folder changed the space")
         }
         check(sheetOpen || sidebarShown, "a swipe on a tab in the folder put the list away")
@@ -153,7 +153,7 @@ import XCTest
         settle(1.5)
         openTabs()
         guard row("Trips").exists else { return }
-        swipe(row("Trips").middle, -w)
+        swipe(point(x, row("Trips").frame.midY), -w)
         XCTAssertEqual(currentSpace, "Personal", "the setting doesn’t switch it off")
     }
 

@@ -28,6 +28,10 @@ import WebKit
 
     var sheet: Sheet?
     var commandBar: CommandBarMode?
+    /// The control you just tapped, for a quick second tap.
+    @ObservationIgnored var tapped: FirstTap?
+    /// Where and when a finger last came down.
+    @ObservationIgnored var touch = (at: CGPoint.zero, when: TimeInterval(0))
     var drawerOpen = false
     /// Goes up when the sheet or the sidebar has stopped moving.
     var listsStopped = 0
@@ -535,10 +539,10 @@ import WebKit
 
     /// Slides the sidebar the rest of the way. The page keeps its full width until the end, so it lays out once.
     /// `speed` is the finger's, in widths of the sidebar a second.
-    func slideSidebar(to shown: Bool, speed: CGFloat = 0) {
+    func slideSidebar(to shown: Bool, speed: CGFloat = 0, quiet: Bool = false) {
         sidebarMove += 1
         let move = sidebarMove
-        if sidebarPull == nil { sidebarPull = sidebarShown ? 1 : 0 } else if sidebarSwipe.ended(acts: shown != sidebarShown) { feel(.threshold) }
+        if sidebarPull == nil { sidebarPull = sidebarShown ? 1 : 0 } else if sidebarSwipe.ended(acts: shown != sidebarShown), !quiet { feel(.threshold) }
         device.sidebar[shape] = shown
         if shown { barPulls = false }
         // In hundredths, as `slide` counts in points.
@@ -567,9 +571,24 @@ import WebKit
     }
 
     func toggleSidebar() {
+        let was = sidebarShown
         showTabs(false)
         feel(.snap)
-        slideSidebar(to: !sidebarShown)
+        slideSidebar(to: !was)
+        tapped { $0.slideSidebar(to: was, quiet: true) }
+    }
+
+    /// The tab count's tap.
+    func toggleList() {
+        let sidebar = listIsSidebar, was = sidebar ? sidebarShown : drawerOpen
+        showList(!was)
+        tapped { sidebar ? $0.slideSidebar(to: was, quiet: true) : $0.showTabs(was) }
+    }
+
+    /// The address's tap.
+    func askAddress() {
+        commandBar = activeTab == nil ? .newTab : .thisTab
+        tapped { _ in }
     }
 
     func pullSidebar(_ fraction: CGFloat) {
@@ -601,7 +620,7 @@ import WebKit
         }
         switch c {
         case .search, .newTab: commandBar = .newTab
-        case .address: commandBar = activeTab == nil ? .newTab : .thisTab
+        case .address: askAddress()
         case .closeTab: if let id = activeTab { close(id) }
         case .reopenTab: reopen()
         case .privateTab: startPrivate(); commandBar = .newTab

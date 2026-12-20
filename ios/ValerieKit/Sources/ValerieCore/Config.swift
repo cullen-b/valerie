@@ -95,6 +95,8 @@ public struct MobileConfig: Sendable, Equatable {
         }
     }
     public var doubleTapPage = PageTap.commandBar
+    /// Two quick taps on a blank part of the list, the sidebar button, the tab count or the address open the command bar.
+    public var doubleTapSearches = true
     public var haptics = HapticLevel.full
     public var liveTabs = 4
     public var fromOtherDevices = true
@@ -231,6 +233,8 @@ public struct AppConfig: Sendable, Equatable {
         m.doubleTapLink = pick(["mobile", "double_tap_link"], MobileConfig.LinkTap.init) ?? m.doubleTapLink
         m.twoFingerTapLink = pick(["mobile", "two_finger_tap_link"], MobileConfig.LinkTap.init) ?? m.twoFingerTapLink
         m.doubleTapPage = pick(["mobile", "double_tap_page"], MobileConfig.PageTap.init) ?? m.doubleTapPage
+        // YAML reads a bare `off` as false.
+        m.doubleTapSearches = pick(["mobile", "double_tap_controls"]) { $0.bool ?? $0.string.flatMap { ["command_bar": true, "off": false][$0] } } ?? m.doubleTapSearches
         m.haptics = pick(["mobile", "haptics"], HapticLevel.init) ?? m.haptics
         m.liveTabs = min(20, max(1, Int(pick(["mobile", "live_tabs"], \.double) ?? Double(m.liveTabs))))
         m.fromOtherDevices = pick(["mobile", "from_other_devices"], \.bool) ?? m.fromOtherDevices

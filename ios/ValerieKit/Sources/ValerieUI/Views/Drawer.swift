@@ -316,7 +316,7 @@ struct AddressButton: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        Button { browser.commandBar = browser.activeTab == nil ? .newTab : .thisTab } label: {
+        Button { browser.askAddress() } label: {
             SiteName().font(.subheadline).minimumScaleFactor(0.8).frame(maxWidth: .infinity, minHeight: 44).padding(.horizontal, 12)
                 .background(look.pressed, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .contentShape(Rectangle())

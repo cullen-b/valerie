@@ -209,6 +209,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["command_bar", "zoom", "off"].contains(&c.mobile.double_tap_page.as_str()) {
                 problems.push(format!("mobile: double_tap_page is {:?}; use command_bar, zoom or off", c.mobile.double_tap_page));
             }
+            if !["command_bar", "off"].contains(&c.mobile.double_tap_controls.as_str()) {
+                problems.push(format!("mobile: double_tap_controls is {:?}; use command_bar or off", c.mobile.double_tap_controls));
+            }
             if !["full", "light", "off"].contains(&c.mobile.haptics.as_str()) {
                 problems.push(format!("mobile: haptics is {:?}; use full, light or off", c.mobile.haptics));
             }

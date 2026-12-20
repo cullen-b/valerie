@@ -114,7 +114,7 @@ private struct Pill: View {
         let lean = (saves ? 96.0 : 52) - (m.spaceButton ? 52 : 0) - (reloads ? 52 : 0) - (id == nil ? 0 : 40)
         HStack(spacing: 0) {
             if id != nil { ZStack { BackButton(width: 40) }.frame(width: 40) }
-            Button { browser.commandBar = id == nil ? .newTab : .thisTab } label: {
+            Button { browser.askAddress() } label: {
                 Group {
                     if id == nil, browser.between == nil {
                         // With no page there's nothing to name, so the whole middle is the search field.
@@ -177,7 +177,7 @@ struct TabCount: View {
 
     var body: some View {
         let n = browser.space.today.count
-        Button { browser.showList(!browser.drawerOpen) } label: {
+        Button { browser.toggleList() } label: {
             Text(verbatim: "\(n)").font(.system(size: 13, weight: .bold, design: .rounded)).monospacedDigit().contentTransition(.numericText())
                 .padding(.horizontal, 5).frame(minWidth: 24, minHeight: 24)
                 .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(look.text, lineWidth: 1.8))

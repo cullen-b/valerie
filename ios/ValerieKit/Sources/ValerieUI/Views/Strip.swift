@@ -30,7 +30,7 @@ struct Strip: View {
             .modifier(swipes)
             spaces(plan)
             Group {
-                Button { browser.commandBar = browser.activeTab == nil ? .newTab : .thisTab } label: {
+                Button { browser.askAddress() } label: {
                     Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold)).target(52, StripPlan.item)
                 }
                 .accessibilityLabel("Search or go to a site").accessibilityIdentifier("search")

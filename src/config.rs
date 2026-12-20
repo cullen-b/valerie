@@ -120,6 +120,8 @@ pub struct MobileConfig {
     pub two_finger_tap_link: String,
     #[serde(deserialize_with = "page_tap")]
     pub double_tap_page: String,
+    #[serde(deserialize_with = "page_tap")]
+    pub double_tap_controls: String,
     #[serde(deserialize_with = "haptics_level")]
     pub haptics: String,
     pub live_tabs: u32,

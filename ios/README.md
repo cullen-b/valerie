@@ -277,6 +277,10 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
   so it also watches what the first tap does: if the page keeps the event, changes, or goes somewhere, the second tap is the page's.
   It can't know about a listener that does nothing visible to one tap, such as a bare `dblclick` listener. In a frame, also from
   another site, the script inside it decides in the same way; where no script runs (a PDF), nothing happens.
+- **Two taps on a control** (`mobile.double_tap_controls`: `command_bar` or `off`) open the command bar, empty: on a blank part of the
+  tab list, the sidebar button, the tab count, and the address in the bar or the sidebar. One tap never waits. It acts at once, and
+  when a second comes down within 0.4 seconds of it and 24 points, `SecondTap` takes it before anything that the first one put there, and the
+  list goes back to how it was.
 - **A long swipe on a tab** acts from 60% of the way between your finger and the edge of the screen, at least 48 points and at
   most 42% of the row (`RowSwipe`). So it works from anywhere on the row. The button changes and there's a tap under your finger
   at that point; going back over it calls it off. A flick (900 points a second) acts too, and a slow short swipe only shows

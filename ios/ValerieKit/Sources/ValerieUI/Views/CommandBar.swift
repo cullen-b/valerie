@@ -113,6 +113,8 @@ private struct CommandBar: View {
             if mode == .thisTab { text = browser.activeTab.flatMap { browser.state.tabs[$0]?.url } ?? "" }
             search = CommandSearch(items(), savedFirst: browser.config.mobile.searchSavedFirst)
         }
+        // A second quick tap on the address asks for something new instead.
+        .onChange(of: mode) { _, now in if now == .newTab { (text, edited, hit) = ("", false, nil) } }
         .onDisappear { pace.report() }
         .task(id: text) {
             let typed = text.trimmingCharacters(in: .whitespaces)
@@ -196,7 +198,7 @@ private struct CommandBar: View {
 
     private var field: some View {
         HStack(spacing: 4) {
-            AddressField(text: $text, edited: $edited, hit: $hit, look: look, pace: pace, complete: complete) { choose(results.first) }
+            AddressField(text: $text, edited: $edited, hit: $hit, look: look, pace: pace, complete: complete, second: { !edited && mode == .thisTab && browser.secondKey() }) { choose(results.first) }
             if !text.isEmpty {
                 Button { (text, edited, hit) = ("", true, nil) } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(look.dim).target() }
                     .buttonStyle(.press).accessibilityLabel("Clear text")
@@ -484,6 +486,8 @@ private struct AddressField: UIViewRepresentable {
     var look: Theme
     var pace: Pace
     var complete: (String) -> CommandSearch.TopHit?
+    /// The keyboard may already be under your finger at the second of two quick taps on the address.
+    var second: () -> Bool
     var submit: () -> Void
 
     final class Field: UITextField {
@@ -509,6 +513,8 @@ private struct AddressField: UIViewRepresentable {
             parent.submit()
             return false
         }
+
+        func textField(_ f: UITextField, shouldChangeCharactersIn range: NSRange, replacementString s: String) -> Bool { !parent.second() }
 
         func changed(_ f: UITextField) {
             parent.pace.stroke()
