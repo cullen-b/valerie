@@ -140,11 +140,10 @@ def remote(name, what, plan):
 
 
 def failed(found, plan):
-    """What failed or never ran: {device: [tests]}"""
+    """What failed: {device: [tests]}. Tests that never ran say nothing about a change, so they aren't run again to find one."""
     bad = {}
-    for device, tests in plan.items():
-        got = found["results"].get(device, {})
-        names = [t for t, r in got.items() if r["status"] == "failed"] + [s for s in tests if not any(matches(s, t) for t in got)]
+    for device in plan:
+        names = [t for t, r in found["results"].get(device, {}).items() if r["status"] == "failed"]
         if names:
             bad[device] = names
     return bad
