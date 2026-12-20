@@ -22,6 +22,8 @@ struct Spaces {
     /// from it that never had the tab, and to the phone that looks like a removal. COUNT=1 prints what's lost that way.
     /// Nor are tabs in a space that got a name under which the phone edited another space before it read of that: the only Mac takes the
     /// phone's list over them (see the README). Names are used again with one Mac only, because several would do the same to each other.
+    /// No tab is twice in one space, and no space is twice in the row, also when the spaces are dragged and the app starts again. A
+    /// tab that someone put a second time in a space is let off.
     /// 3. With one Mac and one phone that take turns, a tab whose last copy was removed doesn't come back. Where both edit before they
     ///    sync, a phone is restored, or a file goes missing, it may.
     @Test(arguments: (Int(ProcessInfo.processInfo.environment["FROM"] ?? "") ?? 0)..<(Int(ProcessInfo.processInfo.environment["RUNS"] ?? "") ?? 3_000)) func noTabIsLostWhenSpacesComeAndGo(seed: Int) {
@@ -79,10 +81,24 @@ struct Spaces {
         /// A Mac may lack it because of what another one did.
         func byMacs(_ t: String) -> Bool { removed.contains(t) || overwritten.contains(t) || macCount + phoneCount > 2 && adrift.contains(t) || macCount > 1 && doneOnMac.contains(t) }
         func check(_ what: String) {
+            once()
             let there = Set(macs.flatMap { all($0.file) } + phones.flatMap(shown))
             made.formUnion(there)
             for t in made.subtracting(there) where !free(t) && said.insert(t).inserted {
                 if !unread { Issue.record("seed \(seed), step \(step), \(what): \(t) is gone") } else if ProcessInfo.processInfo.environment["COUNT"] != nil { print("UNREAD \(macCount) Mac(s): \(t) is gone, seed \(seed)") }
+            }
+        }
+        /// Tabs that someone put in a space that had them.
+        var twice = Set<String>()
+        func once() {
+            func look(_ list: [String], _ at: String) {
+                for t in Set(list).subtracting(twice) where list.count(where: { $0 == t }) > 1 && said.insert(at + t).inserted { Issue.record("seed \(seed), step \(step): \(t) is twice in \(at)") }
+            }
+            for m in macs { for s in m.file.spaces { look(titles(s), "\(s.name) on \(m.file.id)") } }
+            for p in phones {
+                for i in p.spaces.indices where p.spaces[i].kind == .shared { look(p.savedTabs(in: i).map { p.tabs[$0]!.title }, "\(p.spaces[i].name) on a phone") }
+                look(p.spaces.filter { $0.kind != .private }.map { $0.name.lowercased() }, "the row")
+                look(p.order.map { $0.lowercased() }, "the saved order")
             }
         }
         func trace(_ what: String) {
@@ -126,11 +142,18 @@ struct Spaces {
                 Issue.record("seed \(seed), step \(step): \(t) left \(macs[m].file.id)")
             }
         }
+        /// The app starts again.
+        func relaunch(_ n: Int) {
+            phones[n] = try! JSONDecoder().decode(BrowserState.self, from: JSONEncoder().encode(phones[n]))
+            phones[n].reconcile(with: settings())
+            phones[n].trackChanges()
+        }
         /// One time in ten nothing goes up, and one in ten it does but the phone never hears so.
         func syncPhone(_ n: Int, _ luck: Int = 9) {
             let id = "phone\(n)", others = repo.values.filter { $0.id != id }.sorted { $0.id < $1.id }, own = repo[id]
             read[n] = clock
             for d in others where d.mobile == nil { for s in d.spaces { if let at = named[s.name], at < d.updated, told[id]?[s.name] ?? 0 < at { told[id, default: [:]][s.name] = clock } } }
+            if roll(3) == 0 { relaunch(n) }
             phones[n].reconcile(with: settings())
             phones[n].applyRemote(others, own: own, from: "me/valerie-sync")
             var file = phones[n].deviceTabs(name: id, id: id, now: clock)
@@ -174,6 +197,7 @@ struct Spaces {
                 guard to != i, let t = titles(macs[m].file.spaces[i]).randomElement(using: &dice) else { break }
                 doneOnMac.insert(t)
                 take(t, i)
+                if titles(macs[m].file.spaces[to]).contains(t) { twice.insert(t) }
                 macs[m].file.spaces[to].kept.append(node(t))
                 macs[m].edited.insert(macs[m].file.spaces[to].name)
             case 7, 8:
@@ -200,6 +224,7 @@ struct Spaces {
                 macs[m].edited.insert(nil)
                 if roll(2) == 0 { took(t, all(macs[m].file)) } else {
                     doneOnMac.insert(t)
+                    if titles(macs[m].file.spaces[i]).contains(t) { twice.insert(t) }
                     macs[m].file.spaces[i].kept.append(node(t))
                     macs[m].edited.insert(name)
                 }
@@ -232,7 +257,17 @@ struct Spaces {
                 phones[n].remove(x)
                 took(t, shown(phones[n]))
             case 3: if let x = saved.randomElement(using: &dice) { phones[n].close(x) }
-            default: if let x = saved.randomElement(using: &dice) { phones[n].move(x, to: place, in: to) }
+            default:
+                guard let x = saved.randomElement(using: &dice) else { break }
+                let t = phones[n].tabs[x]!.title
+                phones[n].move(x, to: place, in: to)
+                // It shows in two places, and its other copy is in this space too, or waits there until every Mac has that one's move.
+                let there = phones[n].spaces[to]
+                if place != .favorites, shown(phones[n]).count(where: { $0 == t }) > 1, BrowserState.ids(in: there.pinned + there.kept).count(where: { phones[n].tabs[$0]!.title == t }) > 1 { twice.insert(t) }
+            }
+            if roll(4) == 0 {
+                let row = phones[n].spaces.indices
+                phones[n].moveSpace(from: roll(row.count), to: roll(row.count))
             }
             phones[n].trackChanges()
         }

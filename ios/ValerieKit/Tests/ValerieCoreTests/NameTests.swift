@@ -117,6 +117,96 @@ struct Names {
         #expect(Set(m.file.spaces.flatMap { Edits.titles($0.tree + $0.kept) }) == ["Docs", "Mail", "New", "Trip", "Wiki"] && shown(p, "Work") == ["Docs", "New", "Trip", "Wiki"])
     }
 
+    // MARK: a tab shows once
+
+    /// The app starts again, or the settings change.
+    static func launch(_ p: inout BrowserState, _ spaces: [String]) throws {
+        p = try JSONDecoder().decode(BrowserState.self, from: JSONEncoder().encode(p))
+        p.reconcile(with: settings(spaces))
+        p.trackChanges()
+    }
+
+    /// The row was dragged, and later a space gets a name that was in it: of one that's deleted in the same moment, or was long ago.
+    @Test(arguments: [false, true]) func aDraggedSpaceThatGetsAUsedNameStaysOne(deletedBefore: Bool) throws {
+        let first = Self.mac([Self.space("Work", ["Wiki"], 1_200), Self.space("Yard", ["Rose", "Tulip"], 1_100), Self.space("Attic", ["Lamp"], 1_050)])
+        var p = Self.phone("Work", "Yard", "Attic", with: first), file = Edits.sync(&p, [first])
+        p.moveSpace(from: 2, to: 0)
+        #expect(p.order == ["Yard", "Personal", "Work", "Attic", "Mobile"])
+        if deletedBefore {
+            p.reconcile(with: Self.settings(["Yard", "Attic"]))
+            file = Edits.sync(&p, [Self.mac([first.spaces[2], first.spaces[3]], updated: 2)], own: file)
+        }
+        var m = Edits.Mac(Self.mac([Self.space("Work", ["Rose", "Tulip"], 1_100), first.spaces[3]], updated: 3))
+        p.reconcile(with: Self.settings(["Work", "Attic"]))
+        for _ in 0..<4 {
+            file = Edits.sync(&p, [m.file], own: file)
+            m.apply([file])
+            try Self.launch(&p, ["Work", "Attic"])
+            #expect(shown(p, "Work") == ["Rose", "Tulip"] && has(m.file, "Work") == ["Rose", "Tulip"])
+            #expect(p.spaces.map(\.name) == ["Work", "Personal", "Attic", "Mobile"] && p.order == p.spaces.map(\.name), "where Yard was dragged to")
+        }
+    }
+
+    /// Whatever the saved order has, every space shows once and none is missing.
+    @Test func everySpaceIsInTheRowOnce() {
+        var p = Self.phone("Work", "Yard", with: Self.mac([Self.space("Work", ["Wiki"], 1_200), Self.space("Yard", ["Rose"], 1_100)]))
+        for order in [["Yard", "Work", "work", "Yard"], ["Gone", "Gone", "Yard"], ["Mobile", "Mobile"]] {
+            p.order = order
+            p.reconcile(with: Self.settings(["Work", "Yard"]))
+            #expect(p.spaces.map(\.name).sorted() == ["Mobile", "Personal", "Work", "Yard"] && p.order.count == Set(p.order).count)
+        }
+        // The Mobile space can have the name of another one.
+        p.order = ["Work", "Yard"]
+        p.reconcile(with: AppConfig(yaml: "spaces: [{name: Personal}, {name: Work}, {name: Yard}]\nmobile: {space: {name: Work, position: last}}"))
+        #expect(p.spaces.map(\.name).sorted() == ["Personal", "Work", "Work", "Yard"] && p.spaces.contains { $0.kind == .mobile })
+    }
+
+    /// Two that are one: the same tabs under two numbers, the same space twice, and one that has more than the other.
+    @Test func joiningSpacesRepeatsNothing() {
+        let d = Self.mac([SyncedSpace(name: "work", tree: [node("Wiki"), .folder(name: "F", children: [node("Docs")])], kept: [node("Low")], modified: 1_200)])
+        var p = Self.phone("work", with: d), q = p
+        let i = p.sharedSpace(named: "work")!
+        p.spaces.append(p.spaces[i])
+        p.reconcile(with: Self.settings(["Work"]))
+        #expect(shown(p, "Work") == ["Docs", "Low", "Wiki"] && p.trackChanges() == false)
+
+        let copy = p.deviceTabs(name: "", id: "").spaces.first { $0.name == "Work" }!
+        func again(_ t: String) -> TabID {
+            let id = q.newID()
+            q.tabs[id] = Tab(id: id, url: "https://\(t.lowercased()).example.com/", title: t)
+            return id
+        }
+        var twin = Space(name: "Work")
+        twin.pinned = [.folder(id: q.newID(), name: "F", open: false, children: [.tab(again("Docs")), .tab(again("More"))])]
+        twin.kept = [.tab(again("Wiki")), .tab(again("Low"))]
+        q.spaces.append(twin)
+        for _ in 0..<2 { q.reconcile(with: Self.settings(["Work"])) }
+        let now = q.deviceTabs(name: "", id: "").spaces.first { $0.name == "Work" }!
+        #expect(copy.kept == [node("Low")] && now.kept == copy.kept)
+        #expect(now.tree == [node("Wiki"), .folder(name: "F", children: [node("Docs"), node("More")])])
+        #expect(Set(q.tabs.keys) == Set(q.favorites + q.spaces.flatMap { BrowserState.ids(in: $0.pinned + $0.kept) + $0.today }))
+    }
+
+    /// What build 2272539 saved and sent, written by that build's own code: a row with a name twice, and `work` and `Work` side by side.
+    @Test func takesWhatTheOldBuildSaved() throws {
+        struct Case: Decodable { var name: String, settings: [String], state: BrowserState, own: DeviceTabs, mac: DeviceTabs, expected: [String: [String]] }
+        let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: fixture("old-build.json")))
+        #expect(cases.count == 3 && cases[0].state.order == ["Personal", "Work", "Work", "Mobile"])
+        for c in cases {
+            var p = c.state, file = c.own, m = Edits.Mac(c.mac)
+            for _ in 0..<4 {
+                try Self.launch(&p, c.settings)
+                file = Edits.sync(&p, [m.file], own: file)
+                m.apply([file])
+                for (space, tabs) in c.expected {
+                    #expect(shown(p, space) == tabs, "\(c.name)")
+                    #expect(m.file.list(named: space).map { Edits.titles($0.pinned + $0.kept).sorted() } == tabs, "\(c.name)")
+                }
+                #expect(p.spaces.count { $0.kind == .shared } == 2 && p.order.count == Set(p.order).count, "\(c.name)")
+            }
+        }
+    }
+
     /// The desktop ignores the case of A to Z only.
     @Test func comparesNamesAsTheMacDoes() {
         #expect(BrowserState.sameName("Work", "wORK") && !BrowserState.sameName("Été", "été") && !BrowserState.sameName("e\u{301}", "\u{e9}"))

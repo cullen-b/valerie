@@ -129,7 +129,7 @@ public struct BrowserState: Codable, Sendable, Equatable {
             var all = old.filter { $0.kind == .shared && Self.sameName($0.name, sc.name) }
             old.removeAll { $0.kind == .shared && Self.sameName($0.name, sc.name) }
             var s = all.isEmpty ? Space(name: sc.name) : all.removeFirst()
-            for x in all { (s.pinned, s.kept, s.today) = (s.pinned + x.pinned, s.kept + x.kept, s.today + x.today) }
+            for x in all { s = joined(s, x) }
             (s.name, s.inSettings) = (sc.name, true)
             out.append(s)
         }
@@ -147,6 +147,7 @@ public struct BrowserState: Codable, Sendable, Equatable {
         } else {
             hiddenMobile = mobile
         }
+        order = Self.once(order)
         out = arranged(out) + old.filter { $0.kind == .private }
         spaces = out
         activeSpace = active.flatMap { a in out.firstIndex { $0.kind == a.kind && ($0.kind != .shared || Self.sameName($0.name, a.name)) } } ?? 0
@@ -156,12 +157,10 @@ public struct BrowserState: Codable, Sendable, Equatable {
     /// Your own order first; a space it doesn't know comes after the one it follows in the settings.
     private func arranged(_ list: [Space]) -> [Space] {
         guard !order.isEmpty else { return list }
-        var out = order.compactMap { n in list.first { Self.sameName($0.name, n) } }
-        for (i, s) in list.enumerated() where !order.contains(where: { Self.sameName($0, s.name) }) {
-            let after = i == 0 ? nil : out.firstIndex { $0.name == list[i - 1].name }
-            out.insert(s, at: after.map { $0 + 1 } ?? 0)
-        }
-        return out
+        var out: [Int] = []
+        for n in order { if let i = list.indices.first(where: { !out.contains($0) && Self.sameName(list[$0].name, n) }) { out.append(i) } }
+        for i in list.indices where !out.contains(i) { out.insert(i, at: out.firstIndex(of: i - 1).map { $0 + 1 } ?? 0) }
+        return out.map { list[$0] }
     }
 
     /// Puts a space somewhere else in the row. The settings file isn't touched, so this is for this device only.
@@ -170,7 +169,7 @@ public struct BrowserState: Codable, Sendable, Equatable {
         let active = spaces[activeSpace].name
         spaces.insert(spaces.remove(at: a), at: b)
         activeSpace = spaces.firstIndex { $0.name == active } ?? 0
-        order = spaces.filter { $0.kind != .private }.map(\.name)
+        order = Self.once(spaces.filter { $0.kind != .private }.map(\.name))
     }
 
     private mutating func newMobileSpace(_ config: AppConfig) -> Space {
@@ -195,6 +194,11 @@ public struct BrowserState: Codable, Sendable, Equatable {
     static func sameName(_ a: String, _ b: String) -> Bool {
         func key(_ s: String) -> [UInt8] { s.utf8.map { 65...90 ~= $0 ? $0 + 32 : $0 } }
         return key(a) == key(b)
+    }
+
+    /// Each name once, in its first place.
+    static func once(_ names: [String]) -> [String] {
+        names.reduce(into: []) { out, n in if !out.contains(where: { sameName($0, n) }) { out.append(n) } }
     }
 
     /// The same for a list's name, which is nil for the favorites.

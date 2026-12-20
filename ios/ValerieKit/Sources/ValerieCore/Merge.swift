@@ -108,6 +108,18 @@ extension BrowserState {
         return names
     }
 
+    /// Two spaces of this phone that are one for a computer. A tab that both have is there once, as `DeviceTabs.list(named:)` has it.
+    mutating func joined(_ a: Space, _ b: Space) -> Space {
+        func copy(_ s: Space) -> SavedCopy { SavedCopy(pinned: syncTree(s.pinned), kept: syncTree(s.kept)) }
+        let all = Outline.replay(copy(b), since: SavedCopy(), onto: copy(a)), nodes = a.pinned + a.kept + b.pinned + b.kept
+        var out = a, met = Set<TabID>(), pool = pooled(Self.ids(in: nodes).filter { met.insert($0).inserted })
+        let open = Self.openFolders(nodes)
+        out.pinned = adopt(all.pinned, &pool, open)
+        out.kept = adopt(all.kept, &pool, open)
+        out.today += b.today.filter { !a.today.contains($0) }
+        return out
+    }
+
     private mutating func replace(_ i: Int, with best: SavedCopy) -> [TabID] {
         defer { (spaces[i].pinnedHash, spaces[i].pinnedModified) = (saved(in: i).hash, best.modified) }
         guard best.hash != saved(in: i).hash else { return [] }
@@ -393,7 +405,8 @@ extension BrowserState {
                     for id in tabs.keys where tabs[id]?.leaving.map({ Self.sameList($0.to, old.name) }) == true { tabs[id]?.leaving = nil }
                     moved.removeAll { Self.sameList($0.from, old.name) || Self.sameList($0.to, old.name) }
                 }
-                order = order.map { Self.sameName($0, s.name) ? new.name : $0 }
+                // The place is that of the space, not of another one that had the name before.
+                order = Self.once(order.filter { !Self.sameName($0, new.name) || Self.sameName($0, s.name) }.map { Self.sameName($0, s.name) ? new.name : $0 })
                 for id in tabs.keys where tabs[id]?.leaving.map({ Self.sameList($0.to, s.name) }) == true { tabs[id]?.leaving?.to = new.name }
                 for m in moved.indices {
                     if Self.sameList(moved[m].from, s.name) { moved[m].from = new.name }
