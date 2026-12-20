@@ -4375,7 +4375,7 @@ impl App {
             "active_space": self.state.active_space,
             "theme": if self.chats_open { self.chats_theme() } else { self.theme_for(self.state.active_space) },
             "layout": layout,
-            "kept": s.kept.iter().filter_map(|n| self.node_vm(n, false, "kept")).collect::<Vec<_>>(),
+            "kept": s.kept.iter().filter_map(|n| self.node_vm(n, true, "kept")).collect::<Vec<_>>(),
             "favorites": self.state.favorites.iter().filter_map(|id| self.state.tabs.get(id)).map(|t| self.tab_vm_in(t, false, Some("favorite"))).collect::<Vec<_>>(),
             "pinned": s.pinned.iter().filter_map(|n| self.node_vm(n, true, "pinned")).collect::<Vec<_>>(),
             "today": s.today.iter().filter_map(|id| self.state.tabs.get(id)).map(|t| self.tab_vm_in(t, false, Some("today"))).collect::<Vec<_>>(),

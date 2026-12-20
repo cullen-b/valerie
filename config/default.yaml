@@ -146,6 +146,8 @@ sidebar:
                            # false = it makes one called "New Folder" straight away
   minus_for_saved_tabs: true   # pinned and kept tabs show − instead of ×: it closes the page but keeps the tab in the
                            # sidebar (× on a pinned tab does the same). false = × everywhere
+  double_click_closes_saved_tabs: true # double-clicking an open pinned, kept or favorite tab does what its − does: the page
+                           # closes and the tab stays. One click still opens a tab at once. true | false
   remove_closed_saved_tabs: true # a closed (unloaded) pinned or kept row shows × on hover: it removes the tab from the
                            # sidebar. So − then × (pointer still on the row) closes it for good. false = no button once closed
   folder_minus: true        # a folder with open tabs shows − on hover: it closes every open tab in it and keeps them

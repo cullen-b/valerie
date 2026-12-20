@@ -412,6 +412,7 @@ pub struct SidebarConfig {
     pub kept_section: bool,
     pub name_new_folders: bool,
     pub minus_for_saved_tabs: bool,
+    pub double_click_closes_saved_tabs: bool,
     pub remove_closed_saved_tabs: bool,
     pub folder_minus: bool,
     pub close_folder_with_last_tab: bool,
