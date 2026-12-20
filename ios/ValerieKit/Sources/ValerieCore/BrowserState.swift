@@ -133,7 +133,9 @@ public struct BrowserState: Codable, Sendable, Equatable {
             (s.name, s.inSettings) = (sc.name, true)
             out.append(s)
         }
-        out += old.filter { $0.kind == .shared && !$0.isEmpty }.map { s in
+        // One that only a computer has waits here until that has heard that it's empty.
+        func waits(_ s: Space) -> Bool { s.inSettings == nil && s.elsewhere.synced.map { s.pinnedModified > $0.modified } == true }
+        out += old.filter { $0.kind == .shared && (!$0.isEmpty || waits($0)) }.map { s in
             var s = s
             if s.inSettings == true { s.inSettings = false }
             return s

@@ -60,7 +60,7 @@ struct PhoneEdits {
         remove("News", &p)
         remove("Music", &p)
         out.append(Case(name: "removing a saved tab takes away that one only", mac: start, phone: sync(&p, [start]),
-                        expected: mac([node("Mail"), .folder(name: "Reading", children: [node("Blog")])], kept: [node("Docs")], modified: 1_001, favoritesModified: 901)))
+                        expected: mac([node("Mail"), .folder(name: "Reading", children: [node("Blog")])], kept: [node("Docs")], modified: 1_002, favoritesModified: 902)))
 
         // Five pins and a favorite made on the Mac while the phone had no signal.
         let five = mac([node("One"), node("Mail"), node("Two"), .folder(name: "Reading", children: [node("News"), node("Three"), node("Blog")]), node("Four")],
@@ -71,7 +71,7 @@ struct PhoneEdits {
         pin("Maps", &p, to: .favorites)
         out.append(Case(name: "an old phone's edits join the Mac's newer pins", mac: five, phone: sync(&p, [five]),
                         expected: mac([node("One"), node("Mail"), node("Two"), .folder(name: "Reading", children: [node("News"), node("Three"), node("Blog")]), node("Trip"), node("Four")],
-                                      kept: [node("Five")], modified: 2_001, favorites: [node("Music"), node("Maps"), node("Radio")], favoritesModified: 2_101)))
+                                      kept: [node("Five")], modified: 2_002, favorites: [node("Music"), node("Maps"), node("Radio")], favoritesModified: 2_102)))
 
         // Both were offline and the phone is back first: it can't know about the five pins yet.
         p = phone(after: start)
@@ -79,7 +79,7 @@ struct PhoneEdits {
         out.append(Case(name: "the phone is back online before the Mac", mac: five, phone: sync(&p, [start]), expected: five))
         out.append(Case(name: "and adds its pin once the Mac is back too", mac: five, phone: sync(&p, [five]),
                         expected: mac([node("One"), node("Mail"), node("Two"), .folder(name: "Reading", children: [node("News"), node("Three"), node("Blog")]), node("Trip"), node("Four")],
-                                      kept: [node("Docs"), node("Five")], modified: 2_001, favorites: five.favorites, favoritesModified: 2_100)))
+                                      kept: [node("Docs"), node("Five")], modified: 2_002, favorites: five.favorites, favoritesModified: 2_100)))
 
         p = phone(after: start)
         let folder = p.spaces[0].pinned[1].id
@@ -89,7 +89,7 @@ struct PhoneEdits {
         p.trackChanges()
         out.append(Case(name: "a folder removed on the phone stays for what the Mac put in it", mac: five, phone: sync(&p, [five]),
                         expected: mac([node("One"), node("Docs"), .tab(title: "Mail", url: "https://mail.example.com/", customTitle: "Post"), node("Two"), .folder(name: "Reading", children: [node("Three")]), node("Four")],
-                                      kept: [node("Five")], modified: 2_001, favorites: five.favorites, favoritesModified: 2_100)))
+                                      kept: [node("Five")], modified: 2_002, favorites: five.favorites, favoritesModified: 2_100)))
 
         // Tabs from before sync kept times: nothing on the Mac has a time yet.
         let untimed = mac([node("Mail"), reading], kept: [node("Docs")], modified: 0, favorites: [node("Music")])
@@ -100,18 +100,18 @@ struct PhoneEdits {
         let alone = sync(&fresh, [])
         out.append(Case(name: "a phone that has seen no other device never overrides one", mac: untimed, phone: alone, expected: untimed))
         out.append(Case(name: "a phone with pins joins a Mac whose pins have no time", mac: untimed, phone: sync(&fresh, [untimed]),
-                        expected: mac([node("Mail"), reading, node("Trip")], kept: [node("Docs")], modified: 1, favorites: [node("Music")])))
+                        expected: mac([node("Mail"), reading, node("Trip")], kept: [node("Docs")], modified: 2, favorites: [node("Music")])))
         p = phone(after: untimed)
         out.append(Case(name: "an empty phone takes pins that have no time", mac: untimed, phone: sync(&p, [untimed]), expected: untimed))
         pin("Trip", &p)
         pin("Maps", &p, to: .favorites)
         out.append(Case(name: "its first edit adds to pins that have no time", mac: untimed, phone: sync(&p, [untimed]),
-                        expected: mac([node("Mail"), reading, node("Trip")], kept: [node("Docs")], modified: 1, favorites: [node("Music"), node("Maps")], favoritesModified: 1)))
+                        expected: mac([node("Mail"), reading, node("Trip")], kept: [node("Docs")], modified: 2, favorites: [node("Music"), node("Maps")], favoritesModified: 2)))
         // The space was empty everywhere when the phone joined; a second Mac brings its tabs later.
         p = phone(after: mac([], modified: 0))
         pin("Trip", &p)
         out.append(Case(name: "pins without a time that turn up later count too", mac: untimed, phone: sync(&p, [mac([], modified: 0), untimed]),
-                        expected: mac([node("Mail"), reading, node("Trip")], kept: [node("Docs")], modified: 1, favorites: [node("Music")])))
+                        expected: mac([node("Mail"), reading, node("Trip")], kept: [node("Docs")], modified: 2, favorites: [node("Music")])))
 
         // Signed in again with another token, after the Mac dropped a pin, a folder and a favorite.
         p = phone(after: start)
@@ -120,11 +120,11 @@ struct PhoneEdits {
         p = phone(after: start)
         pin("Trip", &p)
         out.append(Case(name: "connecting again keeps an edit that wasn't sent yet", mac: fewer, phone: sync(&p, [fewer]),
-                        expected: mac([node("Mail"), node("Trip")], modified: 3_001, favoritesModified: 3_000)))
+                        expected: mac([node("Mail"), node("Trip")], modified: 3_002, favoritesModified: 3_000)))
         p = phone(after: start)
         let elsewhere = mac([node("Work")], modified: 4_000)
         out.append(Case(name: "another repo is met for the first time: the phone's tabs join", mac: elsewhere, phone: sync(&p, [elsewhere], repo: "me/other"),
-                        expected: mac([node("Work"), node("Mail"), reading], kept: [node("Docs")], modified: 4_001, favorites: [node("Music")], favoritesModified: 1)))
+                        expected: mac([node("Work"), node("Mail"), reading], kept: [node("Docs")], modified: 4_002, favorites: [node("Music")], favoritesModified: 2)))
 
         // Two spaces: a tab that leaves one on the phone arrives in the other.
         func work(_ tree: [SyncNode], _ modified: Int) -> SyncedSpace { SyncedSpace(name: "Work", tree: tree, modified: modified) }
@@ -133,11 +133,11 @@ struct PhoneEdits {
         p.move(id("Plan", p), to: .pinned, in: 0)
         p.move(id("Music", p), to: .kept, in: workSpace(p))
         p.trackChanges()
-        let both = mac([node("Mail"), node("Plan")], modified: 1_001, favorites: [node("Music")], favoritesModified: 900,
-                       [SyncedSpace(name: "Work", tree: [node("Plan"), node("Wiki")], kept: [node("Music")], modified: 1_101)])
+        let both = mac([node("Mail"), node("Plan")], modified: 1_002, favorites: [node("Music")], favoritesModified: 900,
+                       [SyncedSpace(name: "Work", tree: [node("Plan"), node("Wiki")], kept: [node("Music")], modified: 1_102)])
         out.append(Case(name: "tabs moved between spaces, and from the favorites, are in both places at first", mac: two, phone: sync(&p, [two]), expected: both))
         out.append(Case(name: "and leave the old ones once the Mac has them in the new ones", mac: both, phone: sync(&p, [both]),
-                        expected: mac([node("Mail"), node("Plan")], modified: 1_001, favoritesModified: 901, [SyncedSpace(name: "Work", tree: [node("Wiki")], kept: [node("Music")], modified: 1_102)])))
+                        expected: mac([node("Mail"), node("Plan")], modified: 1_002, favoritesModified: 902, [SyncedSpace(name: "Work", tree: [node("Wiki")], kept: [node("Music")], modified: 1_104)])))
         p = phone(after: two)
         p.move(id("Plan", p), to: .pinned, in: p.spaces.firstIndex { $0.kind == .mobile }!)
         p.move(id("Music", p), to: .today, in: p.spaces.firstIndex { $0.kind == .mobile }!)
@@ -153,7 +153,7 @@ struct PhoneEdits {
         p.trackChanges()
         out.append(Case(name: "a folder renamed on the phone keeps what the Mac put in it", mac: five, phone: sync(&p, [five]),
                         expected: mac([node("One"), node("Mail"), node("Two"), .folder(name: "Papers", children: [node("News"), node("Three"), node("Blog")]), node("Four")],
-                                      kept: [node("Docs"), node("Five")], modified: 2_001, favorites: five.favorites, favoritesModified: 2_100)))
+                                      kept: [node("Docs"), node("Five")], modified: 2_002, favorites: five.favorites, favoritesModified: 2_100)))
         // The same address three times; the phone removes one, and the Mac has added another since.
         let same = mac([node("Mail"), .folder(name: "F", children: [node("Mail")])], kept: [node("Mail")], modified: 1_000)
         p = phone(after: same)
@@ -162,7 +162,7 @@ struct PhoneEdits {
         let more = mac([node("Mail"), .folder(name: "F", children: [node("Mail"), node("Mail")])], kept: [node("Mail")], modified: 2_000)
         // Which one can't be told apart, but three of the four stay.
         out.append(Case(name: "removing one of several copies takes away one", mac: more, phone: sync(&p, [more]),
-                        expected: mac([node("Mail"), .folder(name: "F", children: [])], kept: [node("Mail"), node("Mail")], modified: 2_001)))
+                        expected: mac([node("Mail"), .folder(name: "F", children: [])], kept: [node("Mail"), node("Mail")], modified: 2_002)))
 
         // The phone removes a tab, a folder with its tabs and a favorite, sends that, and sleeps. The Mac takes it, and then
         // someone saves them there again: that's the newer decision.
@@ -173,7 +173,7 @@ struct PhoneEdits {
         remove("Music", &p)
         var unanswered = p
         let without = sync(&p, [start])
-        let took = mac([node("Mail")], kept: [node("Docs")], modified: 1_001, favoritesModified: 901)
+        let took = mac([node("Mail")], kept: [node("Docs")], modified: 1_002, favoritesModified: 902)
         out.append(Case(name: "a folder and a favorite are removed on the phone", mac: start, phone: without, expected: took))
         out.append(Case(name: "a removal that went up isn't repeated when the Mac saves the tabs again", mac: again, phone: sync(&p, [again]), expected: again))
         _ = sync(&unanswered, [start], answered: false)
@@ -186,7 +186,7 @@ struct PhoneEdits {
         p = phone(after: start)
         remove("News", &p)
         out.append(Case(name: "a removal that never went up is made on the Mac's newer list", mac: again, phone: sync(&p, [again]),
-                        expected: mac([node("Mail"), .folder(name: "Reading", children: [node("Blog")]), node("News")], kept: [node("Docs")], modified: 5_001, favorites: [node("Music")], favoritesModified: 5_000)))
+                        expected: mac([node("Mail"), .folder(name: "Reading", children: [node("Blog")]), node("News")], kept: [node("Docs")], modified: 5_002, favorites: [node("Music")], favoritesModified: 5_000)))
 
         // Stop Syncing, remove and add things, and connect to the same repo again.
         p = phone(after: start)
@@ -197,11 +197,11 @@ struct PhoneEdits {
         pin("Trip", &p)
         let unplugged = p
         out.append(Case(name: "what was removed while sync was off stays on the Mac after connecting again", mac: start, phone: sync(&p, [start], own: unchanged),
-                        expected: mac([node("Mail"), .folder(name: "Reading", children: [node("News"), node("Blog")]), node("Trip")], kept: [node("Docs")], modified: 1_001, favorites: [node("Music")], favoritesModified: 900)))
+                        expected: mac([node("Mail"), .folder(name: "Reading", children: [node("News"), node("Blog")]), node("Trip")], kept: [node("Docs")], modified: 1_002, favorites: [node("Music")], favoritesModified: 900)))
         p = unplugged
         out.append(Case(name: "also when the Mac has changed since", mac: five, phone: sync(&p, [five]),
                         expected: mac([node("One"), node("Mail"), node("Two"), .folder(name: "Reading", children: [node("News"), node("Three"), node("Blog")]), node("Trip"), node("Four")],
-                                      kept: [node("Docs"), node("Five")], modified: 2_001, favorites: five.favorites, favoritesModified: 2_100)))
+                                      kept: [node("Docs"), node("Five")], modified: 2_002, favorites: five.favorites, favoritesModified: 2_100)))
 
         out += twoMacs() + olderThanItsFile() + Moves.deletedSpace()
 
@@ -227,7 +227,7 @@ struct PhoneEdits {
         p.reconcile(with: settings("Personal", "Garden"))
         let renamed = mac([node("Mail")], modified: 1_000, [SyncedSpace(name: "Garden", tree: garden, modified: 1_200)])
         out.append(Case(name: "a space renamed on the Mac isn't made again", mac: renamed, phone: sync(&p, [renamed]),
-                        expected: mac([node("Mail")], modified: 1_000, [SyncedSpace(name: "Garden", tree: garden + [node("Fern")], modified: 1_201)])))
+                        expected: mac([node("Mail")], modified: 1_000, [SyncedSpace(name: "Garden", tree: garden + [node("Fern")], modified: 1_202)])))
         p = phoneWithYard()
         p.reconcile(with: settings("Personal"))
         let deleted = mac([node("Mail")], modified: 1_000)
@@ -237,7 +237,22 @@ struct PhoneEdits {
         let spaces = Names.mac([Names.space("Work", ["Wiki"], 1_200), Names.space("Yard", [], kept: ["Rose"], 1_100)])
         p = Names.phone("Work", "Yard", with: spaces)
         let reused = Names.mac([Names.space("Work", [], kept: ["Rose"], 1_100)])
-        out.append(Case(name: "a name that went to another space keeps that one's tabs", mac: reused, phone: sync(&p, [spaces]), expected: reused))
+        let taken = Names.mac([Names.space("Work", ["Wiki"], 1_199)])
+        out.append(Case(name: "a name that went to another space: the Mac takes the old one's list, which is newer", mac: reused, phone: sync(&p, [spaces]), expected: taken))
+        p.reconcile(with: Names.settings(["Work"]))
+        out.append(Case(name: "and the phone adds that space's tabs again", mac: taken, phone: sync(&p, [taken]), expected: Names.mac([Names.space("Work", ["Wiki"], kept: ["Rose"], 1_202)])))
+
+        // The Mac can't read its saved state, or is back from a backup.
+        p = Names.phone("Work", "Yard", with: spaces)
+        let file = sync(&p, [spaces]), back = Names.mac([Names.space("Work", ["Wiki"], 1_199), Names.space("Yard", [], kept: ["Rose"], 1_099)])
+        var empty = Names.mac([Names.space("Work", [], 0), Names.space("Yard", [], 0)])
+        (empty.spaces[0].tree, empty.spaces[0].modified) = ([], 0)
+        var full = back
+        full.spaces[0].modified = 999
+        out.append(Case(name: "a Mac without its state takes the phone's lists", mac: empty, phone: file, expected: full))
+        let older = Names.mac([Names.space("Work", [], 1_150), Names.space("Yard", [], kept: ["Rose"], 1_100)])
+        out.append(Case(name: "a Mac from a backup takes the ones that are newer", mac: older, phone: file,
+                        expected: Names.mac([Names.space("Work", ["Wiki"], 1_199), Names.space("Yard", [], kept: ["Rose"], 1_100)])))
 
         // Someone changed `work` to `Work` in the settings file, so the Mac has both, and takes what's sent for either into the first.
         p = Names.phone("work", with: Names.mac([Names.space("work", ["Wiki"], 1_100)]))
@@ -246,7 +261,7 @@ struct PhoneEdits {
         out.append(Case(name: "two names that differ only in case", mac: cased, phone: sync(&p, [cased]), expected: cased))
         Names.save("Trip", &p, in: "Work")
         out.append(Case(name: "and an edit of the one that the phone makes of them", mac: cased, phone: sync(&p, [cased]),
-                        expected: Names.mac([Names.space("work", ["Wiki", "New"], kept: ["Trip"], 3_001), Names.space("Work", ["New"], 3_000)])))
+                        expected: Names.mac([Names.space("work", ["Wiki", "New"], kept: ["Trip"], 3_002), Names.space("Work", ["New"], 3_000)])))
         return out
     }
 
@@ -265,14 +280,14 @@ struct PhoneEdits {
         p.move(id("Plan", p), to: .pinned, in: 0)
         p.trackChanges()
         let moves = sync(&p, [a, b])
-        let a1 = on("a", ["Mail", "Plan"], 1_001, ["Plan", "Wiki"], 1_100)
+        let a1 = on("a", ["Mail", "Plan"], 1_002, ["Plan", "Wiki"], 1_100)
         let woke = on("b", ["Mail", "Quick"], 2_000, ["Plan", "Wiki"], 1_100)
         let a2 = on("a", ["Mail", "Quick"], 2_000, ["Plan", "Wiki"], 1_100)
         let again = sync(&p, [a1, woke])
-        let a3 = on("a", ["Mail", "Plan", "Quick"], 2_001, ["Plan", "Wiki"], 1_100), b3 = on("b", ["Mail", "Plan", "Quick"], 2_001, ["Plan", "Wiki"], 1_100)
+        let a3 = on("a", ["Mail", "Plan", "Quick"], 2_002, ["Plan", "Wiki"], 1_100), b3 = on("b", ["Mail", "Plan", "Quick"], 2_002, ["Plan", "Wiki"], 1_100)
         // Only one of the Macs has sent a file that shows it in Personal.
         let waits = sync(&p, [a3, woke]), settles = sync(&p, [a3, b3])
-        let a4 = on("a", ["Mail", "Plan", "Quick"], 2_001, ["Wiki"], 1_101), b4 = on("b", ["Mail", "Plan", "Quick"], 2_001, ["Wiki"], 1_101)
+        let a4 = on("a", ["Mail", "Plan", "Quick"], 2_002, ["Wiki"], 1_102), b4 = on("b", ["Mail", "Plan", "Quick"], 2_002, ["Wiki"], 1_102)
         return [
             Case(name: "two Macs: the awake one gets the moved tab in both spaces", mac: a, others: [b], phone: moves, expected: a1),
             Case(name: "two Macs: the one that slept keeps its own Personal, and the tab in Work", mac: woke, others: [a1], phone: moves, expected: woke),
@@ -288,7 +303,7 @@ struct PhoneEdits {
     /// The phone saves a tab and sends it, and the Mac takes it and sleeps before it sends its own file again. Then the phone
     /// comes back from an older backup, or without anything it had saved, and finds more in its own file than it remembers.
     static func olderThanItsFile() -> [Case] {
-        let start = mac([node("Mail"), node("News")], modified: 1_000), has = mac([node("Mail"), node("News"), node("Trip")], modified: 1_001)
+        let start = mac([node("Mail"), node("News")], modified: 1_000), has = mac([node("Mail"), node("News"), node("Trip")], modified: 1_002)
         var p = phone(after: start)
         let backup = p
         pin("Trip", &p)
@@ -312,14 +327,14 @@ struct PhoneEdits {
             Case(name: "and is restored from a backup without it doesn't take it off the Mac", mac: has, phone: sync(&restored, [start], own: sent), expected: has),
             // Whether the removal went up after the backup can't be told, so that tab stays.
             Case(name: "also with a tab saved and one removed that the backup hadn't sent", mac: has, phone: sync(&edited, [start], own: sent),
-                 expected: mac([node("Mail"), node("Maps"), node("News"), node("Trip")], modified: 1_002)),
+                 expected: mac([node("Mail"), node("Maps"), node("News"), node("Trip")], modified: 1_004)),
             Case(name: "also when the backup had used that number for something else", mac: has, phone: sync(&same, [start], own: sent),
-                 expected: mac([node("Mail"), node("News"), node("Maps"), node("Trip")], modified: 1_002)),
+                 expected: mac([node("Mail"), node("News"), node("Maps"), node("Trip")], modified: 1_004)),
             Case(name: "nor one that lost everything it had saved", mac: has, phone: sync(&lost, [start], own: sent), expected: has),
             Case(name: "and it adds the tab to a newer list that never had it", mac: newer, phone: sync(&late, [newer], own: sent),
-                 expected: mac([node("Mail"), node("News"), node("Trip"), node("Quick")], modified: 2_001)),
-            Case(name: "what it had removed and sent before that stays removed", mac: mac([node("Mail")], modified: 1_001), phone: sync(&old, [start], own: without),
-                 expected: mac([node("Mail")], modified: 1_001)),
+                 expected: mac([node("Mail"), node("News"), node("Trip"), node("Quick")], modified: 2_002)),
+            Case(name: "what it had removed and sent before that stays removed", mac: mac([node("Mail")], modified: 1_002), phone: sync(&old, [start], own: without),
+                 expected: mac([node("Mail")], modified: 1_002)),
         ]
     }
 
@@ -369,9 +384,9 @@ struct PhoneEdits {
         let first = sync(&p, [start])
         let edited = mac([node("Mail"), node("Quick")], modified: t + hour, [work([node("Plan"), node("Wiki")], t + 1)])
         let again = sync(&p, [edited])
-        let takes = mac([node("Mail"), node("Plan"), node("Quick")], modified: t + hour + 1, [work([node("Plan"), node("Wiki")], t + 1)])
+        let takes = mac([node("Mail"), node("Plan"), node("Quick")], modified: t + hour + 2, [work([node("Plan"), node("Wiki")], t + 1)])
         let settles = sync(&p, [takes])
-        let end = mac([node("Mail"), node("Plan"), node("Quick")], modified: t + hour + 1, [work([node("Wiki")], t + 2)])
+        let end = mac([node("Mail"), node("Plan"), node("Quick")], modified: t + hour + 2, [work([node("Wiki")], t + 3)])
         return Move(start: start, phoneMoves: first, macEdits: edited, macAfter: edited, phoneRepeats: again, macTakes: takes, phoneSettles: settles, end: end)
     }
 
@@ -403,17 +418,17 @@ struct PhoneEdits {
         _ = Self.sync(&p, [mac("a", ["Mail", "News"], t)])
 
         var q = p
-        _ = Self.sync(&q, [mac("a", ["Mail", "News", "Trip"], t + 1)])
-        _ = Self.sync(&q, [mac("a", ["Mail", "News"], t + 2)])
+        _ = Self.sync(&q, [mac("a", ["Mail", "News", "Trip"], t + 2)])
+        _ = Self.sync(&q, [mac("a", ["Mail", "News"], t + 3)])
         #expect(has(q) == ["Mail", "News"] && q.closed.first?.tab.url == "https://trip.example.com/", "removed on the Mac that had it, and it can be reopened")
 
         q = p
-        _ = Self.sync(&q, [mac("a", ["Mail", "News", "Trip"], t + 1), mac("b", ["Mail", "News"], t)])
-        _ = Self.sync(&q, [mac("a", ["Mail", "News", "Trip"], t + 1), mac("b", ["Mail", "News", "Bee"], t + 900)])
+        _ = Self.sync(&q, [mac("a", ["Mail", "News", "Trip"], t + 2), mac("b", ["Mail", "News"], t)])
+        _ = Self.sync(&q, [mac("a", ["Mail", "News", "Trip"], t + 2), mac("b", ["Mail", "News", "Bee"], t + 900)])
         #expect(has(q) == ["Mail", "News", "Trip", "Bee"] || has(q) == ["Mail", "News", "Bee", "Trip"], "a Mac that slept never had it")
         // The Mac that had it has taken the other's list over since.
         q = p
-        _ = Self.sync(&q, [mac("a", ["Mail", "News", "Trip"], t + 1), mac("b", ["Mail", "News"], t)])
+        _ = Self.sync(&q, [mac("a", ["Mail", "News", "Trip"], t + 2), mac("b", ["Mail", "News"], t)])
         _ = Self.sync(&q, [mac("a", ["Mail", "Bee"], t + 900), mac("b", ["Mail", "Bee"], t + 900)])
         // News was really removed, but it comes back once: when the phone last looked, b's file was older than a's, so b may have
         // had a list without it by then, from a third list that the phone never saw.
@@ -421,23 +436,23 @@ struct PhoneEdits {
         // Once every Mac has shown the newest list, a removal on either counts.
         q = p
         let all = ["Mail", "News", "Trip"]
-        _ = Self.sync(&q, [mac("a", all, t + 1), mac("b", all, t + 1)])
-        _ = Self.sync(&q, [mac("a", all, t + 1), mac("b", ["Mail", "Trip"], t + 900)])
+        _ = Self.sync(&q, [mac("a", all, t + 2), mac("b", all, t + 2)])
+        _ = Self.sync(&q, [mac("a", all, t + 2), mac("b", ["Mail", "Trip"], t + 900)])
         #expect(has(q) == ["Mail", "Trip"])
         // Nobody removed News here: b saved a list without it, a took that and then saved one of its own, and b put News back in
         // between. The phone saw a's old file in the meantime.
         q = p
-        _ = Self.sync(&q, [mac("a", all, t + 1), mac("b", all, t + 1)])
-        _ = Self.sync(&q, [mac("a", all, t + 1), mac("b", all + ["Bee"], t + 20)])
+        _ = Self.sync(&q, [mac("a", all, t + 2), mac("b", all, t + 2)])
+        _ = Self.sync(&q, [mac("a", all, t + 2), mac("b", all + ["Bee"], t + 20)])
         _ = Self.sync(&q, [mac("a", ["Mail", "Trip", "Cee"], t + 30), mac("b", ["Mail", "Trip", "Cee"], t + 30)])
         #expect(has(q).contains("News"))
 
         // Taken out and added again before the Mac's list with the first of the two arrives.
         q = p
         Self.remove("News", &q)
-        let without = Self.sync(&q, [mac("a", ["Mail", "News", "Trip"], t + 1)])
+        let without = Self.sync(&q, [mac("a", ["Mail", "News", "Trip"], t + 2)])
         Self.pin("News", &q)
-        _ = Self.sync(&q, [mac("a", ["Mail", "News", "Trip"], t + 1)])
+        _ = Self.sync(&q, [mac("a", ["Mail", "News", "Trip"], t + 2)])
         _ = Self.sync(&q, [mac("a", Self.titles(without.spaces[0].tree), without.spaces[0].modified)])
         #expect(Set(has(q)) == ["Mail", "Trip", "News"])
         // The Mac takes it, and a removal there then counts again.

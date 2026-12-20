@@ -34,22 +34,42 @@ struct Names {
 
     // MARK: a name that's used again
 
-    /// The phone's owner does nothing. On the only Mac Work is deleted, and Yard, which was edited longer ago, gets its name.
-    @Test(arguments: [[], ["Wiki"]], [1_200, 1_100]) func aMacCanUseANameAgain(old: [String], number: Int) {
-        let first = Self.mac([Self.space("Work", [], kept: old, number), Self.space("Yard", [], kept: ["Rose", "Tulip"], 1_100)])
-        var p = Self.phone("Work", "Yard", with: first)
-        var file = Edits.sync(&p, [first])
+    /// The phone's owner does nothing. On the only Mac Work is deleted, and Yard, which was edited longer ago, gets its name. If Work's
+    /// number was higher, the Mac takes it from the phone's old file. The phone then gives the Mac that space back, alone if it read the
+    /// Mac's file from before that, or else together with what was in the old one.
+    @Test(arguments: [[], ["Wiki"]], [(1_200, false), (1_200, true), (1_100, true)]) func aMacCanUseANameAgain(old: [String], then: (number: Int, late: Bool)) {
+        let first = Self.mac([Self.space("Work", [], kept: old, then.number), Self.space("Yard", [], kept: ["Rose", "Tulip"], 1_100)])
+        var p = Self.phone("Work", "Yard", with: first), file = Edits.sync(&p, [first])
         var m = Edits.Mac(Self.mac([Self.space("Work", [], kept: ["Rose", "Tulip"], 1_100)], updated: 2))
+        let written = m.file, joins = then.number == 1_200 && then.late
         m.apply([file])
-        #expect(has(m.file, "Work") == ["Rose", "Tulip"], "the phone's old file")
+        #expect(has(m.file, "Work") == (then.number == 1_200 ? old : ["Rose", "Tulip"]))
         p.reconcile(with: Self.settings(["Work"]))
-        for _ in 0..<2 {
+        if !then.late { file = Edits.sync(&p, [written], own: file) }
+        for _ in 0..<3 {
             file = Edits.sync(&p, [m.file], own: file)
-            #expect(file.spaces.first { $0.name == "Work" }?.modified == 0, "the Mac may use the name once more")
             m.apply([file])
         }
-        #expect(has(m.file, "Work") == ["Rose", "Tulip"] && shown(p, "Work") == ["Rose", "Tulip"] && p.sharedSpace(named: "Yard") == nil, "and no Wiki")
-        #expect(p.closed.map(\.tab.title) == old)
+        let all = ["Rose", "Tulip"] + (joins ? old : [])
+        #expect(has(m.file, "Work") == all && shown(p, "Work") == all && p.sharedSpace(named: "Yard") == nil)
+        #expect(p.closed.map(\.tab.title) == (joins ? [] : old))
+    }
+
+    /// The same when the phone is back from a backup that has an older list of Work than it sent.
+    @Test(arguments: [1_000, 1_150, 1_200]) func aRestoredPhoneGivesANameBackToo(before: Int) {
+        func first(_ work: [String], _ number: Int) -> DeviceTabs { Self.mac([Self.space("Work", work, number), Self.space("Yard", [], kept: ["Rose", "Tulip"], 1_100)]) }
+        var p = Self.phone("Work", "Yard", with: first(["Wiki"], before))
+        _ = Edits.sync(&p, [first(["Wiki"], before)])
+        let backup = p
+        var file = Edits.sync(&p, [first(["Wiki", "Docs"], 1_300)]), m = Edits.Mac(Self.mac([Self.space("Work", [], kept: ["Rose", "Tulip"], 1_100)], updated: 3))
+        m.apply([file])
+        p = backup
+        p.reconcile(with: Self.settings(["Work"]))
+        for _ in 0..<3 {
+            file = Edits.sync(&p, [m.file], own: file)
+            m.apply([file])
+        }
+        #expect(has(m.file, "Work") == ["Docs", "Rose", "Tulip", "Wiki"] && shown(p, "Work") == has(m.file, "Work"))
     }
 
     /// The same with tabs that were on their way from the phone, in the space that went and in the one that got its name.
@@ -80,30 +100,23 @@ struct Names {
         #expect(shown(p, "Work") == ["Rose"])
     }
 
-    /// Only the computer that has a list as it is sends it under its number. Another one that's behind, or new, still gets it.
-    @Test func sendsAListOnlyToAComputerThatNeedsIt() {
+    /// A list that a computer has goes up one below its number, so only one whose own list is older takes it. Then that one shows a number
+    /// that no list had, and gets the real one.
+    @Test func sendsAListBelowItsNumber() {
         func work(_ p: inout BrowserState, _ d: [DeviceTabs]) -> SyncedSpace { Edits.sync(&p, d).spaces.first { $0.name == "Work" }! }
         let first = Self.mac([Self.space("Work", ["Wiki"], 1_200)])
-        var p = Self.phone("Work", with: first), behind = Self.mac([Self.space("Work", [], 0)]), bare = Self.mac([])
-        (behind.id, bare.id) = ("behind", "bare")
-        let own = work(&p, [first])
-        #expect(own.modified == 0 && own.theirs == 1_200 && own.tree == [node("Wiki")])
-        #expect(work(&p, [first, behind]).modified == 0, "it's in the first one's file")
-        #expect(work(&p, [behind]).modified == 1_200 && work(&p, [bare]).modified == 1_200)
-        #expect(work(&p, []).modified == 0)
+        var p = Self.phone("Work", with: first), behind = Self.mac([Self.space("Work", [], 0)])
+        behind.id = "behind"
+        for d in [[first], [first, behind], [behind], []] {
+            let own = work(&p, d)
+            #expect(own.modified == 1_199 && own.theirs == 1_200 && own.tree == [node("Wiki")])
+        }
+        let took = work(&p, [Self.mac([Self.space("Work", ["Wiki"], 1_199)], updated: 2)])
+        #expect(took.modified == 1_200 && took.theirs == 1_200 && shown(p, "Work") == ["Wiki"])
+        #expect(work(&p, [first]).modified == 1_199)
         Self.save("Trip", &p, in: "Work")
         let edited = work(&p, [first])
-        #expect(edited.modified == 1_201 && edited.theirs == nil)
-    }
-
-    /// The settings here still name the space that the only computer has deleted.
-    @Test func doesntGiveADeletedSpaceBack() {
-        let first = Self.mac([Self.space("Work", ["Wiki"], 1_200)])
-        var p = Self.phone("Work", with: first)
-        _ = Edits.sync(&p, [first])
-        var m = Edits.Mac(Self.mac([], updated: 2))
-        for _ in 0..<2 { m.apply([Edits.sync(&p, [m.file])]) }
-        #expect(m.file.spaces.map(\.name) == ["Personal"])
+        #expect(edited.modified == 1_202 && edited.theirs == nil, "so that one below it isn't the number of the list before")
     }
 
     /// One Mac gave Work's name to Yard, and the other one still has both. What was removed from Work here isn't there again.
@@ -185,35 +198,119 @@ struct Names {
         return (p, m.file)
     }
 
-    /// It lost its saved state, or is back from a backup, and a tab was saved in Garden there before the phone looked. All its lists
-    /// join the phone's: that Fern and Moss aren't there doesn't say that someone removed them.
-    @Test(arguments: [
-        lists(["New"], 5_000, [space("Work", [], 0), space("Yard", [], 0)], personal: 0),
-        lists(["New"], 5_000, [space("Work", ["Wiki"], 1_150), space("Yard", ["Rose"], 1_100)]),
-        lists(["New"], 5_000, [space("Work", ["Wiki"], 1_200), space("Yard", ["Rose"], 1_100)], favorites: 900),
-    ]) func aMacThatWentBackGetsItsTabsAgain(now: DeviceTabs) {
-        let (p, mac) = Self.garden(after: now)
-        #expect(shown(p, "Garden") == ["Fern", "Moss", "New"] && has(mac, "Garden") == ["Fern", "Moss", "New"])
-        #expect(has(mac, "Work") == ["Wiki"] && has(mac, "Yard") == ["Rose"] && has(mac, "Personal") == ["Mail"] && Edits.titles(mac.favorites) == ["Star"])
+    /// A Mac and its phones. The Mac writes its file before it reads theirs, as the desktop does.
+    struct Home {
+        var mac: Edits.Mac, phones: [BrowserState], repo: [String: DeviceTabs] = [:], clock = 10_000
+        let config: AppConfig
+        init(_ d: DeviceTabs, phones: Int) {
+            (mac, config) = (Edits.Mac(d), Names.settings(d.spaces.dropFirst().map(\.name)))
+            self.phones = Array(repeating: BrowserState(), count: phones)
+            for _ in 0..<2 { syncMac(); syncPhones() }
+        }
+        mutating func syncMac() {
+            clock += 10
+            mac.sync(&repo, clock)
+        }
+        mutating func syncPhones() {
+            for n in phones.indices {
+                let id = "phone\(n)"
+                clock += 10
+                phones[n].reconcile(with: config)
+                phones[n].applyRemote(repo.values.filter { $0.id != id }.sorted { $0.id < $1.id }, own: repo[id], from: "me/valerie-sync")
+                let file = phones[n].deviceTabs(name: id, id: id, now: clock)
+                phones[n].sending(file)
+                repo[id] = file
+                phones[n].uploaded(file)
+            }
+        }
+        mutating func pin(_ title: String, in space: Int = 0) {
+            mac.file.spaces[space].tree.append(node(title))
+            mac.edited.insert(mac.file.spaces[space].name)
+        }
+        /// What's saved on the Mac and on each phone, in all spaces and the favorites.
+        var saved: [[String]] {
+            [(mac.file.spaces.flatMap { Edits.titles($0.tree + $0.kept) } + Edits.titles(mac.file.favorites)).sorted()] + phones.map { p in
+                (p.spaces.indices.filter { p.spaces[$0].kind == .shared }.flatMap { p.savedTabs(in: $0) } + p.shownFavorites).map { p.tabs[$0]!.title }.sorted()
+            }
+        }
     }
 
-    /// Another phone's file gave one list back to it already.
-    @Test func aMacThatWentBackMayHaveAListFromAnotherPhone() {
-        var other = Self.mac([Self.space("Yard", ["Rose"], 1_100)])
-        (other.id, other.mobile) = ("other", SyncedSpace(name: "Mobile"))
-        let (p, _) = Self.garden(after: Self.lists(["New"], 5_000, [Self.space("Work", [], 0), Self.space("Yard", ["Rose"], 1_100)], personal: 0), and: [other], then: [other])
-        #expect(shown(p, "Garden") == ["Fern", "Moss", "New"])
+    /// The Mac can't read its state, or is back from a backup. It syncs, and someone pins a tab there before a phone does.
+    @Test(arguments: ["no state", "a backup", "a backup from before the phone's last edit"], [1, 2]) func aMacThatWentBackKeepsAllTabs(what: String, phones: Int) {
+        let start = Edits.mac([node("Mail"), node("Plan")], kept: [node("Low")], modified: 5_000, favorites: [node("Star")], favoritesModified: 5_000)
+        var home = Home(start, phones: phones), all = ["Low", "Mail", "Plan", "Star"]
+        switch what {
+        case "no state": home.mac = Edits.Mac(Edits.mac([], modified: 0, favorites: [], favoritesModified: 0))
+        case "a backup": home.mac = Edits.Mac(Edits.mac([node("Mail")], modified: 4_000, favorites: [], favoritesModified: 4_000))
+        default:
+            let backup = home.mac
+            Self.save("Trip", &home.phones[0], in: "Personal")
+            for _ in 0..<2 { home.syncPhones(); home.syncMac() }
+            home.mac = backup
+            all.append("Trip")
+        }
+        home.syncMac()
+        home.pin("New")
+        home.syncMac()
+        for _ in 0..<3 { home.syncPhones(); home.syncMac() }
+        #expect(home.saved == Array(repeating: (all + ["New"]).sorted(), count: phones + 1))
     }
 
-    /// So did this phone's own file: the Mac had taken its edit of Yard, and the phone couldn't send its file again since.
-    @Test func aMacThatWentBackMayHaveAListFromThisPhone() {
-        var p = Self.phone("Garden", "Work", "Yard", with: Self.before)
-        Self.save("Trip", &p, in: "Yard")
-        let file = Edits.sync(&p, [Self.before]), yard = Self.space("Yard", ["Rose"], kept: ["Trip"], 1_101)
-        #expect(file.spaces.first { $0.name == "Yard" }?.modified == 1_101)
-        _ = Edits.sync(&p, [Self.lists(["Fern", "Moss"], 1_300, [Self.space("Work", ["Wiki"], 1_200), yard])], own: file, answered: false)
-        _ = Edits.sync(&p, [Self.lists(["New"], 5_000, [Self.space("Work", [], 0), yard], personal: 0, updated: 3)], own: file)
-        #expect(shown(p, "Garden") == ["Fern", "Moss", "New"])
+    /// The phone's app was updated. The version before gave its edits a number that was only one higher, so one below that is the backup's.
+    /// Setting up sync again doesn't change that.
+    @Test(arguments: [false, true]) func anUpdatedPhoneGivesItsLastEditBack(setUpAgain: Bool) throws {
+        func older(_ x: Any) -> Any {
+            (x as? [String: Any])?.filter { $0.key != "closeUpTo" }.mapValues(older) ?? (x as? [Any])?.map(older) ?? x
+        }
+        var home = Home(Edits.mac([node("Mail"), node("Plan")], modified: 5_000), phones: 1)
+        Self.save("Trip", &home.phones[0], in: "Personal")
+        for _ in 0..<2 { home.syncPhones(); home.syncMac() }
+        home.phones[0] = try JSONDecoder().decode(BrowserState.self, from: JSONSerialization.data(withJSONObject: older(JSONSerialization.jsonObject(with: JSONEncoder().encode(home.phones[0])))))
+        if setUpAgain { home.phones[0].forgetSync() }
+        for _ in 0..<2 { home.syncPhones(); home.syncMac() }
+        home.mac = Edits.Mac(Edits.mac([node("Mail"), node("Plan")], modified: home.mac.file.spaces[0].modified - 1))
+        home.syncMac()
+        home.pin("New")
+        home.syncMac()
+        for _ in 0..<3 { home.syncPhones(); home.syncMac() }
+        #expect(home.saved == [["Mail", "New", "Plan", "Trip"], ["Mail", "New", "Plan", "Trip"]])
+    }
+
+    /// With more spaces, and a tab pinned in each of them in turn.
+    @Test(arguments: [true, false], 0..<3) func aMacThatWentBackKeepsAllSpaces(lost: Bool, pinsIn: Int) {
+        func lists(_ old: Bool) -> DeviceTabs {
+            let x = old && lost ? 0 : old ? 4_000 : 5_000, tabs = { (t: [String]) in old && lost ? [] : old ? Array(t.prefix(1)) : t }
+            return Edits.mac(tabs(["Mail", "Plan"]).map(node), modified: x, favorites: [node("Star")], favoritesModified: x,
+                             [Self.space("Work", tabs(["Wiki", "Docs"]), x + (x > 0 ? 100 : 0)), Self.space("Yard", [], kept: tabs(["Rose", "Fern"]), x + (x > 0 ? 200 : 0))])
+        }
+        var home = Home(lists(false), phones: 1)
+        home.mac = Edits.Mac(lists(true))
+        home.syncMac()
+        home.pin("New", in: pinsIn)
+        home.syncMac()
+        for _ in 0..<3 { home.syncPhones(); home.syncMac() }
+        #expect(home.saved == Array(repeating: ["Docs", "Fern", "Mail", "New", "Plan", "Rose", "Star", "Wiki"], count: 2))
+    }
+
+    /// The other phone's file has that tab in a list that went up one below its number, and it did have it.
+    @Test func aTabRemovedOnOnePhoneGoesFromTheOther() {
+        var home = Home(Edits.mac([node("Mail"), node("Plan")], modified: 5_000), phones: 2)
+        Self.remove("Plan", &home.phones[1], in: "Personal")
+        for _ in 0..<3 { home.syncPhones(); home.syncMac() }
+        #expect(home.saved == [["Mail"], ["Mail"], ["Mail"]])
+    }
+
+    /// The last tab goes from a space that the settings don't name, so nothing here keeps the space but that the Mac hasn't heard.
+    @Test func emptiesASpaceThatOnlyTheMacHas() {
+        let first = Self.mac([Self.space("Shed", ["Lamp"], 1_200)])
+        var p = Self.phone(with: first), m = Edits.Mac(first), file = Edits.sync(&p, [first])
+        Self.remove("Lamp", &p, in: "Shed")
+        p.reconcile(with: Self.settings([]))
+        file = Edits.sync(&p, [first], own: file)
+        m.apply([file])
+        _ = Edits.sync(&p, [m.file], own: file)
+        p.reconcile(with: Self.settings([]))
+        #expect(has(m.file, "Shed") == [] && p.sharedSpace(named: "Shed") == nil && p.closed.map(\.tab.title) == ["Lamp"])
     }
 
     /// What happens to spaces otherwise: Fern was removed from Garden on the Mac, and it stays removed.
@@ -237,18 +334,6 @@ struct Names {
     @Test func aSpaceThatWasMadeAgainJoinsTheOldOne() {
         let (p, mac) = Self.garden(after: Self.lists(["Moss"], 5_000, [Self.space("Work", ["Lily"], 0), Self.space("Yard", ["Rose"], 1_100)]))
         #expect(shown(p, "Work") == ["Lily", "Wiki"] && has(mac, "Work") == ["Lily", "Wiki"])
-    }
-
-    /// A list that went back joins, the favorites too. One that's still as it was doesn't, so what was removed from it here goes there.
-    @Test func onlyListsThatChangedJoinAfterAMacWentBack() {
-        var p = Self.phone("Garden", "Work", "Yard", with: Self.before)
-        _ = Edits.sync(&p, [Self.before])
-        Self.remove("Rose", &p, in: "Yard")
-        var now = Self.lists(["Fern", "Moss"], 1_300, [Self.space("Work", [], 900), Self.space("Yard", ["Rose"], 1_100)])
-        (now.favorites, now.favorites_modified) = ([node("Gem")], 5_000)
-        var m = Edits.Mac(now)
-        for _ in 0..<2 { m.apply([Edits.sync(&p, [m.file])]) }
-        #expect(has(m.file, "Yard") == [] && has(m.file, "Work") == ["Wiki"] && Set(Edits.titles(m.file.favorites)) == ["Gem", "Star"])
     }
 
     /// Nor did one that slept, which still has its old lists.
@@ -473,7 +558,7 @@ struct Names {
         Self.save("Trip", &p, in: "Yard")
         var file = Edits.sync(&p, [m.file])
         file.updated = 2
-        #expect(file.spaces.first { $0.name == "Yard" }?.modified == 1)
+        #expect(file.spaces.first { $0.name == "Yard" }?.modified == 2)
         p = backup
         m.apply([Edits.sync(&p, [m.file], own: file)])
         #expect(shown(p, "Yard") == ["Trip"] && has(m.file, "Yard") == ["Trip"])

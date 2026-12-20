@@ -59,7 +59,7 @@ extension Elsewhere {
         delivered = try c.get(.delivered, [:])
         untimed = try c.get(.untimed, [])
         shown = try c.get(.shown, [:])
-        wanted = try c.get(.wanted, true)
+        closeUpTo = try c.decodeIfPresent(Int.self, forKey: .closeUpTo) ?? (max(synced?.modified ?? 0, lastSent) + 1)
     }
 }
 

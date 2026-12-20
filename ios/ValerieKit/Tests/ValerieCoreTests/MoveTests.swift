@@ -192,12 +192,12 @@ struct Moves {
         let start = mac("a", ["Mail", "Plan"], 1_000, yard: ["Rose"], 1_100, updated: 1)
         var p = phoneWithYard([start])
         let moves = Edits.sync(&p, [start])
-        let both = mac("a", ["Mail", "Plan"], 1_000, yard: ["Rose", "Plan"], 1_101, updated: 2)
+        let both = mac("a", ["Mail", "Plan"], 1_000, yard: ["Rose", "Plan"], 1_102, updated: 2)
         let settles = Edits.sync(&p, [both])
-        let deleted = mac("a", ["Mail", "Plan"], 1_000, yard: nil, updated: 3), without = mac("a", ["Mail"], 1_001, yard: nil, updated: 4)
+        let deleted = mac("a", ["Mail", "Plan"], 1_000, yard: nil, updated: 3), without = mac("a", ["Mail"], 1_002, yard: nil, updated: 4)
         p.reconcile(with: settings("Personal"))
         let back = Edits.sync(&p, [deleted])
-        var again = mac("a", [], 1_002, yard: nil, updated: 5)
+        var again = mac("a", [], 1_004, yard: nil, updated: 5)
         (again.spaces[0].tree, again.spaces[0].kept) = ([node("Mail")], [node("Plan")])
         return [
             Edits.Case(name: "a deleted space: the moved tab is in both at first", mac: start, phone: moves, expected: both),
@@ -258,9 +258,9 @@ struct Moves {
         let a = Self.mac("a", ["Mail", "Plan"], 1_000, yard: ["Rose"], 1_100, updated: 1), b = Self.mac("b", ["Mail", "Plan"], 1_000, yard: ["Rose"], 1_100, updated: 1)
         var p = Self.phoneWithYard([a, b])
         _ = Edits.sync(&p, [a, b])
-        _ = Edits.sync(&p, [Self.mac("a", ["Mail", "Plan"], 1_000, yard: ["Rose", "Plan"], 1_101, updated: 2), b])
+        _ = Edits.sync(&p, [Self.mac("a", ["Mail", "Plan"], 1_000, yard: ["Rose", "Plan"], 1_102, updated: 2), b])
         let gone = Self.mac("a", ["Mail", "Plan"], 1_000, yard: nil, updated: 3)
-        let last = Edits.sync(&p, [gone, Self.mac("b", ["Mail", "Plan"], 1_000, yard: ["Rose", "Plan"], 1_101, updated: 4)])
+        let last = Edits.sync(&p, [gone, Self.mac("b", ["Mail", "Plan"], 1_000, yard: ["Rose", "Plan"], 1_102, updated: 4)])
         #expect(sent(p, "Personal") == ["Mail", "Plan"])
         var m = Edits.Mac(gone)
         m.apply([last])
@@ -273,7 +273,7 @@ struct Moves {
         var p = Self.phoneWithYard([start])
         _ = Edits.sync(&p, [start])
         p.reconcile(with: Self.settings("Personal"))
-        _ = Edits.sync(&p, [Self.mac("a", ["Mail", "Plan"], 1_000, yard: ["Rose", "Plan"], 1_101, updated: 2)])
+        _ = Edits.sync(&p, [Self.mac("a", ["Mail", "Plan"], 1_000, yard: ["Rose", "Plan"], 1_102, updated: 2)])
         #expect(sent(p, "Personal") == ["Mail", "Plan"])
     }
 

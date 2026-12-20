@@ -184,13 +184,13 @@ struct StateTests {
         #expect(!changed && s.spaces[0].pinnedModified == 50)
         s.rename(pinned, to: "Mine")
         changed = s.trackChanges()
-        #expect(changed && s.spaces[0].pinnedModified == 51)
+        #expect(changed && s.spaces[0].pinnedModified == 52)
         // Another edit while the first is on its way up needs a number of its own, or the Mac would skip it.
         let sent = s.deviceTabs(name: "a", id: "a")
         s.sending(sent)
         s.rename(pinned, to: "Ours")
         s.trackChanges()
-        #expect(s.spaces[0].pinnedModified == 52)
+        #expect(s.spaces[0].pinnedModified == 54)
     }
 
     @Test func twoPhonesShareTheMobileSpace() {

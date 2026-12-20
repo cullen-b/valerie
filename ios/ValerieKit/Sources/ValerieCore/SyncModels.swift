@@ -47,8 +47,7 @@ public struct SyncedSpace: Codable, Sendable, Equatable {
     public var tree: [SyncNode]
     public var kept: [SyncNode]
     public var modified: Int
-    /// In a phone's file: the number this list has on the computer that it came from, when no computer needs it from the phone.
-    /// `modified` then says 0, so that none takes its own old list back. Computers skip this field.
+    /// In a phone's file: the number of a list as it came from another device, with nothing from this phone in it. Computers skip this field.
     public var theirs: Int?
 
     public init(name: String, pinned: [SyncedTab] = [], tabs: [SyncedTab] = [], tree: [SyncNode] = [], kept: [SyncNode] = [], modified: Int = 0) {

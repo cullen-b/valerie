@@ -8,7 +8,7 @@ public struct SavedCopy: Codable, Sendable, Equatable {
 
     init(pinned: [SyncNode] = [], kept: [SyncNode] = [], modified: Int = 0) { (self.pinned, self.kept, self.modified) = (pinned, kept, modified) }
 
-    init(_ s: SyncedSpace) { self.init(pinned: s.tree, kept: s.kept, modified: s.modified) }
+    init(_ s: SyncedSpace) { self.init(pinned: s.tree, kept: s.kept, modified: s.theirs ?? s.modified) }
 
     var isEmpty: Bool { pinned.isEmpty && kept.isEmpty }
     var hash: String { BrowserState.treeHash(pinned + [.folder(name: "\u{1}kept", children: kept)]) }
@@ -75,13 +75,16 @@ public struct Elsewhere: Codable, Sendable, Equatable {
     /// What it sent without a number, because it had seen no other device's copy: the one that's there, and later ones that
     /// may be there by now.
     public var untimed: [String] = []
-    /// The number and content that each computer last had.
+    /// What each computer last had of a space's list.
     var shown: [String: Shown] = [:]
-    /// Whether a computer may need `synced` from this phone, because its own list is older and no other computer has this one.
-    var wanted = true
+    /// Up to here a number of this phone's can be one above the list before it: older versions counted that way.
+    var closeUpTo = 0
 
-    enum CodingKeys: CodingKey { case synced, sent, seen, from, delivered, untimed, shown, wanted }
+    enum CodingKeys: CodingKey { case synced, sent, seen, from, delivered, untimed, shown, closeUpTo }
     public init() {}
+
+    /// How far apart this phone's numbers are. The one between is for a list that went up as it was (`tookBack`).
+    static let step = 2
 
     var lastSent: Int { sent.keys.max() ?? 0 }
 
@@ -93,9 +96,9 @@ public struct Elsewhere: Codable, Sendable, Equatable {
 
     /// Nothing to compare with from here on. The last number stays taken, because a device may hold an older list under it.
     mutating func forget(above number: Int = 0) {
-        let last = max(lastSent, number), before = untimed
+        let last = max(lastSent, number), before = (untimed, closeUpTo)
         self = Elsewhere()
-        untimed = before
+        (untimed, closeUpTo) = before
         reserve(last)
     }
 
@@ -117,7 +120,7 @@ public struct Elsewhere: Codable, Sendable, Equatable {
         let have = mine.addresses
         let base = synced.map { s in s.keeping(s.addresses.reduce(into: [:]) { $0[$1.key] = min($1.value, have[$1.key] ?? 0) }, folders: Outline(mine).folderNames) }
         var new = own ? Outline.replay(mine, since: base ?? SavedCopy(), onto: there) : there
-        new.modified = there.modified > 0 && new.hash == there.hash ? there.modified : max(synced?.modified ?? 0, lastSent, there.modified) + 1
+        new.modified = there.modified > 0 && new.hash == there.hash ? there.modified : max(synced?.modified ?? 0, lastSent, there.modified) + Self.step
         if let others, others.modified < there.modified || others.modified == there.modified && others.hash == there.hash,
            others.modified > synced?.modified ?? -1 { take(others, from: there.modified) }
         seen = [:]
@@ -195,22 +198,31 @@ public struct Elsewhere: Codable, Sendable, Equatable {
 
 struct Shown: Codable, Sendable, Equatable {
     var modified: Int, hash: String
-    init(_ copy: SavedCopy) { (modified, hash) = (copy.modified, copy.hash) }
+    /// Whether it has two spaces with this name, in different case. They're one list here, which is neither of those.
+    var twice: Bool?
+    init(_ copy: SavedCopy, twice: Bool = false) { (modified, hash, self.twice) = (copy.modified, copy.hash, twice ? true : nil) }
 }
 
 extension Elsewhere {
+    /// Whether a computer took this list from the phone's file although it had it before: its own was an old one from a backup, or gone, or
+    /// another space's that has the name now.
+    func tookBack(_ copy: SavedCopy) -> Bool { synced.map { copy.modified == $0.modified - 1 && copy.hash == $0.hash } ?? false }
+
+    /// Whether this phone sent this list, under its number or one below it.
+    func isFromHere(_ copy: SavedCopy) -> Bool { [copy.modified, copy.modified + 1].contains { sent[$0] == copy.hash } }
+
     /// Whether a computer that shows `copy` now has another space under this name, or is back from a backup: its numbers only go up,
     /// and a list that changed has a new one.
     func isOther(_ copy: SavedCopy, on device: String) -> Bool {
-        guard let was = shown[device] else { return false }
+        guard let was = shown[device], !tookBack(copy) else { return false }
         return copy.modified < was.modified || copy.modified > 0 && copy.modified == was.modified && copy.hash != was.hash
     }
 
-    /// Forgets what was there if the newest list is another space's that has the name now, or comes from a computer that went `back` to
-    /// an older state. There's nothing to compare it with, so the two join. That computer may still take what this phone sent over it.
-    mutating func startAgain(with copies: [DeviceCopy], newest: SavedCopy?, from back: Set<String>) {
+    /// Forgets what was there if the newest list is another space's that has the name now, or an old one from a backup. There's nothing
+    /// to compare it with, so the two join. That computer may still take what this phone sent over it.
+    mutating func startAgain(with copies: [DeviceCopy], newest: SavedCopy?) {
         guard let newest, let number = synced?.modified,
-              copies.contains(where: { $0.list == newest && (isOther(newest, on: $0.device) || back.contains($0.device)) }) else { return }
+              copies.contains(where: { $0.list == newest && isOther(newest, on: $0.device) }) else { return }
         let before = sent
         forget(above: number)
         sent.merge(before) { $1 }
