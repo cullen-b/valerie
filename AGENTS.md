@@ -93,9 +93,14 @@ may boot, open or use an iOS simulator there: not for tests, not for screenshots
   requests, builds once, starts each kind of device once and gives everybody their own results. Never write your own script
   that builds the app for tests or starts a simulator, and never run `xcodebuild test` or `simctl boot` yourself.
   - While you build something: only your own new tests, on one device. Unfinished work goes along with `--files` or `--patch`.
-  - When it's done: commit it, and name its tests for the batch. Whoever makes the TestFlight build runs all the named
-    tests together on every shape (`-d all … --core`) before the upload. A feature that fails stays out or gets fixed; the rest goes on.
+  - When it's done: commit it, and name its tests. Whoever makes the TestFlight build uploads once it builds and the core
+    tests pass, then runs the named tests together on every shape (`-d all … --core`) and tells the owner what is off.
   - Start it in the background and wait for it: a batch can take long. If the script lacks something, improve the script.
+- **Test lightly** (owner, 2026-12-20: "we can be more relaxed around testing"). The owner would rather try a build on the
+  phone soon than wait for long simulator runs. Enough for a commit and a TestFlight build: it builds, the core tests pass, and
+  the change's own UI tests pass on the device it's for. Not needed: other shapes (unless the change is about that shape),
+  proving that a new test fails on the old code, before-and-after pictures, or a run of everything again after a small fix.
+  Sync and anything else that can lose tabs or data stay strict: core tests, the sync simulations and an independent review.
 - If mbp2 is busy or off (exit 75), wait and try again later, or say that the check hasn't run. Never fall back to supahmac, not
   with `lowpri` either. This overrides the general rule that says to run the job here on exit 75.
 - Only the TestFlight archive and upload may run on supahmac; they need no simulator.
