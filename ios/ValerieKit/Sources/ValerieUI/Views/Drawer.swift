@@ -361,6 +361,7 @@ struct Sidebar: View {
     @Environment(\.look) private var look
 
     var body: some View {
+        let _ = SlideMeter.note("sidebar")
         let strip = layout.barEdge != .bottom, below = layout.toggle.map { size.height - $0.maxY } ?? max(4, safe.bottom - 12)
         // Room at the end of the last row for the button that hides the sidebar.
         let button = layout.toggle == nil ? 4 : StageLayout.gap + StageLayout.barThickness
@@ -456,7 +457,7 @@ struct SidebarToggle: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Circle())
         }
         .buttonStyle(.press)
-        .background { if floats, !shown { Color.clear.glass(Circle(), look: look).transition(.opacity) } }
+        .background { ZStack { if floats, !shown { Color.clear.glass(Circle(), look: look).transition(.opacity) } }.animation(Motion.fade, value: shown) }
         .accessibilityLabel(shown ? "Hide sidebar" : "Show sidebar").accessibilityIdentifier("sidebar-button")
     }
 }

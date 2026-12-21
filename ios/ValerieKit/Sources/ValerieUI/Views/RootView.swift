@@ -229,12 +229,15 @@ private struct Stage: View {
     }
 
     var body: some View {
+        let _ = SlideMeter.note("stage")
         var atSide = false
         let window = {
             var w = window
-            w.sidebar = browser.sidebarPull ?? (browser.sidebarShown ? 1 : 0)
-            (w.sliding, w.pulledByBar) = (browser.sidebarPull != nil, browser.barPulls)
+            // While it slides, everything stands where it is with the sidebar out, and `SidebarSlides` moves it.
+            w.sidebar = browser.sidebarSlides || browser.sidebarShown ? 1 : 0
+            (w.sliding, w.pulledByBar) = (browser.sidebarSlides, browser.barPulls)
             let m = browser.config.mobile
+            w.curve = m.edgeToEdge ? SidebarShape.reach(m.sidebarCornerRadius) : 0
             // Only an iPhone Duo has its own bars at the side: open, or closed.
             let duo = w.barEdge != .bottom
             atSide = duo && w.regular && w.size.width > w.size.height && m.unfoldedAtTheSide
@@ -251,6 +254,8 @@ private struct Stage: View {
         let l = StageLayout(window), size = window.size, arrangement = Arrangement(regular: window.regular, folded: window.fold != nil, barEdge: l.barEdge)
         let scheme = clockScheme(l), floats = window.clock != nil || l.underClock, side = atSide, atControls = side && l.sidebar != nil && l.sidebarEdge == l.barEdge ? l.sidebarEdge : nil
         let spot = (l.underClock || l.underTopClock) && browser.config.mobile.clockHidesForButtons && clockSpot?.size == size ? clockSpot?.plate : nil
+        let slide = SidebarSlides(by: l.sidebarEdge == .leading ? -l.travel : l.travel)
+        let pageSlide = SidebarSlides(by: slide.by, most: l.pageTravel)
         let away = hidden(l) || spot != nil && buttonUnderClock && !browser.drawerOpen && browser.commandBar == nil
         ZStack(alignment: .topLeading) {
             Backdrop()
@@ -259,14 +264,14 @@ private struct Stage: View {
                 Color(page.tone).opacity(0.35).allowsHitTesting(false).accessibilityHidden(true)
             }
             PageStage(layout: l).tourSpot(.page)
-                .placed(l.page, in: size)
+                .placed(l.page, in: size).modifier(pageSlide)
             if l.underTopClock, let plate = l.clockPlate, let page = browser.activePage, page.problem == nil {
                 // The same glass as the bar's, so the clock reads well on any page.
                 Color.clear.glass(Capsule(), look: look).placed(plate, in: size).opacity(clockHidden ? 0 : 1)
                     .allowsHitTesting(false).accessibilityElement().accessibilityIdentifier("clock-plate").transition(.opacity)
             }
             ClockBand(height: l.inset.top, plain: l.sidebarShows && scheme != nil && scheme != browser.activePage?.scheme)
-                .placed(CGRect(x: l.page.minX, y: 0, width: l.page.width, height: l.inset.top), in: size)
+                .placed(CGRect(x: l.page.minX, y: 0, width: l.page.width, height: l.inset.top), in: size).modifier(pageSlide)
             if l.corners == .all, !l.sidebarShows {
                 let shown = browser.visible.map { browser.page($0).web }
                 let before = CGRect(x: 0, y: l.page.minY, width: l.page.minX, height: l.page.height)
@@ -284,19 +289,19 @@ private struct Stage: View {
                     PanelBack(shape: SidebarShape(radius: radius, onRight: shape.onRight, past: past)).frame(width: place.width + past, height: place.height + 2 * past)
                         .modifier(Slide(x: l.sidebarEdge == .leading ? -past : 0)).offset(y: -past)
                         .frame(width: place.width, height: place.height, alignment: .topLeading)
-                        .placed(place, in: size).allowsHitTesting(false)
+                        .placed(place, in: size).modifier(slide).allowsHitTesting(false)
                 } else {
                     // The window's own background again.
-                    Backdrop().mask(alignment: .topLeading) { shape.placed(place, in: size) }.allowsHitTesting(false)
+                    Backdrop().mask(alignment: .topLeading) { shape.placed(place, in: size).modifier(slide) }.allowsHitTesting(false)
                 }
                 if l.corners == .none, radius == 0 {
-                    Rectangle().fill(look.line).placed(CGRect(x: l.sidebarEdge == .leading ? s.maxX - 0.5 : s.minX, y: 0, width: 0.5, height: size.height), in: size)
+                    Rectangle().fill(look.line).placed(CGRect(x: l.sidebarEdge == .leading ? s.maxX - 0.5 : s.minX, y: 0, width: 0.5, height: size.height), in: size).modifier(slide)
                         .allowsHitTesting(false)
                 }
             }
             if let s = l.sidebar {
                 Sidebar(layout: l, size: size, safe: window.safe)
-                    .placed(s, in: size)
+                    .placed(s, in: size).modifier(slide)
                     .opacity(l.sidebarShows ? 1 : 0).allowsHitTesting(l.sidebarShows).accessibilityHidden(!l.sidebarShows)
             }
             if let b = l.bar {
@@ -305,7 +310,7 @@ private struct Stage: View {
                 }
                 .placed(b, in: size)
                 .modifier(Away(hidden: hidden(l), by: size.height - b.minY + 12))
-                .opacity(l.barEdge == .bottom && browser.listIsSidebar ? 1 - 0.9 * window.sidebar : 1)
+                .modifier(FadesForSidebar(fades: l.barEdge == .bottom && browser.listIsSidebar))
                 .transition(.opacity.animation(Motion.fade))
                 .zIndex(l.barEdge == .bottom ? 0 : 2)
             }
@@ -317,13 +322,13 @@ private struct Stage: View {
                 if browser.config.mobile.sideGrip, l.sidebarShows || l.strip == 0 {
                     let w = l.sidebarShows ? h.width : 12
                     Capsule().fill(look.text.opacity(0.28)).frame(width: 4, height: 40).frame(width: w, height: h.height)
-                        .placed(CGRect(x: l.sidebarEdge == .leading ? h.minX : h.maxX - w, y: h.minY, width: w, height: h.height), in: size)
+                        .placed(CGRect(x: l.sidebarEdge == .leading ? h.minX : h.maxX - w, y: h.minY, width: w, height: h.height), in: size).modifier(slide)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
                 SidebarPull(layout: l, browser: browser).frame(width: 1, height: 1).accessibilityHidden(true)
             }
             if let t = l.toggle {
-                SidebarToggle(shown: l.sidebarShows, edge: l.sidebarEdge, floats: true).tourSpot(.sidebarButton).placed(t, in: size)
+                SidebarToggle(shown: browser.sidebarShown, edge: l.sidebarEdge, floats: true).tourSpot(.sidebarButton).placed(t, in: size)
                     .modifier(Away(hidden: !l.sidebarShows && hidden(l), by: size.height - t.minY + 12))
             }
             SpaceSwipes(browser: browser, page: l.page).frame(width: 1, height: 1).accessibilityHidden(true)
@@ -336,7 +341,6 @@ private struct Stage: View {
             browser.canSplit = now.regular && !now.folded
             browser.showTabs(false)
         }
-        .modifier(Follows(at: window.sidebar, spot: browser.sidebarSpot))
         .onChange(of: side, initial: true) { _, now in browser.controlsAtSide = now }
         .onChange(of: !l.underClock && !l.underTopClock && l.strip == 0, initial: true) { _, now in browser.clockHasBand = now }
         .onChange(of: atControls, initial: true) { _, now in browser.sidebarAtControlsEdge = now }

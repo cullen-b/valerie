@@ -23,6 +23,8 @@ public struct StageLayout: Equatable, Sendable {
         public var sidebar: CGFloat
         /// A finger is moving the sidebar right now: the page only takes its new width at the end.
         public var sliding = false
+        /// How far the curve of the sidebar's background goes on into the page.
+        public var curve: CGFloat = 0
         /// That finger is on the bar at the bottom, so the bar has to stay until it lets go.
         public var pulledByBar = false
         /// Where the system docks its own bars right now.
@@ -64,6 +66,8 @@ public struct StageLayout: Equatable, Sendable {
     public private(set) var sidebar: CGRect?
     public private(set) var sidebarShows = false
     public private(set) var sidebarEdge: Edge
+    /// How far the sidebar goes between its place and past the edge of the screen, and a page that makes room at its leading side.
+    public private(set) var travel: CGFloat = 0, pageTravel: CGFloat = 0
     /// The sidebar's background, which runs on to the edge of the screen under the controls there.
     public private(set) var shade: CGRect?
     /// The button that hides and shows the sidebar: the same spot in the lower corner either way. Nil when it's in the strip.
@@ -128,6 +132,7 @@ public struct StageLayout: Equatable, Sendable {
             && a.shade == b.shade && a.toggle == b.toggle && a.handle == b.handle && a.bar == b.bar && a.barEdge == b.barEdge && a.strip == b.strip && a.sides == b.sides && a.covered == b.covered
             && a.besideClock == b.besideClock && a.clockTakes == b.clockTakes && a.sheet == b.sheet && a.underClock == b.underClock && a.clockPlate == b.clockPlate
             && a.underTopClock == b.underTopClock && a.clockRoom == b.clockRoom && a.rows == b.rows && a.reach == b.reach
+            && a.travel == b.travel && a.pageTravel == b.pageTravel
     }
 
     public init(_ w: Window) {
@@ -228,6 +233,8 @@ public struct StageLayout: Equatable, Sendable {
             if close { rows = sidebarEdge == .leading ? Insets(leading: Self.slimRows.controls, trailing: Self.slimRows.page) : Insets(leading: Self.slimRows.page, trailing: Self.slimRows.controls) }
             let f = min(1, max(0, w.sidebar)), rests = f == 1 && !w.sliding
             sidebarShows = f > 0
+            travel = width + (sidebarEdge == .leading ? left : size.width - right) + w.curve
+            pageTravel = sidebarEdge == .leading ? left + width - lo : 0
             // The strip's side of the gap is the list's now.
             if close, rests { if sidebarEdge == .leading { reach.trailing = 0 } else { reach.leading = 0 } }
             var top = top, clears = false

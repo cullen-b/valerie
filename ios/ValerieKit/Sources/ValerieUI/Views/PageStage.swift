@@ -9,6 +9,7 @@ struct PageStage: View {
     @Environment(\.look) private var look
 
     var body: some View {
+        let _ = SlideMeter.note("page")
         let shown = browser.visible, here = browser.state.activeSpace
         let moved = browser.between.map { $0 - Double(here) } ?? 0
         let width = layout.page.width + StageLayout.gap
@@ -199,7 +200,7 @@ private struct PageSlot: View {
     var body: some View {
         let page = browser.page(id)
         ZStack {
-            PageHost(web: page.web, covered: layout.covered, noClock: layout.underTopClock || layout.besideClock != nil && layout.inset.top == 0, underClock: layout.underClock, width: width, holds: holds)
+            PageHost(web: page.web, covered: layout.covered, noClock: layout.underTopClock || layout.besideClock != nil && layout.inset.top == 0, underClock: layout.underClock, width: width, holds: holds, slides: browser.sidebarSlides)
                 .opacity(page.problem == nil ? 1 : 0.011)
             // Over the page until it has drawn, then fades away, so nothing behind it shows through meanwhile.
             if !page.painted { Picture(id: id).allowsHitTesting(false).accessibilityHidden(true).transition(.opacity) }

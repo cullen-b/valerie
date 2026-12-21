@@ -12,6 +12,7 @@ struct Strip: View {
     @State private var timer = HoverTimer()
 
     var body: some View {
+        let _ = SlideMeter.note("controls")
         let plan = StripPlan(height: layout.bar?.height ?? 0, browser)
         VStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -44,7 +45,7 @@ struct Strip: View {
                 if layout.sidebar == nil {
                     TabCount(height: StripPlan.item)
                 } else if !folded {
-                    SidebarToggle(shown: layout.sidebarShows, edge: layout.sidebarEdge).frame(width: 52, height: StripPlan.item).tourSpot(.sidebarButton)
+                    SidebarToggle(shown: browser.sidebarShown, edge: layout.sidebarEdge).frame(width: 52, height: StripPlan.item).tourSpot(.sidebarButton)
                 }
             }
             .modifier(Grouped())
@@ -105,8 +106,8 @@ struct Strip: View {
     }
 
     private var pulls: BarSwipes.Pulls {
-        guard let s = layout.sidebar else { return .tabs }
-        return folded || layout.sidebarEdge != layout.barEdge ? .nothing : .sidebar(width: s.width)
+        guard layout.sidebar != nil else { return .tabs }
+        return folded || layout.sidebarEdge != layout.barEdge ? .nothing : .sidebar(width: layout.travel)
     }
 
     private struct Grouped: ViewModifier {

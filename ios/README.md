@@ -80,7 +80,7 @@ finger in whatever shape the device has, and `ShapeTests` checks where the pages
 and which swipe does what; run them on an iPhone, an iPad and an iPhone Duo, closed and open.
 `FirstRunTests` signs in to a pretend GitHub, `ValerieUITests/github-stub.py`, whose address goes in `TEST_RUNNER_GITHUB`,
 starts without sync, and walks through the tour. With `TEST_RUNNER_SNAP=<folder>` each stop asks for its picture with a
-`<name>.ask` file there, because a closed iPhone Duo’s own screenshots are black.
+`<name>.ask` file there, because a closed iPhone Duo’s own screenshots are black. `film(name)` and `cut(name)` do the same for a film (`<name>.mov`).
 
 Debug builds read these environment variables: `VALERIE_PROFILE` (its own data), `VALERIE_FRESH` (start empty),
 `VALERIE_WELCOMED` (skip the first screens), `VALERIE_SPACE` (the space to start in; the UI tests use Personal),
@@ -398,6 +398,10 @@ Each feel means one thing everywhere. Code says what happened, `browser.feel(.sn
 - One event is one feel. `OneAtATime` drops a second one within 50 ms, unless it's `done` or `failed`. A swipe ticks at its
   point, or when the finger lifts if a flick never got that far (`Crossing`), and what it then does adds nothing.
 - Nothing is felt while you type or a page loads, or for what Valerie and pages do by themselves.
+- While the sidebar slides, it and the page keep one layout and only move: `SidebarSlides` is the only view code that may read `Browser.sidebarPull`,
+  because anything else that does is laid out again at each step of the finger. The page gets its new width once, as a close starts or an opening ends, and
+  its old picture fades out over that (`HostController.fadeOver`). Debug builds write what was worked out, and where the sidebar was at each frame, to the
+  file in `VALERIE_SLIDES`; `SlideTests` films each slide and fails when something is worked out at every step. A simulator can't show how smooth it is on a phone.
 - Nobody can feel a simulator. Debug builds write each feel to the file in `VALERIE_HAPTICS`, and `HapticTests` reads it.
 
 ## Next

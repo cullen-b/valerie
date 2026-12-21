@@ -414,6 +414,12 @@ struct SidebarPull: UIViewRepresentable {
             if pan.numberOfTouches == 0 { landed = p.x }
             if mirrored { p.x = window.bounds.width - p.x }
             guard p.y > l.page.minY, p.y < l.page.maxY, l.toggle?.contains(p) != true, l.bar?.contains(p) != true else { return false }
+            if browser.sidebarSlides {
+                // Caught on its way: anywhere on it, or just beside it.
+                let gone = (1 - browser.sidebarStart) * l.travel
+                onBlank = false
+                return trailing ? p.x > bar.minX + gone - 22 : p.x < bar.maxX - gone + 22
+            }
             if l.sidebarShows {
                 let edge = trailing ? p.x > l.page.maxX - 22 && p.x < bar.minX + l.rows.leading : p.x > bar.maxX - l.rows.trailing && p.x < l.page.minX + 22
                 onBlank = !edge && browser.sidebarAtControls && changesSpace(touch)
@@ -440,14 +446,14 @@ struct SidebarPull: UIViewRepresentable {
             let v = pan.velocity(in: window)
             // Decided once, as it starts: a finger that turns back goes on with what it began.
             if onBlank, !browser.blankMovesSidebar(next: (v.x < 0) != mirrored) { return false }
-            return browser.dragging == nil && abs(v.x) > abs(v.y) * (browser.sidebarAtControls ? 1.2 : 1) && (layout?.sidebarShows == true ? v.x * sign < 0 : v.x * sign > 0)
+            return browser.dragging == nil && abs(v.x) > abs(v.y) * (browser.sidebarAtControls ? 1.2 : 1) && (browser.sidebarSlides || (layout?.sidebarShows == true ? v.x * sign < 0 : v.x * sign > 0))
         }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { other is UIPanGestureRecognizer }
 
         @objc private func moved() {
-            guard let bar = layout?.sidebar else { return }
-            let travel = max(1, bar.width), at = browser.sidebarAtControls, by = (at ? pan.location(in: window).x - landed : pan.translation(in: window).x) * sign
+            guard let l = layout, l.sidebar != nil else { return }
+            let travel = max(1, l.travel), at = browser.sidebarAtControls, by = (at ? pan.location(in: window).x - landed : pan.translation(in: window).x) * sign
             func opens(_ speed: CGFloat) -> Bool {
                 at ? StageLayout.sidebarOpens(from: start, by: by, speed: speed, width: travel, room: StageLayout.swipeRoom)
                     : StageLayout.opens(at: min(1, max(0, start + by / travel)) * travel, speed: speed, of: travel)

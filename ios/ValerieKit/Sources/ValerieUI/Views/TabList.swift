@@ -653,6 +653,7 @@ struct SpacePager: UIViewRepresentable {
     func makeUIView(context: Context) -> Pager { Pager(browser: browser, sheet: height != nil) }
 
     func updateUIView(_ pager: Pager, context: Context) {
+        SlideMeter.note("lists")
         let binding = height
         pager.heightChanged = { [weak pager] in
             // Looked up when it's used: a list that shrinks and grows again in one go has only its last height to tell.

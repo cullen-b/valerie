@@ -539,11 +539,23 @@ def simulator(device, unit):
 
 
 def helper(udid, display, snap, hinge, stop):
-    """Does for the tests what XCTest can't: pictures, turning and folding a Duo, and opening another app (see Walk.swift)."""
-    seen = {"display": display}
+    """Does for the tests what XCTest can't: pictures, films, turning and folding a Duo, and opening another app (see Walk.swift)."""
+    seen, films = {"display": display}, {}
+    screen = lambda: [f"--display={seen['display']}"] if seen["display"] else []
 
     def picture(to):
-        simctl("io", udid, "screenshot", *([f"--display={seen['display']}"] if seen["display"] else []), to)
+        simctl("io", udid, "screenshot", *screen(), to)
+
+    def film(f):
+        p = subprocess.Popen(["xcrun", "simctl", "io", udid, "recordVideo", *screen(), "--codec=h264", "--force", str(f.with_suffix(".mov"))], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        p.stderr.readline()  # it says when it started
+        films[f.stem] = p
+
+    def cut(name):
+        if p := films.pop(name, None):
+            p.send_signal(signal.SIGINT)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                p.wait(20)
 
     def later(seconds, do):
         t = threading.Timer(seconds, do)
@@ -562,12 +574,18 @@ def helper(udid, display, snap, hinge, stop):
                     hinge("orient", f.stem)
             elif f.suffix == ".away":
                 later(2.5, lambda: simctl("launch", udid, "com.apple.Preferences"))
+            elif f.suffix == ".film":
+                film(f)
+            elif f.suffix == ".cut":
+                cut(f.stem)
             elif f.suffix == ".later":
                 later(3, lambda f=f: picture(f.with_suffix(".png")))
             else:
                 continue
             f.unlink()
         time.sleep(0.1)
+    for name in list(films):
+        cut(name)
 
 
 def expand(tests):

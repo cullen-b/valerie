@@ -53,8 +53,11 @@ import WebKit
     @ObservationIgnored var drawerExtent: CGFloat = 400
     /// Where it comes from.
     @ObservationIgnored var drawerEdge = StageLayout.Edge.bottom
-    /// How much of the sidebar shows while it moves, from 0 to 1; nil when it rests.
-    var sidebarPull: CGFloat?
+    /// How much of the sidebar shows while it moves, from 0 to 1; nil when it rests. Only `SidebarSlides` may read this in a view: whatever
+    /// else does is worked out and laid out again at each step of the finger.
+    private(set) var sidebarPull: CGFloat? { didSet { if (sidebarPull != nil) != sidebarSlides { sidebarSlides = sidebarPull != nil } } }
+    /// The sidebar is between its two places. It and the page keep one layout meanwhile, and only move.
+    private(set) var sidebarSlides = false
     @ObservationIgnored private var sidebarMove = 0
     /// Whether the window is "wide" or "tall": each remembers its own choice.
     var shape = "wide"
@@ -610,18 +613,23 @@ import WebKit
     /// `speed` is the finger's, in widths of the sidebar a second.
     func slideSidebar(to shown: Bool, speed: CGFloat = 0, quiet: Bool = false) {
         sidebarMove += 1
+        SlideMeter.moves(sidebarSpot)
+        SlideMeter.note("goes \(shown ? "in" : "out") at \(speed)")
         let move = sidebarMove
-        if sidebarPull == nil { sidebarPull = sidebarShown ? 1 : 0 } else if sidebarSwipe.ended(acts: shown != sidebarShown), !quiet { feel(.threshold) }
+        let rested = sidebarPull == nil
+        if rested { (sidebarPull, sidebarSpot.at) = (sidebarShown ? 1 : 0, sidebarShown ? 1 : 0) } else if sidebarSwipe.ended(acts: shown != sidebarShown), !quiet { feel(.threshold) }
         device.sidebar[shape] = shown
         if shown { barPulls = false }
         // In hundredths, as `slide` counts in points.
         let left = ((shown ? 1 : 0) - (sidebarPull ?? 0)) * 100
-        Task {
+        func go() {
             withAnimation(UIAccessibility.isReduceMotionEnabled ? Motion.fade : Motion.slide(over: left, speed: speed * 100)) { sidebarPull = shown ? 1 : 0 } completion: { [self] in
-                if move == sidebarMove { (sidebarPull, barPulls) = (nil, false) }
+                if move == sidebarMove { (sidebarPull, barPulls) = (nil, false); SlideMeter.rests() }
                 listsStopped += 1
             }
         }
+        // From rest, its new layout comes first and then it moves. A finger that lets go has that already, and nothing may stand still then.
+        if rested { Task { go() } } else { go() }
     }
 
     /// The clock goes away with the bar while you scroll, and takes its room at the top of the page with it.
@@ -663,7 +671,9 @@ import WebKit
     /// `shows`: letting go here would leave it out. Nil: when more than half of it is.
     func pullSidebar(_ fraction: CGFloat, shows: Bool? = nil) {
         sidebarMove += 1
-        sidebarPull = fraction
+        SlideMeter.moves(sidebarSpot)
+        SlideMeter.note("finger \(fraction)")
+        (sidebarPull, sidebarSpot.at) = (fraction, fraction)
         if sidebarSwipe.moved(past: (shows ?? (fraction > 0.5)) != sidebarShown) { feel(.threshold) }
     }
 

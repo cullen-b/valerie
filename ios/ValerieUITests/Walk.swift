@@ -8,6 +8,8 @@ import XCTest
 @MainActor class Walk: XCTestCase {
     var app: XCUIApplication!
     let env = ProcessInfo.processInfo.environment
+    /// What else the app gets at launch.
+    var more: [String: String] = [:]
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -49,6 +51,7 @@ import XCTest
             }
         } else if fresh { ownSync = nil }
         app.launchEnvironment["VALERIE_SETTINGS"] = settings
+        app.launchEnvironment.merge(more) { $1 }
         if let undoStays { app.launchEnvironment["VALERIE_UNDO_STAYS"] = String(undoStays) }
         if synced {
             guard let folder = ownSync ?? env["SYNC"] else { throw XCTSkip("no demo sync folder") }
@@ -82,6 +85,16 @@ import XCTest
     func shotSoon(_ name: String) {
         guard let folder = env["SNAP"] else { return }
         try? Data().write(to: URL(filePath: folder).appending(path: (env["DEVICE"].map { $0 + "-" } ?? "") + name + ".later"))
+    }
+
+    /// Films the screen until `cut`, frame by frame. Only with TEST_RUNNER_SNAP.
+    func film(_ name: String) { ask(name + ".film") }
+    func cut(_ name: String) { ask(name + ".cut") }
+    private func ask(_ file: String) {
+        guard let folder = env["SNAP"] else { return }
+        let ask = URL(filePath: folder).appending(path: (env["DEVICE"].map { $0 + "-" } ?? "") + file)
+        try? Data().write(to: ask)
+        for _ in 0..<100 where FileManager.default.fileExists(atPath: ask.path) { Thread.sleep(forTimeInterval: 0.1) }
     }
 
     /// XCTest can't turn an open iPhone Duo. With TEST_RUNNER_SNAP, whoever runs the tests does it, and moves the `<pose>.turn` file away.

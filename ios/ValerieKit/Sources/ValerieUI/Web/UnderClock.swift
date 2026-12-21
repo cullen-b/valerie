@@ -44,14 +44,32 @@ extension Page {
 /// Where something is while an animation moves it.
 nonisolated final class SidebarSpot: @unchecked Sendable { var at: CGFloat = 0 }
 
-nonisolated struct Follows: ViewModifier, Animatable {
-    var at: CGFloat
-    let spot: SidebarSpot
-    var animatableData: CGFloat {
-        get { at }
-        set { (at, spot.at) = (newValue, newValue) }
+/// Moves with the sidebar while it slides: `by` is how far away it is when the sidebar is gone, at most `most`.
+struct SidebarSlides: ViewModifier {
+    var by: CGFloat
+    var most = CGFloat.infinity
+    @Environment(Browser.self) private var browser
+
+    func body(content: Content) -> some View { content.modifier(Moved(at: browser.sidebarPull ?? 1, by: by, most: most, spot: browser.sidebarSpot)) }
+
+    private nonisolated struct Moved: ViewModifier, Animatable {
+        var at: CGFloat
+        var by, most: CGFloat
+        let spot: SidebarSpot
+        var animatableData: CGFloat {
+            get { at }
+            set { (at, spot.at) = (newValue, newValue) }
+        }
+        // Never past its place: it would come loose from the edge of the screen.
+        @MainActor func body(content: Content) -> some View { content.offset(x: max(-most, min(most, by * max(0, 1 - at)))) }
     }
-    @MainActor func body(content: Content) -> some View { content }
+}
+
+/// The bar at the bottom while a finger on it brings the sidebar.
+struct FadesForSidebar: ViewModifier {
+    var fades: Bool
+    @Environment(Browser.self) private var browser
+    func body(content: Content) -> some View { content.opacity(fades ? 1 - 0.9 * (browser.sidebarPull ?? (browser.sidebarShown ? 1 : 0)) : 1) }
 }
 
 /// While the clock floats over a page, looks now and then for a button under it: soon after the page moved or changed, seldom while it rests.

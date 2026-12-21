@@ -258,6 +258,10 @@ struct LayoutTests {
             let widths = Set(stride(from: 0, through: 1, by: 0.1).map { at($0, sliding: true).page.width })
             #expect(widths == [at(0).page.width], "the page keeps its full width under your finger")
             let inner = { (l: StageLayout) in side == .trailing ? size.width - l.sidebar!.minX : l.sidebar!.maxX }
+            // Moved by `travel`, it's off the screen, and the page is back where it stands without it.
+            let out = at(1, sliding: true)
+            #expect(side == .leading ? out.sidebar!.maxX <= out.travel : out.sidebar!.minX + out.travel >= size.width)
+            #expect(out.page.minX - out.pageTravel == at(0).page.minX && out.page.width == at(0).page.width)
             #expect(at(1).page.width < at(0).page.width && inner(at(0.3, sliding: true)) < inner(at(0.6, sliding: true)))
             #expect(abs(at(0.5, sliding: true).handle!.midX - at(0).handle!.midX) > 40 && at(0).handle!.width >= 44)
         }

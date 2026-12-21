@@ -26,11 +26,14 @@ struct PageHost: UIViewControllerRepresentable {
     var width: CGFloat = 0
     /// Keeps the width the page has, while a finger moves the divider.
     var holds = false
+    /// The sidebar is on its way. When it starts or stops, the page's new width comes in softly.
+    var slides = false
 
     func makeUIViewController(context: Context) -> HostController { HostController() }
 
     func updateUIViewController(_ host: HostController, context: Context) {
         let bottom = max(0, covered), changed = host.covered != bottom || host.noClock != noClock || host.underClock != underClock || host.width != width || host.holds != holds
+        if host.slides != slides { (host.slides, host.softly) = (slides, true) }
         (host.covered, host.noClock, host.underClock, host.width, host.holds) = (bottom, noClock, underClock, width, holds)
         host.show(web)
         if changed { host.view.setNeedsLayout() }
@@ -45,6 +48,8 @@ final class HostController: UIViewController {
     var noClock = false, underClock = false
     var width: CGFloat = 0
     var holds = false
+    var slides = false, softly = false
+    private weak var before: UIView?
 
     override func loadView() {
         view = UIView()
@@ -74,6 +79,9 @@ final class HostController: UIViewController {
             // WebKit takes a few frames to lay a page out at a new width and shows a blank edge meanwhile. So a page that grows gets
             // its new width at once and is cut off until there's room; one that shrinks shows its own background in what's left.
             let w = holds && web.frame.width > 0 ? web.frame.width : width > 0 ? width : view.bounds.width
+            if web.frame.size != CGSize(width: w, height: view.bounds.height) { SlideMeter.note("web \(web.frame.width) to \(w)") }
+            if softly, w != web.frame.width { fadeOver(web) }
+            softly = false
             web.frame = CGRect(x: 0, y: 0, width: w, height: view.bounds.height)
             view.backgroundColor = w < view.bounds.width - 0.5 ? web.underPageBackgroundColor : .clear
         }
@@ -86,6 +94,17 @@ final class HostController: UIViewController {
         if additionalSafeAreaInsets.top != top { additionalSafeAreaInsets.top = top }
         if additionalSafeAreaInsets.left != left { additionalSafeAreaInsets.left = left }
         keepClear()
+    }
+
+    /// A page breaks its lines anew at another width. What it looked like stays over it until it has, and then fades away.
+    private func fadeOver(_ web: WKWebView) {
+        before?.removeFromSuperview()
+        guard view.window != nil, web.frame.width > 0, let old = web.snapshotView(afterScreenUpdates: false) else { return }
+        old.isUserInteractionEnabled = false
+        old.frame = web.frame
+        view.addSubview(old)
+        before = old
+        UIView.animate(withDuration: 0.1, delay: 0.04, options: [.curveEaseOut, .allowUserInteraction]) { old.alpha = 0 } completion: { _ in old.removeFromSuperview() }
     }
 
     private func tell(_ web: WKWebView) {
@@ -106,6 +125,7 @@ final class HostController: UIViewController {
         var taken = view.safeAreaInsets
         if noClock { taken.top = 0 }
         if underClock { (taken.left, taken.right) = (0, 0) }
+        if web.obscuredContentInsets != taken { SlideMeter.note("insets \(taken.right)") }
         if web.obscuredContentInsets != taken { web.obscuredContentInsets = taken }
         // The same for 100vh and 100svh. WebKit throws when these insets leave nothing of the view, so a small one waits for its next layout.
         let size = web.frame.size
