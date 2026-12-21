@@ -110,6 +110,9 @@ import XCTest
             let first = app.buttons["Rust"]
             carry(first, to: bravo.at(1.6, 0.5))
             until("the first tile isn’t the last (\(profile))") { abs(first.frame.midY - last.frame.midY) < 2 && first.frame.minX > bravo.frame.maxX }
+            // And the tile that's first now.
+            carry(last, to: first.at(1.6, 0.5))
+            until("crates.io isn’t the last (\(profile))") { abs(last.frame.midY - first.frame.midY) < 2 && last.frame.minX > first.frame.maxX }
         }
     }
 

@@ -325,7 +325,7 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     }
 
     func collectionView(_ view: UICollectionView, dropSessionDidUpdate session: UIDropSession, withDestinationIndexPath path: IndexPath?) -> UICollectionViewDropProposal {
-        let id = dragged(in: session), room = room(at: session.location(in: self), path), path = room ?? path
+        let id = dragged(in: session), room = room(at: session.location(in: self)), path = room ?? path
         let p = proposal(session, path, of: id, inRoom: room != nil)
         let section = path.flatMap { source.sectionIdentifier(for: $0.section) }
         overTiles = p.operation == .cancel ? nil : section.flatMap { $0 == .favorites || $0 == .pinned ? ($0, room != nil) : nil }
@@ -380,16 +380,16 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
         return IndexPath(item: numberOfItems(inSection: i) - 1, section: i)
     }
 
-    /// After the last tile there's no item, so the system names no place there, or one in another section. The last tile's place then.
-    private func room(at p: CGPoint, _ path: IndexPath?) -> IndexPath? {
+    /// After the last tile there's no item, so the system names no place there, or a tile's when you move one. The last tile's place then.
+    private func room(at p: CGPoint) -> IndexPath? {
         [ListSection.favorites, .pinned].compactMap { lastTile(of: $0) }.first { last in
-            guard path?.section != last.section, let f = layoutAttributesForItem(at: last)?.frame else { return false }
+            guard let f = layoutAttributesForItem(at: last)?.frame else { return false }
             return f.minY...f.maxY ~= p.y && (mirrored ? p.x < f.minX : p.x > f.maxX)
         }
     }
 
     func collectionView(_ view: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
-        let room = room(at: coordinator.session.location(in: self), coordinator.destinationIndexPath)
+        let room = room(at: coordinator.session.location(in: self))
         let path = room ?? coordinator.destinationIndexPath ?? IndexPath(item: numberOfItems(inSection: numberOfSections - 1), section: numberOfSections - 1)
         let into = room == nil && coordinator.proposal.intent == .insertIntoDestinationIndexPath
         guard let item = coordinator.items.first?.dragItem, let id = item.localObject as? TabID else {
