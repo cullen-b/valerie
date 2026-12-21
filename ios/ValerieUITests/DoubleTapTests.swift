@@ -19,7 +19,7 @@ import XCTest
 
     /// About 0.2 seconds apart, as a finger does it. Those touches don't turn with an open iPhone Duo's screen, so XCTest's own there.
     private func pair(_ x: CGFloat, _ y: CGFloat) {
-        if toggle.exists { point(x, y).doubleTap() } else { twoTaps(CGPoint(x: x, y: y)) }
+        if env["DEVICE"]?.hasPrefix("open") == true { point(x, y).doubleTap() } else { twoTaps(CGPoint(x: x, y: y)) }
     }
 
     /// Open, empty and ready to type.

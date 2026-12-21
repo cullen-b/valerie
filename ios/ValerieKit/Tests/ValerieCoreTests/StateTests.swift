@@ -243,6 +243,17 @@ struct CommandBarTests {
         #expect(Suggestions.parse(Data(#"["a",["a one","a two"],[]]"#.utf8)) == ["a one", "a two"])
     }
 
+    @Test func aTabFromAnotherSpace() {
+        var s = samplePhone()
+        let a = s.open("https://a.com", in: 0), b = s.open("https://b.com", in: 0)
+        s.move(b, to: .kept, in: 0)
+        s.activeSpace = 1
+        #expect(s.bring(a) == a && s.spaces[1].today.contains(a) && !s.spaces[0].today.contains(a), "one from Today moves")
+        let new = s.bring(b)
+        #expect(new != b && s.place(of: b)?.space == 0 && s.spaces[1].today.contains(new) && s.tabs[new]?.url == "https://b.com", "a saved one stays")
+        #expect(s.bring(new) == new, "it's here already")
+    }
+
     @Test func historyCountsVisits() {
         var h = History()
         h.visit("https://a.com", title: "", now: 100)

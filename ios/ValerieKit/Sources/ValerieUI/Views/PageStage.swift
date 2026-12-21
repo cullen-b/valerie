@@ -294,7 +294,16 @@ struct EmptyStage: View {
             browser.commandBar = .newTab
         }
         .onDrop(of: BarDrop.types, isTargeted: nil) { items in
-            if let id = browser.dragging { browser.go(to: id) } else { browser.take(items) { browser.open($0) } }
+            guard let id = browser.dragging else {
+                browser.take(items) { browser.open($0) }
+                return true
+            }
+            // Private tabs aren't made by dropping one there, as with the space's icon.
+            guard browser.space.kind != .private || browser.state.place(of: id)?.space == space else { return false }
+            browser.leaveSplitIfDraggedOut(id)
+            browser.openHere(id)
+            // The list it came from may not be told: you can be in another space by now.
+            browser.dragEnded()
             return true
         }
     }

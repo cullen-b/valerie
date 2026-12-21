@@ -487,9 +487,24 @@ import WebKit
     /// A tab from a list (or from a page's handle) let go on one side of the page.
     func drop(_ id: TabID, leading: Bool) {
         guard state.tabs[id] != nil else { return }
-        guard activeTab != nil else { return go(to: id) }
+        guard activeTab != nil else { return openHere(id) }
         leave()
         withAnimation(Motion.move) { edit { $0.place(id, leading: leading) } }
+        showTabs(false)
+        feel(.drop)
+        arrived()
+    }
+
+    /// Dropped where a space shows no page: the tab opens in that space, not in the one it came from.
+    func openHere(_ id: TabID) {
+        guard state.tabs[id] != nil else { return }
+        leave()
+        withAnimation(Motion.move) {
+            edit { s in
+                let here = s.bring(id)
+                s.activate(here)
+            }
+        }
         showTabs(false)
         feel(.drop)
         arrived()

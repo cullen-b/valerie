@@ -485,15 +485,21 @@ public struct BrowserState: Codable, Sendable, Equatable {
         var stays = leading ? pair.last! : pair.first!
         if stays == id { stays = leading ? pair.first! : pair.last! }
         guard stays != id else { return }
-        if let p = place(of: id), p.section != .favorites, p.space != activeSpace {
-            if p.section == .today { move(id, to: .today, in: activeSpace) } else {
-                let t = tabs[id]!
-                id = open(t.url, title: t.title, in: activeSpace, activate: false)
-                tabs[id]?.customTitle = t.customTitle
-            }
-        }
+        id = bring(id)
         if leading { makeSplit(id, stays) } else { makeSplit(stays, id) }
         activate(id)
+    }
+
+    /// Has a tab from another space in this one: one from its Today moves, and a saved one stays and opens as a new tab, which this returns.
+    public mutating func bring(_ id: TabID) -> TabID {
+        guard let t = tabs[id], let p = place(of: id), p.section != .favorites, p.space != activeSpace else { return id }
+        if p.section == .today {
+            move(id, to: .today, in: activeSpace)
+            return id
+        }
+        let new = open(t.url, title: t.title, in: activeSpace, activate: false)
+        tabs[new]?.customTitle = t.customTitle
+        return new
     }
 
     public mutating func setFolder(_ id: TabID, open: Bool) {

@@ -213,7 +213,8 @@ import XCTest
     func testLettingGoInAnotherSpace() throws {
         try start("stray")
         try needsTouchPaths()
-        let nowhere = CGPoint(x: screen.midX, y: 70), work = place("Work"), personal = place("Personal"), a = middle(row("alpha"))
+        // The settings button takes no drops, and it stays where it is when the list gets another height.
+        let work = place("Work"), nowhere = CGPoint(x: todayLine.frame.minX + 14, y: work.y), personal = place("Personal"), a = middle(row("alpha"))
         carryUntil({ self.currentSpace == "Work" }, [(a, 0), (a, 0.75), (work, 1.7), (work, 3.3), (nowhere, 3.9), (nowhere, 4.3)])
         shot("stray-tab")
         check(currentSpace == "Work", "it didn’t go to Work")
@@ -230,6 +231,18 @@ import XCTest
         shot("stray-tile")
         check(currentSpace == "Personal", "it didn’t go to Personal")
         checkNothingIsStuck("tile", closing: "bravo")
+    }
+
+    /// Work has no page open: a tab that you carry there and drop on its start page opens in Work.
+    func testOntoAnotherSpacesStartPage() throws {
+        try start("startpage")
+        try needsTouchPaths()
+        let work = place("Work"), a = middle(row("alpha")), page = CGPoint(x: screen.midX, y: 90)
+        carryUntil({ !self.sheetOpen }, [(a, 0), (a, 0.75), (work, 1.7), (work, 3.3), (page, 3.9), (page, 4.5)])
+        shot("start-page")
+        check(currentSpace == "Work", "it went back to \(currentSpace)")
+        openTabs()
+        check(row("alpha").exists && row("alpha").frame.midY > todayLine.frame.midY, "alpha isn’t in Work’s Today")
     }
 
     /// A call, or another app, while you carry a tab.

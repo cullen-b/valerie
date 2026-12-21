@@ -26,6 +26,8 @@ final class TabList: UICollectionView {
     private var pulledFrom: CGFloat?
     /// Where a drag would land now, and whether inside what's there.
     private var hovered: (IndexPath, Bool)?
+    /// Where the finger was when the system last named a place.
+    private var heard = CGPoint.zero
     /// The tiles that a drag is over, and whether it's in the free room after the last one.
     private var overTiles: (section: ListSection, beside: Bool)? {
         didSet { if overTiles?.section != oldValue?.section || overTiles?.beside != oldValue?.beside { placeSlots() } }
@@ -317,7 +319,8 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     }
 
     func collectionView(_ view: UICollectionView, dropSessionDidUpdate session: UIDropSession, withDestinationIndexPath path: IndexPath?) -> UICollectionViewDropProposal {
-        let id = dragged(in: session), room = room(at: session.location(in: self)), path = room ?? path
+        heard = session.location(in: self)
+        let id = dragged(in: session), room = room(at: heard), path = room ?? path
         let p = proposal(session, path, of: id, inRoom: room != nil)
         let section = path.flatMap { source.sectionIdentifier(for: $0.section) }
         overTiles = p.operation == .cancel ? nil : section.flatMap { $0 == .favorites || $0 == .pinned ? ($0, room != nil) : nil }
@@ -385,12 +388,15 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     }
 
     func collectionView(_ view: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
-        // After a quick throw the system still names a place that the finger only passed. What counts is where you let go.
-        let session = coordinator.session, end = session.location(in: self), room = room(at: end), here = room ?? indexPathForItem(at: end)
+        // The system's place is where the gap shows. After a quick throw, though, it's one that the finger only passed: then it's above or
+        // below the row where you let go, whichever half you're on.
+        let session = coordinator.session, end = session.location(in: self), room = room(at: end)
+        let thrown = hypot(end.x - heard.x, end.y - heard.y) > 12, here = room ?? (thrown ? indexPathForItem(at: end) : nil)
         let p = here.map { proposal(session, $0, of: dragged(in: session), inRoom: room != nil) } ?? coordinator.proposal
         guard p.operation != .cancel else { return }
-        let path = here ?? coordinator.destinationIndexPath ?? IndexPath(item: numberOfItems(inSection: numberOfSections - 1), section: numberOfSections - 1)
         let into = p.intent == .insertIntoDestinationIndexPath
+        let carried = dragged(in: session), last = IndexPath(item: numberOfItems(inSection: numberOfSections - 1), section: numberOfSections - 1)
+        let path = here.map { into || room != nil ? $0 : thrownPlace($0, at: end, of: carried) } ?? coordinator.destinationIndexPath ?? last
         guard let item = coordinator.items.first?.dragItem, let id = item.localObject as? TabID else {
             let place = landing(path, into: into, atEnd: room != nil, of: nil), space = space
             return browser.take(coordinator.session.items.map(\.itemProvider)) { [browser] url in
@@ -410,6 +416,15 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
             coordinator.drop(item, to: UIDragPreviewTarget(container: self, center: target.center, transform: CGAffineTransform(scaleX: 0.2, y: 0.2)))
         }
         browser.feel(.drop)
+    }
+
+    /// The place above or below a row, named the way the system does: further down its own section, a row takes the place of the one it passes.
+    private func thrownPlace(_ path: IndexPath, at p: CGPoint, of id: TabID?) -> IndexPath {
+        guard row(at: path) != nil, let f = layoutAttributesForItem(at: path)?.frame else { return path }
+        var place = path
+        if p.y > f.midY { place.item += 1 }
+        if let from = id.flatMap({ self.path(of: $0) }), from.section == place.section, from.item < place.item { place.item -= 1 }
+        return place
     }
 
     /// A tick for every row a drag passes and every folder it enters, but not where it was picked up.
