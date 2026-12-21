@@ -80,11 +80,6 @@ public struct StageLayout: Equatable, Sendable {
     /// The page has the whole screen, and the clock and the camera float over this part of it, on glass that the system draws.
     public private(set) var underClock = false
     public private(set) var clockPlate: CGRect?
-    /// The same for the sheet: with the clock over the page, it ends below the clock, or beside it in a low window.
-    public private(set) var sheet = Insets()
-    /// The page has the whole screen, and the clock and the camera float over this part of it, on glass that the system draws.
-    public private(set) var underClock = false
-    public private(set) var clockPlate: CGRect?
     /// How far past the controls at the side a swipe still counts: to the page on one side, to the edge of the screen on the other.
     public private(set) var reach = Insets()
     /// How many of back, forward and reload stand in the clock's row: all three, the first two, or none. Nil: they share no row with it.
@@ -149,19 +144,6 @@ public struct StageLayout: Equatable, Sendable {
             reach = Insets(leading: leading ? b.minX : max(0, b.minX - (size.width - strip)), trailing: leading ? max(0, strip - b.maxX) : size.width - b.maxX)
         }
 
-        sheet = Insets(leading: left, trailing: size.width - right)
-        if w.underClock, full, !w.regular, w.barEdge == .bottom, left > 0 || right < size.width {
-            underClock = true
-            var around = w.covered.filter { $0.midX < left || $0.midX > right }.reduce(CGRect.null) { $0.union($1) }
-            // The system doesn't always say what it covers, but it always says that bars start below that.
-            if around.isNull, let s = w.strip, s.minY > 80 { around = CGRect(x: s.midX - 18.5, y: 25, width: 37, height: s.minY - 48) }
-            if !around.isNull {
-                let plate = around.insetBy(dx: -gap, dy: -gap).intersection(CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4))
-                clockPlate = plate
-                if size.height > size.width { sheet = Insets(top: plate.maxY + gap) }
-            }
-            (left, right) = (0, size.width)
-        }
         sheet = Insets(leading: left, trailing: size.width - right)
         if w.underClock, full, !w.regular, w.barEdge == .bottom, left > 0 || right < size.width {
             underClock = true
