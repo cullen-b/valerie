@@ -226,7 +226,7 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   what's in it, so text stays clear of the clock, the camera and the home indicator while the page's background runs on
   behind them. Behind the clock is a band in the page's own color, and the clock turns dark or light to match it.
   Pages that ask for the whole screen (`viewport-fit=cover`) keep clear of its edges themselves, so `PageHost` tells WebKit what
-  is covered already at the top and the sides (`obscuredContentInsets`, iOS 26). Otherwise they would leave that room free twice.
+  is covered already at every edge, the bar included (`obscuredContentInsets`, iOS 26). Otherwise they would leave that room free twice.
 - **An upright iPhone and an iPad** have one bar, centered at the bottom: reload, back, the page, the save button and the tabs.
   With no page open, all of it but the tabs is the search field. Back is always there with a page, dimmed when
   there's nothing to go back to (`mobile.bar.back_button: when_useful` hides it then). `mobile.bar.reload_button: false` takes reload out, and
