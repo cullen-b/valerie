@@ -1467,6 +1467,11 @@ mobile:
   haptics: full            # small taps you feel as you use the app. one of: full | light (only when something is saved, finished or
                            # failed, and at the point of a swipe where letting go does it) | off. true means full, false means off
   live_tabs: 4             # how many pages stay loaded at once, from 1 to 20; older ones come back where you left them
+  downloads:               # files you download on the phone or tablet
+    folder: downloads      # where they go. one of: downloads (the Downloads folder in the Files app, or another one you like: iOS has you
+                           # choose it once, after the first download) | valerie (Valerie's own folder in Files, without asking)
+    menu: true             # "Downloads" and "Download This File" in the menu of the address, and "Download Linked File" in a link's.
+                           # true | false (the list is in Settings on the phone either way)
   from_other_devices: true # show tabs open on your other devices ("From your Mac") in the Mobile space and the command bar. true | false
   search_suggestions: true # suggest searches from your search engine as you type (never in private tabs). true | false
   search:                  # the search field on the phone

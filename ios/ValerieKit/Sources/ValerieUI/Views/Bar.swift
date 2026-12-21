@@ -243,6 +243,10 @@ struct PageMenu: View {
             }
             Button("Copy Link", systemImage: "doc.on.doc") { browser.copy(tab.url) }
             Button("Share…", systemImage: "square.and.arrow.up") { page.share() }
+            if browser.config.mobile.downloadsMenu {
+                if page.isFile, let url = page.web.url { Button("Download This File", systemImage: "arrow.down.circle") { page.save(url) } }
+                Button("Downloads", systemImage: "tray.and.arrow.down") { browser.sheet = .downloads }
+            }
             Button("Find on Page", systemImage: "doc.text.magnifyingglass") { page.find() }
             if page.canGoForward { Button("Forward", systemImage: "chevron.forward") { page.web.goForward() } }
             Button("Reload", systemImage: "arrow.clockwise") { page.reload() }

@@ -102,6 +102,7 @@ private struct KeyButton: View {
         case .find: "Find on Page"
         case .sync: "Sync Now"
         case .settings: "Settings"
+        case .downloads: "Downloads"
         case .nextTab: "Next Tab"
         case .previousTab: "Previous Tab"
         case .nextSpace: "Next Space"

@@ -50,7 +50,8 @@ struct PageProblem: Equatable {
     @ObservationIgnored private var asked: URL?
     /// Where the page was last headed, for errors that don’t say which address failed.
     @ObservationIgnored private var headed: URL?
-    @ObservationIgnored var downloads: [WKDownload: URL] = [:]
+    /// Addresses that turned out to be a file which WebKit shows, such as a PDF, and not a web page.
+    @ObservationIgnored private var files: Set<String> = []
     @ObservationIgnored let began = ContinuousClock.now
     @ObservationIgnored private var swipes: PageSwipes?
 
@@ -296,6 +297,10 @@ extension Page: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        if response.isForMainFrame, let url = response.response.url?.absoluteString {
+            let type = response.response.mimeType ?? ""
+            if type == "application/pdf" || ["image/", "video/", "audio/"].contains(where: type.hasPrefix) { files.insert(url) } else { files.remove(url) }
+        }
         decisionHandler(response.canShowMIMEType && !disposition.hasPrefix("attachment") ? .allow : .download)
     }
 
@@ -352,9 +357,13 @@ extension Page: WKNavigationDelegate {
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { hold(download) }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { hold(download) }
 
-    private func hold(_ download: WKDownload) {
-        download.delegate = self
-        browser?.holdDownload(of: self)
+    private func hold(_ download: WKDownload) { browser?.began(download, on: self) }
+
+    /// The page is a file by itself, which can be saved.
+    var isFile: Bool { web.url.map { files.contains($0.absoluteString) } ?? false }
+
+    func save(_ url: URL) {
+        Task { browser?.began(await web.startDownload(using: URLRequest(url: url)), on: self) }
     }
 }
 
@@ -427,7 +436,8 @@ extension Page: WKUIDelegate {
         if browser.canSplit { top.append(item("Open Beside This Page", "rectangle.split.2x1") { browser.openBeside(link, of: self.id) }) }
         if !others.isEmpty { top.append(UIMenu(title: "Open in Another Space", image: UIImage(systemName: "square.on.circle"), children: others)) }
         let share = [item("Copy Link", "doc.on.doc") { browser.copy(link) },
-                     item("Share…", "square.and.arrow.up") { self.present(Page.shareSheet([url], from: self.web)) }]
+                     browser.config.mobile.downloadsMenu ? item("Download Linked File", "arrow.down.circle") { self.save(url) } : nil,
+                     item("Share…", "square.and.arrow.up") { self.present(Page.shareSheet([url], from: self.web)) }].compactMap(\.self)
         return UIMenu(title: Routing.site(link), children: [UIMenu(options: .displayInline, children: top), UIMenu(options: .displayInline, children: share)])
     }
 
@@ -441,39 +451,6 @@ extension Page: WKUIDelegate {
     func share() {
         if let url = web.url { present(Page.shareSheet([url], from: web)) }
     }
-}
-
-// MARK: - Downloads
-
-extension Page: WKDownloadDelegate {
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        let folder = URL.documentsDirectory, name = suggestedFilename.replacingOccurrences(of: "/", with: "-") as NSString
-        var file = folder.appending(path: name as String), n = 2
-        while FileManager.default.fileExists(atPath: file.path) {
-            file = folder.appending(path: "\(name.deletingPathExtension) \(n)" + (name.pathExtension.isEmpty ? "" : "." + name.pathExtension))
-            n += 1
-        }
-        downloads[download] = file
-        browser?.say("Downloading \(file.lastPathComponent)")
-        return file
-    }
-
-    func downloadDidFinish(_ download: WKDownload) {
-        guard let file = downloads.removeValue(forKey: download) else { return }
-        browser?.letGo(of: self)
-        feelDownload(.done)
-        browser?.say("Saved \(file.lastPathComponent) to Files", action: ("Open", { [weak browser] in browser?.preview = file }))
-    }
-
-    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
-        let file = downloads.removeValue(forKey: download)
-        browser?.letGo(of: self)
-        feelDownload(.failed)
-        browser?.say("Couldn’t download \(file?.lastPathComponent ?? "that file")")
-        Log.line("download", "failed: \((error as NSError).domain) \((error as NSError).code)")
-    }
-
-    private func feelDownload(_ f: Feel) { if UIApplication.shared.applicationState == .active { browser?.feel(f) } }
 }
 
 extension WKWebView {

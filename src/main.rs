@@ -239,6 +239,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["never", "shown", "hidden"].contains(&c.mobile.sidebar.as_str()) {
                 problems.push(format!("mobile: sidebar is {:?}; use never, shown or hidden", c.mobile.sidebar));
             }
+            if !["downloads", "valerie"].contains(&c.mobile.downloads.folder.as_str()) {
+                problems.push(format!("mobile: downloads.folder is {:?}; use downloads or valerie", c.mobile.downloads.folder));
+            }
             if !(1..=20).contains(&c.mobile.live_tabs) {
                 problems.push(format!("mobile: live_tabs is {}; use a number from 1 to 20", c.mobile.live_tabs));
             }

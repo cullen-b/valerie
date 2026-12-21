@@ -2,7 +2,7 @@
 public struct Shortcut: Sendable, Equatable, Identifiable {
     /// The desktop's commands that make sense here, by the names its settings use.
     public enum Command: Sendable, Equatable {
-        case search, address, newTab, closeTab, reopenTab, privateTab, copyLink, sidebar, pin, reload, back, forward, find, sync, settings
+        case search, address, newTab, closeTab, reopenTab, privateTab, copyLink, sidebar, pin, reload, back, forward, find, sync, settings, downloads
         case nextTab, previousTab, nextSpace, previousSpace, endSplit
         case space(Int), tab(Int), lastTab
     }
@@ -38,6 +38,7 @@ public struct Shortcut: Sendable, Equatable, Identifiable {
         case "find_in_page": runs = .find
         case "sync": runs = .sync
         case "open_config": runs = .settings
+        case "downloads": runs = .downloads
         case "next_tab": runs = .nextTab
         case "prev_tab": runs = .previousTab
         case "next_space": runs = .nextSpace

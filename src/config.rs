@@ -134,10 +134,17 @@ pub struct MobileConfig {
     #[serde(deserialize_with = "haptics_level")]
     pub haptics: String,
     pub live_tabs: u32,
+    pub downloads: MobileDownloadsConfig,
     pub from_other_devices: bool,
     pub search_suggestions: bool,
     pub search: MobileSearchConfig,
     pub tour: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileDownloadsConfig {
+    pub folder: String,
+    pub menu: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

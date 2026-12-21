@@ -37,6 +37,7 @@ public struct RootView: View {
             Group {
                 switch sheet {
                 case .settings: SettingsView()
+                case .downloads: DownloadsSheet()
                 case .sync: SyncSetup()
                 case .scanner: CodeScanner()
                 case .voice: VoiceSearch()

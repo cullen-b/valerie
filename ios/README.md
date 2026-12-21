@@ -212,6 +212,11 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   GitHub, and a token that worked is cleared from the clipboard after Paste.
 - **Saved state** (`ValerieCore/Saved.swift`) is read field by field, so a new field needs a line there with its standard
   value. A file that can't be read is set aside as `<name>.unreadable-<time>`, never overwritten.
+- **Downloads** (`Web/Downloads.swift`) arrive in a hidden folder and go to the Downloads folder in Files when they're whole. iOS lets no
+  app in there until the person picks it, so after the first download Valerie asks once, keeps the system's bookmark of the folder in
+  `downloads.json`, and moves along what it had saved until then. Without it, or when the folder is gone, files go to Valerie's own folder
+  in Files. A download that iOS cut off while you were away goes on when you're back. The list is in Settings and in the address's
+  menu. A private tab's downloads leave the list with it; the files stay.
 - **The Mobile space** is in an extra `mobile` field that computers ignore, so it's shared between phones and never
   shows up as a space on a computer. Its open tabs do appear in the computer's command bar.
 - **The privacy manifest** (`Valerie/PrivacyInfo.xcprivacy`) says that nothing is tracked or collected. Its one entry, reading

@@ -37,6 +37,7 @@ struct ValerieApp: App {
         let browser = Browser(folder: folder, syncFolder: sync, githubClientID: Bundle.main.object(forInfoDictionaryKey: "ValerieGitHubClientID") as? String ?? "")
         #if DEBUG
         if env["VALERIE_WELCOMED"] != nil { browser.skipWelcome() }
+        if let f = env["VALERIE_DOWNLOADS"] { browser.saveDownloads(to: URL(filePath: f)) }
         if let s = env["VALERIE_UNDO_STAYS"].flatMap(Double.init) { browser.undoStays = s }
         browser.openForTests(env["VALERIE_OPEN"]?.components(separatedBy: " ") ?? [], in: env["VALERIE_SPACE"])
         #endif
@@ -55,6 +56,7 @@ struct ValerieApp: App {
         Task {
             await browser.willLeave()
             await browser.syncInBackground()
+            await browser.finishDownloads()
             time.end()
         }
     }

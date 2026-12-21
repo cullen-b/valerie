@@ -53,6 +53,8 @@ struct SettingsView: View {
                 }
                 .listRowBackground(look.tile)
 
+                Section { NavigationLink("Downloads") { DownloadsView() } }.listRowBackground(look.tile)
+
                 Section {
                     Button("Take the Tour") {
                         dismiss()

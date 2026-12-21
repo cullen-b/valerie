@@ -7,7 +7,7 @@ import WebKit
 /// The app's model: the tabs and spaces, the pages that are loaded, and what's open on top of them.
 @Observable public final class Browser {
     enum Sheet: Identifiable, Equatable {
-        case settings, sync, scanner, voice
+        case settings, sync, scanner, voice, downloads
         var id: Self { self }
     }
 
@@ -79,6 +79,7 @@ import WebKit
 
     @ObservationIgnored let store: Store
     @ObservationIgnored let engine = Engine()
+    @ObservationIgnored let downloads: Downloads
     /// Goes up with each link that opens behind the page, so that the tab count can show it.
     var tabsOpenedBehind = 0
     @ObservationIgnored let icons: IconStore
@@ -87,7 +88,6 @@ import WebKit
     @ObservationIgnored private var pages: [TabID: Page] = [:]
     /// Loaded tabs, the one used last at the end.
     @ObservationIgnored private var recent: [TabID] = []
-    @ObservationIgnored private var downloading: [Page] = []
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var toastEnds: Task<Void, Never>?
     @ObservationIgnored private var switched: (id: TabID, at: ContinuousClock.Instant, live: Bool)?
@@ -95,8 +95,10 @@ import WebKit
     public init(folder: URL, syncFolder: URL? = nil, githubClientID: String = "") {
         let store = Store(folder: folder)
         self.store = store
+        downloads = Downloads(store: store)
         icons = IconStore(folder: folder.appending(path: "icons"))
         pictures = PictureStore(folder: folder.appending(path: "tabs"))
+        downloads.browser = self
         readSaved()
         sync = SyncController(browser: self, folder: syncFolder, githubClientID: githubClientID)
         if let id = activeTab { pictures.loadNow(id) }
@@ -116,6 +118,7 @@ import WebKit
 
     private func readSaved() {
         config = AppConfig(yaml: store.text("config.yaml") ?? "")
+        downloads.load()
         var s = store.load(BrowserState.self, "state.json") ?? BrowserState()
         history = store.load(History.self, "history.json") ?? History()
         devices = store.load([DeviceTabs].self, "devices.json") ?? []
@@ -468,6 +471,7 @@ import WebKit
         }
         gone.forEach(forget)
         engine.forgetPrivate()
+        downloads.forgetPrivate()
     }
 
     private func endPrivateIfEmpty() {
@@ -678,6 +682,7 @@ import WebKit
         case .find: activePage?.find()
         case .sync: Task { await sync.runByHand() }
         case .settings: sheet = .settings
+        case .downloads: sheet = .downloads
         case .nextTab: step(1)
         case .previousTab: step(-1)
         case .nextSpace: go(toSpace: (state.activeSpace + 1) % state.spaces.count)
@@ -730,7 +735,7 @@ import WebKit
         var extra = pages.count - max(count, onScreen.count)
         Task {
             for id in recent where extra > 0 && !onScreen.contains(id) {
-                guard let p = pages[id], p.downloads.isEmpty else { continue }
+                guard let p = pages[id], !downloads.uses(p.web) else { continue }
                 if await p.web.requestMediaPlaybackState() == .playing { continue }
                 putAway(id)
                 extra -= 1
@@ -769,12 +774,18 @@ import WebKit
     }
 
     /// A download goes on after its tab closes, and a tab that was only opened to download closes itself.
-    func holdDownload(of p: Page) {
-        downloading.append(p)
-        if p.web.url == nil || p.web.url?.absoluteString == "about:blank", !p.canGoBack, state.tabs[p.id] != nil { close(p.id, quietly: true) }
+    func began(_ d: WKDownload, on p: Page) {
+        let from = state.place(of: p.id).map { state.spaces[$0.space] } ?? space
+        downloads.begin(d, web: p.web, profile: from.kind == .private ? nil : profile(of: from))
+        let shown = p.web.backForwardList.currentItem?.url.absoluteString ?? "about:blank"
+        if shown == "about:blank", !p.canGoBack, state.tabs[p.id] != nil { close(p.id, quietly: true) }
     }
 
-    func letGo(of p: Page) { if p.downloads.isEmpty { downloading.removeAll { $0 === p } } }
+    /// Saves downloads to this folder, as if you had chosen it.
+    public func saveDownloads(to folder: URL) { Task { await downloads.use(folder) } }
+
+    /// Gives what's still on its way the time that the system leaves the app.
+    public func finishDownloads() async { await downloads.finish() }
 
     func pageChanged(_ id: TabID, url: String, title: String) {
         guard let t = state.tabs[id], t.url != url || (!title.isEmpty && t.title != title) else { return }
@@ -857,6 +868,7 @@ import WebKit
             for i in s.spaces.indices { s.spaces[i].active = nil }
         }
         history.clear()
+        downloads.clearList()
         saveNow()
         store.dropPages(keeping: [])
         pictures.clear()

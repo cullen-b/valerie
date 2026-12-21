@@ -142,6 +142,9 @@ enum Defaults {
       double_tap_tab: menu
       haptics: full
       live_tabs: 4
+      downloads:
+        folder: downloads
+        menu: true
       from_other_devices: true
       search_suggestions: true
       search:

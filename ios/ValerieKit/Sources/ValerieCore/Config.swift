@@ -118,6 +118,9 @@ public struct MobileConfig: Sendable, Equatable {
     public var doubleTapTab = TabTap.menu
     public var haptics = HapticLevel.full
     public var liveTabs = 4
+    /// Files go to the Downloads folder, which you choose once, and not to Valerie's own.
+    public var downloadsFolder = true
+    public var downloadsMenu = true
     public var fromOtherDevices = true
     public var searchSuggestions = true
     /// The field is right above the keyboard on every screen, not at the top of its panel on big ones.
@@ -273,6 +276,8 @@ public struct AppConfig: Sendable, Equatable {
         m.doubleTapTab = pick(["mobile", "double_tap_tab"], MobileConfig.TabTap.init).flatMap { $0 == .close ? nil : $0 } ?? m.doubleTapTab
         m.haptics = pick(["mobile", "haptics"], HapticLevel.init) ?? m.haptics
         m.liveTabs = min(20, max(1, Int(pick(["mobile", "live_tabs"], \.double) ?? Double(m.liveTabs))))
+        m.downloadsFolder = pick(["mobile", "downloads", "folder"]) { $0.string.flatMap { ["downloads": true, "valerie": false][$0] } } ?? m.downloadsFolder
+        m.downloadsMenu = pick(["mobile", "downloads", "menu"], \.bool) ?? m.downloadsMenu
         m.fromOtherDevices = pick(["mobile", "from_other_devices"], \.bool) ?? m.fromOtherDevices
         m.searchSuggestions = pick(["mobile", "search_suggestions"], \.bool) ?? m.searchSuggestions
         m.searchFieldLow = pick(["mobile", "search", "field"]) { $0.string.flatMap { ["bottom": true, "top": false][$0] } } ?? m.searchFieldLow
