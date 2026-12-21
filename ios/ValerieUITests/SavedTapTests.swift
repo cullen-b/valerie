@@ -165,17 +165,19 @@ import XCTest
         list()
         let p = middle("Kept two"), began = Date()
         point(p.x, p.y).tap()
+        let open = listOpen
         while loads("Kept two") == 0, Date().timeIntervalSince(began) < 6 { settle(0.05) }
-        let open = listOpen, asked = site.asked.first { $0.path == path("Kept two") }?.at
+        let asked = site.asked.first { $0.path == path("Kept two") }?.at
         until("one tap doesn’t open it") { self.text("Kept two").exists && !self.sheetOpen }
         print("SAVED the wait: asked for after \(asked?.timeIntervalSince(began) ?? -1) s, on screen after \(Date().timeIntervalSince(began)) s")
-        check(open, "the list went before the page was asked for")
+        check(open, "the list went at once")
+        // A simulator takes about 1.7 seconds to ask for a page, so one that only starts to load when it is shown asks after 3.7.
+        check(asked.map { $0.timeIntervalSince(began) < 3 } == true, "the page didn’t load during the wait")
         check(loads("Kept two") == 1, "it loaded \(loads("Kept two")) times")
         settle()
         list()
         let a = middle("Pinned two"), b = middle("Pinned one")
-        taps(a, times: 1, every: 0)
-        taps(b, times: 1, every: 0)
+        for q in [a, b] { if turned { point(q.x, q.y).tap() } else { taps(q, times: 1, every: 0) } }
         until("the second tab doesn’t open") { self.text("Pinned one").exists }
         settle(1.5)
         check(text("Pinned one").exists && !text("Pinned two").exists, "it went on to the first tab")
@@ -218,8 +220,7 @@ import XCTest
         for name in ["Pinned two", "Kept two"] {
             list()
             let p = middle(name)
-            taps(p, times: 1, every: 0)
-            taps(p, times: 1, every: 0)
+            point(p.x, p.y).doubleTap()
             settle(2)
             check(!sheetOpen && !barOpen, "\(name): sheet \(sheetOpen), command bar \(barOpen)")
             until("two taps don’t open \(name)", 15) { self.text(name).exists }
@@ -260,7 +261,7 @@ import XCTest
             settle()
         }
         // It was closed, so these two only open it.
-        for _ in 0..<2 { taps(p, times: 1, every: 0) }
+        point(p.x, p.y).doubleTap()
         until("two taps don’t open the tile", 15) { self.text("Mobile one").exists }
         settle()
         check(!barOpen && loads("Mobile one") == 1, "command bar \(barOpen), \(loads("Mobile one")) loads")
