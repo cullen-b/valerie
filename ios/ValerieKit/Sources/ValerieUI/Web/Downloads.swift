@@ -353,10 +353,12 @@ extension Downloads: WKDownloadDelegate {
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
         guard let id = id(of: download), let l = live[id] else { return }
         let e = error as NSError
-        Log.line("download", "failed: \(e.domain) \(e.code)\(resumeData == nil ? "" : ", can go on from there")")
+        let place = switch UIApplication.shared.applicationState { case .active: "in the app"; case .inactive: "at the edge of the app"; default: "in the background" }
+        Log.line("download", "failed \(place)\(away.contains(id) ? ", was away" : ""): \(e.domain) \(e.code)\(resumeData == nil ? "" : ", can go on from there")")
         if let resumeData, let file = l.file { rest[id] = (resumeData, file) }
-        // Cut off because the app was away, or a rest that the site no longer gives: not the person's to fix.
-        let cut = away.contains(id) && e.domain == NSURLErrorDomain && e.code != NSURLErrorCancelled
+        // A lost connection, anything while the app was away, or a rest that the site no longer gives: not the person's to fix.
+        // An iPhone Duo doesn't always say that the app is away.
+        let cut = e.domain == NSURLErrorDomain && (e.code == NSURLErrorNetworkConnectionLost || away.contains(id) && e.code != NSURLErrorCancelled)
         if cut || l.resumed, tries[id, default: 0] < 3, let d = item(id), d.asksAgain, d.url.hasPrefix("http") {
             tries[id, default: 0] += 1
             live[id] = nil
