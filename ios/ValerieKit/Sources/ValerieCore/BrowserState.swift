@@ -353,10 +353,49 @@ public struct BrowserState: Codable, Sendable, Equatable {
     public mutating func reopenClosed(_ id: TabID? = nil) -> TabID? {
         guard let i = id == nil ? closed.indices.first : closed.firstIndex(where: { $0.id == id }) else { return nil }
         let c = closed.remove(at: i)
-        let space = spaces.firstIndex { $0.name == c.space && $0.kind != .private } ?? activeSpace
-        let new = open(c.tab.url, title: c.tab.title, in: space)
+        let new = open(c.tab.url, title: c.tab.title, in: home(named: c.space))
         tabs[new]?.customTitle = c.tab.customTitle
         return new
+    }
+
+    /// Where a tab of this space comes back. Not in a private one, which forgets its tabs, when the space is gone.
+    private func home(named name: String) -> Int {
+        let open = { (s: Space) in s.kind != .private }
+        return spaces.firstIndex { $0.name == name && open($0) } ?? (open(spaces[activeSpace]) ? activeSpace : spaces.firstIndex(where: open) ?? activeSpace)
+    }
+
+    /// What closing all of today's tabs in a space took, and which tab the space showed before and right after.
+    public struct Cleared: Sendable, Equatable {
+        public var tabs: [Tab]
+        var space: String
+        var before: TabID?, after: TabID?
+    }
+
+    public mutating func clearToday(in i: Int) -> Cleared {
+        let gone = spaces[i].today, before = spaces[i].active
+        var was = Cleared(tabs: gone.compactMap { tabs[$0] }, space: spaces[i].name, before: before)
+        gone.forEach { close($0) }
+        was.after = spaces.indices.contains(i) ? spaces[i].active : nil
+        return was
+    }
+
+    /// Every tab comes back. You see what you saw before, unless you went somewhere else since.
+    public mutating func putBack(_ was: Cleared) {
+        let onScreen = activeSpace, i = home(named: was.space), now = spaces[i].active
+        var new: [TabID: TabID] = [:]
+        for t in was.tabs.reversed() {
+            // Of tabs with the same address, the closed ones only have one.
+            if let id = reopenClosed(t.id) {
+                new[t.id] = id
+            } else {
+                let id = open(t.url, title: t.title, in: i)
+                tabs[id]?.customTitle = t.customTitle
+                new[t.id] = id
+            }
+        }
+        let untouched = spaces[i].name == was.space && now == was.after
+        spaces[i].active = untouched ? was.before.map { new[$0] ?? $0 } : now
+        activeSpace = onScreen
     }
 
     /// A saved tab remembers the address it was saved with.
@@ -535,14 +574,15 @@ public struct BrowserState: Codable, Sendable, Equatable {
         return id
     }
 
-    /// Today tabs not used for this long close, except the one on screen. Returns what went away.
+    /// Today tabs not used for this long close, except the one on screen and the one beside it. Returns what went away.
     public mutating func archiveOldTabs(config: AppConfig, now: Int = now()) -> [TabID] {
         var gone: [TabID] = []
         for (i, s) in spaces.enumerated() where s.kind != .private {
             let hours = s.kind == .mobile ? config.mobile.spaceArchiveAfterHours : config.forSpace(s.name).archiveAfterHours
             guard hours > 0 else { continue }
+            let shown = i == activeSpace ? s.active.map { a in s.splits.first { $0.contains(a) } ?? [a] } ?? [] : []
             gone += s.today.filter { id in
-                !(i == activeSpace && s.active == id) && now - (tabs[id]?.lastActive ?? now) >= Int(hours * 3600)
+                !shown.contains(id) && now - (tabs[id]?.lastActive ?? now) >= Int(hours * 3600)
             }
         }
         gone.forEach { close($0) }

@@ -70,4 +70,17 @@ import XCTest
         openTabs()
         check(!row("First").exists && row("127.0.0.1").exists, "the tab has the title of the page before it")
     }
+
+    func testUndoBringsBackEveryTab() async throws {
+        try await begin("", open: ["/", "/two", "/two"])
+        check(tabs == 3, "\(tabs) tabs")
+        openTabs()
+        clearToday()
+        wait(app.buttons["Undo"])
+        app.buttons["Undo"].tap()
+        settle()
+        if sheetOpen { app.buttons["close-tabs"].firstMatch.tap() }
+        until("not every tab came back") { self.tabs == 3 }
+        until("another tab is on screen", 10) { self.shows("The first page") }
+    }
 }

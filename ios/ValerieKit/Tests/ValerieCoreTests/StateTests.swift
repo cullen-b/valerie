@@ -148,6 +148,68 @@ struct StateTests {
         s.tabs[a]?.lastActive = 0
         archived = s.archiveOldTabs(config: .standard, now: now)
         #expect(!archived.contains(a), "never the one on screen")
+        let beside = s.open("https://c.com", in: 0)
+        s.makeSplit(a, beside)
+        s.activate(a)
+        s.tabs[beside]?.lastActive = 0
+        archived = s.archiveOldTabs(config: .standard, now: now)
+        #expect(!archived.contains(beside) && s.split(containing: a) != nil, "nor the one beside it")
+    }
+
+    @Test func undoAfterClosingTodaysTabs() {
+        var s = samplePhone()
+        let mobile = s.spaces.firstIndex { $0.kind == .mobile }!, saved = BrowserState.ids(in: s.spaces[0].pinned)[0]
+        let a = s.open("https://a.com", title: "A", in: 0), b = s.open("https://b.com", in: 0)
+        s.open("https://b.com", in: 0)
+        s.rename(a, to: "Mine")
+        s.activate(a)
+        let before = s
+        func today(_ s: BrowserState) -> [String] { s.spaces[0].today.map { s.tabs[$0]!.url } }
+        func check(_ s: BrowserState, _ what: Comment) { #expect(today(s) == today(before) && s.closed == before.closed, what) }
+
+        var was = s.clearToday(in: 0)
+        #expect(s.spaces[0].today.isEmpty && was.tabs.count == before.spaces[0].today.count)
+        let cleared = s
+        s.putBack(was)
+        check(s, "two tabs have the same address")
+        #expect(s.activeSpace == 0 && s.spaces[0].active.flatMap { s.tabs[$0] }.map { $0.url == "https://a.com" && $0.displayTitle == "Mine" } == true)
+
+        s = cleared
+        s.activate(saved)
+        s.putBack(was)
+        check(s, "you went to a saved tab")
+        #expect(s.spaces[0].active == saved)
+
+        s = cleared
+        s.activeSpace = mobile
+        s.putBack(was)
+        check(s, "you went to another space")
+        #expect(s.activeSpace == mobile && s.spaces[mobile].active == before.spaces[mobile].active)
+
+        s = before
+        s.spaces[0].active = nil
+        was = s.clearToday(in: 0)
+        s.putBack(was)
+        check(s, "the start page was on screen")
+        #expect(s.activeSpace == 0 && s.spaces[0].active == nil)
+
+        s = before
+        s.move(b, to: .favorites, in: 0)
+        s.activeSpace = mobile
+        s.spaces[mobile].active = b
+        was = s.clearToday(in: 0)
+        s.putBack(was)
+        #expect(s.activeSpace == mobile && s.spaces[mobile].active == b, "a favorite is on screen while another space is cleared")
+
+        var other = before
+        let all = other.clearToday(in: 0)
+        s = cleared
+        s.spaces[0].name = "Another"
+        s.spaces.append(Space(name: "Private", kind: .private))
+        s.activeSpace = s.spaces.count - 1
+        s.putBack(all)
+        #expect(s.spaces.last!.today.isEmpty && s.spaces.last!.active == nil && s.activeSpace == s.spaces.count - 1, "nothing goes to a private space")
+        #expect(today(s) == today(before))
     }
 
     /// Undo gives back the same tabs, saved with the address they had, in the same place.

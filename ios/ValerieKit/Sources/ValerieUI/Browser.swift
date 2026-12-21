@@ -400,13 +400,21 @@ import WebKit
     }
 
     func clearToday(in i: Int) {
-        let gone = state.spaces[i].today
-        edit { s in gone.forEach { s.close($0) } }
-        gone.forEach(forget)
-        if !gone.isEmpty { feel(.heavy) }
-        guard !gone.isEmpty, state.spaces.indices.contains(i), state.spaces[i].kind != .private else { return endPrivateIfEmpty() }
-        say(gone.count == 1 ? "Closed 1 tab" : "Closed \(gone.count) tabs", action: ("Undo", { [weak self] in
-            self?.edit { s in gone.reversed().forEach { s.reopenClosed($0) } }
+        let hidden = state.spaces[i].kind == .private
+        var was: BrowserState.Cleared?
+        edit { was = $0.clearToday(in: i) }
+        guard let was, !was.tabs.isEmpty else { return endPrivateIfEmpty() }
+        was.tabs.forEach { forget($0.id) }
+        feel(.heavy)
+        guard !hidden else { return endPrivateIfEmpty() }
+        say(was.tabs.count == 1 ? "Closed 1 tab" : "Closed \(was.tabs.count) tabs", action: ("Undo", { [weak self] in
+            guard let self else { return }
+            var next = state
+            next.putBack(was)
+            let moves = next.spaces[next.activeSpace].active != activeTab
+            if moves { leave() }
+            edit { $0.putBack(was) }
+            if moves { arrived() }
         }))
     }
 
