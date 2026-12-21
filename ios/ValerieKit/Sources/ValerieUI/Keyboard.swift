@@ -94,7 +94,7 @@ private struct KeyButton: View {
         case .reopenTab: "Reopen Closed Tab"
         case .privateTab: "New Private Tab"
         case .copyLink: "Copy Link"
-        case .sidebar: browser.canSplit ? (browser.sidebarShown ? "Hide Sidebar" : "Show Sidebar") : "Show Tabs"
+        case .sidebar: browser.hasSidebar ? (browser.sidebarShown ? "Hide Sidebar" : "Show Sidebar") : "Show Tabs"
         case .pin: "Pin or Unpin Tab"
         case .reload: "Reload"
         case .back: "Back"

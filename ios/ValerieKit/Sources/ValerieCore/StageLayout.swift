@@ -17,6 +17,8 @@ public struct StageLayout: Equatable, Sendable {
         public var size: CGSize
         public var safe: Insets
         public var regular: Bool
+        /// The tabs have a sidebar where there's room; without one they come up from the bar on every screen.
+        public var hasSidebar = true
         /// How much of the sidebar shows, from 0 (hidden) to 1.
         public var sidebar: CGFloat
         /// A finger is moving the sidebar right now: the page only takes its new width at the end.
@@ -68,6 +70,9 @@ public struct StageLayout: Equatable, Sendable {
     public private(set) var barEdge: Edge
     /// How much of the side of the window the controls and the clock there take.
     public private(set) var strip: CGFloat = 0
+    /// What the sheet and the messages at the bottom leave free at the sides: the clock, the camera, controls that stand there, and
+    /// the far half of a device that's half open like a book.
+    public private(set) var sides = Insets()
     /// How far past the controls at the side a swipe still counts: to the page on one side, to the edge of the screen on the other.
     public private(set) var reach = Insets()
     /// How many of back, forward and reload stand in the clock's row: all three, the first two, or none. Nil: they share no row with it.
@@ -93,7 +98,7 @@ public struct StageLayout: Equatable, Sendable {
 
     public static func == (a: Self, b: Self) -> Bool {
         a.page == b.page && a.corners == b.corners && a.inset == b.inset && a.sidebar == b.sidebar && a.sidebarShows == b.sidebarShows && a.sidebarEdge == b.sidebarEdge
-            && a.shade == b.shade && a.toggle == b.toggle && a.handle == b.handle && a.bar == b.bar && a.barEdge == b.barEdge && a.strip == b.strip && a.covered == b.covered
+            && a.shade == b.shade && a.toggle == b.toggle && a.handle == b.handle && a.bar == b.bar && a.barEdge == b.barEdge && a.strip == b.strip && a.sides == b.sides && a.covered == b.covered
             && a.besideClock == b.besideClock && a.clockTakes == b.clockTakes
     }
 
@@ -132,13 +137,15 @@ public struct StageLayout: Equatable, Sendable {
             reach = Insets(leading: leading ? b.minX : max(0, b.minX - (size.width - strip)), trailing: leading ? max(0, strip - b.maxX) : size.width - b.maxX)
         }
 
+        sides = Insets(leading: left, trailing: size.width - right)
+
         corners = full ? .none : w.regular || w.barEdge != .bottom ? .all : .top
         if corners == .all { lo += gap; hi -= gap }
         let y = full ? 0 : w.barEdge == .bottom ? top : max(top, gap), end = corners == .all ? size.height - gap : size.height
         inset = Insets(top: max(0, w.safe.top - y), leading: max(0, left - lo), bottom: full ? w.safe.bottom : 0, trailing: max(0, hi - right))
         page = CGRect(x: lo, y: y, width: hi - lo, height: end - y)
 
-        if w.regular, let fold = w.fold {
+        if w.regular, w.hasSidebar, let fold = w.fold {
             sidebarShows = true
             let margin = full ? 0 : gap
             if fold.height >= fold.width {
@@ -160,7 +167,7 @@ public struct StageLayout: Equatable, Sendable {
             return
         }
 
-        if w.regular {
+        if w.regular, w.hasSidebar {
             let duo = w.clock != nil || w.barEdge != .bottom, width = duo ? max(Self.narrowest, (size.width * Self.beside).rounded() - strip) : Self.sidebarWidth(size.width)
             let f = min(1, max(0, w.sidebar)), rests = f == 1 && !w.sliding
             sidebarShows = f > 0
@@ -201,6 +208,11 @@ public struct StageLayout: Equatable, Sendable {
         }
         guard w.barEdge == .bottom else { return }
 
+        // Half open like a book, the controls stand on one half and not across the hinge.
+        if w.regular, let fold = w.fold, fold.height >= fold.width {
+            if sidebarEdge == .leading { right = min(right, fold.minX) } else { left = max(left, fold.maxX) }
+            sides = Insets(leading: left, trailing: size.width - right)
+        }
         // Centred, and clear of the sidebar button in its corner.
         let side = toggle == nil ? 20 : thick + 2 * gap
         let width = min(right - left - 2 * side, w.regular ? 420 : 380)

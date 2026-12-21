@@ -27,7 +27,7 @@ public struct RowSwipe: Equatable, Sendable {
     public func far(_ side: Side) -> CGFloat {
         let room = side == .close ? closeRoom : keepRoom
         let aside = (side == .close) == (start < 0) ? abs(start) : 0
-        let most = aside > 0 ? 60 : max(Self.button + 44, width * 0.42), least = min(aside > 0 ? 30 : 48, room * 0.9)
+        let most = aside > 0 ? 60 : min(max(Self.button + 44, width * 0.42), 160), least = min(aside > 0 ? 30 : 48, room * 0.9)
         return aside + min(most, max(least, room * 0.6))
     }
 

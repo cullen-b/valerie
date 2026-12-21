@@ -5,8 +5,9 @@ import XCTest
 @MainActor final class TouchTests: Walk {
     private let tabs = ["https://alpha.example.com/", "https://bravo.example.com/", "https://charlie.example.com/"]
 
-    private func start(_ profile: String, open: [String]? = nil, undoStays: Int? = nil) throws {
-        try launch(profile, open: open ?? tabs, undoStays: undoStays)
+    private func start(_ profile: String, open: [String]? = nil, undoStays: Int? = nil, atTheSide: Bool = false) throws {
+        try launch(profile, open: open ?? tabs, undoStays: undoStays, atTheSide: atTheSide)
+        if !atTheSide { stand(wide: false) }
         settle(1.5)
         openTabs()
         wait(app.buttons["Wikipedia"])
@@ -356,11 +357,11 @@ import XCTest
 
     // MARK: with room for a sidebar
 
-    private func needsTouchPaths() throws { if wide { throw XCTSkip("touch paths don’t pick anything up beside a sidebar") } }
+    private func needsTouchPaths() throws { if wide || env["DEVICE"]?.hasPrefix("open") == true { throw XCTSkip("touch paths don’t reach an open iPhone Duo’s inner screen") } }
     private func needsWide() throws { if !wide { throw XCTSkip("this shape has no sidebar") } }
 
     func testHideAndShowSidebar() throws {
-        try start("sidebar", open: ["https://en.wikipedia.org/wiki/Lisbon"])
+        try start("sidebar", open: ["https://en.wikipedia.org/wiki/Lisbon"], atTheSide: true)
         try needsWide()
         let web = app.webViews.firstMatch
         wait(web.links.firstMatch, 40)
@@ -395,7 +396,7 @@ import XCTest
         XCUIDevice.shared.press(.home)
         settle(2)
         app.terminate()
-        try launch("sidebar", fresh: false)
+        try launch("sidebar", fresh: false, atTheSide: true)
         wait(toggle)
         check(!sidebarShown, "the choice wasn’t kept")
     }
@@ -445,7 +446,7 @@ import XCTest
 
     /// With the sidebar hidden, the page keeps its own swipes at both edges; the grip still brings the sidebar.
     func testBackSwipeWithSidebarHidden() throws {
-        try launch("backswipe", open: [linkPage])
+        try launch("backswipe", open: [linkPage], atTheSide: true)
         settle(1.5)
         try needsWide()
         if sidebarShown { toggle.tap(); settle() }
@@ -473,7 +474,7 @@ import XCTest
 
     /// Showing a kept tab beside the page leaves it kept, as on the computer.
     func testKeptTabBesideThePage() throws {
-        try start("beside", open: ["https://example.com/"])
+        try start("beside", open: ["https://example.com/"], atTheSide: true)
         try needsWide()
         wait(app.webViews.firstMatch, 30)
         settle(2)
@@ -493,14 +494,15 @@ import XCTest
 
     func testSplit() throws {
         try start("split", open: ["https://example.com/", "https://en.wikipedia.org/wiki/Lisbon"])
-        try needsWide()
+        guard env["DEVICE"]?.hasPrefix("open") == true || UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("no room for two pages") }
         let stage = app.webViews.firstMatch
         wait(stage, 30)
         settle(2)
         let page = stage.frame, divider = app.descendants(matching: .any)["divider"].firstMatch
-        let right = point(page.maxX - page.width * 0.2, page.midY)
+        // Above the tab list. It goes away when the tab has landed.
+        let high = page.minY + page.height * 0.22, right = point(page.maxX - page.width * 0.2, high)
         carry(row("wikipedia.org"), to: right, hold: 0.5)
-        until("no second page") { divider.exists }
+        until("no second page") { divider.exists && !self.sheetOpen }
         settle(3)
         shot("split")
         let x = divider.frame.midX
@@ -508,14 +510,16 @@ import XCTest
         until("the divider didn’t move") { divider.frame.midX < x - 30 }
         settle()
         shot("split-narrow")
-        // Out by its handle, back into the list.
+        // Out by its handle, back into the bar.
         let handle = app.buttons["handle-active"]
-        carry(handle, to: app.buttons["New Tab"].at(0.5, 0.95), hold: 0.4)
+        carry(handle, to: bar.middle, hold: 0.1)
         until("the split is still there") { !divider.exists }
+        if sheetOpen { app.buttons["close-tabs"].firstMatch.at(0.3, 0.1).tap() }
         settle()
 
         // And once more, ended by pushing the divider all the way over.
-        carry(row("Wikipedia, the").exists ? row("Wikipedia, the") : row("Lisbon"), to: point(page.minX + page.width * 0.2, page.midY), hold: 0.5)
+        openTabs()
+        carry(row("Wikipedia, the").exists ? row("Wikipedia, the") : row("Lisbon"), to: point(page.minX + page.width * 0.2, high), hold: 0.5)
         until("no second page on the other side") { divider.exists }
         settle(0.6)
         drag(divider.middle, point(page.maxX - 10, divider.frame.midY), speed: 700, hold: 0.1)

@@ -16,26 +16,48 @@ import XCTest
 
     /// What phones wrote to the demo sync folder (its computer's file starts with 0123).
     var phoneFiles: [URL] {
-        let folder = env["SYNC"].map { URL(filePath: $0).appending(path: "devices") }
+        let folder = (ownSync ?? env["SYNC"]).map { URL(filePath: $0).appending(path: "devices") }
         return folder.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }?.filter { !$0.lastPathComponent.hasPrefix("0123456789ab") } ?? []
     }
 
-    func launch(_ profile: String, fresh: Bool = true, welcomed: Bool = true, synced: Bool = true, open: [String] = [], undoStays: Int? = nil, space: String? = "Personal", settings: String? = nil, arguments: [String] = []) throws {
+    /// The folder this test syncs with, when it isn't the demo folder that all tests share.
+    private var ownSync: String?
+
+    func launch(_ profile: String, fresh: Bool = true, welcomed: Bool = true, synced: Bool = true, open: [String] = [], undoStays: Int? = nil, space: String? = "Personal", settings: String? = nil, atTheSide: Bool = false, arguments: [String] = []) throws {
         app = XCUIApplication()
         app.launchEnvironment["VALERIE_PROFILE"] = profile
         if fresh { app.launchEnvironment["VALERIE_FRESH"] = "1" }
         if welcomed { app.launchEnvironment["VALERIE_WELCOMED"] = "1" }
         if !open.isEmpty { app.launchEnvironment["VALERIE_OPEN"] = open.joined(separator: " ") }
         app.launchEnvironment["VALERIE_SPACE"] = space
+        // The sidebar, and the controls in an iPhone Duo's strip: off unless somebody turns them on.
+        var settings = settings
+        if atTheSide {
+            let on = "mobile: {sidebar: shown, bar: {position: auto}"
+            func added(_ own: String) -> String { own.contains("mobile: {") ? own.replacingOccurrences(of: "mobile: {", with: on + ", ") : own + "\n" + on + "}\n" }
+            if synced, let demo = env["SYNC"] {
+                // Settings that sync win over the phone's own, so these go into a copy of the demo folder.
+                let copy = FileManager.default.temporaryDirectory.appending(path: "side-" + profile), config = copy.appending(path: "config.yaml")
+                if fresh || !FileManager.default.fileExists(atPath: copy.path) {
+                    try? FileManager.default.removeItem(at: copy)
+                    try FileManager.default.copyItem(at: URL(filePath: demo), to: copy)
+                    try Data(added(String(contentsOf: config, encoding: .utf8)).utf8).write(to: config)
+                }
+                ownSync = copy.path
+            } else {
+                settings = added(settings ?? "")
+            }
+        } else if fresh { ownSync = nil }
         app.launchEnvironment["VALERIE_SETTINGS"] = settings
         if let undoStays { app.launchEnvironment["VALERIE_UNDO_STAYS"] = String(undoStays) }
         if synced {
-            guard let folder = env["SYNC"] else { throw XCTSkip("no demo sync folder") }
+            guard let folder = ownSync ?? env["SYNC"] else { throw XCTSkip("no demo sync folder") }
             app.launchEnvironment["VALERIE_SYNC_FOLDER"] = folder
         }
         // A list that can never agree with itself on its sizes crashes here instead of hanging.
         app.launchArguments = ["-UICollectionViewFeedbackLoopDebuggingThreshold", "60"] + arguments
         app.launch()
+        if atTheSide { stand(wide: true) }
     }
 
     /// A closed iPhone Duo's screenshots are black in here. With TEST_RUNNER_SNAP=<folder>, each stop leaves a `<name>.ask` file
@@ -68,7 +90,20 @@ import XCTest
         let ask = URL(filePath: folder).appending(path: pose + ".turn")
         try? Data().write(to: ask)
         for _ in 0..<80 where FileManager.default.fileExists(atPath: ask.path) { Thread.sleep(forTimeInterval: 0.1) }
+        // The window's size can come later than the picture.
+        for _ in 0..<20 where env["DEVICE"]?.hasPrefix("closed") == true || env["DEVICE"]?.hasPrefix("open") == true {
+            let s = app.windows.firstMatch.frame
+            if (s.width > s.height) == (pose != "portrait") { break }
+            settle(0.3)
+        }
         settle(2.5)
+    }
+
+    /// An open iPhone Duo starts sideways, where its list shows only a few tabs.
+    func stand(wide: Bool) {
+        guard env["DEVICE"]?.hasPrefix("open") == true else { return }
+        let s = app.windows.firstMatch.frame
+        if (s.width > s.height) != wide { turn(wide ? "landscape-left" : "portrait") }
     }
 
     func wait(_ e: XCUIElement, _ seconds: Double = 20, file: StaticString = #filePath, line: UInt = #line) {

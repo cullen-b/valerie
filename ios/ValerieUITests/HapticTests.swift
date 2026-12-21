@@ -280,7 +280,7 @@ import XCTest
         carry(row("alpha"), to: top)
         settle()
         shot("now-pinned")
-        check(row("alpha").frame.midY < trips.frame.midY && row("alpha").frame.width < 120, "alpha isn’t a tile: \(row("alpha").frame)")
+        check(row("alpha").frame.midY < trips.frame.midY && row("alpha").frame.width < 150, "alpha isn’t a tile: \(row("alpha").frame)")
 
         try begin(space: "Work")
         openTabs()

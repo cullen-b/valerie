@@ -45,8 +45,8 @@ struct LayoutTests {
         pad, with(pad) { $0.sidebar = 1 }, W(size: CGSize(width: 320, height: 500), regular: false),
     ])
     func everythingFits(_ shape: W) {
-        for (full, side, beside) in [(true, StageLayout.Edge.trailing, false), (true, .leading, false), (false, .trailing, true), (false, .leading, false), (true, .trailing, true)] {
-            let w = Self.with(shape) { ($0.edgeToEdge, $0.sidebarEdge, $0.beside) = (full, side, beside) }
+        for own in [true, false] { for (full, side, beside) in [(true, StageLayout.Edge.trailing, false), (true, .leading, false), (false, .trailing, true), (false, .leading, false), (true, .trailing, true)] {
+            let w = Self.with(shape) { ($0.edgeToEdge, $0.sidebarEdge, $0.beside, $0.hasSidebar) = (full, side, beside, own) }
             let l = StageLayout(w), screen = CGRect(origin: .zero, size: w.size)
             let clear = CGRect(x: l.page.minX + l.inset.leading, y: l.page.minY + l.inset.top, width: l.page.width - l.inset.leading - l.inset.trailing, height: l.page.height - l.inset.top - l.inset.bottom)
             #expect(screen.contains(l.page) && clear.width > 200 && clear.height > 200)
@@ -66,8 +66,9 @@ struct LayoutTests {
                 if l.barEdge == .bottom { #expect(l.covered >= l.page.maxY - b.minY) } else { #expect(!b.intersects(clear) && l.covered == 0 && l.toggle == nil) }
                 if let s = l.sidebar { #expect(!b.intersects(s)) }
             }
-            if let f = w.fold { #expect(!f.intersects(l.page) && !f.intersects(l.sidebar!)) }
-        }
+            #expect(own || l.sidebar == nil && l.toggle == nil && l.handle == nil && l.bar != nil)
+            if let f = w.fold { #expect(own ? !f.intersects(l.page) && !f.intersects(l.sidebar!) : f.height < f.width || !f.intersects(l.bar!)) }
+        } }
     }
 
     /// The owner's words: pages go all the way to the edge, above all when the sidebar is away.
@@ -78,6 +79,21 @@ struct LayoutTests {
         }
         let open = StageLayout(Self.duoOpen)
         #expect(open.page.minX == 0 && open.page.minY == 0 && open.page.height == 669 && open.page.maxX == open.shade!.minX && open.shade!.maxX == 951)
+    }
+
+    /// Without a sidebar every device has the same: a bar at the bottom, and a sheet over it that stays clear of the clock and the camera.
+    /// What the system puts next to the clock, such as a live activity, moves nothing.
+    @Test func oneLayoutEverywhere() {
+        func plain(_ w: W) -> StageLayout { StageLayout(Self.with(w) { ($0.hasSidebar, $0.barEdge, $0.sidebar) = (false, .bottom, 1) }) }
+        for w in [Self.phone, Self.duoClosed, Self.duoOpen, Self.clockWide, Self.clockUpright, Self.clockLive, Self.clockUnknown, Self.pad] {
+            let l = plain(w), b = l.bar!, free = w.size.width - l.sides.leading - l.sides.trailing
+            #expect(l.page == CGRect(origin: .zero, size: w.size) && !l.sidebarShows && l.toggle == nil && l.besideClock == nil)
+            #expect(b.midX == l.sides.leading + free / 2 && b.maxY > w.size.height - 34 && l.sides.trailing == w.safe.trailing && l.inset.top == w.safe.top)
+        }
+        #expect(plain(Self.clockLive) == plain(Self.clockUpright) && plain(Self.clockUnknown) == plain(Self.clockWide))
+        // Half open like a book, the controls stand on the side where the sidebar would be.
+        let book = Self.with(Self.clockWide) { $0.fold = CGRect(x: 470, y: 0, width: 11, height: 669) }
+        #expect(plain(book).bar!.minX > 481 && plain(book).sides.leading == 481 && plain(Self.with(book) { $0.sidebarEdge = .leading }).bar!.maxX < 470)
     }
 
     @Test func theControlsStandInTheStrip() {
@@ -191,6 +207,7 @@ struct LayoutTests {
         #expect(only.end(-300, speed: -2000) == .shows(.close) && only.armed(-300) == nil && only.offset(-300) > -130)
         #expect(only.end(300, speed: 900) == .back && only.offset(300) == 18, "nothing there, so it holds back")
         #expect(RowSwipe(width: 239, close: .full, keep: .none).far(.close) == 120)
+        #expect(RowSwipe(width: 536, close: .full, keep: .none).far(.close) == 160, "a wide list asks for no longer a swipe than a phone’s")
     }
 
     /// Wherever the finger lands on the row, it gets to the point before the screen ends, and a short move isn't enough.

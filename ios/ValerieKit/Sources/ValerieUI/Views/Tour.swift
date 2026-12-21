@@ -57,9 +57,9 @@ private struct TourLayer: View {
 
     private var place: TourPlace {
         let bar = spots[.bar].flatMap { onScreen($0) ? $0 : nil }, m = browser.config.mobile
-        let controls: TourPlace.Controls = bar.map { $0.width >= $0.height ? .bottom : $0.midX > size.width / 2 ? .right : .left } ?? (browser.canSplit ? .inSidebar : .bottom)
+        let controls: TourPlace.Controls = bar.map { $0.width >= $0.height ? .bottom : $0.midX > size.width / 2 ? .right : .left } ?? (browser.hasSidebar ? .inSidebar : .bottom)
         var place = TourPlace(controls: controls,
-                         sidebar: browser.canSplit, device: browser.fromOtherDevices.first?.device, saveButton: controls == .inSidebar ? m.sidebarSaveButton : m.saveButton, spaces: browser.state.spaces.count,
+                         sidebar: browser.hasSidebar, device: browser.fromOtherDevices.first?.device, saveButton: controls == .inSidebar ? m.sidebarSaveButton : m.saveButton, spaces: browser.state.spaces.count,
                          mobile: m.spaceEnabled ? m.spaceName : nil, swipes: m.swipeCloses && m.swipeKeeps)
         place.doubleTap = m.doubleTapPage == .commandBar
         place.iconsSideways = m.stripSwipesSideways
@@ -96,7 +96,7 @@ private struct TourLayer: View {
         .onAppear {
             reading = true
             // It shows the sidebar, so one that you keep hidden comes out for the tour and goes back after it.
-            if browser.canSplit, !browser.sidebarShown {
+            if browser.hasSidebar, !browser.sidebarShown {
                 wasHidden = true
                 browser.slideSidebar(to: true)
             }

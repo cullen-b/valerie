@@ -227,29 +227,34 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   behind them. Behind the clock is a band in the page's own color, and the clock turns dark or light to match it.
   Pages that ask for the whole screen (`viewport-fit=cover`) keep clear of its edges themselves, so `PageHost` tells WebKit what
   is covered already at every edge, the bar included (`obscuredContentInsets`, iOS 26). Otherwise they would leave that room free twice.
-- **An upright iPhone and an iPad** have one bar, centered at the bottom: reload, back, the page, the save button and the tabs.
+- **Every device has the same layout**: an iPhone, an iPad and an iPhone Duo, closed or open. There is no sidebar and no button for one
+  (`mobile.sidebar: never`), and nothing stands next to the clock, so a live activity there moves nothing. Other layouts build on this one.
+- **The bar** is centered at the bottom (`mobile.bar.position: bottom`). On a closed Duo it's in the middle of what the clock and the camera
+  at the side leave, and on a Duo that's half open like a book it's on one half. From left to right it has reload, back, the page, the save button and the tabs.
   With no page open, all of it but the tabs is the search field. Back is always there with a page, dimmed when
   there's nothing to go back to (`mobile.bar.back_button: when_useful` hides it then). `mobile.bar.reload_button: false` takes reload out, and
   `mobile.bar.space_button: true` puts the space's icon at the left end. Without that icon, the bar's color and the name that
   shows as you swipe say which space you're in; its start page is in the menu of the tab count (hold it).
-- **A closed iPhone Duo** has the controls in the strip at the side with its clock and camera. So does an open one with
-  `mobile.clock_in_sidebar: false`, `sidebar_side: left` or `bar.position: beside`. `UIView.LayoutRegion.bar(onEdge:extent:)` (iOS 27.1) says where in that strip an app may put a bar. What doesn't
+- **The tab list** is a sheet that a swipe up on the bar or a tap on the tab count brings, at most 560 points wide and right above the
+  bar's place. It never goes under the clock or the camera at a Duo's side (`StageLayout.sides`).
+- **The controls at the side** are for an iPhone Duo with `mobile.bar.position: auto`: closed, they're in the strip with its clock
+  and camera. So are those of an open one with `mobile.clock_in_sidebar: false`, `sidebar_side: left` or `bar.position: beside`. `UIView.LayoutRegion.bar(onEdge:extent:)` (iOS 27.1) says where in that strip an app may put a bar. What doesn't
   fit goes in this order: Forward, New Tab, the row of all spaces, Reload (`StripPlan`). Each is also in a menu or the list.
-- **An open iPhone Duo** has no such strip (`toolbarVerticalBehavior(.disabled)`, iOS 27.1). The system then puts the clock and its
-  marks in the window's top row. `layoutGuide(for: .bar(onEdge: .top, …))` says which part of that row is free, and the
+- **An open iPhone Duo** normally has no such strip (`toolbarVerticalBehavior(.disabled)`, iOS 27.1). The system then puts the clock and its
+  marks in the window's top row. The clock goes away with the bar while you scroll down. With `mobile.sidebar: shown`,
+  `layoutGuide(for: .bar(onEdge: .top, …))` says which part of that row is free, and the
   sidebar's buttons stand there: back, forward and reload on its side (39 points wide, to fit), back and forward when it's
   upright, and none where the system doesn't say (what doesn't fit goes a row lower). Everything beside the page takes 28% of the width, but the sidebar is never
   under 236 points. The gear is next to the address. The page has no empty band at its top while the clock is over the sidebar. With the
-  sidebar hidden, the controls are at the bottom, and the clock goes away with them while you scroll down.
-- **The sidebar** of an iPad or an open Duo is at the right (`mobile.sidebar_side`) and slides in over the page. It's the only tab
+  sidebar hidden, the controls are at the bottom.
+- **The sidebar** of an iPad or an open Duo (`mobile.sidebar: shown` or `hidden`, which is how it starts) is at the right (`mobile.sidebar_side`) and slides in over the page. It's the only tab
   list there: while it's hidden, a swipe up on the bar or a tap on the tab count brings it. `mobile.hidden_sidebar_opens: sheet`
   brings the phone's sheet instead. The sidebar doesn't say the space's name (`mobile.sidebar_space_name`) and has no save button
   (`mobile.sidebar_save_button`): hold the address to save the page, or swipe its tab to the right.
   The page's corners are round where it meets the sidebar, as on a computer (`mobile.sidebar_corner_radius`, 0 for square).
 - **Liquid Glass** (`liquid_glass`, off by default; `settings: { liquid_glass: true }` in one space, `mobile.space.liquid_glass` for the
   Mobile space) lets the page show through the tab list, the search field, the sidebar and, more than usual, the bar.
-- **The tab list on a phone** is a sheet from the bottom, on a closed iPhone Duo too, where it stands next to the strip
-  (`mobile.tab_list_from: side` brings it from the strip's side instead).
+- **With the controls in a closed Duo's strip**, the tab list comes up next to them, or from that side with `mobile.tab_list_from: side`.
 - **Above the open tabs is only a line.** Hold it, or New Tab, to close all of today's tabs. `mobile.today_labels` brings back
   "Today" and "Clear".
 - **An iPhone Duo's strip** shows three spaces at once too and scrolls for the others. Nothing in it ever reaches up to the clock. Sideways

@@ -38,6 +38,8 @@ public struct MobileConfig: Sendable, Equatable {
         }
     }
     public enum Bar: String, Sendable { case auto, beside, bottom }
+    /// Whether a big screen has a sidebar, and how it starts. Never: the tab list comes up from the bar there too.
+    public enum Sidebar: String, Sendable { case never, shown, hidden }
     /// A start from scratch shows the Mobile space, not the space you left.
     public var opensInMobile = true
     public var edgeToEdge = true
@@ -51,7 +53,7 @@ public struct MobileConfig: Sendable, Equatable {
     public var spaceArchiveAfterHours = 6.0
     public var spaceSites: [String] = []
     public var spaceButtons = false
-    public var bar = Bar.auto
+    public var bar = Bar.bottom
     public var hideBarOnScroll = true
     public var saveButton = true
     public var reloadButton = true
@@ -111,7 +113,7 @@ public struct MobileConfig: Sendable, Equatable {
     public var searchSavedFirst = true
     public var searchButtons = true
     public var searchOpensKeyboard = false
-    public var sidebarStartsShown = true
+    public var sidebar = Sidebar.never
     public var sidebarSide = Side.right
     /// The page's corners where it meets the sidebar.
     public var sidebarCornerRadius = 24.0
@@ -254,7 +256,7 @@ public struct AppConfig: Sendable, Equatable {
         m.searchSavedFirst = pick(["mobile", "search", "saved_first"], \.bool) ?? m.searchSavedFirst
         m.searchButtons = pick(["mobile", "search", "buttons"], \.bool) ?? m.searchButtons
         m.searchOpensKeyboard = pick(["mobile", "search", "keyboard_on_open"], \.bool) ?? m.searchOpensKeyboard
-        m.sidebarStartsShown = pick(["mobile", "sidebar"]) { $0.string.flatMap { ["shown": true, "hidden": false][$0] } } ?? m.sidebarStartsShown
+        m.sidebar = pick(["mobile", "sidebar"]) { $0.string.flatMap(MobileConfig.Sidebar.init) } ?? m.sidebar
         m.sidebarSide = pick(["mobile", "sidebar_side"]) { $0.string.flatMap(MobileConfig.Side.init) } ?? m.sidebarSide
         m.sidebarCornerRadius = min(60, max(0, pick(["mobile", "sidebar_corner_radius"], \.double) ?? m.sidebarCornerRadius))
         m.clockInSidebar = pick(["mobile", "clock_in_sidebar"], \.bool) ?? m.clockInSidebar

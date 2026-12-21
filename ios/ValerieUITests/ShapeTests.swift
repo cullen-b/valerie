@@ -10,8 +10,12 @@ import XCTest
     /// An iPhone Duo's controls stand at the side.
     private var strip: Bool { bar.exists && bar.frame.height > bar.frame.width }
 
+    /// What the clock and the camera at a closed iPhone Duo's side take.
+    private var clockSide: CGFloat { env["DEVICE"]?.hasPrefix("closed") == true ? 84 : 0 }
+
     private func start(_ profile: String, open: [String]? = nil, settings: String? = nil) throws {
         try launch(profile, open: open ?? tabs, settings: settings)
+        stand(wide: false)
         settle(1.5)
         openTabs()
         wait(app.buttons["Wikipedia"])
@@ -276,7 +280,7 @@ import XCTest
         wait(x)
         let f = x.frame, before = row("New Tab").frame.minY
         // Made-up quick taps don't reach an open iPhone Duo, and its list never changes height.
-        if sidebarShown { for _ in 0..<3 { point(f.midX, f.midY).tap() } } else { taps(CGPoint(x: f.midX, y: f.midY), times: 3) }
+        if sidebarShown || env["DEVICE"]?.hasPrefix("open") == true { for _ in 0..<3 { point(f.midX, f.midY).tap() } } else { taps(CGPoint(x: f.midX, y: f.midY), times: 3) }
         until("three taps didn’t close three tabs") { !self.row("alpha").exists && !self.row("bravo").exists && !self.row("charlie").exists }
         check(row("delta").exists && !app.textFields["address"].exists && (sidebarShown || sheetOpen), "the taps did something else too")
         settle(2)
@@ -284,7 +288,7 @@ import XCTest
         // Only the sheet at the bottom is as tall as what's in it.
         // A closed iPhone Duo's has reached its limit with four tabs, so it shrinks by less.
         let lower = row("New Tab").frame.minY - before
-        if sheetOpen { check(lower > (strip ? 60 : 100), "the sheet kept its height: \(lower)") }
+        if sheetOpen { check(lower > 60, "the sheet kept its height: \(lower)") }
     }
 
     /// Where a swipe starts with the whole row ahead of it. The row's button is only as wide as its title.
@@ -351,9 +355,9 @@ import XCTest
         }
         // Near the left edge there can be little way to the left; near the right one, little to the right. A finger may go on
         // past the list, up to the edge of the screen.
-        go("alpha", from: r.minX + 70, by: -min(140, r.minX + 62), speed: 400, hold: 0.2)
+        go("alpha", from: r.minX + 70, by: -min(175, r.minX + 62), speed: 400, hold: 0.2)
         until("a swipe from near the left edge didn’t close it") { !self.row("alpha").exists }
-        go("bravo", from: right - 60, by: min(140, window.width - right + 52), speed: 400, hold: 0.2)
+        go("bravo", from: right - 60, by: min(175, window.width - right + 52), speed: 400, hold: 0.2)
         until("a swipe from near the right edge didn’t keep it") { self.row("bravo").exists && self.row("bravo").frame.maxY <= today.frame.minY + 4 }
         go("charlie", from: r.midX, by: -70, speed: 2500, hold: 0)
         until("a flick didn’t close it") { !self.row("charlie").exists }
@@ -394,7 +398,7 @@ import XCTest
         wait(row("alpha"))
         settle(0.8)
         slide("alpha", past)
-        until("it isn’t a tile") { self.row("alpha").exists && self.row("alpha").frame.width < 120 }
+        until("it isn’t a tile") { self.row("alpha").exists && self.row("alpha").frame.width < 150 }
         wait(app.staticTexts["Saved to Mobile"], 3)
     }
 
@@ -418,12 +422,13 @@ import XCTest
         XCTAssertEqual(web.frame.width, window.width, accuracy: 1)
         XCTAssertEqual(web.frame.height, window.height, accuracy: 1)
         let text = app.webViews.staticTexts.allElementsBoundByIndex.map(\.frame).reduce(CGRect.null) { $0.union($1) }
-        check(text.minX >= 8 && text.maxX <= window.width - (strip ? 80 : 8), "what you read isn’t clear of the sides: \(text)")
+        check(text.minX >= 8 && text.maxX <= window.width - (strip || clockSide > 0 ? 80 : 8), "what you read isn’t clear of the sides: \(text)")
         shot("fill")
         if strip {
             check(bar.frame.minX > window.width - 90 && bar.frame.maxX <= window.width && bar.frame.minY > 60, "the controls aren’t in the Duo’s strip: \(bar.frame)")
         } else {
-            XCTAssertEqual(bar.frame.midX, window.midX, accuracy: 1)
+            // On a closed iPhone Duo, in the middle of what the clock at the side leaves.
+            XCTAssertEqual(bar.frame.midX, (window.width - clockSide) / 2, accuracy: 1)
             check(bar.frame.maxY < window.height - 8 && bar.frame.minY > window.height - 110, "the bar isn’t at the bottom: \(bar.frame)")
         }
     }
@@ -436,7 +441,7 @@ import XCTest
         settle(1.5)
         if toggle.exists, sidebarShown { toggle.tap(); settle(1.5) }
         shot("room")
-        let right = strip ? bar.frame.minX : window.maxX, w = wide.frame
+        let right = strip ? bar.frame.minX : window.maxX - clockSide, w = wide.frame
         check(w.minX < 1 && w.maxX <= right + 1 && w.maxX >= right - 12, "the page is \(w.minX) to \(w.maxX) wide, the controls start at \(right)")
         check(w.minY < 90, "the page starts at \(w.minY)")
         let low = strip ? window.maxY : bar.frame.minY
@@ -547,9 +552,55 @@ import XCTest
         until("Undo didn’t bring them back") { self.row("alpha").exists }
     }
 
+    /// What you get on every device: no sidebar and no button for one, the bar at the bottom, and the tab list under a swipe up on it.
+    func testOneLayoutEverywhere() throws {
+        try launch("everywhere", open: [linkPage] + tabs)
+        settle(2)
+        addTeardownBlock { @MainActor in self.turn("portrait") }
+        var seen: [CGSize] = []
+        for pose in ["landscape-left", "portrait"] {
+            turn(pose)
+            // Turned this way, a closed iPhone Duo has its clock at the left.
+            let w = window, free = CGRect(x: w.width > w.height ? clockSide : 0, y: 0, width: w.width - clockSide, height: w.height), name = w.width > w.height ? "wide" : "upright"
+            guard !seen.contains(w.size) else { continue }
+            seen.append(w.size)
+            check(!toggle.exists && !app.otherElements["sidebar"].exists, "\(name): there is a sidebar")
+            check(bar.exists && !strip && bar.frame.minY > w.height - 110 && free.contains(bar.frame), "\(name): the bar isn’t at the bottom, clear of the clock: \(bar.frame)")
+            shot("everywhere-\(name)")
+            let b = bar.middle
+            drag(b, b.withOffset(CGVector(dx: 0, dy: -40)), speed: 200, hold: 0.5)
+            settle()
+            check(!sheetOpen, "\(name): a small pull that stops should go back")
+            // Past half of the sheet's height, as in testSheetFollowsTheFinger.
+            drag(b, b.withOffset(CGVector(dx: 0, dy: -300)), speed: 300, hold: 0.4)
+            until("\(name): a swipe up on the bar didn’t bring the tabs") { self.sheetOpen }
+            settle()
+            let sheet = app.descendants(matching: .any)["sheet"].firstMatch
+            shot("everywhere-\(name)-tabs")
+            print("EVERYWHERE \(name) window \(w) bar \(bar.frame) sheet \(sheet.frame)")
+            check(sheet.frame.minY > 60 && sheet.frame.maxY >= w.height - 1 && sheet.frame.minX >= free.minX - 1 && sheet.frame.maxX <= free.maxX + 1, "\(name): the sheet isn’t at the bottom, clear of the clock: \(sheet.frame)")
+            XCTAssertEqual(sheet.frame.midX, free.midX, accuracy: 1, "\(name): the sheet isn’t over the bar")
+            for b in [sheet.buttons["Settings"], sheet.buttons["New tab"]] { check(b.exists && sheet.frame.contains(b.frame), "\(name): not in the sheet: \(b)") }
+            app.buttons["close-tabs"].firstMatch.at(0.3, 0.1).tap()
+            until("\(name): a tap above the tabs didn’t put them away") { !self.sheetOpen }
+            settle()
+            drag(b, b.withOffset(CGVector(dx: 0, dy: -90)), speed: 1800, hold: 0)
+            until("\(name): a flick up on the bar didn’t bring the tabs") { self.sheetOpen }
+            settle()
+            app.buttons["close-tabs"].firstMatch.at(0.3, 0.1).tap()
+            until("\(name): a tap above the tabs didn’t put them away") { !self.sheetOpen }
+            settle()
+            app.buttons["tabs"].tap()
+            until("\(name): the tab count didn’t bring the tabs") { self.sheetOpen }
+            settle()
+            app.buttons["close-tabs"].firstMatch.at(0.3, 0.1).tap()
+            settle()
+        }
+    }
+
     /// With room for the sidebar, it's the only tab list: a swipe up on the bar and the tab count bring it too.
     func testOneTabListWhenWide() throws {
-        try launch("one-list", open: tabs)
+        try launch("one-list", open: tabs, atTheSide: true)
         settle(1.5)
         guard toggle.exists else { throw XCTSkip("no room for a sidebar") }
         showBar()
@@ -572,7 +623,7 @@ import XCTest
         drag(b, b.withOffset(CGVector(dx: 0, dy: -90)), speed: 1800, hold: 0)
         until("a flick didn’t bring the sidebar") { self.sidebarShown }
 
-        try launch("one-list-off", synced: false, open: tabs, settings: "mobile: {hidden_sidebar_opens: sheet}")
+        try launch("one-list-off", synced: false, open: tabs, settings: "mobile: {hidden_sidebar_opens: sheet}", atTheSide: true)
         settle(1.5)
         showBar()
         app.buttons["tabs"].tap()
@@ -607,7 +658,7 @@ import XCTest
 
     /// A closed iPhone Duo: the list comes up from the bottom, next to the controls.
     func testSheetBesideTheStrip() throws {
-        try launch("beside-strip", open: tabs)
+        try launch("beside-strip", open: tabs, atTheSide: true)
         settle(1.5)
         guard strip, !toggle.exists else { throw XCTSkip("only a closed iPhone Duo") }
         openTabs()
@@ -617,7 +668,7 @@ import XCTest
         check(sheet.frame.minY > 80 && sheet.frame.maxX <= w.width - 80 && sheet.frame.maxY >= w.height - 1, "the sheet isn’t at the bottom next to the controls: \(sheet.frame)")
         for b in [sheet.buttons["Settings"], sheet.buttons["New tab"]] { check(b.frame.minY > w.height - 110 && b.frame.maxX < w.width - 84, "not in the sheet’s last row: \(b.frame)") }
         close()
-        try launch("beside-strip-off", synced: false, open: tabs, settings: "mobile: {tab_list_from: side}")
+        try launch("beside-strip-off", synced: false, open: tabs, settings: "mobile: {tab_list_from: side}", atTheSide: true)
         settle(1.5)
         openTabs()
         settle(0.8)
@@ -625,7 +676,7 @@ import XCTest
     }
 
     func testStripHasTheControls() throws {
-        try launch("strip", synced: false, open: [linkPage], settings: "mobile: {clock_in_sidebar: false}\nspaces: [{name: Personal}, {name: Work}]")
+        try launch("strip", synced: false, open: [linkPage], settings: "mobile: {clock_in_sidebar: false}\nspaces: [{name: Personal}, {name: Work}]", atTheSide: true)
         wait(app.webViews.links.firstMatch, 40)
         settle()
         guard strip else { throw XCTSkip("only an iPhone Duo has a strip") }
@@ -653,7 +704,7 @@ import XCTest
             check(end < window.height - 6, "the strip ends at \(end)")
             return bar.buttons["Back"].frame.minY
         }
-        try launch("clear", open: [linkPage])
+        try launch("clear", open: [linkPage], atTheSide: true)
         settle(2)
         guard strip, !toggle.exists else { throw XCTSkip("only a closed iPhone Duo") }
         let five = top()
@@ -673,16 +724,16 @@ import XCTest
         settle()
         check(seen().contains("Garden"), "Garden isn’t in view: \(seen())")
         let spaces = "spaces: [" + (1...9).map { "{name: Space\($0)}" }.joined(separator: ", ") + "]"
-        try launch("clear-9", synced: false, open: [linkPage], space: "Space5", settings: "mobile: {space_icons: 0}\n" + spaces)
+        try launch("clear-9", synced: false, open: [linkPage], space: "Space5", settings: "mobile: {space_icons: 0}\n" + spaces, atTheSide: true)
         XCTAssertEqual(top(), five, accuracy: 1, "nine spaces, as many as fit")
         shot("strip-nine")
-        try launch("clear-big", open: [linkPage], arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        try launch("clear-big", open: [linkPage], atTheSide: true, arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         XCTAssertEqual(top(), five, accuracy: 1, "the largest text")
     }
 
     /// Sideways on the spaces' icons, or right next to them, changes space. Next to the other buttons it still brings the list.
     func testStripSwipesSideways() throws {
-        try launch("strip-sideways", open: tabs)
+        try launch("strip-sideways", open: tabs, atTheSide: true)
         settle(1.5)
         guard strip, !toggle.exists else { throw XCTSkip("only a closed iPhone Duo") }
         let f = stripSpaces.frame
@@ -704,7 +755,7 @@ import XCTest
     /// In the first space, a swipe on blank space towards the side with no space puts the list away; in another one it changes space.
     func testSwipeOffTheFirstSpace() throws {
         for place in ["bottom", "side"] {
-            try launch("off-\(place)", synced: false, open: tabs, settings: "mobile: {tab_list_from: \(place)}")
+            try launch("off-\(place)", synced: false, open: tabs, settings: "mobile: {tab_list_from: \(place)}", atTheSide: place == "side")
             settle(1.5)
             guard !toggle.exists else { throw XCTSkip("the sidebar stays") }
             if place == "side", !strip { continue }
@@ -733,7 +784,7 @@ import XCTest
 
     /// An open iPhone Duo: the clock is in the sidebar's top row with Back and Forward, and pages have the rest.
     func testClockInTheSidebar() throws {
-        try launch("clock", open: [linkPage])
+        try launch("clock", open: [linkPage], atTheSide: true)
         let web = app.webViews.firstMatch
         wait(app.webViews.links.firstMatch, 40)
         settle()
@@ -779,8 +830,7 @@ import XCTest
         try launch("clock-scroll", open: ["data:text/html," + ("<meta name=viewport content='width=device-width'><body style='font:28px system-ui;padding:24px'>" + String(repeating: "<p>Words to read.</p>", count: 120)).addingPercentEncoding(withAllowedCharacters: .alphanumerics)!])
         let web = app.webViews.firstMatch
         wait(web.staticTexts.firstMatch, 40)
-        guard toggle.exists, env["DEVICE"]?.hasPrefix("open") == true else { throw XCTSkip("only an open iPhone Duo") }
-        if sidebarShown { toggle.tap() }
+        guard env["DEVICE"]?.hasPrefix("open") == true else { throw XCTSkip("only an open iPhone Duo") }
         settle(1.5)
         let at = bar.frame.minY
         web.swipeUp()

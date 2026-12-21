@@ -22,11 +22,13 @@ struct Drawer: View {
     private static let footer: CGFloat = 60
     private static let grip: CGFloat = 22
     private var edge: StageLayout.Edge { browser.config.mobile.tabListFromBottom ? .bottom : layout.barEdge }
-    /// What controls at the side keep of the bottom sheet's width: it comes up next to them.
-    private var strip: CGFloat { side ? 0 : layout.strip }
+    /// What the bottom sheet leaves free at the sides: it comes up next to an iPhone Duo's clock and camera, never under them.
+    private var sides: StageLayout.Insets { side ? .init() : layout.sides }
     private var side: Bool { edge != .bottom }
     private var bottom: CGFloat { max(safe.bottom - 10, 6) }
-    private var most: CGFloat { (size.height - safe.top) * 0.86 - Self.footer - Self.grip - bottom }
+    /// A low, wide window needs nearly all of its height for the tabs; there's room at the sides to tap the list away.
+    private var tallest: CGFloat { size.width > size.height ? size.height - max(safe.top + 14, 64) : (size.height - safe.top) * 0.86 }
+    private var most: CGFloat { tallest - Self.footer - Self.grip - bottom }
     private var shown: CGFloat { min(max(listHeight, 160), most) }
 
     /// How tall the sheet is when it's open, or how wide at the side.
@@ -43,6 +45,8 @@ struct Drawer: View {
                 // Gone at once: fading away, it would still catch a finger that's already back on the bar.
                 Color.clear.contentShape(Rectangle()).onTapGesture { browser.showTabs(false) }
                     .accessibilityLabel("Close").accessibilityAddTraits(.isButton).accessibilityIdentifier("close-tabs")
+                    // A tab you carry past the list lands on the page behind this, beside the one that's there.
+                    .allowsHitTesting(browser.dragging == nil)
                     .transition(.identity)
             }
             if ready || shows {
@@ -50,7 +54,7 @@ struct Drawer: View {
                 PulledOut(edge: edge, by: shows ? visible : nil, over: over) {
                     panel.allowsHitTesting(shows).accessibilityHidden(!open)
                 }
-                .padding(layout.barEdge == .leading ? .leading : .trailing, strip)
+                .padding(.leading, sides.leading).padding(.trailing, sides.trailing)
             }
         }
         .onChange(of: extent, initial: true) { browser.drawerExtent = extent }
@@ -80,7 +84,7 @@ struct Drawer: View {
         }
         .padding(.top, side ? max(safe.top, 10) : 0).padding(.bottom, bottom)
         .padding(edge == .leading ? .leading : .trailing, side ? layout.strip : 0)
-        .frame(width: side ? extent : min(size.width - strip, 560), height: side ? size.height : nil)
+        .frame(width: side ? extent : min(size.width - sides.leading - sides.trailing, 560), height: side ? size.height : nil)
         .overlay(alignment: !side ? .top : edge == .leading ? .trailing : .leading) { grip }
         .background {
             // Runs on past the edge of the screen, for when it's pulled a little too far.

@@ -81,7 +81,7 @@ enum LaunchClock {
     }
 }
 
-/// On an open iPhone Duo, asks for the clock in the window's top row, where the sidebar is, instead of in a strip of its own.
+/// On an open iPhone Duo, asks for the clock in the window's top row instead of in a strip of its own, so a page has the whole width.
 /// Other devices ignore this, and a closed Duo would only lose room at the top.
 private struct ClockPlace: ViewModifier {
     var mobile: MobileConfig
@@ -89,7 +89,7 @@ private struct ClockPlace: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 27.1, *) {
-            content.toolbarVerticalBehavior(width == .regular && mobile.clockInSidebar && mobile.sidebarSide == .right && mobile.bar != .beside ? .disabled : .automatic)
+            content.toolbarVerticalBehavior(width == .regular && mobile.clockInSidebar && (mobile.sidebar == .never || mobile.sidebarSide == .right) && mobile.bar != .beside ? .disabled : .automatic)
         } else {
             content
         }
@@ -229,6 +229,7 @@ private struct Stage: View {
             (w.sliding, w.pulledByBar) = (browser.sidebarPull != nil, browser.barPulls)
             let m = browser.config.mobile
             if m.bar == .bottom { w.barEdge = .bottom }
+            w.hasSidebar = m.sidebar != .never
             (w.beside, w.edgeToEdge) = (m.bar == .beside, m.edgeToEdge)
             w.sidebarEdge = (m.sidebarSide == .right) == (direction == .leftToRight) ? .trailing : .leading
             return w
@@ -305,7 +306,7 @@ private struct Stage: View {
                     .modifier(Away(hidden: !l.sidebarShows && hidden(l), by: size.height - t.minY + 12))
             }
             SpaceSwipes(browser: browser, page: l.page).frame(width: 1, height: 1).accessibilityHidden(true)
-            ToastView(bottom: toastClearance(l, size)).padding(l.barEdge == .leading ? .leading : .trailing, l.strip).zIndex(3)
+            ToastView(bottom: toastClearance(l, size)).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing).zIndex(3)
         }
         .frame(width: size.width, height: size.height)
         .ignoresSafeArea()

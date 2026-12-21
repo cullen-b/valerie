@@ -178,7 +178,9 @@ import WebKit
         return canSplit ? state.split(containing: id) ?? [id] : [id]
     }
 
-    var sidebarShown: Bool { device.sidebar[shape] ?? config.mobile.sidebarStartsShown }
+    var sidebarShown: Bool { config.mobile.sidebar != .never && (device.sidebar[shape] ?? (config.mobile.sidebar == .shown)) }
+    /// There's room for a sidebar and you want one.
+    var hasSidebar: Bool { canSplit && config.mobile.sidebar != .never }
 
     /// Every tab of the space in the order you see them.
     var listed: [TabID] {
@@ -477,6 +479,7 @@ import WebKit
     func split(with other: TabID) {
         guard let id = activeTab, id != other else { return }
         edit { $0.makeSplit(id, other) }
+        showTabs(false)
     }
 
     // MARK: dragging and sliding
@@ -487,6 +490,7 @@ import WebKit
         guard activeTab != nil else { return go(to: id) }
         leave()
         withAnimation(Motion.move) { edit { $0.place(id, leading: leading) } }
+        showTabs(false)
         feel(.drop)
         arrived()
     }
@@ -576,8 +580,8 @@ import WebKit
     @ObservationIgnored var clockHides = false
     /// A finger on the bar at the bottom is bringing the sidebar.
     var barPulls = false
-    /// Where there's room for the sidebar, it's the only tab list, unless you want the sheet as well.
-    var listIsSidebar: Bool { canSplit && !config.mobile.hiddenSidebarOpensSheet }
+    /// Where there's a sidebar, it's the only tab list, unless you want the sheet as well.
+    var listIsSidebar: Bool { hasSidebar && !config.mobile.hiddenSidebarOpensSheet }
 
     /// Brings the tab list this shape has, or puts it away.
     func showList(_ open: Bool) {
@@ -642,7 +646,7 @@ import WebKit
         case .reopenTab: reopen()
         case .privateTab: startPrivate(); commandBar = .newTab
         case .copyLink: if let id = activeTab, let t = state.tabs[id] { copy(t.url) }
-        case .sidebar: if canSplit { toggleSidebar() } else { showTabs(!drawerOpen) }
+        case .sidebar: if hasSidebar { toggleSidebar() } else { showTabs(!drawerOpen) }
         case .pin:
             if let id = activeTab, !isPrivate(id), let p = state.place(of: id) { move(id, to: p.section == .pinned ? .today : .pinned) }
         case .reload: activePage?.reload()

@@ -104,7 +104,7 @@ enum Defaults {
           - https://en.wikipedia.org
         buttons: false
       bar:
-        position: auto
+        position: bottom
         hide_on_scroll: true
         save_button: true
         back_button: always
@@ -123,7 +123,7 @@ enum Defaults {
       private_button: false
       swipe_closes: true
       swipe_keeps: true
-      sidebar: shown
+      sidebar: never
       sidebar_side: right
       sidebar_corner_radius: 24
       sidebar_space_name: false
