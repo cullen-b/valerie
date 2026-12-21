@@ -145,7 +145,7 @@ final class TabList: UICollectionView {
     }
 
     private func makeSource() -> UICollectionViewDiffableDataSource<ListSection, ListItem> {
-        let cell = UICollectionView.CellRegistration<UICollectionViewListCell, ListItem> { [weak self] cell, _, item in
+        let cell = UICollectionView.CellRegistration<WideCell, ListItem> { [weak self] cell, _, item in
             guard let self else { return }
             let browser = browser, look = look, space = space
             cell.backgroundConfiguration = .clear()
@@ -153,6 +153,7 @@ final class TabList: UICollectionView {
                 cell.contentConfiguration = UIHostingConfiguration {
                     ListCell(item: item, space: space, pressed: state.isHighlighted, target: state.cellDropState == .targeted)
                         .environment(browser).environment(self.swiper.row).environment(\.look, look)
+                        .ignoresSafeArea(.container, edges: .horizontal)
                 }
                 .margins(.all, 0).minSize(width: 0, height: 0)
             }
@@ -174,6 +175,7 @@ final class TabList: UICollectionView {
                 s.interGroupSpacing = gap
                 // With no name above them, the tiles keep the same gap to the address as to each other.
                 s.contentInsets = .init(top: i == 0 ? gap - 4 : 0, leading: 12, bottom: 8, trailing: 12)
+                s.contentInsetsReference = .none
                 return s
             }
             var list = UICollectionLayoutListConfiguration(appearance: .plain)
@@ -181,6 +183,8 @@ final class TabList: UICollectionView {
             list.showsSeparators = false
             let s = NSCollectionLayoutSection.list(using: list, layoutEnvironment: env)
             s.contentInsets = .init(top: 0, leading: 12, bottom: section == .today ? 10 : 0, trailing: 12)
+            // The sheet is clear of an iPhone Duo's clock already.
+            s.contentInsetsReference = .none
             return s
         }
     }
@@ -480,6 +484,15 @@ private struct Slot: View {
 
     var body: some View {
         Image(systemName: "pin").font(.system(size: 16, weight: .semibold)).modifier(DropOutline(target: target, radius: 13)).accessibilityHidden(true)
+    }
+}
+
+/// As wide as its place in the list: the sheet is clear of an iPhone Duo's clock already.
+private final class WideCell: UICollectionViewListCell {
+    override var safeAreaInsets: UIEdgeInsets {
+        var i = super.safeAreaInsets
+        (i.left, i.right) = (0, 0)
+        return i
     }
 }
 

@@ -619,6 +619,8 @@ import XCTest
         let sheet = app.descendants(matching: .any)["sheet"].firstMatch
         shot("folded-tabs")
         check(sheet.frame.minY > 150 && sheet.frame.width > window.width - 1, "the sheet isn’t below the clock: \(sheet.frame)")
+        let close = app.buttons["close-tab"].firstMatch.frame
+        check(close.maxX > window.width - 40, "the list is narrower than its sheet: \(close)")
         try launch("folded-light", synced: false, open: [linkPage])
         wait(app.webViews.links.firstMatch, 40)
         settle(1.5)
