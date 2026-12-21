@@ -213,7 +213,11 @@ def run_batch(requests):
             answer(r, 2, f"It doesn't build ({base[:7]}{' plus the change of ' + r['who'] if patches else ''}):\n" + "\n".join(found["build"]))
         return
     bad, blame = failed(found, plan), {}
+    # Who has no failure doesn't wait for the search for the others' causes.
     if bad and patches:
+        clean = [r for r in requests if not worth_trying(r, bad, None)]
+        for r in clean:
+            report(r, requests, base, stamp, found, bad, blame)
         def trial(who, some, tests):
             say("looking for the cause:", "without any change" if not who else "only the change of " + next(r["who"] for r in requests if r["id"] == who), json.dumps(tests))
             try:
@@ -223,17 +227,23 @@ def run_batch(requests):
 
         trial("", {}, bad)
         for r in requests if len(patches) > 1 else []:
+            if any(o["id"] not in {q["id"] for q in requests} and not core_only(o) for o in pending()):
+                say("others wait, so the search for the cause ends here")
+                break
             if r["patch"] and (tests := worth_trying(r, bad, blame[""])):
                 trial(r["id"], {r["id"]: r["patch"]}, tests)
-    for r in requests:
+        requests_left = [r for r in requests if r not in clean]
+    else:
+        requests_left = requests
+    for r in requests_left:
         report(r, requests, base, stamp, found, bad, blame)
 
 
 def worth_trying(r, bad, plain):
     """What a trial with only this change can tell. A test that fails without any change needs one only for whoever
-    asked for it, because their change may be what repairs it."""
+    asked for it, because their change may be what repairs it. Without a plain run: the failed tests they asked for."""
     asked = lambda d, t: r["core"] if d == "core" else d in r["devices"] and any(matches(s, t) for s in r["tests"])
-    left = {d: [t for t in ts if verdict(plain, d, t) != "failed" or asked(d, t)] for d, ts in bad.items()}
+    left = {d: [t for t in ts if plain and verdict(plain, d, t) != "failed" or asked(d, t)] for d, ts in bad.items()}
     return {d: ts for d, ts in left.items() if ts}
 
 
@@ -277,6 +287,8 @@ def report(r, requests, base, stamp, found, bad, blame):
                     continue  # it fails without any change, so this one wasn't tried
                 name = "without any change" if not who else "only the change of " + next(o["who"] for o in requests if o["id"] == who)
                 lines.append(f"    {name}: {verdict(trial, device, t)}")
+            if with_whom and r["patch"] and own is None:
+                lines.append("    your change alone: not tried, because others wait. It may be another change's fault; ask again to know.")
     lines.append(f"\nLogs and pictures: {RUNS / stamp / 'out'}")
     answer(r, code, "\n".join(lines))
 
