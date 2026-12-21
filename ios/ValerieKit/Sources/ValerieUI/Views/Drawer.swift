@@ -301,6 +301,8 @@ struct SettingsButton: View {
 
 /// What heads the tabs when the controls stand at the side: the address, and what has no place among the controls.
 struct StripHeader: View {
+    /// What the list below leaves free at its sides.
+    var sides = StageLayout.Insets(leading: 12, trailing: 12)
     @Environment(Browser.self) private var browser
 
     var body: some View {
@@ -310,10 +312,10 @@ struct StripHeader: View {
             if browser.config.mobile.privateButton, !browser.state.spaces.contains(where: { $0.kind == .private }) {
                 PrivateButton(width: 44)
             } else {
-                Color.clear.frame(width: 12, height: 1)
+                Color.clear.frame(width: sides.trailing, height: 1)
             }
         }
-        .buttonStyle(.press).padding(.leading, 4)
+        .buttonStyle(.press).padding(.leading, max(0, sides.leading - 8))
     }
 }
 
@@ -363,8 +365,8 @@ struct Sidebar: View {
         // Room at the end of the last row for the button that hides the sidebar.
         let button = layout.toggle == nil ? 4 : StageLayout.gap + StageLayout.barThickness
         VStack(spacing: 4) {
-            if strip { StripHeader() } else if let n = layout.besideClock { clockHeader(n) } else { header }
-            SpacePager(height: nil).tourSpot(.list, layout.sidebarShows)
+            if strip { StripHeader(sides: layout.rows) } else if let n = layout.besideClock { clockHeader(n) } else { header }
+            SpacePager(height: nil, sides: layout.rows).tourSpot(.list, layout.sidebarShows)
             SyncNotice()
             if !strip || !StripPlan(height: layout.bar?.height ?? 0, browser).allSpaces {
                 SpaceSwitcher(settings: false).frame(height: StageLayout.barThickness).tourSpot(.spaces, layout.sidebarShows).contentShape(Rectangle()).modifier(BarSwipes(edge: .bottom, pulls: .nothing))

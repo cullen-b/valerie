@@ -43,6 +43,8 @@ public struct StageLayout: Equatable, Sendable {
         public var clock: CGRect?
         /// Folded: the page goes on under the clock and the camera at the side, which float over it.
         public var underClock = false
+        /// Open, with the clock in the top row: the page goes on under it, and the clock floats.
+        public var underTopClock = false
 
         public init(size: CGSize, safe: Insets = Insets(), regular: Bool = false, sidebar: CGFloat = 0, sliding: Bool = false, barEdge: Edge = .bottom, fold: CGRect? = nil,
                     covered: [CGRect] = [], strip: CGRect? = nil, beside: Bool = false, edgeToEdge: Bool = true, sidebarEdge: Edge = .trailing) {
@@ -80,6 +82,12 @@ public struct StageLayout: Equatable, Sendable {
     /// The page has the whole screen, and the clock and the camera float over this part of it, on glass that the system draws.
     public private(set) var underClock = false
     public private(set) var clockPlate: CGRect?
+    /// The same with the clock in the top row of an open iPhone Duo. There Valerie draws the glass.
+    public private(set) var underTopClock = false
+    /// What Valerie's own pages leave free at their top for that clock.
+    public private(set) var clockRoom: CGFloat = 0
+    /// What the tab list in the sidebar leaves free at its sides.
+    public private(set) var rows = Insets(leading: 12, trailing: 12)
     /// How far past the controls at the side a swipe still counts: to the page on one side, to the edge of the screen on the other.
     public private(set) var reach = Insets()
     /// How many of back, forward and reload stand in the clock's row: all three, the first two, or none. Nil: they share no row with it.
@@ -100,6 +108,18 @@ public struct StageLayout: Equatable, Sendable {
     public static func opens(at: CGFloat, speed: CGFloat, of extent: CGFloat) -> Bool {
         abs(speed) > 450 ? speed > 0 : at + speed * 0.18 > extent * 0.5
     }
+    /// Whether the sidebar is out after a finger that found it at `from` moved it `by` points inwards and let go at `speed`. The same moves do it
+    /// as for changing space, measured against `room`: a clear pull or a short flick. Caught halfway, it goes where it's heading.
+    public static func sidebarOpens(from: CGFloat, by: CGFloat, speed: CGFloat, width: CGFloat, room: CGFloat) -> Bool {
+        guard from == 0 || from == 1 else { return opens(at: from * width + by, speed: speed, of: width) }
+        let shown = from == 1, moved = shown ? -by : by, speed = shown ? -speed : speed
+        let goes = speed > -450 && (moved > 0.42 * room || moved > 0.14 * room && (speed > 450 || moved + speed * 0.2 > 0.6 * room))
+        return shown != goes
+    }
+    /// A finger's room for that. Towards the edge of the screen there's hardly any beside the controls there.
+    public static let swipeRoom: CGFloat = 220, edgeRoom: CGFloat = 100
+    /// The width of a sidebar right next to the controls, and what its rows leave free: towards the page, and towards the controls.
+    public static let slim: CGFloat = 218, slimRows: (page: CGFloat, controls: CGFloat) = (8, 6)
     /// What an open iPhone Duo gives to everything beside the page, as long as the sidebar's rows stay readable.
     public static let beside: CGFloat = 0.28, narrowest: CGFloat = 236
 
@@ -107,6 +127,7 @@ public struct StageLayout: Equatable, Sendable {
         a.page == b.page && a.corners == b.corners && a.inset == b.inset && a.sidebar == b.sidebar && a.sidebarShows == b.sidebarShows && a.sidebarEdge == b.sidebarEdge
             && a.shade == b.shade && a.toggle == b.toggle && a.handle == b.handle && a.bar == b.bar && a.barEdge == b.barEdge && a.strip == b.strip && a.sides == b.sides && a.covered == b.covered
             && a.besideClock == b.besideClock && a.clockTakes == b.clockTakes && a.sheet == b.sheet && a.underClock == b.underClock && a.clockPlate == b.clockPlate
+            && a.underTopClock == b.underTopClock && a.clockRoom == b.clockRoom && a.rows == b.rows && a.reach == b.reach
     }
 
     public init(_ w: Window) {
@@ -164,6 +185,17 @@ public struct StageLayout: Equatable, Sendable {
         let y = full ? 0 : w.barEdge == .bottom ? top : max(top, gap), end = corners == .all ? size.height - gap : size.height
         inset = Insets(top: max(0, w.safe.top - y), leading: max(0, left - lo), bottom: full ? w.safe.bottom : 0, trailing: max(0, hi - right))
         page = CGRect(x: lo, y: y, width: hi - lo, height: end - y)
+        // A sidebar at rest has the clock over it, or stands across from it and leaves the page its own top.
+        if w.underTopClock, full, w.regular, w.barEdge == .bottom, !(w.hasSidebar && (w.fold != nil || w.sidebar >= 1 && !w.sliding)) {
+            underTopClock = true
+            (clockRoom, inset.top) = (inset.top, 0)
+            if let c = w.clock {
+                // The marks stand in the middle of what the system keeps for them. Without a place of their own, all of the row is theirs.
+                let known = c.width < size.width - 1, middle = known ? c.midY : c.maxY - 34
+                let x = !known ? gap : c.midX > size.width / 2 ? c.minX + 14 : c.minX + 19, end = !known ? size.width - gap : c.midX > size.width / 2 ? c.maxX - 19 : c.maxX - 14
+                clockPlate = CGRect(x: x, y: middle - thick / 2, width: end - x, height: thick)
+            }
+        }
 
         if w.regular, w.hasSidebar, let fold = w.fold {
             sidebarShows = true
@@ -188,9 +220,16 @@ public struct StageLayout: Equatable, Sendable {
         }
 
         if w.regular, w.hasSidebar {
-            let duo = w.clock != nil || w.barEdge != .bottom, width = duo ? max(Self.narrowest, (size.width * Self.beside).rounded() - strip) : Self.sidebarWidth(size.width)
+            let duo = w.clock != nil || w.barEdge != .bottom, close = w.barEdge != .bottom && sidebarEdge == w.barEdge
+            // Next to the controls the sidebar comes right up to them, and not only to their strip.
+            if close, let b = bar { if sidebarEdge == .leading { left = b.maxX } else { right = b.minX } }
+            let width = close ? max(Self.slim, (size.width * Self.beside).rounded() - (sidebarEdge == .leading ? left : size.width - right))
+                : duo ? max(Self.narrowest, (size.width * Self.beside).rounded() - strip) : Self.sidebarWidth(size.width)
+            if close { rows = sidebarEdge == .leading ? Insets(leading: Self.slimRows.controls, trailing: Self.slimRows.page) : Insets(leading: Self.slimRows.page, trailing: Self.slimRows.controls) }
             let f = min(1, max(0, w.sidebar)), rests = f == 1 && !w.sliding
             sidebarShows = f > 0
+            // The strip's side of the gap is the list's now.
+            if close, rests { if sidebarEdge == .leading { reach.trailing = 0 } else { reach.leading = 0 } }
             var top = top, clears = false
             if let c = w.clock {
                 let s = sidebarEdge == .leading ? 0...width : size.width - width...size.width

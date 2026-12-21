@@ -41,10 +41,23 @@ extension Page {
     }
 }
 
+/// Where something is while an animation moves it.
+nonisolated final class SidebarSpot: @unchecked Sendable { var at: CGFloat = 0 }
+
+nonisolated struct Follows: ViewModifier, Animatable {
+    var at: CGFloat
+    let spot: SidebarSpot
+    var animatableData: CGFloat {
+        get { at }
+        set { (at, spot.at) = (newValue, newValue) }
+    }
+    @MainActor func body(content: Content) -> some View { content }
+}
+
 /// While the clock floats over a page, looks now and then for a button under it: soon after the page moved or changed, seldom while it rests.
 struct ButtonUnderClock: ViewModifier {
     var page: Page?
-    /// Where the clock is when it shows. Nil: it's not over the page.
+    /// Where in the window the clock is when it shows. Nil: it's not over the page.
     var spot: CGRect?
     @Binding var found: Bool
 
@@ -64,7 +77,8 @@ struct ButtonUnderClock: ViewModifier {
                 guard !Task.isCancelled else { return }
                 guard page.painted, page.problem == nil else { found = false; pause = 0.3; continue }
                 if scroll.isDragging || scroll.isDecelerating || web.bounds.width < 1 { continue }
-                let under = await page.hasButton(under: spot)
+                // Of two pages side by side, one starts further on.
+                let under = await page.hasButton(under: web.convert(spot, from: nil))
                 guard !Task.isCancelled else { return }
                 // Back only when it's sure, so the clock never flickers.
                 clear = under ? 0 : clear + 1

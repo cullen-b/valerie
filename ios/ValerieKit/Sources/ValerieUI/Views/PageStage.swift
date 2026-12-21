@@ -199,7 +199,7 @@ private struct PageSlot: View {
     var body: some View {
         let page = browser.page(id)
         ZStack {
-            PageHost(web: page.web, covered: layout.covered, noClock: layout.besideClock != nil && layout.inset.top == 0, underClock: layout.underClock, width: width, holds: holds)
+            PageHost(web: page.web, covered: layout.covered, noClock: layout.underTopClock || layout.besideClock != nil && layout.inset.top == 0, underClock: layout.underClock, width: width, holds: holds)
                 .opacity(page.problem == nil ? 1 : 0.011)
             // Over the page until it has drawn, then fades away, so nothing behind it shows through meanwhile.
             if !page.painted { Picture(id: id).allowsHitTesting(false).accessibilityHidden(true).transition(.opacity) }
@@ -280,7 +280,7 @@ private struct Clear: ViewModifier {
     var layout: StageLayout
     func body(content: Content) -> some View {
         let i = layout.inset
-        content.safeAreaPadding(EdgeInsets(top: i.top, leading: i.leading, bottom: layout.covered > 0 ? 0 : i.bottom, trailing: i.trailing))
+        content.safeAreaPadding(EdgeInsets(top: max(i.top, layout.clockRoom), leading: i.leading, bottom: layout.covered > 0 ? 0 : i.bottom, trailing: i.trailing))
     }
 }
 

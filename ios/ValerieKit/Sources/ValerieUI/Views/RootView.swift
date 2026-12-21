@@ -214,7 +214,7 @@ private struct Stage: View {
     var window: StageLayout.Window
     @Binding var clock: ColorScheme?
     @Binding var clockHidden: Bool
-    /// The folded clock's place while it shows, in a window of that size: hidden, it has none, and a page may have a button there.
+    /// The floating clock's place while it shows, in a window of that size: hidden, it has none, and a page may have a button there.
     @State private var clockSpot: (plate: CGRect, size: CGSize)?
     @State private var buttonUnderClock = false
     @Environment(Browser.self) private var browser
@@ -239,6 +239,7 @@ private struct Stage: View {
             let duo = w.barEdge != .bottom
             atSide = duo && w.regular && w.size.width > w.size.height && m.unfoldedAtTheSide
             w.underClock = m.foldedFullScreen && !w.regular && (duo || clockHidden)
+            w.underTopClock = m.unfoldedFullScreen && w.regular && !atSide && (w.clock != nil || clockHidden)
             if m.bar == .bottom, !atSide { w.barEdge = .bottom }
             // Half open, a sidebar would take one of the halves.
             w.hasSidebar = m.sidebar != .never || atSide && w.fold == nil
@@ -248,8 +249,8 @@ private struct Stage: View {
             return w
         }()
         let l = StageLayout(window), size = window.size, arrangement = Arrangement(regular: window.regular, folded: window.fold != nil, barEdge: l.barEdge)
-        let scheme = clockScheme(l), floats = window.clock != nil || l.underClock, side = atSide
-        let spot = l.underClock && browser.config.mobile.clockHidesForButtons && clockSpot?.size == size ? clockSpot?.plate : nil
+        let scheme = clockScheme(l), floats = window.clock != nil || l.underClock, side = atSide, atControls = side && l.sidebar != nil && l.sidebarEdge == l.barEdge
+        let spot = (l.underClock || l.underTopClock) && browser.config.mobile.clockHidesForButtons && clockSpot?.size == size ? clockSpot?.plate : nil
         let away = hidden(l) || spot != nil && buttonUnderClock && !browser.drawerOpen && browser.commandBar == nil
         ZStack(alignment: .topLeading) {
             Backdrop()
@@ -259,6 +260,11 @@ private struct Stage: View {
             }
             PageStage(layout: l).tourSpot(.page)
                 .placed(l.page, in: size)
+            if l.underTopClock, let plate = l.clockPlate, let page = browser.activePage, page.problem == nil {
+                // The same glass as the bar's, so the clock reads well on any page.
+                Color.clear.glass(Capsule(), look: look).placed(plate, in: size).opacity(clockHidden ? 0 : 1)
+                    .allowsHitTesting(false).accessibilityElement().accessibilityIdentifier("clock-plate").transition(.opacity)
+            }
             ClockBand(height: l.inset.top, plain: l.sidebarShows && scheme != nil && scheme != browser.activePage?.scheme)
                 .placed(CGRect(x: l.page.minX, y: 0, width: l.page.width, height: l.inset.top), in: size)
             if l.corners == .all, !l.sidebarShows {
@@ -330,11 +336,14 @@ private struct Stage: View {
             browser.canSplit = now.regular && !now.folded
             browser.showTabs(false)
         }
+        .modifier(Follows(at: window.sidebar, spot: browser.sidebarSpot))
         .onChange(of: side, initial: true) { _, now in browser.controlsAtSide = now }
+        .onChange(of: !l.underClock && !l.underTopClock && l.strip == 0, initial: true) { _, now in browser.clockHasBand = now }
+        .onChange(of: atControls, initial: true) { _, now in browser.sidebarAtControls = now }
         .onChange(of: scheme, initial: true) { _, now in clock = now }
         // Hidden, the clock has no place to tell it by any more, so a hidden one stays so until the bar is back.
         .onChange(of: l.clockPlate, initial: true) { _, now in if !clockHidden, let now { clockSpot = (now, size) } }
-        .modifier(ButtonUnderClock(page: browser.activePage, spot: spot, found: $buttonUnderClock))
+        .modifier(ButtonUnderClock(page: browser.visible.last.map(browser.page), spot: spot, found: $buttonUnderClock))
         .onChange(of: away && !l.sidebarShows && (floats || clockHidden)) { _, now in withAnimation(Motion.move) { clockHidden = now } }
         .onChange(of: floats || clockHidden, initial: true) { _, now in browser.clockHides = now }
         .onChange(of: size.width > size.height, initial: true) { _, wide in browser.shape = wide ? "wide" : "tall" }
@@ -344,6 +353,8 @@ private struct Stage: View {
     private func clockScheme(_ l: StageLayout) -> ColorScheme? {
         guard l.corners == .none, browser.commandBar == nil, browser.between == nil, browser.device.welcomed, let page = browser.activePage, page.problem == nil else { return nil }
         if l.barEdge != .bottom { return l.strip > 0 && (l.sidebarShows && l.sidebarEdge == l.barEdge || browser.drawerOpen && !browser.config.mobile.tabListFromBottom) ? nil : page.scheme }
+        // On Valerie's own glass.
+        if l.underTopClock { return nil }
         // With the sidebar shown the battery stands on it and the time on the page: one colour has to do for both.
         return l.sidebarShows ? nil : page.scheme
     }

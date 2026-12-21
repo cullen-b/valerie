@@ -81,6 +81,15 @@ import WebKit
     var canSplit = false
     /// An open iPhone Duo held sideways, with its controls in the strip at the side: that brings a sidebar too.
     var controlsAtSide = false
+    /// False where an iPhone Duo's clock floats over the page or stands in the strip at its side.
+    @ObservationIgnored var clockHasBand = true { didSet { if clockHasBand != oldValue { pages.values.forEach { $0.colorAround() } } } }
+    /// That sidebar comes from the controls' own side, so swipes on them and on blank space in it move it.
+    var sidebarAtControls = false
+    var blankMovesSidebar: Bool { sidebarAtControls && config.mobile.blankMovesSidebar }
+    /// Where the sidebar is while it slides by itself, so that a finger can catch it there.
+    @ObservationIgnored let sidebarSpot = SidebarSpot()
+    /// Where a finger that comes down now finds it, from 0 to 1.
+    var sidebarStart: CGFloat { sidebarPull == nil ? (sidebarShown ? 1 : 0) : min(1, max(0, sidebarSpot.at)) }
 
     @ObservationIgnored let store: Store
     @ObservationIgnored let engine = Engine()
@@ -646,10 +655,11 @@ import WebKit
         tapped { _ in }
     }
 
-    func pullSidebar(_ fraction: CGFloat) {
+    /// `shows`: letting go here would leave it out. Nil: when more than half of it is.
+    func pullSidebar(_ fraction: CGFloat, shows: Bool? = nil) {
         sidebarMove += 1
         sidebarPull = fraction
-        if sidebarSwipe.moved(past: (fraction > 0.5) != sidebarShown) { feel(.threshold) }
+        if sidebarSwipe.moved(past: (shows ?? (fraction > 0.5)) != sidebarShown) { feel(.threshold) }
     }
 
     /// A finger moved the spaces `by` of one: a tick at `point`, where letting go changes space, and a bump where there are no more.

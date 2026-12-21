@@ -110,7 +110,7 @@ struct PageProblem: Equatable {
         on(\.canGoBack) { $0.canGoBack = $1.canGoBack }
         on(\.canGoForward) { $0.canGoForward = $1.canGoForward }
         on(\.hasOnlySecureContent) { $0.secure = $1.hasOnlySecureContent }
-        on(\.themeColor) { $1.underPageBackgroundColor = $1.themeColor.flatMap { $0.cgColor.alpha > 0.9 ? $0 : nil } }
+        on(\.themeColor) { p, _ in p.colorAround() }
         on(\.underPageBackgroundColor) { p, web in if let c = web.underPageBackgroundColor, c != p.tone { p.tone = c } }
         on(\.title) { p, _ in p.report() }
         on(\.url) { p, _ in
@@ -120,6 +120,11 @@ struct PageProblem: Equatable {
         watching.append(web.scrollView.observe(\.contentOffset) { [weak self] s, _ in
             MainActor.assumeIsolated { self?.scroll(s) }
         })
+    }
+
+    /// The color a site asks for goes behind a clock in a band of its own. Without a band the page's background is what's around it.
+    func colorAround() {
+        web.underPageBackgroundColor = browser?.clockHasBand == false ? nil : web.themeColor.flatMap { $0.cgColor.alpha > 0.9 ? $0 : nil }
     }
 
     /// Down hides the bar, up brings it back, and it's always there at both ends of a page.

@@ -74,7 +74,7 @@ struct BarSwipes: ViewModifier {
                     // Changing space takes a clear move along the controls; anything slanted is for the tabs.
                     let w = abs(v.translation.width), h = abs(v.translation.height)
                     axis = upright ? (h > w * 1.3 ? .vertical : .horizontal) : w > h * 1.3 ? .horizontal : .vertical
-                    start = browser.sidebarPull ?? (browser.sidebarShown ? 1 : 0)
+                    start = browser.sidebarStart
                     browser.feelSoon(.threshold)
                 }
                 var t = Transaction()
@@ -89,7 +89,7 @@ struct BarSwipes: ViewModifier {
                     case .tabs: browser.releaseDrawer(speed: inwards(v.velocity))
                     case .sidebar(let width):
                         let speed = inwards(v.velocity)
-                        browser.slideSidebar(to: StageLayout.opens(at: start * width + inwards(v.translation), speed: speed, of: width), speed: speed / width)
+                        browser.slideSidebar(to: opens(inwards(v.translation), speed: speed, width: width), speed: speed / width)
                     case .nothing: break
                     }
                 }
@@ -107,9 +107,15 @@ struct BarSwipes: ViewModifier {
         case .tabs: browser.drawerPull = browser.drawerOpen ? browser.drawerExtent + d : max(0, d + 64 * (1 - exp(-max(0, d) / 64)))
         case .sidebar(let width):
             if edge == .bottom { browser.barPulls = true }
-            browser.pullSidebar(min(1, max(0, start + d / width)))
+            browser.pullSidebar(min(1, max(0, start + d / width)), shows: opens(d, speed: 0, width: width))
         case .nothing: break
         }
+    }
+
+    /// Whether the sidebar is out when the finger lets go now. At the side it takes the same move as changing space does.
+    private func opens(_ d: CGFloat, speed: CGFloat, width: CGFloat) -> Bool {
+        guard browser.sidebarAtControls else { return StageLayout.opens(at: start * width + d, speed: speed, of: width) }
+        return StageLayout.sidebarOpens(from: start, by: d, speed: speed, width: width, room: start == 1 ? StageLayout.edgeRoom : StageLayout.swipeRoom)
     }
 
     /// The system took the touch away: everything goes back to where it was.

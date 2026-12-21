@@ -42,7 +42,10 @@ final class TabList: UICollectionView {
     }
     /// While you drag a tab: the free place after the last tile. Drawn over the list, so nothing in the list makes room for it.
     private var slots: [ListSection: UIView & UIContentView] = [:]
-    private static let columns = 4, tileGap: CGFloat = 8
+    private static let columns = 4
+    /// What's free beside the rows. A narrow sidebar has less of it, and between the tiles too, so they stay as wide.
+    var sides = StageLayout.Insets(leading: 12, trailing: 12) { didSet { if sides != oldValue { collectionViewLayout.invalidateLayout() } } }
+    private var tileGap: CGFloat { sides.leading + sides.trailing < 24 ? 6 : 8 }
     private let pullToSync = UIRefreshControl()
     /// Two taps where there's nothing to tap.
     private lazy var onBlank = BeginsIf { [unowned self] in
@@ -167,14 +170,14 @@ final class TabList: UICollectionView {
         UICollectionViewCompositionalLayout { [weak self] i, env in
             guard let self, let section = source.sectionIdentifier(for: i) else { return nil }
             if section == .favorites || section == .pinned {
-                let gap = Self.tileGap, columns = Self.columns
+                let gap = tileGap, columns = Self.columns
                 let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(columns)), heightDimension: .fractionalHeight(1)))
                 let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(54)), repeatingSubitem: item, count: columns)
                 group.interItemSpacing = .fixed(gap)
                 let s = NSCollectionLayoutSection(group: group)
                 s.interGroupSpacing = gap
                 // With no name above them, the tiles keep the same gap to the address as to each other.
-                s.contentInsets = .init(top: i == 0 ? gap - 4 : 0, leading: 12, bottom: 8, trailing: 12)
+                s.contentInsets = .init(top: i == 0 ? gap - 4 : 0, leading: sides.leading, bottom: 8, trailing: sides.trailing)
                 s.contentInsetsReference = .none
                 return s
             }
@@ -182,7 +185,7 @@ final class TabList: UICollectionView {
             list.backgroundColor = .clear
             list.showsSeparators = false
             let s = NSCollectionLayoutSection.list(using: list, layoutEnvironment: env)
-            s.contentInsets = .init(top: 0, leading: 12, bottom: section == .today ? 10 : 0, trailing: 12)
+            s.contentInsets = .init(top: 0, leading: sides.leading, bottom: section == .today ? 10 : 0, trailing: sides.trailing)
             // The sheet is clear of an iPhone Duo's clock already.
             s.contentInsetsReference = .none
             return s
@@ -379,7 +382,7 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
             let v = slots[section] ?? content.makeContentView()
             v.configuration = content
             v.isUserInteractionEnabled = false
-            v.frame = f.offsetBy(dx: (f.width + Self.tileGap) * (mirrored ? -1 : 1), dy: 0)
+            v.frame = f.offsetBy(dx: (f.width + tileGap) * (mirrored ? -1 : 1), dy: 0)
             if v.superview == nil { addSubview(v) }
             slots[section] = v
         }
@@ -643,6 +646,8 @@ private struct Row: View {
 /// where `mobile.space_swipe` lets it.
 struct SpacePager: UIViewRepresentable {
     var height: Binding<CGFloat>?
+    /// What's free beside the rows.
+    var sides = StageLayout.Insets(leading: 12, trailing: 12)
     @Environment(Browser.self) private var browser
 
     func makeUIView(context: Context) -> Pager { Pager(browser: browser, sheet: height != nil) }
@@ -656,6 +661,7 @@ struct SpacePager: UIViewRepresentable {
                 withAnimation(Motion.move) { binding.wrappedValue = h } completion: { browser.listsStopped += 1 }
             }
         }
+        pager.sides = sides
         pager.stopped(browser.listsStopped)
         // First, so that a list at its end stays where it is when its rows go.
         pager.hold(browser.closingTabs)
@@ -670,6 +676,7 @@ struct SpacePager: UIViewRepresentable {
         private var laidOut = CGSize.zero
         private var stops = 0
         private var held = false
+        var sides = StageLayout.Insets(leading: 12, trailing: 12)
         /// In the space at the end, towards the side with no space: puts the list away.
         private let away = UIPanGestureRecognizer()
         private lazy var leaving = BeginsIf { [unowned self] in lists.indices.contains(active) && leaves(lists[active]) }
@@ -715,6 +722,7 @@ struct SpacePager: UIViewRepresentable {
             self.active = active
             for (i, l) in lists.enumerated() {
                 l.heightChanged = { [weak self] in if let self, self.active == i { heightChanged() } }
+                l.sides = sides
                 l.show(space: i, look: browser.theme(at: i))
             }
             guard !isDragging, !isDecelerating else { return }
@@ -794,7 +802,8 @@ struct SpacePager: UIViewRepresentable {
             // Two fingers on a trackpad always change space.
             guard g === panGestureRecognizer, g.numberOfTouches > 0, lists.indices.contains(active) else { return super.gestureRecognizerShouldBegin(g) }
             let list = lists[active]
-            return list.changesSpace(at: list.swiper.landed) && super.gestureRecognizerShouldBegin(g)
+            // Next to an iPhone Duo's controls the same swipe moves the sidebar: SidebarPull.
+            return (sheet || !browser.blankMovesSidebar) && list.changesSpace(at: list.swiper.landed) && super.gestureRecognizerShouldBegin(g)
         }
 
         func scrollViewDidScroll(_ s: UIScrollView) {

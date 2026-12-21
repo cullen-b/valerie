@@ -625,6 +625,11 @@ import XCTest
         wait(app.webViews.links.firstMatch, 40)
         settle(1.5)
         shot("folded-light")
+        let bright = "data:text/html," + ("<meta name=viewport content='width=device-width'><meta name=theme-color content='#fce94a'><body style='margin:0;font:28px system-ui;background:#02020f;color:#fff'>" + String(repeating: "<p style='margin:24px'>Words to read. Words to read.</p>", count: 40)).addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        try launch("folded-bright", synced: false, open: [bright])
+        wait(app.webViews.staticTexts.firstMatch, 40)
+        settle(1.5)
+        shot("folded-bright")
         // The clock's time is only there to see, so its plate says whether it's gone.
         let button = "data:text/html," + "<meta name=viewport content='width=device-width'><body style='margin:0;font:28px system-ui;background:#fff'><button onclick='this.remove();document.title=1;document.body.append(\"Tapped\")' style='position:fixed;top:84px;right:12px;width:48px;height:48px'>=</button><p style='padding:200px 24px'>A page with a menu".addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
         for hides in [true, false] {
@@ -678,9 +683,45 @@ import XCTest
             until("\(name): a swipe didn’t put the sidebar away") { !self.sidebarShown }
             settle()
         }
-        let space = currentSpace
+        let space = currentSpace, icons = stripSpaces.frame
+        // Short flicks, on the icons and in the gap above them: there are only 50 points to the edge of the screen.
+        for (name, x, y) in [("icon", icons.midX, icons.midY), ("gap", icons.midX, icons.minY - 9), ("beside", window.width - 6, icons.midY)] {
+            drag(point(x, y), point(x - 60, y), speed: 900, hold: 0)
+            until("\(name): a flick didn’t bring the sidebar") { self.sidebarShown }
+            settle()
+            drag(point(name == "beside" ? icons.minX + 2 : x, y), point(window.width - 2, y), speed: 300, hold: 0)
+            until("\(name): a short swipe out didn’t put the sidebar away") { !self.sidebarShown }
+            settle()
+        }
+        toggle.tap()
+        until("the button didn’t bring the sidebar") { self.sidebarShown }
+        settle()
+        let side = app.otherElements["sidebar"].frame, x = side.minX + 60, below = window.height - 60
+        let close = app.buttons["close-tab"].firstMatch.frame
+        print("SIDEBAR \(side) controls \(bar.frame) page \(web.frame) close \(close)")
+        // Back again halfway, and small moves change nothing.
+        drag(point(x, below), point(x + 40, below), speed: 200, hold: 0.4)
+        settle()
+        check(sidebarShown && currentSpace == space, "a small pull that stops should go back")
+        drag(point(x + 80, below), point(x - 40, below), speed: 900, hold: 0)
+        settle()
+        check(sidebarShown && currentSpace == space, "towards the page it changed something: \(currentSpace)")
+        drag(point(x, below), point(x + 70, below), speed: 900, hold: 0)
+        until("a flick on blank space didn’t put the sidebar away") { !self.sidebarShown }
+        settle()
+        check(currentSpace == space, "it changed space too")
+        toggle.tap()
+        settle()
+        // A tab keeps its own swipes.
+        let tab = app.buttons["close-tab"].firstMatch.frame
+        drag(point(side.minX + 50, tab.midY), point(side.minX + 95, tab.midY), speed: 200, hold: 0.4)
+        settle()
+        check(sidebarShown, "a swipe on a tab moved the sidebar")
+        shot("unfolded-tab-swipe")
         drag(point(bar.frame.midX, stripSpaces.frame.midY), point(bar.frame.midX, stripSpaces.frame.midY - 130), speed: 900, hold: 0)
         until("up on the controls didn’t change space") { self.currentSpace != space }
+        settle()
+        toggle.tap()
         settle()
         stand(wide: false)
         shot("unfolded-upright")
@@ -690,6 +731,56 @@ import XCTest
         try launch("unfolded-off", synced: false, open: [linkPage], settings: "mobile: {unfolded_sideways: as_upright}")
         settle(2)
         check(!toggle.exists && !strip && bar.frame.minY > window.height - 110, "the setting doesn’t bring the bar back: \(bar.frame)")
+    }
+
+    /// An open iPhone Duo held upright: no band above the page, whatever color it asks for, and the clock floats. It goes for a button under it.
+    func testUnfoldedFullScreen() throws {
+        guard unfolded else { throw XCTSkip("only an open iPhone Duo") }
+        func page(_ right: Int) -> String {
+            "data:text/html," + ("<meta name=viewport content='width=device-width'><meta name=theme-color content='#fce94a'><body style='margin:0;font:28px system-ui;background:#02020f;color:#fff'><h1 style='margin:0;padding:20px 24px'>Dark header</h1><button onclick='this.remove();document.body.append(\"Tapped\")' style='position:absolute;top:16px;right:\(right)px;width:48px;height:48px;background:#7fc'>=</button>" + String(repeating: "<p style='margin:24px'>Words to read. Words to read. Words to read.</p>", count: 60)).addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        }
+        addTeardownBlock { @MainActor in self.stand(wide: true) }
+        try launch("full", synced: false, open: [page(300)], settings: "spaces: [{name: Personal, theme: rose}]")
+        let web = app.webViews.firstMatch, title = app.webViews.staticTexts["Dark header"], plate = app.descendants(matching: .any)["clock-plate"].firstMatch
+        wait(title, 40)
+        stand(wide: true)
+        shot("full-wide")
+        toggle.tap()
+        settle()
+        shot("full-wide-sidebar")
+        toggle.tap()
+        settle()
+        stand(wide: false)
+        settle(3)
+        shot("full")
+        print("FULL title \(title.frame) plate \(plate.exists ? plate.frame : .zero) page \(web.frame) bar \(bar.frame)")
+        XCTAssertEqual(web.frame.size, window.size)
+        check(title.frame.minY < 40, "a band above the page: \(title.frame)")
+        web.swipeUp(velocity: .slow)
+        settle(1.5)
+        shot("full-scrolled")
+        web.swipeDown(velocity: .slow)
+        settle(1.5)
+        openTabs()
+        shot("full-tabs")
+        try launch("full-button", synced: false, open: [page(30)], settings: "spaces: [{name: Personal, theme: rose}]")
+        stand(wide: false)
+        wait(title, 40)
+        settle(3)
+        shot("full-button")
+        app.webViews.buttons.firstMatch.tap()
+        until("the button under the clock can’t be tapped") { self.app.webViews.staticTexts["Tapped"].exists }
+        settle(5)
+        shot("full-button-gone")
+        try launch("full-mobile", space: nil)
+        stand(wide: false)
+        settle(2)
+        shot("full-mobile")
+        try launch("full-off", synced: false, open: [page(30)], settings: "mobile: {unfolded_full_screen: false}")
+        stand(wide: false)
+        wait(title, 40)
+        settle(2)
+        check(title.frame.minY > 80, "the setting doesn’t bring the band back: \(title.frame)")
     }
 
     /// With room for the sidebar, it's the only tab list: a swipe up on the bar and the tab count bring it too.
@@ -908,7 +999,7 @@ import XCTest
             check(abs(web.frame.minY) < 1 && top < 130, "\(name): an empty band above the page: \(top)")
             toggle.tap()
             settle()
-            check(link.frame.minY > top + 60, "\(name): the page starts under the clock: \(link.frame.minY)")
+            XCTAssertEqual(link.frame.minY, top, accuracy: 1, "\(name): the page moved when the sidebar went")
             XCTAssertEqual(web.frame.size, w.size)
             check(bar.frame.maxY < w.height && bar.frame.minY > w.height - 110, "\(name): the bar isn’t at the bottom")
             shot("clock-\(name)-hidden")

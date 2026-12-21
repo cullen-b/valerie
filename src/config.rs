@@ -118,7 +118,9 @@ pub struct MobileConfig {
     pub hidden_sidebar_opens: String,
     pub clock_in_sidebar: bool,
     pub unfolded_sideways: String,
+    pub unfolded_blank_swipe: String,
     pub folded_full_screen: bool,
+    pub unfolded_full_screen: bool,
     pub clock_hides_for_buttons: bool,
     #[serde(deserialize_with = "link_tap")]
     pub double_tap_link: String,

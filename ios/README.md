@@ -245,9 +245,14 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   page on glass that the system draws itself (`StageLayout.clockPlate` is its place), and the clock goes with the bar while you scroll down. It also goes while a
   button of the page is under it (`mobile.clock_hides_for_buttons`, `UnderClock.swift`), and comes back when there's none. The system still counts that side as unsafe, so
   `PageWebView` leaves it out. The sheet ends below the clock, or stands beside it when the Duo is turned.
+- **An open Duo held upright** gives pages the whole screen too (`mobile.unfolded_full_screen`), whatever color the site asks for. The clock floats on
+  Valerie's own glass, the same as the bar's (`StageLayout.clockPlate`), and goes in the same two cases. With `false` there's a band with the page's color behind it.
 - **An open iPhone Duo held sideways** has the controls in the strip with the clock and the camera, and pages have the full height
   (`mobile.unfolded_sideways: side`). A swipe toward the page, on the controls or at the page's edge, brings a sidebar with the tabs, and
-  a swipe back or the button puts it away. It starts hidden, and the Duo remembers the choice. `as_upright` gives it the same layout as upright.
+  a swipe back or the button puts it away. The sidebar is 218 points wide and ends at the controls. It takes the same moves as changing space does
+  (`StageLayout.sidebarOpens`), on all of the controls, the spaces' icons too, and in the list wherever `mobile.space_swipe` has a swipe change space elsewhere: blank
+  space and folders' names, never a tab. `mobile.unfolded_blank_swipe: space` leaves those to the spaces. Up and down on the controls always changes space. A finger can catch the
+  sidebar while it slides. It starts hidden, and the Duo remembers the choice. `as_upright` gives it the same layout as upright.
 - **The controls at the side** are for an iPhone Duo with `mobile.bar.position: auto`: closed, they're in the strip with its clock
   and camera. So are those of an open one with `mobile.clock_in_sidebar: false`, `sidebar_side: left` or `bar.position: beside`. `UIView.LayoutRegion.bar(onEdge:extent:)` (iOS 27.1) says where in that strip an app may put a bar. What doesn't
   fit goes in this order: Forward, New Tab, the row of all spaces, Reload (`StripPlan`). Each is also in a menu or the list.

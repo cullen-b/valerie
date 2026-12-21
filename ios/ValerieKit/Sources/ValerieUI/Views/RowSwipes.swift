@@ -54,7 +54,7 @@ final class RowSwiper: NSObject, UIGestureRecognizerDelegate {
         let b = list.browser, m = b.config.mobile, wide = list.window?.bounds.width ?? list.bounds.width, at = list.convert(CGPoint(x: x, y: 0), to: nil).x
         // A finger gets almost to the edge of the screen, not onto it.
         let before = max(0, at - 6), after = max(0, wide - at - 6)
-        return RowSwipe(width: max(1, list.bounds.width - 24), close: !b.canClose(id) ? .none : m.swipeCloses ? .full : .button,
+        return RowSwipe(width: max(1, list.bounds.width - list.sides.leading - list.sides.trailing), close: !b.canClose(id) ? .none : m.swipeCloses ? .full : .button,
                         keep: m.swipeKeeps && b.state.canKeep(id) ? .full : .none,
                         closeRoom: sign > 0 ? before : after, keepRoom: sign > 0 ? after : before, start: start)
     }

@@ -377,6 +377,8 @@ struct SidebarPull: UIViewRepresentable {
         private let browser: Browser
         private let pan = UIPanGestureRecognizer()
         private var start: CGFloat = 0
+        /// Where the finger came down: the recognizer's own distance leaves out whatever happened before it was sure.
+        private var landed: CGFloat = 0
         var layout: StageLayout?
 
         init(_ b: Browser) {
@@ -407,35 +409,53 @@ struct SidebarPull: UIViewRepresentable {
             guard let l = layout, let bar = l.sidebar, let handle = l.handle, let window,
                   browser.sheet == nil, browser.commandBar == nil, !browser.drawerOpen, browser.device.welcomed else { return false }
             var p = touch.location(in: window)
+            if pan.numberOfTouches == 0 { landed = p.x }
             if mirrored { p.x = window.bounds.width - p.x }
             guard p.y > l.page.minY, p.y < l.page.maxY, l.toggle?.contains(p) != true, l.bar?.contains(p) != true else { return false }
-            if l.sidebarShows { return trailing ? p.x > l.page.maxX - 22 && p.x < bar.minX + 12 : p.x > bar.maxX - 12 && p.x < l.page.minX + 22 }
+            if l.sidebarShows {
+                let edge = trailing ? p.x > l.page.maxX - 22 && p.x < bar.minX + l.rows.leading : p.x > bar.maxX - l.rows.trailing && p.x < l.page.minX + 22
+                return edge || browser.blankMovesSidebar && changesSpace(touch)
+            }
             // At the edge of the screen the page swipes back or forward, so there the sidebar only takes the grip.
             let page = browser.activePage, steps = l.strip == 0 && (trailing ? page?.canGoForward : page?.canGoBack) == true
             return (trailing ? p.x > handle.maxX - 24 : p.x < handle.minX + 24) && (!steps || p.y > handle.minY && p.y < handle.maxY)
         }
 
+        /// Where a sideways swipe in the list would change space, it moves the sidebar here. So never on a tab.
+        private func changesSpace(_ touch: UITouch) -> Bool {
+            var v = touch.view
+            while let here = v {
+                if let list = here as? TabList { return list.changesSpace(at: touch.location(in: list)) }
+                v = here.superview
+            }
+            return false
+        }
+
         override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard g === pan else { return super.gestureRecognizerShouldBegin(g) }
             let v = pan.velocity(in: window)
-            return abs(v.x) > abs(v.y) && (layout?.sidebarShows == true ? v.x * sign < 0 : v.x * sign > 0)
+            return browser.dragging == nil && abs(v.x) > abs(v.y) * (browser.sidebarAtControls ? 1.2 : 1) && (layout?.sidebarShows == true ? v.x * sign < 0 : v.x * sign > 0)
         }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { other is UIPanGestureRecognizer }
 
         @objc private func moved() {
             guard let bar = layout?.sidebar else { return }
-            let travel = max(1, bar.width), dx = pan.translation(in: window).x * sign / travel
+            let travel = max(1, bar.width), at = browser.sidebarAtControls, by = (at ? pan.location(in: window).x - landed : pan.translation(in: window).x) * sign
+            func opens(_ speed: CGFloat) -> Bool {
+                at ? StageLayout.sidebarOpens(from: start, by: by, speed: speed, width: travel, room: StageLayout.swipeRoom)
+                    : StageLayout.opens(at: min(1, max(0, start + by / travel)) * travel, speed: speed, of: travel)
+            }
             switch pan.state {
             case .began:
-                start = browser.sidebarPull ?? (browser.sidebarShown ? 1 : 0)
+                start = browser.sidebarStart
                 browser.showTabs(false)
                 browser.feelSoon(.threshold)
                 browser.pullSidebar(start)
-            case .changed: browser.pullSidebar(min(1, max(0, start + dx)))
+            case .changed: browser.pullSidebar(min(1, max(0, start + by / travel)), shows: opens(0))
             case .ended:
                 let speed = pan.velocity(in: window).x * sign
-                browser.slideSidebar(to: StageLayout.opens(at: min(1, max(0, start + dx)) * travel, speed: speed, of: travel), speed: speed / travel)
+                browser.slideSidebar(to: opens(speed), speed: speed / travel)
             case .cancelled, .failed: browser.slideSidebar(to: browser.sidebarShown)
             default: break
             }

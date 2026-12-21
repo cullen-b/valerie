@@ -143,6 +143,10 @@ public struct MobileConfig: Sendable, Equatable {
     public var unfoldedAtTheSide = true
     /// On a closed iPhone Duo pages have the whole screen, and the clock floats over them.
     public var foldedFullScreen = true
+    /// The same on an open one with the clock in the top row.
+    public var unfoldedFullScreen = true
+    /// In the sidebar next to the controls of an open iPhone Duo, blank space moves the sidebar instead of changing space.
+    public var blankMovesSidebar = true
     /// That clock goes while it covers a button of the page.
     public var clockHidesForButtons = true
     /// On an open iPhone Duo.
@@ -257,6 +261,8 @@ public struct AppConfig: Sendable, Equatable {
         m.unfoldedAtTheSide = pick(["mobile", "unfolded_sideways"]) { $0.string.flatMap { ["side": true, "as_upright": false][$0] } } ?? m.unfoldedAtTheSide
         m.clockHidesForButtons = pick(["mobile", "clock_hides_for_buttons"], \.bool) ?? m.clockHidesForButtons
         m.foldedFullScreen = pick(["mobile", "folded_full_screen"], \.bool) ?? m.foldedFullScreen
+        m.unfoldedFullScreen = pick(["mobile", "unfolded_full_screen"], \.bool) ?? m.unfoldedFullScreen
+        m.blankMovesSidebar = pick(["mobile", "unfolded_blank_swipe"]) { $0.string.flatMap { ["sidebar": true, "space": false][$0] } } ?? m.blankMovesSidebar
         m.endSwipeCloses = pick(["mobile", "end_swipe_closes"], \.bool) ?? m.endSwipeCloses
         m.privateButton = pick(["mobile", "private_button"], \.bool) ?? m.privateButton
         m.sidebarSpaceName = pick(["mobile", "sidebar_space_name"], \.bool) ?? m.sidebarSpaceName

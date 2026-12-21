@@ -52,7 +52,7 @@ struct LayoutTests {
             #expect(screen.contains(l.page) && clear.width > 200 && clear.height > 200)
             #expect((clear.minY >= w.safe.top || w.clock.map { !$0.intersects(l.page) } == true) && clear.minX >= w.safe.leading && clear.maxX <= w.size.width - w.safe.trailing, "what you read stays clear of the clock and the camera")
             if let s = l.sidebar {
-                #expect(s.width >= 236 && !s.intersects(l.page))
+                #expect(s.width >= (l.rows == .init(leading: 12, trailing: 12) ? 236 : 218) && !s.intersects(l.page))
                 #expect(l.sidebarShows ? screen.contains(s) : s.maxX <= 0 || s.minX >= w.size.width, "hidden means all the way out")
                 if l.sidebarShows, w.fold == nil { #expect((s.midX > l.page.midX) == (side == .trailing)) }
             }
@@ -119,17 +119,45 @@ struct LayoutTests {
     @Test func unfoldedSideways() {
         let away = StageLayout(Self.with(Self.duoOpen) { $0.sidebar = 0 }), out = StageLayout(Self.duoOpen)
         #expect(away.page == CGRect(x: 0, y: 0, width: 951, height: 669) && away.inset.top == 0 && away.covered == 0 && !away.sidebarShows)
-        #expect(out.page.height == 669 && out.inset.top == 0 && out.sidebar!.maxX == 951 - 84 && out.bar == away.bar)
+        #expect(out.page.height == 669 && out.inset.top == 0 && out.sidebar!.maxX == out.bar!.minX && out.bar == away.bar)
+        #expect(out.page.width == out.bar!.minX - 218 && out.sidebar!.width - out.rows.leading - out.rows.trailing == 204, "on a Duo, 26 points less than before")
         let m = MobileConfig(), sideways = AppConfig(yaml: "mobile: {strip_space_swipe: sideways, unfolded_sideways: as_upright, folded_full_screen: false, clock_hides_for_buttons: false}").mobile
         #expect(m.unfoldedAtTheSide && m.foldedFullScreen && m.clockHidesForButtons && !m.iconsSwipeSideways(besideSidebar: true) && m.iconsSwipeSideways(besideSidebar: false))
         #expect(!sideways.unfoldedAtTheSide && !sideways.foldedFullScreen && !sideways.clockHidesForButtons && sideways.iconsSwipeSideways(besideSidebar: true))
+    }
+
+    /// Open and upright: the page has the clock's row too, and the clock stands on a plate of its own.
+    @Test func unfoldedPagesHaveTheWholeScreen() {
+        func over(_ w: W) -> StageLayout { StageLayout(Self.with(w) { ($0.hasSidebar, $0.underTopClock) = (false, true) }) }
+        for w in [Self.clockUpright, Self.clockLive, Self.clockWide, Self.clockUnknown] {
+            let l = over(w), plate = l.clockPlate!
+            #expect(l.page == CGRect(origin: .zero, size: w.size) && l.inset.top == 0 && l.clockRoom == 82 && l.underTopClock && plate.minY == 22 && plate.maxY == 74)
+            #expect(CGRect(origin: .zero, size: w.size).contains(plate) && !plate.intersects(l.bar!))
+        }
+        #expect(over(Self.clockUpright).clockPlate == CGRect(x: 539, y: 22, width: 111, height: 52))
+        #expect(over(Self.with(Self.clockUpright) { $0.clock = nil }).clockPlate == nil, "a hidden clock has no place, and the page stays")
+        // With a sidebar: under the clock while it's away or moving, and as before once the clock is over it.
+        for f in [0, 0.5] { #expect(StageLayout(Self.with(Self.clockUpright) { ($0.sidebar, $0.sliding, $0.underTopClock) = (f, f > 0, true) }).inset.top == 0) }
+        #expect(StageLayout(Self.with(Self.clockUpright) { $0.underTopClock = true }) == StageLayout(Self.clockUpright))
+        #expect(AppConfig(yaml: "mobile: {unfolded_full_screen: false, unfolded_blank_swipe: space}").mobile.unfoldedFullScreen == false)
+        #expect(!AppConfig(yaml: "mobile: {unfolded_blank_swipe: space}").mobile.blankMovesSidebar && MobileConfig().blankMovesSidebar && MobileConfig().unfoldedFullScreen)
+    }
+
+    /// Next to the controls a clear pull or a short flick is enough, as for changing space.
+    @Test func theSidebarTakesAShortSwipe() {
+        func out(_ from: CGFloat, _ by: CGFloat, _ speed: CGFloat = 0, edge: Bool = false) -> Bool { StageLayout.sidebarOpens(from: from, by: by, speed: speed, width: 218, room: edge ? 100 : 220) }
+        #expect(!out(0, 90) && out(0, 94) && out(1, -90) && !out(1, -94), "a slow pull")
+        #expect(out(0, 32, 500) && !out(0, 25, 500) && !out(1, -32, -500), "a flick")
+        #expect(!out(1, -45, 0, edge: true) && out(1, -40, 0, edge: true) && !out(1, -16, -300, edge: true), "there are only some 50 points to the edge of the screen")
+        #expect(!out(0, 150, -500) && out(1, -150, 500), "thrown back")
+        #expect(out(0.6, 0) && !out(0.6, -30) && out(0.4, 30) && !out(0.4, 0), "caught halfway")
     }
 
     @Test func theControlsStandInTheStrip() {
         for w in [Self.duoClosed, Self.duoOpen, Self.with(Self.duoOpen) { $0.sidebar = 0 }] {
             let l = StageLayout(w), b = l.bar!
             #expect(b == w.strip, "the same place, with the sidebar shown or hidden")
-            #expect(b.minX - l.reach.leading == w.size.width - 84 && b.maxX + l.reach.trailing == w.size.width, "swipes count from the page to the very edge")
+            #expect(b.minX - l.reach.leading == (l.sidebarShows ? b.minX : w.size.width - 84) && b.maxX + l.reach.trailing == w.size.width, "swipes count from the page to the very edge")
             #expect(StageLayout(Self.with(w) { $0.beside = true }).bar!.maxX <= w.size.width - 84)
         }
         let b = StageLayout(Self.phone).bar!
@@ -149,7 +177,7 @@ struct LayoutTests {
         #expect(669 - upright.page.width == StageLayout.narrowest)
         for edge in [StageLayout.Edge.trailing, .leading] {
             let l = StageLayout(Self.with(Self.duoOpen) { $0.sidebarEdge = edge })
-            #expect(l.sidebar!.width == StageLayout.narrowest && l.sidebar!.width + l.strip < 951 * 0.34, "with the strip, as little as rows can do with")
+            #expect(l.sidebar!.width == (edge == .trailing ? StageLayout.slim : StageLayout.narrowest) && l.sidebar!.width + l.strip < 951 * 0.34, "with the strip, as little as rows can do with")
         }
         #expect(wide.page.minY == 0 && wide.inset.top == 0 && upright.inset.top == 0 && live.inset.top == 0, "the clock is over the sidebar")
         #expect(unknown.inset.top == 82, "it may be over the page")

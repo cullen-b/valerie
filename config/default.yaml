@@ -1451,9 +1451,14 @@ mobile:
   unfolded_sideways: side  # an open iPhone Duo held sideways. one of: side (the controls in the strip at the side with the clock and the
                            # camera, a swipe left or right brings a sidebar with your tabs, and pages have the full height) |
                            # as_upright (the same as when you hold it upright: see bar.position, sidebar and clock_in_sidebar)
+  unfolded_blank_swipe: sidebar # in the sidebar that comes with unfolded_sideways: side, what a sideways swipe does in the list where
+                           # space_swipe says it changes space. one of: sidebar (it puts the sidebar away; up and down on the spaces'
+                           # icons still changes space) | space
   folded_full_screen: true # on a closed iPhone Duo pages use the whole screen, and the clock floats over them on glass (it goes while you
                            # scroll down, with bar.hide_on_scroll). true | false (false keeps the strip with the clock free)
-  clock_hides_for_buttons: true # with folded_full_screen, hide that clock while a button of the page is under it. true | false
+  unfolded_full_screen: true # the same on an open iPhone Duo with the clock in the top row (see clock_in_sidebar). true | false (false
+                           # keeps a band with the page's color behind the clock)
+  clock_hides_for_buttons: true # with these two, hide the clock while a button of the page is under it. true | false
   double_tap_link: background_tab # what two quick taps on a link do. One tap opens it as always, without waiting for a second.
                            # one of: background_tab (open it behind the page you're on) | new_tab (open it and switch) | off
   two_finger_tap_link: background_tab # what a tap with two fingers on a link does. one of: background_tab | new_tab | off
