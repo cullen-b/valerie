@@ -14,6 +14,7 @@ struct Drawer: View {
     var size: CGSize
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
+    @Environment(\.liquid) private var liquid
     @Environment(\.layoutDirection) private var direction
     @State private var listHeight: CGFloat = 260
     @State private var ready = false
@@ -37,7 +38,7 @@ struct Drawer: View {
         let shows = open || pull != nil, extent = extent
         let visible = pull ?? (open ? extent : 0), part = min(1, max(0, visible / extent))
         ZStack {
-            Color.black.opacity((look.light ? 0.22 : 0.42) * part).allowsHitTesting(false).accessibilityHidden(true)
+            Color.black.opacity((look.light ? 0.22 : 0.42) * (liquid ? 0.4 : 1) * part).allowsHitTesting(false).accessibilityHidden(true)
             if open {
                 // Gone at once: fading away, it would still catch a finger that's already back on the bar.
                 Color.clear.contentShape(Rectangle()).onTapGesture { browser.showTabs(false) }
@@ -83,7 +84,7 @@ struct Drawer: View {
         .overlay(alignment: !side ? .top : edge == .leading ? .trailing : .leading) { grip }
         .background {
             // Runs on past the edge of the screen, for when it's pulled a little too far.
-            Backdrop().clipShape(shape).overlay(shape.stroke(look.light ? Color.white.opacity(0.6) : .white.opacity(0.1), lineWidth: 0.75))
+            PanelBack(shape: shape).overlay(shape.stroke(look.light ? Color.white.opacity(0.6) : .white.opacity(0.1), lineWidth: 0.75))
                 .padding(!side ? .bottom : edge == .leading ? .leading : .trailing, -44)
         }
         .shadow(color: .black.opacity(look.light ? 0.16 : 0.4), radius: 30, y: -4)

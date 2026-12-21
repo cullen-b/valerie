@@ -17,6 +17,7 @@ enum Defaults {
     search_engine: "https://www.google.com/search?q=%s"
     new_tab_url: ""
     start_page: logo
+    liquid_glass: false
     tabs:
       archive_after_hours: 24
       ask_to_keep_unused_days: 90
@@ -91,6 +92,7 @@ enum Defaults {
         name: Mobile
         icon: "●"
         theme: rose
+        liquid_glass: same
         position: first
         archive_after_hours: 6
         sites:
@@ -123,6 +125,7 @@ enum Defaults {
       swipe_keeps: true
       sidebar: shown
       sidebar_side: right
+      sidebar_corner_radius: 24
       sidebar_space_name: false
       sidebar_save_button: false
       hidden_sidebar_opens: sidebar

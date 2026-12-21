@@ -45,6 +45,8 @@ public struct MobileConfig: Sendable, Equatable {
     public var spaceName = "Mobile"
     public var spaceIcon = "●"
     public var spaceTheme: ThemeRef? = .named("rose")
+    /// Nil: as in the other spaces.
+    public var spaceGlass: Bool?
     public var spacePosition = Position.first
     public var spaceArchiveAfterHours = 6.0
     public var spaceSites: [String] = []
@@ -111,6 +113,8 @@ public struct MobileConfig: Sendable, Equatable {
     public var searchOpensKeyboard = false
     public var sidebarStartsShown = true
     public var sidebarSide = Side.right
+    /// The page's corners where it meets the sidebar.
+    public var sidebarCornerRadius = 24.0
     public var sidebarSpaceName = false
     public var sidebarSaveButton = false
     /// While the sidebar is hidden, the controls at the bottom bring the sheet instead of the sidebar.
@@ -126,6 +130,7 @@ public struct AppConfig: Sendable, Equatable {
     public private(set) var searchEngine: String
     public private(set) var newTabURL: String
     public private(set) var startPage: String
+    public private(set) var liquidGlass: Bool
     public private(set) var archiveAfterHours: Double
     public private(set) var stripTracking: Bool
     public private(set) var trackingParams: [String]
@@ -166,6 +171,7 @@ public struct AppConfig: Sendable, Equatable {
         searchEngine = pick(["search_engine"]) { $0.string.flatMap { $0.contains("%s") ? $0 : nil } } ?? "https://www.google.com/search?q=%s"
         newTabURL = pick(["new_tab_url"], \.string) ?? ""
         startPage = pick(["start_page"], \.string) ?? "logo"
+        liquidGlass = pick(["liquid_glass"], \.bool) ?? false
         archiveAfterHours = max(0, pick(["tabs", "archive_after_hours"], \.double) ?? 24)
         stripTracking = pick(["privacy", "strip_tracking"], \.bool) ?? true
         trackingParams = pick(["privacy", "tracking_params"], \.strings) ?? []
@@ -206,6 +212,7 @@ public struct AppConfig: Sendable, Equatable {
         m.spaceName = pick(["mobile", "space", "name"]) { $0.string.flatMap { $0.isEmpty ? nil : $0 } } ?? m.spaceName
         m.spaceIcon = pick(["mobile", "space", "icon"], \.string) ?? m.spaceIcon
         m.spaceTheme = pick(["mobile", "space", "theme"], themeRef) ?? m.spaceTheme
+        m.spaceGlass = raw["mobile"]["space"]["liquid_glass"].bool
         m.spacePosition = pick(["mobile", "space", "position"]) { $0.string.flatMap(MobileConfig.Position.init) } ?? m.spacePosition
         m.spaceArchiveAfterHours = max(0, pick(["mobile", "space", "archive_after_hours"], \.double) ?? m.spaceArchiveAfterHours)
         m.spaceSites = pick(["mobile", "space", "sites"], \.strings) ?? []
@@ -249,6 +256,7 @@ public struct AppConfig: Sendable, Equatable {
         m.searchOpensKeyboard = pick(["mobile", "search", "keyboard_on_open"], \.bool) ?? m.searchOpensKeyboard
         m.sidebarStartsShown = pick(["mobile", "sidebar"]) { $0.string.flatMap { ["shown": true, "hidden": false][$0] } } ?? m.sidebarStartsShown
         m.sidebarSide = pick(["mobile", "sidebar_side"]) { $0.string.flatMap(MobileConfig.Side.init) } ?? m.sidebarSide
+        m.sidebarCornerRadius = min(60, max(0, pick(["mobile", "sidebar_corner_radius"], \.double) ?? m.sidebarCornerRadius))
         m.clockInSidebar = pick(["mobile", "clock_in_sidebar"], \.bool) ?? m.clockInSidebar
         m.tour = pick(["mobile", "tour"], \.bool) ?? m.tour
         mobile = m
@@ -259,6 +267,9 @@ public struct AppConfig: Sendable, Equatable {
         guard let over = spaces.first(where: { $0.name == name })?.settings, over.map != nil else { return self }
         return AppConfig(raw: raw.merging(over))
     }
+
+    /// Liquid Glass in the space of that name.
+    public func liquidGlass(in name: String) -> Bool { spaces.first { $0.name == name }?.settings["liquid_glass"].bool ?? liquidGlass }
 
     public func theme(_ ref: ThemeRef?) -> Theme {
         switch ref {

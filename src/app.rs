@@ -4334,6 +4334,7 @@ impl App {
         self.sync_extension_tabs();
         let theme = self.theme_for(self.state.active_space);
         let light = theme.mode == "light";
+        platform::set_backing_light(light);
         let bg = theme.background.first().cloned().unwrap_or_else(|| if light { "#fbfaf8".into() } else { "#16151c".into() });
         let fg = theme.foreground.clone().unwrap_or_else(|| if light { "#23201c".into() } else { "#ecebf5".into() });
         let css = format!(
@@ -4395,7 +4396,7 @@ impl App {
             "widgets": self.widgets_vm(),
             "mouse": self.config.mouse,
             "undo_close": self.config.tabs.undo_close,
-            "vibrancy": self.config.window.vibrancy,
+            "vibrancy": self.backing(),
             "toast_seconds": self.config.toast_seconds, "toast_seconds_long": self.config.toast_seconds_long,
             "chats": {
                 "enabled": self.config.chats.enabled, "open": self.chats_open, "active": self.active_chat,
@@ -7111,6 +7112,15 @@ impl App {
         });
     }
 
+    /// What's behind the sidebar: `liquid_glass` (Mac only) wins over `window.vibrancy`.
+    fn backing(&self) -> &str {
+        if self.config.liquid_glass && cfg!(target_os = "macos") {
+            "glass"
+        } else {
+            &self.config.window.vibrancy
+        }
+    }
+
     /// Window, Dock and system-wide settings that apply to the app as a whole (window.*, app.*, global_keybindings).
     fn apply_app_settings(&mut self) {
         platform::QUICK_FULLSCREEN.store(self.config.pages.quick_full_screen, std::sync::atomic::Ordering::Relaxed);
@@ -7129,7 +7139,7 @@ impl App {
         BLOCK_POPUPS.store(self.config.links.block_popups, std::sync::atomic::Ordering::Relaxed);
         crate::mcp::set_web_tools(self.config.mcp.web_tools);
         crate::mcp::set_ask_user(self.config.mcp.ask_user);
-        let print = serde_json::to_string(&(&self.config.window, &self.config.app.icon, &self.config.global_keybindings)).unwrap_or_default();
+        let print = serde_json::to_string(&(&self.config.window, self.config.liquid_glass, &self.config.app.icon, &self.config.global_keybindings)).unwrap_or_default();
         if print == self.app_print {
             return;
         }
@@ -7137,7 +7147,8 @@ impl App {
         let w = &self.config.window;
         self.window.set_always_on_top(w.always_on_top);
         platform::set_window_opacity(&self.window, if w.opacity <= 0.0 { 1.0 } else { w.opacity });
-        platform::set_vibrancy(&self.window, &self.chrome, &w.vibrancy);
+        platform::set_vibrancy(&self.window, &self.chrome, self.backing());
+        platform::set_backing_light(self.theme_for(self.state.active_space).mode == "light");
         let icon = self.app_icon_file();
         platform::set_app_icon(icon.as_deref());
         #[cfg(not(target_os = "macos"))]

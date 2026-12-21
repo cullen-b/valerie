@@ -153,7 +153,7 @@ private struct CommandBar: View {
                 }
             }
         }
-        .background { Backdrop().clipShape(shape) }
+        .background { PanelBack(shape: shape) }
         .overlay(shape.strokeBorder(look.light ? Color.white.opacity(0.7) : .white.opacity(0.12), lineWidth: 0.75).allowsHitTesting(false))
         .clipShape(shape)
         .shadow(color: .black.opacity(0.3), radius: 28, y: 10)

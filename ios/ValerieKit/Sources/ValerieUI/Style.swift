@@ -34,6 +34,8 @@ extension Theme {
 
 extension EnvironmentValues {
     @Entry var look = Theme.midnight
+    /// `liquid_glass` in the space on screen.
+    @Entry var liquid = false
 }
 
 extension Theme {
@@ -57,19 +59,68 @@ struct Backdrop: View {
     }
 }
 
-extension View {
-    /// Liquid Glass where the system has it, a thin material before that.
-    @ViewBuilder func glass(_ shape: some Shape, look: Theme) -> some View {
+/// Liquid Glass where the system has it, a thin material before that.
+private struct Glass<S: Shape>: ViewModifier {
+    var shape: S
+    var look: Theme
+    @Environment(\.liquid) private var liquid
+
+    func body(content: Content) -> some View {
+        let wash = look.light ? (liquid ? 0.34 : 0.5) : liquid ? 0.5 : 0.62
         if #available(iOS 26.0, *) {
-            glassEffect(.regular.tint(Color(look.bg1).opacity(look.light ? 0.5 : 0.62)).interactive(), in: shape)
+            content.glassEffect(.regular.tint(Color(look.bg1).opacity(wash)).interactive(), in: shape)
         } else {
-            background {
-                shape.fill(.ultraThinMaterial).overlay(shape.fill(Color(look.bg1).opacity(look.light ? 0.5 : 0.6)))
+            content.background {
+                shape.fill(.ultraThinMaterial).overlay(shape.fill(Color(look.bg1).opacity(wash)))
                     .overlay(shape.stroke(look.light ? Color.white.opacity(0.7) : .white.opacity(0.14), lineWidth: 0.75))
                     .shadow(color: .black.opacity(look.light ? 0.14 : 0.34), radius: 16, y: 6)
             }
         }
     }
+}
+
+/// Behind the tab list, the search field and the sidebar: the space's gradient, or with `liquid_glass` the page through tinted glass.
+struct PanelBack<S: Shape>: View {
+    var shape: S
+    @Environment(\.look) private var look
+    @Environment(\.liquid) private var liquid
+
+    var body: some View {
+        // More of the space's colour than in the small controls: there's text all over it.
+        let wash = Color(look.bg1).opacity(0.5)
+        if !liquid {
+            Backdrop().clipShape(shape)
+        } else if #available(iOS 26.0, *) {
+            Color.clear.glassEffect(.regular.tint(wash), in: shape).accessibilityHidden(true)
+        } else {
+            shape.fill(.ultraThinMaterial).overlay(shape.fill(wash)).accessibilityHidden(true)
+        }
+    }
+}
+
+/// The sidebar's background from the edge of the screen to the page, and past it into the page's two corners, so the page looks rounded.
+nonisolated struct SidebarShape: Shape {
+    var radius: CGFloat
+    /// The side of the screen, left or right, whatever way the language reads.
+    var onRight: Bool
+    /// How far the shape runs on past the screen on its other three sides, so that glass has no bright rim there.
+    var past: CGFloat = 0
+
+    /// How far it goes into the page: a continuous corner starts this much before the edge.
+    static func reach(_ radius: CGFloat) -> CGFloat { (radius * 1.6).rounded(.up) }
+
+    func path(in r: CGRect) -> Path {
+        guard radius > 0 else { return Path(r) }
+        let reach = min(Self.reach(radius), r.width), far = r.width + 4 * radius
+        let page = CGRect(x: onRight ? r.minX + reach - far : r.maxX - reach, y: r.minY + past, width: far, height: max(0, r.height - 2 * past))
+        return Path(r).subtracting(Path(roundedRect: page, cornerRadius: radius, style: .continuous))
+    }
+
+    var layoutDirectionBehavior: LayoutDirectionBehavior { .fixed }
+}
+
+extension View {
+    func glass(_ shape: some Shape, look: Theme) -> some View { modifier(Glass(shape: shape, look: look)) }
 
     /// A 44-point target around a smaller mark.
     func target(_ w: CGFloat = 44, _ h: CGFloat = 44) -> some View { frame(minWidth: w, minHeight: h).contentShape(Rectangle()) }

@@ -18,6 +18,12 @@ struct ConfigTests {
         #expect(c.searchEngine.contains("%s"))
     }
 
+    @Test func liquidGlassPerSpace() {
+        #expect(!AppConfig.standard.liquidGlass && AppConfig.standard.mobile.spaceGlass == nil && AppConfig.standard.mobile.sidebarCornerRadius == 24)
+        let c = AppConfig(yaml: "liquid_glass: true\nmobile: {space: {liquid_glass: false}, sidebar_corner_radius: 900}\nspaces: [{name: A}, {name: B, settings: {liquid_glass: false}}]")
+        #expect(c.liquidGlass(in: "A") && !c.liquidGlass(in: "B") && c.mobile.spaceGlass == false && c.mobile.sidebarCornerRadius == 60)
+    }
+
     @Test func syncedSettingsWinAndOddOnesAreIgnored() {
         let c = AppConfig(yaml: """
         spaces: [{"name":"Home","icon":"⌂","theme":{"mode":"light","background":["#e8e8e8","#d6d6d6"],"accent":"#6b6b6b","foreground":"#1f1f1f"},

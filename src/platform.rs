@@ -2642,13 +2642,22 @@ mod mac {
         static EFFECT: std::cell::Cell<*mut AnyObject> = const { std::cell::Cell::new(std::ptr::null_mut()) };
     }
 
-    /// Frosted glass behind the sidebar view (`material`: 0 = none). The sidebar's webview stops drawing its own
-    /// background so the glass shows through wherever its page is see-through.
-    pub fn set_vibrancy(window: &tao::window::Window, sidebar: &WebView, material: isize) {
+    /// Frosted glass behind the sidebar view (`material`: 0 = none), or Liquid Glass where macOS has it (`glass`).
+    /// The sidebar's webview stops drawing its own background so the glass shows through wherever its page is see-through.
+    pub fn set_vibrancy(window: &tao::window::Window, sidebar: &WebView, material: isize, glass: bool) {
         use objc2::class;
         use tao::platform::macos::WindowExtMacOS;
         let content = window.ns_view() as *mut AnyObject;
+        let glass = if glass { objc2::runtime::AnyClass::get(c"NSGlassEffectView") } else { None };
         unsafe {
+            // Liquid Glass only shows the desktop through a window that isn't solid itself.
+            let win = window.ns_window() as *mut AnyObject;
+            let color: *mut AnyObject = if glass.is_some() { msg_send![class!(NSColor), clearColor] } else { msg_send![class!(NSColor), windowBackgroundColor] };
+            let solid: bool = msg_send![win, isOpaque];
+            if solid == glass.is_some() {
+                let _: () = msg_send![win, setOpaque: glass.is_none()];
+                let _: () = msg_send![win, setBackgroundColor: color];
+            }
             let old = EFFECT.with(|e| e.replace(std::ptr::null_mut()));
             if !old.is_null() {
                 let _: () = msg_send![old, removeFromSuperview];
@@ -2660,14 +2669,34 @@ mod mac {
                 return;
             }
             let frame: objc2_foundation::NSRect = msg_send![content, bounds];
-            let v: *mut AnyObject = msg_send![class!(NSVisualEffectView), alloc];
+            let v: *mut AnyObject = msg_send![glass.unwrap_or(class!(NSVisualEffectView)), alloc];
             let v: *mut AnyObject = msg_send![v, initWithFrame: frame];
-            let _: () = msg_send![v, setMaterial: material];
-            let _: () = msg_send![v, setBlendingMode: 0isize]; // behind the window
-            let _: () = msg_send![v, setState: 1isize]; // always active
+            if glass.is_some() {
+                let _: () = msg_send![v, setCornerRadius: 0f64]; // the window rounds its own corners
+            } else {
+                let _: () = msg_send![v, setMaterial: material];
+                let _: () = msg_send![v, setBlendingMode: 0isize]; // behind the window
+                let _: () = msg_send![v, setState: 1isize]; // always active
+            }
             let _: () = msg_send![v, setAutoresizingMask: 18usize]; // width and height follow the window
             let _: () = msg_send![content, addSubview: v, positioned: -1isize, relativeTo: std::ptr::null_mut::<AnyObject>()];
             EFFECT.with(|e| e.set(v));
+        }
+    }
+
+    /// The glass follows the space's theme, not the Mac's light or dark mode: a light theme's dark words need light glass.
+    pub fn set_backing_light(light: bool) {
+        let v = EFFECT.with(|e| e.get());
+        if v.is_null() {
+            return;
+        }
+        unsafe {
+            let name = objc2_foundation::NSString::from_str(if light { "NSAppearanceNameAqua" } else { "NSAppearanceNameDarkAqua" });
+            let look: *mut AnyObject = msg_send![objc2::class!(NSAppearance), appearanceNamed: &*name];
+            let now: *mut AnyObject = msg_send![v, appearance];
+            if now != look {
+                let _: () = msg_send![v, setAppearance: look];
+            }
         }
     }
 
@@ -3056,18 +3085,26 @@ pub fn set_window_opacity(window: &tao::window::Window, alpha: f64) {
     let _ = (window, alpha);
 }
 
-/// Frosted glass behind the sidebar (window.vibrancy): "none" | "sidebar" | "window".
+/// What's behind the sidebar (window.vibrancy, liquid_glass): "none" | "sidebar" | "window" | "glass".
 pub fn set_vibrancy(window: &tao::window::Window, sidebar: &WebView, kind: &str) {
     // NSVisualEffectMaterial: sidebar = 7, under-window background = 21.
     let material = match kind {
-        "sidebar" => 7,
+        "sidebar" | "glass" => 7,
         "window" => 21,
         _ => 0,
     };
     #[cfg(target_os = "macos")]
-    mac::set_vibrancy(window, sidebar, material);
+    mac::set_vibrancy(window, sidebar, material, kind == "glass");
     #[cfg(not(target_os = "macos"))]
     let _ = (window, sidebar, material);
+}
+
+/// Whether what's behind the sidebar (`set_vibrancy`) is light, like the space's theme.
+pub fn set_backing_light(light: bool) {
+    #[cfg(target_os = "macos")]
+    mac::set_backing_light(light);
+    #[cfg(not(target_os = "macos"))]
+    let _ = light;
 }
 
 /// Valerie's Dock icon from a picture file (None = the usual icon).

@@ -26,6 +26,8 @@ body::before { /* soft accent glow */
 .bgfade { position: fixed; inset: 0; pointer-events: none; }
 /* window.vibrancy: the desktop shows through, frosted, behind a lighter wash of the theme */
 html.vibrant body { background: linear-gradient(160deg, color-mix(in srgb, var(--bg1) 58%, transparent), color-mix(in srgb, var(--bg2) 58%, transparent)); }
+/* liquid_glass: a lighter wash, so the glass shows */
+html.glass body { background: linear-gradient(160deg, color-mix(in srgb, var(--bg1) 42%, transparent), color-mix(in srgb, var(--bg2) 42%, transparent)); }
 html.vibrant { background: transparent; }
 #sidebar { position: fixed; top: 0; bottom: 0; width: var(--sw); display: flex; flex-direction: column; padding: 0 8px 8px; transition: opacity .12s, box-shadow .15s; }
 #sidebar.hidden { opacity: 0; transition: opacity .15s .2s; }
@@ -1748,6 +1750,7 @@ function render(state) {
   folderSeen = folderNow; folderNow = new Map();
   applyTheme(S.theme);
   document.documentElement.classList.toggle("vibrant", !!S.vibrancy && S.vibrancy !== "none");
+  document.documentElement.classList.toggle("glass", S.vibrancy === "glass");
   const root = document.documentElement, b = document.body;
   const pinCols = Math.max(1, Math.min(12, +S.sidebar.pinned_columns || 4));
   const pinH = Math.max(20, +S.sidebar.pinned_tile_height || 46);

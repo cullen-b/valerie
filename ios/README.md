@@ -245,6 +245,9 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   list there: while it's hidden, a swipe up on the bar or a tap on the tab count brings it. `mobile.hidden_sidebar_opens: sheet`
   brings the phone's sheet instead. The sidebar doesn't say the space's name (`mobile.sidebar_space_name`) and has no save button
   (`mobile.sidebar_save_button`): hold the address to save the page, or swipe its tab to the right.
+  The page's corners are round where it meets the sidebar, as on a computer (`mobile.sidebar_corner_radius`, 0 for square).
+- **Liquid Glass** (`liquid_glass`, off by default; `settings: { liquid_glass: true }` in one space, `mobile.space.liquid_glass` for the
+  Mobile space) lets the page show through the tab list, the search field, the sidebar and, more than usual, the bar.
 - **The tab list on a phone** is a sheet from the bottom, on a closed iPhone Duo too, where it stands next to the strip
   (`mobile.tab_list_from: side` brings it from the strip's side instead).
 - **Above the open tabs is only a line.** Hold it, or New Tab, to close all of today's tabs. `mobile.today_labels` brings back

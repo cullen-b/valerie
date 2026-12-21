@@ -3,7 +3,7 @@
 the phone and the desktop can't drift apart. `--check` only says whether the file is up to date."""
 import pathlib, re, sys
 
-KEYS = ["search_engine", "new_tab_url", "start_page", "tabs", "privacy", "profiles", "spaces", "routes", "content_blocking",
+KEYS = ["search_engine", "new_tab_url", "start_page", "liquid_glass", "tabs", "privacy", "profiles", "spaces", "routes", "content_blocking",
         "sync", "mobile", "themes", "keybindings"]
 repo = pathlib.Path(__file__).resolve().parents[2]
 out = repo / "ios/ValerieKit/Sources/ValerieCore/Defaults.swift"

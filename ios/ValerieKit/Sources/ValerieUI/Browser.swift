@@ -162,6 +162,16 @@ import WebKit
         return p == Double(i) ? theme(at: i) : theme(at: i).mixed(with: theme(at: i + 1), p - Double(i))
     }
 
+    /// Liquid Glass in the space on screen; during a swipe, in the nearer one.
+    var liquid: Bool {
+        let i = min(max(Int((between ?? Double(state.activeSpace)).rounded()), 0), state.spaces.count - 1), s = state.spaces[i]
+        return switch s.kind {
+        case .mobile: config.mobile.spaceGlass ?? config.liquidGlass
+        case .private: config.liquidGlass
+        case .shared: config.liquidGlass(in: s.name)
+        }
+    }
+
     /// The tabs on screen: the active one, with its split partner when there's room for two.
     var visible: [TabID] {
         guard let id = activeTab else { return [] }

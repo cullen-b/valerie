@@ -198,6 +198,12 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["sideways", "up_down"].contains(&c.mobile.strip_space_swipe.as_str()) {
                 problems.push(format!("mobile: strip_space_swipe is {:?}; use sideways or up_down", c.mobile.strip_space_swipe));
             }
+            if c.mobile.space.liquid_glass.as_bool().is_none() && c.mobile.space.liquid_glass.as_str() != Some("same") {
+                problems.push("mobile: space.liquid_glass has to be same, true or false".into());
+            }
+            if !(0.0..=60.0).contains(&c.mobile.sidebar_corner_radius) {
+                problems.push(format!("mobile: sidebar_corner_radius is {}; use points from 0 to 60", c.mobile.sidebar_corner_radius));
+            }
             if !["right", "left"].contains(&c.mobile.sidebar_side.as_str()) {
                 problems.push(format!("mobile: sidebar_side is {:?}; use right or left", c.mobile.sidebar_side));
             }

@@ -28,6 +28,7 @@ public struct RootView: View {
         .overlay { if !browser.device.welcomed { Welcome().transition(.opacity) } }
         .environment(browser)
         .environment(\.look, look)
+        .environment(\.liquid, browser.liquid)
         .environment(\.colorScheme, look.scheme)
         .tint(look.tint)
         // Only the clock and the battery follow this: they can stand on the page.
@@ -212,6 +213,7 @@ private struct Stage: View {
     @Binding var clockHidden: Bool
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
+    @Environment(\.liquid) private var liquid
     @Environment(\.layoutDirection) private var direction
 
     /// What the window looks like apart from its size: only a change of this moves things by itself.
@@ -235,6 +237,10 @@ private struct Stage: View {
         let scheme = clockScheme(l)
         ZStack(alignment: .topLeading) {
             Backdrop()
+            if liquid, l.sidebarShows, let page = browser.activePage, page.problem == nil {
+                // The page ends at the sidebar, so its colour goes on under the glass.
+                Color(page.tone).opacity(0.35).allowsHitTesting(false).accessibilityHidden(true)
+            }
             PageStage(layout: l).tourSpot(.page)
                 .placed(l.page, in: size)
             ClockBand(height: l.inset.top, plain: l.sidebarShows && scheme != nil && scheme != browser.activePage?.scheme)
@@ -247,9 +253,21 @@ private struct Stage: View {
                 PageEdge(page: shown.last).placed(after, in: size).accessibilityHidden(true)
             }
             if let s = l.shade, s.width > 0, l.sidebarShows {
-                // The window's own background again, over the page the sidebar slides in on.
-                Backdrop().mask(alignment: .topLeading) { Color.black.placed(s, in: size) }.allowsHitTesting(false)
-                if l.corners == .none {
+                // Over the page the sidebar slides in on, and into its corners.
+                let radius = l.corners == .none ? min(browser.config.mobile.sidebarCornerRadius, s.width) : 0, reach = SidebarShape.reach(radius)
+                let shape = SidebarShape(radius: radius, onRight: (l.sidebarEdge == .trailing) == (direction == .leftToRight))
+                let place = CGRect(x: l.sidebarEdge == .leading ? s.minX : s.minX - reach, y: s.minY, width: s.width + reach, height: s.height)
+                if liquid {
+                    let past: CGFloat = 40
+                    PanelBack(shape: SidebarShape(radius: radius, onRight: shape.onRight, past: past)).frame(width: place.width + past, height: place.height + 2 * past)
+                        .modifier(Slide(x: l.sidebarEdge == .leading ? -past : 0)).offset(y: -past)
+                        .frame(width: place.width, height: place.height, alignment: .topLeading)
+                        .placed(place, in: size).allowsHitTesting(false)
+                } else {
+                    // The window's own background again.
+                    Backdrop().mask(alignment: .topLeading) { shape.placed(place, in: size) }.allowsHitTesting(false)
+                }
+                if l.corners == .none, radius == 0 {
                     Rectangle().fill(look.line).placed(CGRect(x: l.sidebarEdge == .leading ? s.maxX - 0.5 : s.minX, y: 0, width: 0.5, height: size.height), in: size)
                         .allowsHitTesting(false)
                 }

@@ -579,6 +579,32 @@ import XCTest
         until("the setting doesn’t bring the sheet back") { self.sheetOpen && !self.sidebarShown }
     }
 
+    /// The curve where the page meets the sidebar, and Liquid Glass: pictures to look at.
+    func testSidebarCurveAndGlass() throws {
+        for (name, page) in [("curve", linkPage), ("glass", coverPage), ("glass-white", linkPage)] {
+            try launch(name, synced: false, open: [page], settings: "mobile: {sidebar: shown}\nliquid_glass: \(name != "curve")\nspaces: [{name: Personal, theme: rose}, {name: Work, theme: sand}]")
+            settle(2.5)
+            if toggle.exists {
+                if !sidebarShown { toggle.tap(); settle() }
+                check(sidebarShown, "no sidebar")
+                shot("\(name)-sidebar")
+                app.buttons["Work"].firstMatch.tap()
+                settle(1.5)
+                shot("\(name)-sidebar-light")
+            } else {
+                shot("\(name)-bar")
+                openTabs()
+                settle(0.8)
+                shot("\(name)-sheet")
+                app.buttons["close-tabs"].firstMatch.at(0.3, 0.1).tap()
+                settle()
+                app.buttons["search"].firstMatch.tap()
+                settle(1.2)
+                shot("\(name)-search")
+            }
+        }
+    }
+
     /// A closed iPhone Duo: the list comes up from the bottom, next to the controls.
     func testSheetBesideTheStrip() throws {
         try launch("beside-strip", open: tabs)
