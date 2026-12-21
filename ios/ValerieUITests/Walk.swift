@@ -33,7 +33,7 @@ import XCTest
         // The sidebar, and the controls in an iPhone Duo's strip: off unless somebody turns them on.
         var settings = settings
         if atTheSide {
-            let on = "mobile: {sidebar: shown, bar: {position: auto}"
+            let on = "mobile: {sidebar: shown, bar: {position: auto}, unfolded_sideways: as_upright"
             func added(_ own: String) -> String { own.contains("mobile: {") ? own.replacingOccurrences(of: "mobile: {", with: on + ", ") : own + "\n" + on + "}\n" }
             if synced, let demo = env["SYNC"] {
                 // Settings that sync win over the phone's own, so these go into a copy of the demo folder.
@@ -93,17 +93,18 @@ import XCTest
         // The window's size can come later than the picture.
         for _ in 0..<20 where env["DEVICE"]?.hasPrefix("closed") == true || env["DEVICE"]?.hasPrefix("open") == true {
             let s = app.windows.firstMatch.frame
-            if (s.width > s.height) == (pose != "portrait") { break }
+            let sideways = (pose == "portrait") == (env["DEVICE"]?.hasPrefix("open") == true)
+            if (s.width > s.height) == sideways { break }
             settle(0.3)
         }
         settle(2.5)
     }
 
-    /// An open iPhone Duo starts sideways, where its list shows only a few tabs.
+    /// An open iPhone Duo starts sideways, where its list shows only a few tabs. That's its "portrait": as when it's closed and upright.
     func stand(wide: Bool) {
         guard env["DEVICE"]?.hasPrefix("open") == true else { return }
         let s = app.windows.firstMatch.frame
-        if (s.width > s.height) != wide { turn(wide ? "landscape-left" : "portrait") }
+        if (s.width > s.height) != wide { turn(wide ? "portrait" : "landscape-left") }
     }
 
     func wait(_ e: XCUIElement, _ seconds: Double = 20, file: StaticString = #filePath, line: UInt = #line) {

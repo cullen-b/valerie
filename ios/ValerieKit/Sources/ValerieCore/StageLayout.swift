@@ -41,6 +41,8 @@ public struct StageLayout: Equatable, Sendable {
         /// Where the system keeps the clock and its marks in the top row of an open iPhone Duo, across the whole row when it
         /// doesn't say. Nil: they're somewhere else, or it's another device.
         public var clock: CGRect?
+        /// Folded: the page goes on under the clock and the camera at the side, which float over it.
+        public var underClock = false
 
         public init(size: CGSize, safe: Insets = Insets(), regular: Bool = false, sidebar: CGFloat = 0, sliding: Bool = false, barEdge: Edge = .bottom, fold: CGRect? = nil,
                     covered: [CGRect] = [], strip: CGRect? = nil, beside: Bool = false, edgeToEdge: Bool = true, sidebarEdge: Edge = .trailing) {
@@ -73,6 +75,11 @@ public struct StageLayout: Equatable, Sendable {
     /// What the sheet and the messages at the bottom leave free at the sides: the clock, the camera, controls that stand there, and
     /// the far half of a device that's half open like a book.
     public private(set) var sides = Insets()
+    /// The same for the sheet: with the clock over the page, it ends below the clock, or beside it in a low window.
+    public private(set) var sheet = Insets()
+    /// The page has the whole screen, and the clock and the camera float over this part of it, on glass that the system draws.
+    public private(set) var underClock = false
+    public private(set) var clockPlate: CGRect?
     /// How far past the controls at the side a swipe still counts: to the page on one side, to the edge of the screen on the other.
     public private(set) var reach = Insets()
     /// How many of back, forward and reload stand in the clock's row: all three, the first two, or none. Nil: they share no row with it.
@@ -99,7 +106,7 @@ public struct StageLayout: Equatable, Sendable {
     public static func == (a: Self, b: Self) -> Bool {
         a.page == b.page && a.corners == b.corners && a.inset == b.inset && a.sidebar == b.sidebar && a.sidebarShows == b.sidebarShows && a.sidebarEdge == b.sidebarEdge
             && a.shade == b.shade && a.toggle == b.toggle && a.handle == b.handle && a.bar == b.bar && a.barEdge == b.barEdge && a.strip == b.strip && a.sides == b.sides && a.covered == b.covered
-            && a.besideClock == b.besideClock && a.clockTakes == b.clockTakes
+            && a.besideClock == b.besideClock && a.clockTakes == b.clockTakes && a.sheet == b.sheet && a.underClock == b.underClock && a.clockPlate == b.clockPlate
     }
 
     public init(_ w: Window) {
@@ -137,6 +144,19 @@ public struct StageLayout: Equatable, Sendable {
             reach = Insets(leading: leading ? b.minX : max(0, b.minX - (size.width - strip)), trailing: leading ? max(0, strip - b.maxX) : size.width - b.maxX)
         }
 
+        sheet = Insets(leading: left, trailing: size.width - right)
+        if w.underClock, full, !w.regular, w.barEdge == .bottom, left > 0 || right < size.width {
+            underClock = true
+            var around = w.covered.filter { $0.midX < left || $0.midX > right }.reduce(CGRect.null) { $0.union($1) }
+            // The system doesn't always say what it covers, but it always says that bars start below that.
+            if around.isNull, let s = w.strip, s.minY > 80 { around = CGRect(x: s.midX - 18.5, y: 25, width: 37, height: s.minY - 48) }
+            if !around.isNull {
+                let plate = around.insetBy(dx: -gap, dy: -gap).intersection(CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4))
+                clockPlate = plate
+                if size.height > size.width { sheet = Insets(top: plate.maxY + gap) }
+            }
+            (left, right) = (0, size.width)
+        }
         sides = Insets(leading: left, trailing: size.width - right)
 
         corners = full ? .none : w.regular || w.barEdge != .bottom ? .all : .top
@@ -212,6 +232,7 @@ public struct StageLayout: Equatable, Sendable {
         if w.regular, let fold = w.fold, fold.height >= fold.width {
             if sidebarEdge == .leading { right = min(right, fold.minX) } else { left = max(left, fold.maxX) }
             sides = Insets(leading: left, trailing: size.width - right)
+            sheet = sides
         }
         // Centred, and clear of the sidebar button in its corner.
         let side = toggle == nil ? 20 : thick + 2 * gap

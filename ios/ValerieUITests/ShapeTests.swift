@@ -10,8 +10,8 @@ import XCTest
     /// An iPhone Duo's controls stand at the side.
     private var strip: Bool { bar.exists && bar.frame.height > bar.frame.width }
 
-    /// What the clock and the camera at a closed iPhone Duo's side take.
-    private var clockSide: CGFloat { env["DEVICE"]?.hasPrefix("closed") == true ? 84 : 0 }
+    private var folded: Bool { env["DEVICE"]?.hasPrefix("closed") == true }
+    private var unfolded: Bool { env["DEVICE"]?.hasPrefix("open") == true }
 
     private func start(_ profile: String, open: [String]? = nil, settings: String? = nil) throws {
         try launch(profile, open: open ?? tabs, settings: settings)
@@ -422,13 +422,12 @@ import XCTest
         XCTAssertEqual(web.frame.width, window.width, accuracy: 1)
         XCTAssertEqual(web.frame.height, window.height, accuracy: 1)
         let text = app.webViews.staticTexts.allElementsBoundByIndex.map(\.frame).reduce(CGRect.null) { $0.union($1) }
-        check(text.minX >= 8 && text.maxX <= window.width - (strip || clockSide > 0 ? 80 : 8), "what you read isn’t clear of the sides: \(text)")
+        check(text.minX >= 8 && text.maxX <= window.width - (strip ? 80 : 8), "what you read isn’t clear of the sides: \(text)")
         shot("fill")
         if strip {
             check(bar.frame.minX > window.width - 90 && bar.frame.maxX <= window.width && bar.frame.minY > 60, "the controls aren’t in the Duo’s strip: \(bar.frame)")
         } else {
-            // On a closed iPhone Duo, in the middle of what the clock at the side leaves.
-            XCTAssertEqual(bar.frame.midX, (window.width - clockSide) / 2, accuracy: 1)
+            XCTAssertEqual(bar.frame.midX, window.width / 2, accuracy: 1)
             check(bar.frame.maxY < window.height - 8 && bar.frame.minY > window.height - 110, "the bar isn’t at the bottom: \(bar.frame)")
         }
     }
@@ -441,7 +440,7 @@ import XCTest
         settle(1.5)
         if toggle.exists, sidebarShown { toggle.tap(); settle(1.5) }
         shot("room")
-        let right = strip ? bar.frame.minX : window.maxX - clockSide, w = wide.frame
+        let right = strip ? bar.frame.minX : window.maxX, w = wide.frame
         check(w.minX < 1 && w.maxX <= right + 1 && w.maxX >= right - 12, "the page is \(w.minX) to \(w.maxX) wide, the controls start at \(right)")
         check(w.minY < 90, "the page starts at \(w.minY)")
         let low = strip ? window.maxY : bar.frame.minY
@@ -560,12 +559,13 @@ import XCTest
         var seen: [CGSize] = []
         for pose in ["landscape-left", "portrait"] {
             turn(pose)
-            // Turned this way, a closed iPhone Duo has its clock at the left.
-            let w = window, free = CGRect(x: w.width > w.height ? clockSide : 0, y: 0, width: w.width - clockSide, height: w.height), name = w.width > w.height ? "wide" : "upright"
-            guard !seen.contains(w.size) else { continue }
+            // Turned this way, a closed iPhone Duo has its clock at the left, and the low sheet comes up beside it.
+            let w = window, clock: CGFloat = folded && w.width > w.height ? 84 : 0, free = CGRect(x: clock, y: 0, width: w.width - clock, height: w.height), name = w.width > w.height ? "wide" : "upright"
+            // An open one has its own layout then: testUnfoldedSideways.
+            guard !seen.contains(w.size), !(unfolded && w.width > w.height) else { continue }
             seen.append(w.size)
             check(!toggle.exists && !app.otherElements["sidebar"].exists, "\(name): there is a sidebar")
-            check(bar.exists && !strip && bar.frame.minY > w.height - 110 && free.contains(bar.frame), "\(name): the bar isn’t at the bottom, clear of the clock: \(bar.frame)")
+            check(bar.exists && !strip && bar.frame.minY > w.height - 110 && abs(bar.frame.midX - w.midX) < 1, "\(name): the bar isn’t in the middle at the bottom: \(bar.frame)")
             shot("everywhere-\(name)")
             let b = bar.middle
             drag(b, b.withOffset(CGVector(dx: 0, dy: -40)), speed: 200, hold: 0.5)
@@ -578,8 +578,8 @@ import XCTest
             let sheet = app.descendants(matching: .any)["sheet"].firstMatch
             shot("everywhere-\(name)-tabs")
             print("EVERYWHERE \(name) window \(w) bar \(bar.frame) sheet \(sheet.frame)")
-            check(sheet.frame.minY > 60 && sheet.frame.maxY >= w.height - 1 && sheet.frame.minX >= free.minX - 1 && sheet.frame.maxX <= free.maxX + 1, "\(name): the sheet isn’t at the bottom, clear of the clock: \(sheet.frame)")
-            XCTAssertEqual(sheet.frame.midX, free.midX, accuracy: 1, "\(name): the sheet isn’t over the bar")
+            check(sheet.frame.minY > (folded && clock == 0 ? 150 : 60) && sheet.frame.maxY >= w.height - 1 && sheet.frame.minX >= free.minX - 1 && sheet.frame.maxX <= free.maxX + 1, "\(name): the sheet isn’t at the bottom, clear of the clock: \(sheet.frame)")
+            XCTAssertEqual(sheet.frame.midX, free.midX, accuracy: 1, "\(name): the sheet isn’t in the middle")
             for b in [sheet.buttons["Settings"], sheet.buttons["New tab"]] { check(b.exists && sheet.frame.contains(b.frame), "\(name): not in the sheet: \(b)") }
             app.buttons["close-tabs"].firstMatch.at(0.3, 0.1).tap()
             until("\(name): a tap above the tabs didn’t put them away") { !self.sheetOpen }
@@ -596,6 +596,98 @@ import XCTest
             app.buttons["close-tabs"].firstMatch.at(0.3, 0.1).tap()
             settle()
         }
+    }
+
+    /// A closed iPhone Duo: pages have the whole screen, also under the clock, which goes while you scroll down.
+    func testFoldedFullScreen() throws {
+        guard folded else { throw XCTSkip("only a closed iPhone Duo") }
+        try launch("folded", open: [coverPage])
+        let web = app.webViews.firstMatch, wide = app.webViews.buttons["Wide"]
+        wait(wide, 40)
+        settle(1.5)
+        shot("folded")
+        XCTAssertEqual(web.frame.size, window.size)
+        check(wide.frame.minX < 1 && wide.frame.maxX > window.width - 1 && wide.frame.minY < 1, "the page doesn’t have the whole screen: \(wide.frame)")
+        let at = bar.frame.minY
+        web.swipeUp()
+        settle(1.5)
+        shot("folded-scrolled")
+        check(!bar.isHittable || bar.frame.minY > at + 40, "the bar stayed")
+        web.swipeDown(velocity: .slow)
+        settle(1.5)
+        openTabs()
+        let sheet = app.descendants(matching: .any)["sheet"].firstMatch
+        shot("folded-tabs")
+        check(sheet.frame.minY > 150 && sheet.frame.width > window.width - 1, "the sheet isn’t below the clock: \(sheet.frame)")
+        try launch("folded-light", synced: false, open: [linkPage])
+        wait(app.webViews.links.firstMatch, 40)
+        settle(1.5)
+        shot("folded-light")
+        // The clock's time is only there to see, so its plate says whether it's gone.
+        let button = "data:text/html," + "<meta name=viewport content='width=device-width'><body style='margin:0;font:28px system-ui;background:#fff'><button onclick='this.remove();document.title=1;document.body.append(\"Tapped\")' style='position:fixed;top:84px;right:12px;width:48px;height:48px'>=</button><p style='padding:200px 24px'>A page with a menu".addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        for hides in [true, false] {
+            try launch("folded-button-\(hides)", synced: false, open: [button], settings: "mobile: {clock_hides_for_buttons: \(hides)}")
+            wait(app.webViews.buttons.firstMatch, 40)
+            settle(3)
+            shot("folded-button-\(hides ? "hides" : "stays")")
+            // The clock keeps the taps on it for itself.
+            guard hides else { continue }
+            app.webViews.buttons.firstMatch.tap()
+            until("the button under the clock can’t be tapped") { self.app.webViews.staticTexts["Tapped"].exists }
+            settle(5)
+            shot("folded-button-gone")
+        }
+        try launch("folded-start", space: nil)
+        settle(2)
+        shot("folded-start")
+        try launch("folded-off", synced: false, open: [coverPage], settings: "mobile: {folded_full_screen: false}")
+        wait(wide, 40)
+        settle(1.5)
+        shot("folded-off")
+        XCTAssertEqual(wide.frame.maxX, window.width - 84, accuracy: 1, "the setting doesn’t keep the strip free")
+    }
+
+    /// An open iPhone Duo held sideways: the controls at the side, a sidebar that a swipe brings and puts away, and pages at full height.
+    /// Upright it has the bar at the bottom.
+    func testUnfoldedSideways() throws {
+        guard unfolded else { throw XCTSkip("only an open iPhone Duo") }
+        try launch("unfolded", open: [coverPage])
+        stand(wide: true)
+        let web = app.webViews.firstMatch, wide = app.webViews.buttons["Wide"]
+        wait(wide, 40)
+        settle(1.5)
+        shot("unfolded")
+        check(strip && bar.frame.minX > window.width - 85 && toggle.exists && !sidebarShown, "the controls aren’t at the side, or the sidebar is out: \(bar.frame)")
+        XCTAssertEqual(web.frame.size, window.size)
+        check(wide.frame.minY < 1, "a band above the page: \(wide.frame)")
+        let y = window.height * 0.6
+        // From the controls, from the spaces' icons, and from the page's own edge.
+        for (name, x, y) in [("controls", bar.frame.midX, bar.buttons["search"].frame.midY), ("icons", bar.frame.midX, stripSpaces.frame.midY), ("page", window.width - 92, y)] {
+            drag(point(x, y), point(x - 200, y), speed: 700, hold: 0.1)
+            until("\(name): a swipe didn’t bring the sidebar") { self.sidebarShown }
+            settle()
+            if name == "controls" {
+                shot("unfolded-sidebar")
+                let s = app.otherElements["sidebar"].frame
+                check(s.minX >= web.frame.maxX - 2 && wide.frame.minY < 1 && web.frame.height == window.height, "the sidebar isn’t beside the page: \(s), \(web.frame)")
+            }
+            let edge = web.frame.maxX - 4
+            drag(point(edge, y), point(edge + 200, y), speed: 700, hold: 0.1)
+            until("\(name): a swipe didn’t put the sidebar away") { !self.sidebarShown }
+            settle()
+        }
+        let space = currentSpace
+        drag(point(bar.frame.midX, stripSpaces.frame.midY), point(bar.frame.midX, stripSpaces.frame.midY - 130), speed: 900, hold: 0)
+        until("up on the controls didn’t change space") { self.currentSpace != space }
+        settle()
+        stand(wide: false)
+        shot("unfolded-upright")
+        check(!toggle.exists && !strip && bar.frame.minY > window.height - 110, "upright, the bar isn’t at the bottom: \(bar.frame)")
+        stand(wide: true)
+        check(strip && toggle.exists, "turned back, the controls aren’t at the side: \(bar.frame)")
+        try launch("unfolded-off", synced: false, open: [linkPage], settings: "mobile: {unfolded_sideways: as_upright}")
+        settle(2)
+        check(!toggle.exists && !strip && bar.frame.minY > window.height - 110, "the setting doesn’t bring the bar back: \(bar.frame)")
     }
 
     /// With room for the sidebar, it's the only tab list: a swipe up on the bar and the tab count bring it too.
@@ -830,7 +922,9 @@ import XCTest
         try launch("clock-scroll", open: ["data:text/html," + ("<meta name=viewport content='width=device-width'><body style='font:28px system-ui;padding:24px'>" + String(repeating: "<p>Words to read.</p>", count: 120)).addingPercentEncoding(withAllowedCharacters: .alphanumerics)!])
         let web = app.webViews.firstMatch
         wait(web.staticTexts.firstMatch, 40)
-        guard env["DEVICE"]?.hasPrefix("open") == true else { throw XCTSkip("only an open iPhone Duo") }
+        guard folded || unfolded else { throw XCTSkip("only an iPhone Duo") }
+        stand(wide: false)
+        addTeardownBlock { @MainActor in self.stand(wide: true) }
         settle(1.5)
         let at = bar.frame.minY
         web.swipeUp()

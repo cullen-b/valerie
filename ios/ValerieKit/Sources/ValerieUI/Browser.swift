@@ -76,6 +76,8 @@ import WebKit
     @ObservationIgnored var spaceMoves = 0
     /// Set by the layout: whether two pages fit side by side.
     var canSplit = false
+    /// An open iPhone Duo held sideways, with its controls in the strip at the side: that brings a sidebar too.
+    var controlsAtSide = false
 
     @ObservationIgnored let store: Store
     @ObservationIgnored let engine = Engine()
@@ -181,9 +183,9 @@ import WebKit
         return canSplit ? state.split(containing: id) ?? [id] : [id]
     }
 
-    var sidebarShown: Bool { config.mobile.sidebar != .never && (device.sidebar[shape] ?? (config.mobile.sidebar == .shown)) }
+    var sidebarShown: Bool { (config.mobile.sidebar != .never || controlsAtSide) && (device.sidebar[shape] ?? (config.mobile.sidebar == .shown)) }
     /// There's room for a sidebar and you want one.
-    var hasSidebar: Bool { canSplit && config.mobile.sidebar != .never }
+    var hasSidebar: Bool { canSplit && (config.mobile.sidebar != .never || controlsAtSide) }
 
     /// Every tab of the space in the order you see them.
     var listed: [TabID] {

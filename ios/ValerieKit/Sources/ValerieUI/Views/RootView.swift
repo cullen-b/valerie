@@ -19,7 +19,7 @@ public struct RootView: View {
             // Built after the first run, so that nothing behind it can be reached, by VoiceOver either.
             if browser.device.welcomed { Stage(window: window, clock: $clock, clockHidden: $clockHidden).transition(.identity) } else { Color.clear }
         }
-        .modifier(ClockPlace(mobile: browser.config.mobile)).statusBarHidden(clockHidden)
+        .modifier(ClockPlace(mobile: browser.config.mobile, wide: browser.shape == "wide")).statusBarHidden(clockHidden)
         .ignoresSafeArea(.keyboard)
         .background { OtherKeys() }
         .background { SecondTap(browser: browser).allowsHitTesting(false).accessibilityHidden(true) }
@@ -83,14 +83,16 @@ enum LaunchClock {
 }
 
 /// On an open iPhone Duo, asks for the clock in the window's top row instead of in a strip of its own, so a page has the whole width.
-/// Other devices ignore this, and a closed Duo would only lose room at the top.
+/// Held sideways it keeps the strip, for Valerie's controls, and the page gets the whole height. Other devices ignore this, and a closed Duo
+/// would only lose room at the top.
 private struct ClockPlace: ViewModifier {
     var mobile: MobileConfig
+    var wide: Bool
     @Environment(\.horizontalSizeClass) private var width
 
     func body(content: Content) -> some View {
         if #available(iOS 27.1, *) {
-            content.toolbarVerticalBehavior(width == .regular && mobile.clockInSidebar && (mobile.sidebar == .never || mobile.sidebarSide == .right) && mobile.bar != .beside ? .disabled : .automatic)
+            content.toolbarVerticalBehavior(width == .regular && mobile.clockInSidebar && (mobile.sidebar == .never || mobile.sidebarSide == .right) && mobile.bar != .beside && !(wide && mobile.unfoldedAtTheSide) ? .disabled : .automatic)
         } else {
             content
         }
@@ -212,6 +214,9 @@ private struct Stage: View {
     var window: StageLayout.Window
     @Binding var clock: ColorScheme?
     @Binding var clockHidden: Bool
+    /// The folded clock's place while it shows, in a window of that size: hidden, it has none, and a page may have a button there.
+    @State private var clockSpot: (plate: CGRect, size: CGSize)?
+    @State private var buttonUnderClock = false
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @Environment(\.liquid) private var liquid
@@ -224,19 +229,28 @@ private struct Stage: View {
     }
 
     var body: some View {
+        var atSide = false
         let window = {
             var w = window
             w.sidebar = browser.sidebarPull ?? (browser.sidebarShown ? 1 : 0)
             (w.sliding, w.pulledByBar) = (browser.sidebarPull != nil, browser.barPulls)
             let m = browser.config.mobile
-            if m.bar == .bottom { w.barEdge = .bottom }
-            w.hasSidebar = m.sidebar != .never
+            // Only an iPhone Duo has its own bars at the side: open, or closed.
+            let duo = w.barEdge != .bottom
+            atSide = duo && w.regular && w.size.width > w.size.height && m.unfoldedAtTheSide
+            w.underClock = m.foldedFullScreen && !w.regular && (duo || clockHidden)
+            if m.bar == .bottom, !atSide { w.barEdge = .bottom }
+            // Half open, a sidebar would take one of the halves.
+            w.hasSidebar = m.sidebar != .never || atSide && w.fold == nil
             (w.beside, w.edgeToEdge) = (m.bar == .beside, m.edgeToEdge)
             w.sidebarEdge = (m.sidebarSide == .right) == (direction == .leftToRight) ? .trailing : .leading
+            if atSide, m.sidebar == .never { w.sidebarEdge = w.barEdge }
             return w
         }()
         let l = StageLayout(window), size = window.size, arrangement = Arrangement(regular: window.regular, folded: window.fold != nil, barEdge: l.barEdge)
-        let scheme = clockScheme(l)
+        let scheme = clockScheme(l), floats = window.clock != nil || l.underClock, side = atSide
+        let spot = l.underClock && browser.config.mobile.clockHidesForButtons && clockSpot?.size == size ? clockSpot?.plate : nil
+        let away = hidden(l) || spot != nil && buttonUnderClock && !browser.drawerOpen && browser.commandBar == nil
         ZStack(alignment: .topLeading) {
             Backdrop()
             if liquid, l.sidebarShows, let page = browser.activePage, page.problem == nil {
@@ -316,10 +330,13 @@ private struct Stage: View {
             browser.canSplit = now.regular && !now.folded
             browser.showTabs(false)
         }
+        .onChange(of: side, initial: true) { _, now in browser.controlsAtSide = now }
         .onChange(of: scheme, initial: true) { _, now in clock = now }
         // Hidden, the clock has no place to tell it by any more, so a hidden one stays so until the bar is back.
-        .onChange(of: hidden(l) && !l.sidebarShows && (window.clock != nil || clockHidden)) { _, now in withAnimation(Motion.move) { clockHidden = now } }
-        .onChange(of: window.clock != nil || clockHidden, initial: true) { _, now in browser.clockHides = now }
+        .onChange(of: l.clockPlate, initial: true) { _, now in if !clockHidden, let now { clockSpot = (now, size) } }
+        .modifier(ButtonUnderClock(page: browser.activePage, spot: spot, found: $buttonUnderClock))
+        .onChange(of: away && !l.sidebarShows && (floats || clockHidden)) { _, now in withAnimation(Motion.move) { clockHidden = now } }
+        .onChange(of: floats || clockHidden, initial: true) { _, now in browser.clockHides = now }
         .onChange(of: size.width > size.height, initial: true) { _, wide in browser.shape = wide ? "wide" : "tall" }
     }
 

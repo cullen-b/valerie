@@ -232,20 +232,26 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   behind them. Behind the clock is a band in the page's own color, and the clock turns dark or light to match it.
   Pages that ask for the whole screen (`viewport-fit=cover`) keep clear of its edges themselves, so `PageHost` tells WebKit what
   is covered already at every edge, the bar included (`obscuredContentInsets`, iOS 26). Otherwise they would leave that room free twice.
-- **Every device has the same layout**: an iPhone, an iPad and an iPhone Duo, closed or open. There is no sidebar and no button for one
+- **Every device has the same layout**, except an open iPhone Duo held sideways: an iPhone, an iPad and an iPhone Duo, closed or open and upright. There is no sidebar and no button for one
   (`mobile.sidebar: never`), and nothing stands next to the clock, so a live activity there moves nothing. Other layouts build on this one.
-- **The bar** is centered at the bottom (`mobile.bar.position: bottom`). On a closed Duo it's in the middle of what the clock and the camera
-  at the side leave, and on a Duo that's half open like a book it's on one half. From left to right it has reload, back, the page, the save button and the tabs.
+- **The bar** is centered at the bottom (`mobile.bar.position: bottom`). On a Duo that's half open like a book it's on one half. From left to right it has reload, back, the page, the save button and the tabs.
   With no page open, all of it but the tabs is the search field. Back is always there with a page, dimmed when
   there's nothing to go back to (`mobile.bar.back_button: when_useful` hides it then). `mobile.bar.reload_button: false` takes reload out, and
   `mobile.bar.space_button: true` puts the space's icon at the left end. Without that icon, the bar's color and the name that
   shows as you swipe say which space you're in; its start page is in the menu of the tab count (hold it).
 - **The tab list** is a sheet that a swipe up on the bar or a tap on the tab count brings, at most 560 points wide and right above the
-  bar's place. It never goes under the clock or the camera at a Duo's side (`StageLayout.sides`).
+  bar's place. It never goes under the clock or the camera at a Duo's side (`StageLayout.sheet`).
+- **A closed iPhone Duo** gives pages the whole screen (`mobile.folded_full_screen`). The clock and the camera at the side float over the
+  page on glass that the system draws itself (`StageLayout.clockPlate` is its place), and the clock goes with the bar while you scroll down. It also goes while a
+  button of the page is under it (`mobile.clock_hides_for_buttons`, `UnderClock.swift`), and comes back when there's none. The system still counts that side as unsafe, so
+  `PageWebView` leaves it out. The sheet ends below the clock, or stands beside it when the Duo is turned.
+- **An open iPhone Duo held sideways** has the controls in the strip with the clock and the camera, and pages have the full height
+  (`mobile.unfolded_sideways: side`). A swipe toward the page, on the controls or at the page's edge, brings a sidebar with the tabs, and
+  a swipe back or the button puts it away. It starts hidden, and the Duo remembers the choice. `as_upright` gives it the same layout as upright.
 - **The controls at the side** are for an iPhone Duo with `mobile.bar.position: auto`: closed, they're in the strip with its clock
   and camera. So are those of an open one with `mobile.clock_in_sidebar: false`, `sidebar_side: left` or `bar.position: beside`. `UIView.LayoutRegion.bar(onEdge:extent:)` (iOS 27.1) says where in that strip an app may put a bar. What doesn't
   fit goes in this order: Forward, New Tab, the row of all spaces, Reload (`StripPlan`). Each is also in a menu or the list.
-- **An open iPhone Duo** normally has no such strip (`toolbarVerticalBehavior(.disabled)`, iOS 27.1). The system then puts the clock and its
+- **An open iPhone Duo held upright** normally has no such strip (`toolbarVerticalBehavior(.disabled)`, iOS 27.1). The system then puts the clock and its
   marks in the window's top row. The clock goes away with the bar while you scroll down. With `mobile.sidebar: shown`,
   `layoutGuide(for: .bar(onEdge: .top, …))` says which part of that row is free, and the
   sidebar's buttons stand there: back, forward and reload on its side (39 points wide, to fit), back and forward when it's
@@ -264,7 +270,7 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   "Today" and "Clear".
 - **An iPhone Duo's strip** shows three spaces at once too and scrolls for the others. Nothing in it ever reaches up to the clock. Sideways
   on those icons, or right beside them (all of the strip's 84 points of width), changes space, and up and down scrolls them.
-  `mobile.strip_space_swipe: up_down` brings back the old way. Everywhere else on the strip, sideways brings the tab list.
+  Where sideways brings the sidebar (an open Duo), up and down changes space on the icons too. `mobile.strip_space_swipe` sets either one everywhere. Everywhere else on the strip, sideways brings the tab list.
 - **In the first space** nothing comes before it, so there a swipe on blank space that way puts the tab list away
   (`mobile.end_swipe_closes`). The last space does the same at its side, unless the list would have to leave against the finger.
 - **The side of the sidebar has no grip** (`mobile.side_grip`), and neither has a tab list at the side. A finger still pulls there.

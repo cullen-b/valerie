@@ -23,11 +23,11 @@ struct Drawer: View {
     private static let grip: CGFloat = 22
     private var edge: StageLayout.Edge { browser.config.mobile.tabListFromBottom ? .bottom : layout.barEdge }
     /// What the bottom sheet leaves free at the sides: it comes up next to an iPhone Duo's clock and camera, never under them.
-    private var sides: StageLayout.Insets { side ? .init() : layout.sides }
+    private var sides: StageLayout.Insets { side ? .init() : layout.sheet }
     private var side: Bool { edge != .bottom }
     private var bottom: CGFloat { max(safe.bottom - 10, 6) }
     /// A low, wide window needs nearly all of its height for the tabs; there's room at the sides to tap the list away.
-    private var tallest: CGFloat { size.width > size.height ? size.height - max(safe.top + 14, 64) : (size.height - safe.top) * 0.86 }
+    private var tallest: CGFloat { size.width > size.height ? size.height - max(safe.top + 14, 64) : min((size.height - safe.top) * 0.86, size.height - sides.top) }
     private var most: CGFloat { tallest - Self.footer - Self.grip - bottom }
     private var shown: CGFloat { min(max(listHeight, 160), most) }
 

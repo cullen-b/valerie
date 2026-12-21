@@ -2,12 +2,13 @@
 import SwiftUI
 import WebKit
 
-/// A web view that can leave out the room for the clock, for when the clock isn't above the page.
+/// A web view that can leave out the room for the clock: when the clock isn't above the page, or floats over it at the side.
 final class PageWebView: WKWebView {
-    var noClock = false
+    var noClock = false, underClock = false
     override var safeAreaInsets: UIEdgeInsets {
         var i = super.safeAreaInsets
         if noClock { i.top = 0 }
+        if underClock { (i.left, i.right) = (0, 0) }
         return i
     }
 }
@@ -19,6 +20,8 @@ struct PageHost: UIViewControllerRepresentable {
     var covered: CGFloat
     /// The clock stands over the sidebar, so the page has nothing at its top to keep clear of.
     var noClock = false
+    /// The clock at the side floats over the page, which has the whole width.
+    var underClock = false
     /// The width the page ends at: it lays out once at that width, not again at each step of an animation.
     var width: CGFloat = 0
     /// Keeps the width the page has, while a finger moves the divider.
@@ -27,8 +30,8 @@ struct PageHost: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> HostController { HostController() }
 
     func updateUIViewController(_ host: HostController, context: Context) {
-        let bottom = max(0, covered), changed = host.covered != bottom || host.noClock != noClock || host.width != width || host.holds != holds
-        (host.covered, host.noClock, host.width, host.holds) = (bottom, noClock, width, holds)
+        let bottom = max(0, covered), changed = host.covered != bottom || host.noClock != noClock || host.underClock != underClock || host.width != width || host.holds != holds
+        (host.covered, host.noClock, host.underClock, host.width, host.holds) = (bottom, noClock, underClock, width, holds)
         host.show(web)
         if changed { host.view.setNeedsLayout() }
     }
@@ -39,7 +42,7 @@ struct PageHost: UIViewControllerRepresentable {
 final class HostController: UIViewController {
     private weak var web: WKWebView?
     var covered: CGFloat = 0
-    var noClock = false
+    var noClock = false, underClock = false
     var width: CGFloat = 0
     var holds = false
 
@@ -54,7 +57,7 @@ final class HostController: UIViewController {
         release()
         web = next
         next.frame = view.bounds
-        (next as? PageWebView)?.noClock = noClock
+        tell(next)
         next.overrideUserInterfaceStyle = UIScreen.main.traitCollection.userInterfaceStyle
         view.addSubview(next)
         view.setNeedsLayout()
@@ -78,10 +81,16 @@ final class HostController: UIViewController {
         let want = max(0, covered - (view.window == nil ? 0 : view.safeAreaInsets.bottom - additionalSafeAreaInsets.bottom))
         if abs(additionalSafeAreaInsets.bottom - want) > 0.5 { additionalSafeAreaInsets.bottom = want }
         // The page leaves this point out too; it's there because only a real change makes the system ask the page again.
-        let top: CGFloat = noClock ? 1 : 0
-        (web as? PageWebView)?.noClock = noClock
+        let top: CGFloat = noClock ? 1 : 0, left: CGFloat = underClock ? 1 : 0
+        if let web { tell(web) }
         if additionalSafeAreaInsets.top != top { additionalSafeAreaInsets.top = top }
+        if additionalSafeAreaInsets.left != left { additionalSafeAreaInsets.left = left }
         keepClear()
+    }
+
+    private func tell(_ web: WKWebView) {
+        guard let web = web as? PageWebView else { return }
+        (web.noClock, web.underClock) = (noClock, underClock)
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -96,6 +105,7 @@ final class HostController: UIViewController {
         guard #available(iOS 26.0, *), let web else { return }
         var taken = view.safeAreaInsets
         if noClock { taken.top = 0 }
+        if underClock { (taken.left, taken.right) = (0, 0) }
         if web.obscuredContentInsets != taken { web.obscuredContentInsets = taken }
         // The same for 100vh and 100svh. WebKit throws when these insets leave nothing of the view, so a small one waits for its next layout.
         let size = web.frame.size
