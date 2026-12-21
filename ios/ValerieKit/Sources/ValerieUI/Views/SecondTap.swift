@@ -4,7 +4,7 @@ import ValerieCore
 
 /// A tap on a control or a tab, how to take back what it did, and what a second one right there does then.
 struct FirstTap {
-    enum Second { case search, close(TabID), menu(TabID, startPage: Bool, wasOpen: Bool), nothing }
+    enum Second { case search, close(TabID), menu(TabID, startPage: Bool), nothing }
 
     var at: CGPoint
     /// The tab's own place in the window: just beside it is another tab.
@@ -13,6 +13,15 @@ struct FirstTap {
     var when: TimeInterval
     var second = Second.search
     var undo: @MainActor (Browser) -> Void
+}
+
+/// A tab you tapped once: its page loads, and nothing moves until it's clear that no second tap comes.
+struct TabWait {
+    var id: TabID
+    var since: TimeInterval
+    /// This tap made its page.
+    var fresh = false
+    var goes: Task<Void, Never>?
 }
 
 extension Browser {
@@ -24,7 +33,7 @@ extension Browser {
 
     func isSecondTap(_ p: CGPoint, _ when: TimeInterval) -> Bool {
         guard let t = tapped, sheet == nil else { return false }
-        return when - t.when < 0.4 && hypot(p.x - t.at.x, p.y - t.at.y) < 24 && t.area?.contains(p) ?? true
+        return when - t.when < max(0.4, config.mobile.doubleTapWait) && hypot(p.x - t.at.x, p.y - t.at.y) < 24 && t.area?.contains(p) ?? true
     }
 
     /// The second tap hit a key that had just come up.
@@ -37,43 +46,84 @@ extension Browser {
     /// The second tap came down where the first one did.
     func secondTap(in view: UIView) {
         guard let t = tapped else { return }
+        // Once the page has come, a late second tap does nothing: it must not press something in it either.
         switch t.second {
         case .search: return newSearch()
-        case .close(let id):
-            t.undo(self)
+        case .close(let id) where waiting == id:
+            endWait()
             withAnimation(Motion.move) { close(id) }
-        case .menu(let id, let startPage, let wasOpen):
-            t.undo(self)
-            // The first tap opened a page that wasn't there.
-            if !wasOpen, state.isSaved(id) { close(id, quietly: true) }
+        case .menu(let id, let startPage) where waiting == id:
+            endWait()
             feel(.snap)
             let place = t.area ?? CGRect(x: t.at.x - 22, y: t.at.y - 22, width: 44, height: 44)
             MenuButton.open(startPage ? tileMenu(for: id) : menu(for: id), at: view.convert(place, from: nil), in: view)
-        case .nothing: break
+        default: break
         }
         tapped = nil
     }
 
-    /// A tap on a tab in the list or a start page. A second one takes that back and opens the tab's menu. Set to
-    /// close, it puts a saved tab's page away instead, but a page that was closed before the first tap stays open.
+    /// A tap on a tab in the list or a start page. Its page starts to load at once, but the screen stays as it is until a second tap would
+    /// have come. That one opens the tab's menu, or, set to close, puts a saved tab's page away.
     func tap(_ id: TabID, in area: CGRect?, startPage: Bool = false) {
-        let was = state, list = drawerOpen, closes = canClose(id)
-        go(to: id)
-        showTabs(false)
+        if waiting == id { return goNow() }
+        endWait()
         let second: FirstTap.Second
-        switch was.isSaved(id) ? config.mobile.doubleTapSavedTab : config.mobile.doubleTapTab {
-        case .close: second = closes ? .close(id) : .nothing
-        case .menu: second = .menu(id, startPage: startPage, wasOpen: closes)
-        case .off: return
+        switch state.isSaved(id) ? config.mobile.doubleTapSavedTab : config.mobile.doubleTapTab {
+        case .close where canClose(id): second = .close(id)
+        case .menu: second = .menu(id, startPage: startPage)
+        default:
+            // Nothing to wait for. A second tap on a closed tab must not press something in the page that comes.
+            if state.isSaved(id), config.mobile.doubleTapSavedTab == .close { tapped = FirstTap(at: touch.at, area: area, when: touch.when, second: .nothing) { _ in } }
+            go(to: id)
+            return showTabs(false)
         }
-        tapped = FirstTap(at: touch.at, area: area, when: touch.when, second: second) {
-            $0.edit { s in
-                guard s.spaces.map(\.name) == was.spaces.map(\.name) else { return }
-                s.activeSpace = was.activeSpace
-                for (i, space) in was.spaces.enumerated() where space.active.map({ s.tabs[$0] != nil }) ?? true { s.spaces[i].active = space.active }
+        tapped = FirstTap(at: touch.at, area: area, when: touch.when, second: second) { _ in }
+        wait = TabWait(id: id, since: touch.when)
+        waiting = id
+        goSoon(at: touch.when + config.mobile.doubleTapWait, loads: true)
+    }
+
+    private func goSoon(at when: TimeInterval, loads: Bool = false) {
+        wait?.goes?.cancel()
+        wait?.goes = Task { [weak self] in
+            if loads {
+                // First the row lights up: making a page holds up the screen for a moment.
+                try? await Task.sleep(for: .milliseconds(20))
+                guard !Task.isCancelled else { return }
+                self?.loadWaiting()
             }
-            $0.showTabs(list)
+            try? await Task.sleep(for: .seconds(max(0, when - ProcessInfo.processInfo.systemUptime)))
+            // A touch that came while the app was busy is only heard now.
+            if ProcessInfo.processInfo.systemUptime > when + 0.02 { try? await Task.sleep(for: .milliseconds(30)) }
+            if !Task.isCancelled { self?.goNow() }
         }
+    }
+
+    /// No second tap came.
+    func goNow() {
+        guard let w = wait else { return }
+        w.goes?.cancel()
+        (wait, waiting) = (nil, nil)
+        guard state.tabs[w.id] != nil else { return }
+        go(to: w.id)
+        showTabs(false)
+        if w.fresh { settle(w.id) }
+    }
+
+    /// Something else happened first: you stay where you are, and a page that only this tap loaded goes away again.
+    func endWait() {
+        guard let w = wait else { return }
+        w.goes?.cancel()
+        // The page goes first, so that nothing it still says is heard.
+        if w.fresh { drop(w.id) }
+        (wait, waiting) = (nil, nil)
+    }
+
+    /// Another touch than the second tap calls the first one off. The second tap itself holds it up: it counts when the finger lifts, and
+    /// if it turns into something else, the page comes after all.
+    func touched(second: Bool, _ when: TimeInterval) {
+        guard let w = wait, when > w.since else { return }
+        if second { goSoon(at: when + 0.6) } else { endWait() }
     }
 
     /// Two quick taps: the command bar, empty.
@@ -113,7 +163,9 @@ struct SecondTap: UIViewRepresentable {
         override func hitTest(_ p: CGPoint, with event: UIEvent?) -> UIView? {
             guard let event, event.type == .touches else { return nil }
             browser.endLostDrag()
-            if browser.isSecondTap(p, event.timestamp) { return self }
+            let second = browser.isSecondTap(p, event.timestamp)
+            browser.touched(second: second, event.timestamp)
+            if second { return self }
             browser.touch = (p, event.timestamp)
             return nil
         }

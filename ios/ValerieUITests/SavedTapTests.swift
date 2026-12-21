@@ -5,6 +5,8 @@ import XCTest
 @MainActor final class SavedTapTests: Walk {
     private var site: Site!
     private var folder: URL!
+    /// How long a tap waits for a second one.
+    private var pause = 0.3
     private let names = ["Pinned one", "Pinned two", "Kept one", "Kept two", "Kyoto", "Porto", "Favorite", "Mobile one", "Mobile two"]
     private func path(_ name: String) -> String { "/" + name.lowercased().replacingOccurrences(of: " ", with: "-") }
 
@@ -58,20 +60,10 @@ import XCTest
 
     /// An open iPhone Duo's screen is turned, and played touches don't turn with it.
     private var turned: Bool { wide && UIDevice.current.userInterfaceIdiom == .phone }
-    /// Two quick taps. On a busy computer they can come too far apart, and then they're no such thing: `ready` sets up the next try.
-    private func pair(_ what: String, file: StaticString = #filePath, line: UInt = #line, _ ready: () -> CGPoint) {
-        for _ in 0..<5 {
-            let p = ready()
-            if turned { return point(p.x, p.y).doubleTap() }
-            let began = ProcessInfo.processInfo.systemUptime
-            taps(p, times: 1, every: 0)
-            let gap = ProcessInfo.processInfo.systemUptime - began
-            taps(CGPoint(x: p.x + 2, y: p.y + 1), times: 1, every: 0)
-            print("SAVED \(what): \(Int(gap * 1000)) ms between the taps")
-            if gap < 0.36 { return }
-            settle(2)
-        }
-        XCTFail("\(what): this computer is too busy for two quick taps", file: file, line: line)
+    /// Two quick taps, as XCTest does them: played one by one they come 0.28 seconds apart.
+    private func pair(_ ready: () -> CGPoint) {
+        let p = ready()
+        point(p.x, p.y).doubleTap()
     }
 
     private func list() { openTabs(); if row("Trips").exists, !row("Kyoto").exists { row("Trips").tap(); settle() } }
@@ -82,6 +74,8 @@ import XCTest
         list()
         let p = middle(name)
         point(p.x, p.y).tap()
+        // A second tap could still come.
+        settle(pause + 0.3)
         putListAway()
         until("one tap doesn’t open \(name)", 15, file: file, line: line) { self.text(name).exists }
         settle(0.8)
@@ -98,7 +92,7 @@ import XCTest
     /// Its page is open, another one is on screen: two taps close it, and everything else is as it was.
     private func closes(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
         var f = CGRect.zero, before = 0
-        pair(name, file: file, line: line) {
+        pair {
             visit(name, file: file, line: line)
             visit("Start", file: file, line: line)
             list()
@@ -126,7 +120,7 @@ import XCTest
     func testMenu() async throws {
         try await begin("")
         for name in ["Pinned one", "Favorite", "Kept one", "Porto"] {
-            pair("the menu of \(name)") {
+            pair {
                 visit(name)
                 visit("Start")
                 list()
@@ -149,7 +143,7 @@ import XCTest
     /// Its page was closed, and stays so.
     func testMenuOfAClosedOne() async throws {
         try await begin("")
-        pair("a closed one") {
+        pair {
             if app.buttons["Copy Link"].exists { point(3, 30).tap(); settle() }
             list()
             return middle("Kept two")
@@ -164,12 +158,36 @@ import XCTest
         expect("Kept two", closed: true, "two taps for the menu")
     }
 
+    /// A long wait, so that the test can see it: one tap loads the page while the list stays, and then goes there. Another tab's tap takes over.
+    func testTheWait() async throws {
+        pause = 2
+        try await begin(", double_tap_wait: 2")
+        list()
+        let p = middle("Kept two"), began = Date()
+        point(p.x, p.y).tap()
+        while loads("Kept two") == 0, Date().timeIntervalSince(began) < 6 { settle(0.05) }
+        let open = listOpen, asked = site.asked.first { $0.path == path("Kept two") }?.at
+        until("one tap doesn’t open it") { self.text("Kept two").exists && !self.sheetOpen }
+        print("SAVED the wait: asked for after \(asked?.timeIntervalSince(began) ?? -1) s, on screen after \(Date().timeIntervalSince(began)) s")
+        check(open, "the list went before the page was asked for")
+        check(loads("Kept two") == 1, "it loaded \(loads("Kept two")) times")
+        settle()
+        list()
+        let a = middle("Pinned two"), b = middle("Pinned one")
+        taps(a, times: 1, every: 0)
+        taps(b, times: 1, every: 0)
+        until("the second tab doesn’t open") { self.text("Pinned one").exists }
+        settle(1.5)
+        check(text("Pinned one").exists && !text("Pinned two").exists, "it went on to the first tab")
+        expect("Pinned two", closed: true, "a tap that another one took over")
+    }
+
     func testMenuOnTheStartPage() async throws {
         try await begin("", space: "Mobile", open: false)
         let tiles = app.buttons.matching(identifier: "tile")
         until("no tiles", 20) { tiles.count == 2 }
         let f = tiles.element(boundBy: 0).frame
-        pair("a tile’s menu") {
+        pair {
             if app.buttons["Copy Link"].exists { point(3, 30).tap(); settle() }
             return CGPoint(x: f.midX, y: f.midY)
         }
@@ -214,13 +232,15 @@ import XCTest
     /// The page you're on closes as its − does: the tab used last in Today comes up, and the list stays.
     func testTheOneOnScreen() async throws {
         try await begin()
-        pair("the one on screen") {
+        pair {
             visit("Kept one")
             list()
             return middle("Kept one")
         }
         settle(1.8)
-        check(listOpen && row("Start").isSelected && row("Kept one").exists, "list \(listOpen), on Start \(row("Start").isSelected)")
+        check(listOpen && row("Kept one").exists, "the list or the tab is gone")
+        _ = middle("Start")
+        check(row("Start").isSelected, "it isn’t on Start")
         expect("Kept one", closed: true, "two taps on the one on screen")
     }
 
@@ -245,7 +265,7 @@ import XCTest
         settle()
         check(!barOpen && loads("Mobile one") == 1, "command bar \(barOpen), \(loads("Mobile one")) loads")
         var before = 0
-        pair("a tile") {
+        pair {
             if text("Mobile one").exists { startPage() }
             before = felt.count
             shot("saved-tile-1-before")
@@ -263,7 +283,7 @@ import XCTest
 
     func testOff() async throws {
         try await begin(", double_tap_saved_tab: off")
-        pair("with the setting off") {
+        pair {
             visit("Kept one")
             visit("Start")
             list()

@@ -116,6 +116,8 @@ public struct MobileConfig: Sendable, Equatable {
     }
     public var doubleTapSavedTab = TabTap.menu
     public var doubleTapTab = TabTap.menu
+    /// Seconds from the first tap on a tab in which a second one counts, before the tab opens.
+    public var doubleTapWait = 0.3
     public var haptics = HapticLevel.full
     public var liveTabs = 4
     /// Files go to the Downloads folder, which you choose once, and not to Valerie's own.
@@ -274,6 +276,7 @@ public struct AppConfig: Sendable, Equatable {
         m.doubleTapSearches = pick(["mobile", "double_tap_controls"]) { $0.bool ?? $0.string.flatMap { ["command_bar": true, "off": false][$0] } } ?? m.doubleTapSearches
         m.doubleTapSavedTab = pick(["mobile", "double_tap_saved_tab"], MobileConfig.TabTap.init) ?? m.doubleTapSavedTab
         m.doubleTapTab = pick(["mobile", "double_tap_tab"], MobileConfig.TabTap.init).flatMap { $0 == .close ? nil : $0 } ?? m.doubleTapTab
+        m.doubleTapWait = min(2, max(0.1, pick(["mobile", "double_tap_wait"], \.double) ?? m.doubleTapWait))
         m.haptics = pick(["mobile", "haptics"], HapticLevel.init) ?? m.haptics
         m.liveTabs = min(20, max(1, Int(pick(["mobile", "live_tabs"], \.double) ?? Double(m.liveTabs))))
         m.downloadsFolder = pick(["mobile", "downloads", "folder"]) { $0.string.flatMap { ["downloads": true, "valerie": false][$0] } } ?? m.downloadsFolder

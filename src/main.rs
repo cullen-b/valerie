@@ -230,6 +230,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["menu", "off"].contains(&c.mobile.double_tap_tab.as_str()) {
                 problems.push(format!("mobile: double_tap_tab is {:?}; use menu or off", c.mobile.double_tap_tab));
             }
+            if !(0.1..=2.0).contains(&c.mobile.double_tap_wait) {
+                problems.push(format!("mobile: double_tap_wait is {}; use seconds from 0.1 to 2", c.mobile.double_tap_wait));
+            }
             if !["full", "light", "off"].contains(&c.mobile.haptics.as_str()) {
                 problems.push(format!("mobile: haptics is {:?}; use full, light or off", c.mobile.haptics));
             }

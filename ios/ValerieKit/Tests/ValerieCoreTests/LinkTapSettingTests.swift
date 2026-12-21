@@ -28,6 +28,8 @@ struct LinkTapSettingTests {
         #expect(!closes("double_tap_saved_tab: off") && !closes("double_tap_saved_tab: \"off\""))
         func other(_ s: String) -> MobileConfig.TabTap { AppConfig(yaml: "mobile: {double_tap_tab: \(s)}").mobile.doubleTapTab }
         #expect(AppConfig.standard.mobile.doubleTapTab == .menu && other("off") == .off && other("close") == .menu)
+        func wait(_ s: String) -> Double { AppConfig(yaml: "mobile: {double_tap_wait: \(s)}").mobile.doubleTapWait }
+        #expect(AppConfig.standard.mobile.doubleTapWait == 0.3 && wait("0.5") == 0.5 && wait("0") == 0.1 && wait("9") == 2)
     }
 
     @Test func whatCanBeShared() {

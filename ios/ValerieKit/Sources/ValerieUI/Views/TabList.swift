@@ -508,8 +508,8 @@ private struct ListCell: View {
     var body: some View {
         switch item {
         case .title: title.modifier(BecomesPlace(place: .pinned, space: space, target: target))
-        case .tile(let id): Tile(id: id, pressed: pressed).opacity(browser.dragging == id ? 0.35 : 1).modifier(Moves(id: id))
-        case .row(let r): Row(row: r, pressed: pressed, target: target).opacity(browser.dragging == r.id ? 0.35 : 1).modifier(Moves(id: r.id))
+        case .tile(let id): Tile(id: id, pressed: pressed || browser.waiting == id).opacity(browser.dragging == id ? 0.35 : 1).modifier(Moves(id: id))
+        case .row(let r): Row(row: r, pressed: pressed || browser.waiting == r.id, target: target).opacity(browser.dragging == r.id ? 0.35 : 1).modifier(Moves(id: r.id))
         case .divider: divider.modifier(BecomesPlace(place: .kept, space: space, target: target))
         case .newTab:
             HStack(spacing: 10) {

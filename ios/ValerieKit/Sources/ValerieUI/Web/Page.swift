@@ -140,7 +140,7 @@ struct PageProblem: Equatable {
         if scrolled < -18, barHidden { barHidden = false }
     }
 
-    private func report() {
+    func report() {
         guard let url = web.url?.absoluteString, url.hasPrefix("http") else { return }
         // Until a new page arrives, the title is still the one before it's.
         let early = web.isLoading && web.backForwardList.currentItem.map { $0.url != web.url } ?? false
@@ -151,8 +151,11 @@ struct PageProblem: Equatable {
 
     /// Brings back a page that was put away, or opens it fresh. The saved state is read off the main thread.
     func start(_ url: String, saved: @escaping @Sendable () -> Data?) {
-        Task {
-            if let data = await Task.detached(operation: saved).value {
+        Task { [weak self] in
+            let data = await Task.detached(operation: saved).value
+            // It may be gone again already.
+            guard let self else { return }
+            if let data {
                 web.interactionState = data
                 if web.url != nil { return }
             }

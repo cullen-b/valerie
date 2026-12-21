@@ -26,10 +26,13 @@ import WebKit
     private(set) var devices: [DeviceTabs] = []
     var device = DeviceSettings() { didSet { if device != oldValue { store.save(device, "device.json") } } }
 
-    var sheet: Sheet?
-    var commandBar: CommandBarMode?
+    var sheet: Sheet? { didSet { if sheet != nil { endWait() } } }
+    var commandBar: CommandBarMode? { didSet { if commandBar != nil { endWait() } } }
     /// The control you just tapped, for a quick second tap.
     @ObservationIgnored var tapped: FirstTap?
+    /// The tab you just tapped, while a second tap can still come; its row stays lit.
+    var waiting: TabID?
+    @ObservationIgnored var wait: TabWait?
     /// Where and when a finger last came down.
     @ObservationIgnored var touch = (at: CGPoint.zero, when: TimeInterval(0))
     var drawerOpen = false
@@ -335,6 +338,7 @@ import WebKit
 
     /// Keeps a picture of the page you're leaving, to show at once when you come back.
     private func leave() {
+        endWait()
         activePage?.barHidden = false
         for id in visible { if let p = pages[id] { keepPicture(of: p) } }
     }
@@ -359,6 +363,7 @@ import WebKit
 
     /// A saved tab only closes its page; taking it out of the list is `remove`. A page that closes itself does so quietly.
     func close(_ id: TabID, quietly: Bool = false) {
+        if waiting == id { endWait() }
         let home = state.tabs[id]?.pinnedURL, goesHome = config.closedTabGoesHome
         let title = home.flatMap { h in history.entries.first { $0.url == h && !$0.title.isEmpty }?.title }
         edit { $0.close(id, goesHome: goesHome, homeTitle: title) }
@@ -728,7 +733,30 @@ import WebKit
         pages[p.id] = p
         recent.removeAll { $0 == p.id }
         recent.append(p.id)
-        Task { trimPages(to: config.mobile.liveTabs) }
+        if waiting != p.id { trimSoon() }
+    }
+
+    private func trimSoon() { Task { trimPages(to: config.mobile.liveTabs) } }
+
+    /// Starts the page of the tab you just tapped, at the size it will have. Until it's shown, nothing else hears of it.
+    func loadWaiting() {
+        guard let id = waiting, pages[id] == nil else { return }
+        let size = activePage?.web.bounds.size ?? .zero
+        wait?.fresh = true
+        page(id).web.frame.size = size.width > 0 ? size : UIScreen.main.bounds.size
+    }
+
+    /// That page is on screen now, and counts as any other.
+    func settle(_ id: TabID) {
+        pages[id]?.report()
+        trimSoon()
+    }
+
+    /// Takes a page away as if it had never been there: what was kept of the tab before stays.
+    func drop(_ id: TabID) {
+        pages[id]?.web.stopLoading()
+        pages[id] = nil
+        recent.removeAll { $0 == id }
     }
 
     /// Puts away the pages used longest ago, except what's on screen or playing.
@@ -790,7 +818,7 @@ import WebKit
     public func finishDownloads() async { await downloads.finish() }
 
     func pageChanged(_ id: TabID, url: String, title: String) {
-        guard let t = state.tabs[id], t.url != url || (!title.isEmpty && t.title != title) else { return }
+        guard pages[id] != nil, wait?.id != id || wait?.fresh != true, let t = state.tabs[id], t.url != url || (!title.isEmpty && t.title != title) else { return }
         edit { s in
             if s.tabs[id]?.url != url, title.isEmpty { s.tabs[id]?.title = "" }
             s.tabs[id]?.url = url

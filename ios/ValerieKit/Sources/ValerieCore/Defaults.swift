@@ -140,6 +140,7 @@ enum Defaults {
       double_tap_controls: command_bar
       double_tap_saved_tab: menu
       double_tap_tab: menu
+      double_tap_wait: 0.3
       haptics: full
       live_tabs: 4
       downloads:

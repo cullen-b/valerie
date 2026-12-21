@@ -322,9 +322,10 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
   list goes back to how it was.
 - **Two taps on a tab** open its menu (`TabMenu`), over the page and the list that you had: `mobile.double_tap_tab` (`menu` or `off`), and
   `mobile.double_tap_saved_tab` (`menu`, `close` or `off`) for pinned and kept tabs and favorites, in the list, a folder or on the Mobile start
-  page. With `close` they close the page as the − does, and the tab stays saved. The first tap opens it at once; the second takes that back, so the page and the list
-  that you had are there again. With `close`, a tab
-  that was closed before the first tap just opens, and the second tap does nothing.
+  page. With `close` they close the page as the − does, and the tab stays saved. The first tap lights up the row and starts to load
+  the page, and nothing moves until `mobile.double_tap_wait` seconds after the finger came down (`TabWait`). A second tap in that time finds
+  the screen as it was; the tab isn't activated, nothing is synced, and a page that only the first tap made goes away again. Any other
+  touch calls the first tap off. With `off`, and with `close` on a tab that's closed already, there's no wait.
 - **A long swipe on a tab** acts from 60% of the way between your finger and the edge of the screen, at least 48 points and at
   most 42% of the row (`RowSwipe`). So it works from anywhere on the row. The button changes and there's a tap under your finger
   at that point; going back over it calls it off. A flick (900 points a second) acts too, and a slow short swipe only shows

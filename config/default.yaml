@@ -1462,8 +1462,10 @@ mobile:
   double_tap_controls: command_bar # what two quick taps on a blank part of the tab list, the sidebar button, the tab count or the address do:
                            # command_bar (a new search) | off. One tap never waits for a second
   double_tap_saved_tab: menu # what two quick taps on a pinned or kept tab or a favorite do. one of: menu (the tab's menu; you stay where
-                           # you were) | close (when its page is open, the page closes and the tab stays saved) | off. One tap opens it as always
-  double_tap_tab: menu     # what two quick taps on any other tab do. one of: menu | off. One tap opens it as always
+                           # you were) | close (when its page is open, the page closes and the tab stays saved) | off
+  double_tap_tab: menu     # what two quick taps on any other tab do. one of: menu | off
+  double_tap_wait: 0.3     # seconds from the first tap in which the second one counts, 0.1 to 2. One tap loads the page at once and shows
+                           # it after this wait. There's no wait for tabs whose setting above is off
   haptics: full            # small taps you feel as you use the app. one of: full | light (only when something is saved, finished or
                            # failed, and at the point of a swipe where letting go does it) | off. true means full, false means off
   live_tabs: 4             # how many pages stay loaded at once, from 1 to 20; older ones come back where you left them

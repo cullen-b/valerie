@@ -217,6 +217,7 @@ private struct BigTile: View {
     @State private var pressed = false
 
     var body: some View {
+        let pressed = pressed || browser.waiting == id
         if let tab = browser.state.tabs[id] {
             Button { browser.go(to: id) } label: {
                 VStack(spacing: 7) {
