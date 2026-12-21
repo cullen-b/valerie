@@ -338,6 +338,33 @@ import XCTest
         checkNothingIsStuck("call")
     }
 
+    /// A call, or another app, while you push the divider between two pages: they go back to where they were, and the next push works.
+    func testAnotherAppWhileYouPushTheDivider() throws {
+        try start("push")
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("no room for two pages, or no touch paths there") }
+        let divider = app.descendants(matching: .any)["divider"].firstMatch
+        // A busy simulator can miss that something was picked up.
+        for _ in 0..<3 where !divider.exists {
+            carry(row("bravo"), to: point(screen.width * 0.2, screen.height * 0.22), hold: 0.5)
+            settle(3)
+        }
+        until("no second page") { divider.exists && !self.sheetOpen }
+        let half = divider.frame.midX
+        drag(divider.middle, point(half + screen.width * 0.1, divider.frame.midY), speed: 300, hold: 0.2)
+        until("the divider didn’t move") { divider.frame.midX > half + 40 }
+        settle()
+        let a = middle(divider), b = CGPoint(x: a.x - screen.width * 0.25, y: a.y)
+        try callSoon()
+        fingers([[(a, 0), (a, 0.1), (b, 0.9), (b, 6)]])
+        check(XCUIApplication(bundleIdentifier: "com.apple.Preferences").wait(for: .runningForeground, timeout: 10), "no other app came")
+        app.activate()
+        settle(2)
+        shot("divider-back")
+        check(abs(divider.frame.midX - a.x) < 3, "the pages stayed where the finger left them: \(divider.frame.midX), not \(a.x)")
+        drag(divider.middle, point(b.x, b.y), speed: 300, hold: 0.2)
+        until("the next push starts from the wrong place") { abs(divider.frame.midX - b.x) < 30 }
+    }
+
     func testToAnotherSpace() throws {
         try start("space")
         carry(row("alpha"), to: app.buttons["Work"].firstMatch.middle, hold: 0.2)

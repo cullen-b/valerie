@@ -74,8 +74,10 @@ private struct Divider: View {
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.scenePhase) private var phase
     @State private var began: Double?
     @State private var swipe = Crossing()
+    @GestureState private var held = false
 
     var body: some View {
         Capsule().fill(look.text.opacity(began == nil ? 0.35 : 0.8)).frame(width: 5, height: began == nil ? 44 : 60)
@@ -83,14 +85,22 @@ private struct Divider: View {
             .contentShape(.hoverEffect, Capsule()).hoverEffect(.lift)
             .animation(Motion.fade, value: began)
             .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .updating($held) { _, held, _ in held = true }
                 .onChanged { v in
+                    // As another app opens, iOS reports the finger at a place where it isn't.
+                    guard phase == .active else { return }
                     let from = began ?? first / room
                     began = from
                     let at = from + step(v.translation.width)
                     share = min(1, max(0, at))
                     if swipe.moved(past: ends(at)) { browser.feel(.threshold) }
                 }
-                .onEnded { v in finish((began ?? 0.5) + step(v.translation.width), speed: step(v.velocity.width)) })
+                .onEnded { v in
+                    guard phase == .active, let began else { return callOff() }
+                    finish(began + step(v.translation.width), speed: step(v.velocity.width))
+                })
+            .onChange(of: held) { if !held { callOff() } }
+            .onChange(of: phase) { if phase != .active { callOff() } }
             .onTapGesture(count: 2) { settle(0.5) }
             .accessibilityElement().accessibilityLabel("Divider").accessibilityIdentifier("divider").accessibilityValue("\(Int(first / room * 100))%")
             .accessibilityAdjustableAction { settle(min(0.8, max(0.2, first / room + ($0 == .increment ? 0.1 : -0.1)))) }
@@ -101,6 +111,13 @@ private struct Divider: View {
     /// So far over that only one page stays.
     static func ends(_ at: Double) -> Bool { at < 0.16 || at > 0.84 }
     private func ends(_ at: Double) -> Bool { Self.ends(at) }
+
+    /// The system took the touch away, or another app opened: the pages go back to where they were.
+    private func callOff() {
+        guard began != nil else { return }
+        (began, swipe) = (nil, Crossing())
+        withAnimation(Motion.move) { share = nil }
+    }
 
     private func finish(_ at: Double, speed: Double) {
         began = nil
