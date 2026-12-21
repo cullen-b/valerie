@@ -13,22 +13,31 @@ struct PageStage: View {
         let moved = browser.between.map { $0 - Double(here) } ?? 0
         let width = layout.page.width + StageLayout.gap
         let room = layout.page.width - StageLayout.gap
-        let first = room * min(0.9, max(0.1, share ?? browser.device.splitShare))
+        // The finger can take the divider nearly to the edge, so it stays under the finger past the point where one page closes.
+        let first = room * min(0.95, max(0.05, share ?? browser.device.splitShare))
+        let closing = share.flatMap { shown.count == 2 && Divider.ends($0) ? shown[$0 < 0.5 ? 0 : 1] : nil }
         ZStack {
-            HStack(spacing: StageLayout.gap) {
+            // Each page has its own place, so one that comes or goes never pushes the other aside.
+            ZStack(alignment: .topLeading) {
                 if shown.isEmpty {
                     EmptyStage(space: here, layout: layout).modifier(Card(corners: layout.corners)).transition(.opacity)
-                } else {
-                    ForEach(shown, id: \.self) { id in
-                        let w = shown.count == 1 ? layout.page.width : id == shown[0] ? first : room - first
-                        PageSlot(id: id, layout: layout)
-                            // A page squeezed very thin keeps a readable width and is cut off instead.
-                            .frame(width: max(w, min(260, layout.page.width))).frame(width: w, alignment: .leading)
-                            .modifier(Card(corners: layout.corners))
-                            .overlay { if shown.count > 1 { SplitControls(id: id, active: id == browser.activeTab, outlined: layout.corners == .all, top: layout.inset.top) } }
-                    }
+                }
+                ForEach(shown, id: \.self) { id in
+                    let leads = shown.count == 1 || id == shown[0]
+                    let w = shown.count == 1 ? layout.page.width : leads ? first : room - first
+                    // A page squeezed very thin keeps a readable width and is cut off instead.
+                    let readable = max(w, min(260, layout.page.width))
+                    PageSlot(id: id, layout: layout, width: readable, holds: share != nil)
+                        .frame(width: readable).frame(width: w, alignment: .leading)
+                        .overlay { Color.black.opacity(closing == id ? 0.35 : 0).allowsHitTesting(false).animation(Motion.fade, value: closing) }
+                        .modifier(Card(corners: layout.corners))
+                        .overlay { if shown.count > 1 { SplitControls(id: id, active: id == browser.activeTab, outlined: layout.corners == .all, top: layout.inset.top) } }
+                        .modifier(Slide(x: leads ? 0 : first + StageLayout.gap))
+                        // The page you use passes over the other when they swap sides.
+                        .zIndex(id == browser.activeTab ? 1 : 0)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .overlay(alignment: .leading) {
                 if shown.count == 2 { Divider(room: room, first: first, pair: shown, share: $share).modifier(Slide(x: first + StageLayout.gap / 2 - 22)) }
             }
@@ -90,7 +99,8 @@ private struct Divider: View {
     private func step(_ dx: CGFloat) -> Double { Double((direction == .leftToRight ? dx : -dx) / room) }
 
     /// So far over that only one page stays.
-    private func ends(_ at: Double) -> Bool { at < 0.16 || at > 0.84 }
+    static func ends(_ at: Double) -> Bool { at < 0.16 || at > 0.84 }
+    private func ends(_ at: Double) -> Bool { Self.ends(at) }
 
     private func finish(_ at: Double, speed: Double) {
         began = nil
@@ -99,13 +109,15 @@ private struct Divider: View {
         if ends(end) {
             let stays = end < 0.16 ? pair[1] : pair[0]
             browser.endSplit(stays, showing: stays)
-            return share = nil
+            return withAnimation(Motion.move) { share = nil }
         }
-        settle(abs(at - 0.5) < 0.03 ? 0.5 : min(0.75, max(0.25, at)))
+        settle(abs(at - 0.5) < 0.03 ? 0.5 : min(0.75, max(0.25, at)), from: at, speed: speed)
     }
 
-    private func settle(_ to: Double) {
-        withAnimation(Motion.move) { (browser.device.splitShare, share) = (to, nil) }
+    /// `speed` is the finger's, in widths a second, so the divider goes on at its pace.
+    private func settle(_ to: Double, from: Double? = nil, speed: Double = 0) {
+        let left = (to - (from ?? first / room)) * room
+        withAnimation(Motion.slide(over: left, speed: speed * room)) { (browser.device.splitShare, share) = (to, nil) }
         browser.feel(.snap)
     }
 }
@@ -162,13 +174,18 @@ struct Picture: View {
 private struct PageSlot: View {
     var id: TabID
     var layout: StageLayout
+    /// The width the page ends at, and whether it keeps the one it has while the divider moves.
+    var width: CGFloat
+    var holds: Bool
     @Environment(Browser.self) private var browser
 
     var body: some View {
         let page = browser.page(id)
         ZStack {
-            if !page.painted { Picture(id: id).transition(.opacity) }
-            PageHost(web: page.web, covered: layout.covered, noClock: layout.besideClock != nil && layout.inset.top == 0).opacity(page.painted && page.problem == nil ? 1 : 0.011)
+            PageHost(web: page.web, covered: layout.covered, noClock: layout.besideClock != nil && layout.inset.top == 0, width: width, holds: holds)
+                .opacity(page.problem == nil ? 1 : 0.011)
+            // Over the page until it has drawn, then fades away, so nothing behind it shows through meanwhile.
+            if !page.painted { Picture(id: id).allowsHitTesting(false).accessibilityHidden(true).transition(.opacity) }
             if let p = page.problem { ProblemView(problem: p, layout: layout) { page.reload() }.transition(.opacity) }
         }
         .animation(.easeOut(duration: 0.12), value: page.painted)

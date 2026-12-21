@@ -792,7 +792,8 @@ struct SpacePager: UIViewRepresentable {
             let i = min(max(Int(position.rounded()), 0), max(0, lists.count - 1))
             browser.feelSpacesEnd(goes: i != active, changes: i != active)
             active = i
-            browser.finishSwipe(to: i)
+            // The page is already there, so it doesn't slide again.
+            browser.land(i)
             refreshPlaces()
             heightChanged()
         }

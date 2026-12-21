@@ -6,6 +6,7 @@ extension Browser {
     /// Moves the whole app `by` spaces from the one you're in, as a finger does: one space at most, with a soft stop at the ends.
     func pullSpaces(_ by: Double) {
         settleList()
+        if let l = landing { land(l.space) }
         between = spacePosition(by)
         feelSpaces(by, point: 0.42)
     }
@@ -15,11 +16,20 @@ extension Browser {
         let goes = abs(by) > 0.42 || (abs(by) > 0.14 && by * heading > 0 && abs(heading) > 0.6)
         let here = state.activeSpace, next = min(max(goes ? here + (by > 0 ? 1 : -1) : here, 0), state.spaces.count - 1)
         feelSpacesEnd(goes: goes, changes: next != here)
+        spaceMoves += 1
+        let move = spaceMoves
+        landing = (next, move)
         withAnimation(Motion.space) { between = Double(next) } completion: { [self] in
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) { finishSwipe(to: next) }
+            if landing?.move == move { land(next) }
         }
+    }
+
+    /// Ends a swipe at `space` where it already is: nothing slides again.
+    func land(_ space: Int) {
+        landing = nil
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { finishSwipe(to: space) }
     }
 
     private func spacePosition(_ by: Double) -> Double {
@@ -94,7 +104,7 @@ struct BarSwipes: ViewModifier {
         let d = inwards(s)
         switch pulls {
         // The list starts behind the controls, so it catches up with the finger first and then stays with it.
-        case .tabs: browser.drawerPull = browser.drawerOpen ? browser.drawerExtent + d : max(0, d + min(64, d))
+        case .tabs: browser.drawerPull = browser.drawerOpen ? browser.drawerExtent + d : max(0, d + 64 * (1 - exp(-max(0, d) / 64)))
         case .sidebar(let width):
             if edge == .bottom { browser.barPulls = true }
             browser.pullSidebar(min(1, max(0, start + d / width)))

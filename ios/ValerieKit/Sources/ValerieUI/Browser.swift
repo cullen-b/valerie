@@ -71,6 +71,9 @@ import WebKit
     private(set) var toast: Toast?
     /// Where the swipe between spaces is, as a fraction of the space list (1.5 = halfway from the second to the third).
     var between: Double?
+    /// The space a let-go swipe is sliding to, and which slide that is: a finger that comes back meanwhile lands it at once.
+    @ObservationIgnored var landing: (space: Int, move: Int)?
+    @ObservationIgnored var spaceMoves = 0
     /// Set by the layout: whether two pages fit side by side.
     var canSplit = false
 

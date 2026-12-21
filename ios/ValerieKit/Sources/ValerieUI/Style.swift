@@ -96,8 +96,9 @@ enum Motion {
     static let fade = Animation.easeOut(duration: 0.16)
 
     /// The tab list or the sidebar on its way out or in, going on at the finger's own speed (points a second) over the points that are left.
+    /// A finger still moving the other way carries it on a little before it turns, rather than stopping it dead.
     static func slide(over left: CGFloat = 0, speed: CGFloat = 0) -> Animation {
-        .interpolatingSpring(duration: 0.22, bounce: 0, initialVelocity: abs(left) < 1 ? 0 : Double(min(25, max(0, speed / left))))
+        .interpolatingSpring(duration: 0.22, bounce: 0, initialVelocity: abs(left) < 1 ? 0 : Double(min(25, max(-6, speed / left))))
     }
 }
 

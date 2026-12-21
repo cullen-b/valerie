@@ -19,12 +19,16 @@ struct PageHost: UIViewControllerRepresentable {
     var covered: CGFloat
     /// The clock stands over the sidebar, so the page has nothing at its top to keep clear of.
     var noClock = false
+    /// The width the page ends at: it lays out once at that width, not again at each step of an animation.
+    var width: CGFloat = 0
+    /// Keeps the width the page has, while a finger moves the divider.
+    var holds = false
 
     func makeUIViewController(context: Context) -> HostController { HostController() }
 
     func updateUIViewController(_ host: HostController, context: Context) {
-        let bottom = max(0, covered), changed = host.covered != bottom || host.noClock != noClock
-        (host.covered, host.noClock) = (bottom, noClock)
+        let bottom = max(0, covered), changed = host.covered != bottom || host.noClock != noClock || host.width != width || host.holds != holds
+        (host.covered, host.noClock, host.width, host.holds) = (bottom, noClock, width, holds)
         host.show(web)
         if changed { host.view.setNeedsLayout() }
     }
@@ -36,6 +40,8 @@ final class HostController: UIViewController {
     private weak var web: WKWebView?
     var covered: CGFloat = 0
     var noClock = false
+    var width: CGFloat = 0
+    var holds = false
 
     override func loadView() {
         view = UIView()
@@ -61,7 +67,13 @@ final class HostController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        web?.frame = view.bounds
+        if let web {
+            // WebKit takes a few frames to lay a page out at a new width and shows a blank edge meanwhile. So a page that grows gets
+            // its new width at once and is cut off until there's room; one that shrinks shows its own background in what's left.
+            let w = holds && web.frame.width > 0 ? web.frame.width : width > 0 ? width : view.bounds.width
+            web.frame = CGRect(x: 0, y: 0, width: w, height: view.bounds.height)
+            view.backgroundColor = w < view.bounds.width - 0.5 ? web.underPageBackgroundColor : .clear
+        }
         // `covered` already counts the home indicator, so only the rest is added.
         let want = max(0, covered - (view.window == nil ? 0 : view.safeAreaInsets.bottom - additionalSafeAreaInsets.bottom))
         if abs(additionalSafeAreaInsets.bottom - want) > 0.5 { additionalSafeAreaInsets.bottom = want }

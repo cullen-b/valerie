@@ -147,10 +147,12 @@ struct SplitDrop: View {
     @Environment(\.look) private var look
     @Environment(\.layoutDirection) private var direction
     @State private var leading: Bool?
+    /// The side the highlight was last on, kept while it fades away so it doesn't slide across as it goes.
+    @State private var shownSide = true
 
     var body: some View {
         GeometryReader { g in
-            ZStack(alignment: leading == true ? .leading : .trailing) {
+            ZStack(alignment: shownSide ? .leading : .trailing) {
                 Color.clear
                 if leading != nil {
                     RoundedRectangle(cornerRadius: 16, style: .continuous).fill(look.tint.opacity(0.22))
@@ -160,7 +162,7 @@ struct SplitDrop: View {
                 }
             }
             .contentShape(Rectangle())
-            .onDrop(of: [.valerieTab], delegate: Sides(browser: browser, width: g.size.width, mirrored: direction == .rightToLeft, leading: $leading))
+            .onDrop(of: [.valerieTab], delegate: Sides(browser: browser, width: g.size.width, mirrored: direction == .rightToLeft, leading: $leading, shownSide: $shownSide))
         }
         .accessibilityHidden(true)
     }
@@ -170,13 +172,14 @@ struct SplitDrop: View {
         var width: CGFloat
         var mirrored: Bool
         @Binding var leading: Bool?
+        @Binding var shownSide: Bool
 
         func dropUpdated(info: DropInfo) -> DropProposal? {
             let side = (info.location.x < width / 2) != mirrored
             if leading != side {
                 // Picked up from the page itself, it's over a side right away.
                 if leading != nil || !browser.draggedFromPage { browser.feel(.snap) }
-                withAnimation(Motion.space) { leading = side }
+                withAnimation(Motion.space) { (leading, shownSide) = (side, side) }
             }
             return DropProposal(operation: .move)
         }

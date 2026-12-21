@@ -213,15 +213,21 @@ private struct ProgressLine: View {
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
+    /// What the line shows: it grows smoothly, and starts again from the left without first shrinking back.
+    @State private var shown = 0.0
+    private struct Step: Equatable { var tab: TabID?; var progress: Double }
+
     var body: some View {
         let p = browser.activePage
         GeometryReader { g in
-            Rectangle().fill(look.tint).frame(width: g.size.width * (p?.progress ?? 0))
+            Rectangle().fill(look.tint).frame(width: g.size.width * shown)
         }
         .frame(height: 2.5)
         .opacity(p?.loading == true ? 1 : 0)
-        .animation(.easeOut(duration: 0.25), value: p?.progress)
         .animation(.easeOut(duration: 0.3), value: p?.loading)
+        .onChange(of: Step(tab: browser.activeTab, progress: p?.progress ?? 0), initial: true) { old, now in
+            if now.tab == old.tab, now.progress > old.progress { withAnimation(.easeOut(duration: 0.25)) { shown = now.progress } } else { shown = now.progress }
+        }
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
