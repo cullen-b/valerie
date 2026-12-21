@@ -195,8 +195,11 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["blank_space", "controls", "anywhere"].contains(&c.mobile.space_swipe.as_str()) {
                 problems.push(format!("mobile: space_swipe is {:?}; use blank_space, controls or anywhere", c.mobile.space_swipe));
             }
-            if !["sideways", "up_down"].contains(&c.mobile.strip_space_swipe.as_str()) {
-                problems.push(format!("mobile: strip_space_swipe is {:?}; use sideways or up_down", c.mobile.strip_space_swipe));
+            if !["auto", "sideways", "up_down"].contains(&c.mobile.strip_space_swipe.as_str()) {
+                problems.push(format!("mobile: strip_space_swipe is {:?}; use auto, sideways or up_down", c.mobile.strip_space_swipe));
+            }
+            if !["side", "as_upright"].contains(&c.mobile.unfolded_sideways.as_str()) {
+                problems.push(format!("mobile: unfolded_sideways is {:?}; use side or as_upright", c.mobile.unfolded_sideways));
             }
             if c.mobile.space.liquid_glass.as_bool().is_none() && c.mobile.space.liquid_glass.as_str() != Some("same") {
                 problems.push("mobile: space.liquid_glass has to be same, true or false".into());

@@ -72,8 +72,10 @@ public struct MobileConfig: Sendable, Equatable {
     public var spaceIcons = 3
     /// The small grip on the inner edge of the sidebar, and of the tab list when it comes from the side.
     public var sideGrip = false
-    /// On an iPhone Duo's strip, sideways over the spaces' icons changes space.
-    public var stripSwipesSideways = true
+    /// What changes space on the spaces' icons in an iPhone Duo's strip. Auto: sideways, unless that brings a sidebar.
+    public enum StripSwipe: String, Sendable { case auto, sideways, upDown = "up_down" }
+    public var stripSwipe = StripSwipe.auto
+    public func iconsSwipeSideways(besideSidebar: Bool) -> Bool { stripSwipe == .auto ? !besideSidebar : stripSwipe == .sideways }
     /// In the first or the last space, a swipe towards the side with no space puts the tab list away.
     public var endSwipeCloses = true
     public var privateButton = false
@@ -121,6 +123,12 @@ public struct MobileConfig: Sendable, Equatable {
     public var sidebarSaveButton = false
     /// While the sidebar is hidden, the controls at the bottom bring the sheet instead of the sidebar.
     public var hiddenSidebarOpensSheet = false
+    /// An open iPhone Duo held sideways has its controls in the strip with the clock, and a sidebar next to them.
+    public var unfoldedAtTheSide = true
+    /// On a closed iPhone Duo pages have the whole screen, and the clock floats over them.
+    public var foldedFullScreen = true
+    /// That clock goes while it covers a button of the page.
+    public var clockHidesForButtons = true
     /// On an open iPhone Duo.
     public var clockInSidebar = true
     public var tour = true
@@ -229,7 +237,10 @@ public struct AppConfig: Sendable, Equatable {
         m.todayLabels = pick(["mobile", "today_labels"], \.bool) ?? m.todayLabels
         m.spaceIcons = min(20, max(0, Int(pick(["mobile", "space_icons"], \.double) ?? Double(m.spaceIcons))))
         m.sideGrip = pick(["mobile", "side_grip"], \.bool) ?? m.sideGrip
-        m.stripSwipesSideways = pick(["mobile", "strip_space_swipe"]) { $0.string.flatMap { ["sideways": true, "up_down": false][$0] } } ?? m.stripSwipesSideways
+        m.stripSwipe = pick(["mobile", "strip_space_swipe"]) { $0.string.flatMap(MobileConfig.StripSwipe.init) } ?? m.stripSwipe
+        m.unfoldedAtTheSide = pick(["mobile", "unfolded_sideways"]) { $0.string.flatMap { ["side": true, "as_upright": false][$0] } } ?? m.unfoldedAtTheSide
+        m.clockHidesForButtons = pick(["mobile", "clock_hides_for_buttons"], \.bool) ?? m.clockHidesForButtons
+        m.foldedFullScreen = pick(["mobile", "folded_full_screen"], \.bool) ?? m.foldedFullScreen
         m.endSwipeCloses = pick(["mobile", "end_swipe_closes"], \.bool) ?? m.endSwipeCloses
         m.privateButton = pick(["mobile", "private_button"], \.bool) ?? m.privateButton
         m.sidebarSpaceName = pick(["mobile", "sidebar_space_name"], \.bool) ?? m.sidebarSpaceName

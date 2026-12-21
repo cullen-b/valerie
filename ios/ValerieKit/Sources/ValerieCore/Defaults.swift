@@ -118,7 +118,7 @@ enum Defaults {
       today_labels: false
       space_icons: 3
       side_grip: false
-      strip_space_swipe: sideways
+      strip_space_swipe: auto
       end_swipe_closes: true
       private_button: false
       swipe_closes: true
@@ -130,6 +130,9 @@ enum Defaults {
       sidebar_save_button: false
       hidden_sidebar_opens: sidebar
       clock_in_sidebar: true
+      unfolded_sideways: side
+      folded_full_screen: true
+      clock_hides_for_buttons: true
       double_tap_link: background_tab
       two_finger_tap_link: background_tab
       double_tap_page: command_bar

@@ -65,7 +65,7 @@ struct Strip: View {
     /// The spaces' icons, with the gaps above and below them: sideways changes space and up and down scrolls the icons. All of the strip's width
     /// takes that swipe, and none of the page's or the list's.
     @ViewBuilder private func spaces(_ plan: StripPlan) -> some View {
-        let sideways = browser.config.mobile.stripSwipesSideways, group = Group {
+        let sideways = browser.config.mobile.iconsSwipeSideways(besideSidebar: pulls != .tabs && pulls != .nothing), group = Group {
             if plan.allSpaces {
                 ScrollViewReader { reader in
                     ScrollView(.vertical) {

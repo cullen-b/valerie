@@ -62,7 +62,8 @@ private struct TourLayer: View {
                          sidebar: browser.hasSidebar, device: browser.fromOtherDevices.first?.device, saveButton: controls == .inSidebar ? m.sidebarSaveButton : m.saveButton, spaces: browser.state.spaces.count,
                          mobile: m.spaceEnabled ? m.spaceName : nil, swipes: m.swipeCloses && m.swipeKeeps)
         place.doubleTap = m.doubleTapPage == .commandBar
-        place.iconsSideways = m.stripSwipesSideways
+        place.sidebarSwipes = browser.hasSidebar && (controls == .right || controls == .left) && (m.sidebar == .never || (m.sidebarSide == .right) == (controls == .right))
+        place.iconsSideways = m.iconsSwipeSideways(besideSidebar: place.sidebarSwipes)
         return place
     }
 

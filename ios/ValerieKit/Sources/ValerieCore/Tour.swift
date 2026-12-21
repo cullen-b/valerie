@@ -37,6 +37,8 @@ public struct TourPlace: Sendable, Equatable {
     public var doubleTap = true
     /// In the controls at the side, whether the spaces' icons are swiped sideways.
     public var iconsSideways = true
+    /// Whether a swipe from the controls at the side brings the sidebar.
+    public var sidebarSwipes = false
 
     public init(controls: Controls = .bottom, sidebar: Bool = false, device: String? = nil, saveButton: Bool = true, spaces: Int = 2, mobile: String? = "Mobile", swipes: Bool = true) {
         (self.controls, self.sidebar, self.device, self.saveButton, self.spaces, self.mobile, self.swipes) = (controls, sidebar, device, saveButton, spaces, mobile, swipes)
@@ -73,7 +75,8 @@ extension TourStep {
         }
         if p.sidebar {
             out.append(TourStep(id: .split, title: "Two pages at once", text: "Drag a tab onto one side of the page to see both side by side.", spot: .page))
-            out.append(TourStep(id: .sidebar, title: "More room for the page", text: "This button hides the sidebar and brings it back.", spot: .sidebarButton, move: .tap))
+            out.append(TourStep(id: .sidebar, title: "More room for the page", text: p.sidebarSwipes ? "Swipe from the page toward these controls to put the sidebar away, and back to bring it. This button does it too." : "This button hides the sidebar and brings it back.",
+                                spot: .sidebarButton, move: .tap))
         }
         return out
     }

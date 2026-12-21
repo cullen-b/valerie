@@ -1397,7 +1397,7 @@ mobile:
     buttons: false         # Paste, Scan and Speak buttons under the tiles. true | false (the open search field has its own small ones,
                            # see search.buttons)
   bar:                     # the bar with reload, back, the site, save and your tabs
-    position: bottom       # where it sits. one of: bottom | auto (at the bottom, but on an iPhone Duo in the strip at the side with the
+    position: bottom       # where it sits (unfolded_sideways decides for an open iPhone Duo held sideways). one of: bottom | auto (at the bottom, but on an iPhone Duo in the strip at the side with the
                            # clock and camera) | beside (as auto, but next to that strip instead of in it)
     hide_on_scroll: true   # slide it away while you scroll down a page, and back when you scroll up. true | false
     save_button: true      # a button that saves the page: as a tile in the Mobile space, as a pinned tab elsewhere. true | false
@@ -1421,8 +1421,9 @@ mobile:
                            # A number from 1 to 20 (0 = as many as fit)
   side_grip: false         # the small grip on the inner edge of the sidebar, and of the tab list when it comes from the side. true |
                            # false (you can pull there either way)
-  strip_space_swipe: sideways # what changes space on the spaces' icons in an iPhone Duo's strip. one of: sideways (up and down scrolls
-                           # them) | up_down (sideways brings the tab list there too)
+  strip_space_swipe: auto  # what changes space on the spaces' icons in an iPhone Duo's strip. one of: auto (up and down where sideways
+                           # brings the sidebar, sideways elsewhere) | sideways (up and down scrolls them) | up_down (sideways brings
+                           # the tab list there too)
   end_swipe_closes: true   # in the first or the last space, swiping blank space in the tab list towards the side with no space puts
                            # the list away. true | false
   private_button: false    # a button for private tabs (an eye with a line through it) next to those icons. true | false (hold New Tab
@@ -1445,6 +1446,12 @@ mobile:
                            # a sidebar, back, forward and reload stand next to them there.
                            # true | false (false keeps clock and controls in a strip at the side, as sidebar_side: left and
                            # bar.position: beside always do)
+  unfolded_sideways: side  # an open iPhone Duo held sideways. one of: side (the controls in the strip at the side with the clock and the
+                           # camera, a swipe left or right brings a sidebar with your tabs, and pages have the full height) |
+                           # as_upright (the same as when you hold it upright: see bar.position, sidebar and clock_in_sidebar)
+  folded_full_screen: true # on a closed iPhone Duo pages use the whole screen, and the clock floats over them on glass (it goes while you
+                           # scroll down, with bar.hide_on_scroll). true | false (false keeps the strip with the clock free)
+  clock_hides_for_buttons: true # with folded_full_screen, hide that clock while a button of the page is under it. true | false
   double_tap_link: background_tab # what two quick taps on a link do. One tap opens it as always, without waiting for a second.
                            # one of: background_tab (open it behind the page you're on) | new_tab (open it and switch) | off
   two_finger_tap_link: background_tab # what a tap with two fingers on a link does. one of: background_tab | new_tab | off
