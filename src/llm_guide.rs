@@ -171,6 +171,8 @@ changed in plain words. Some translations:
 | "Make the find bar / link hints bigger" | CSS in `ui/page.css` |
 | "Put Valerie in Spanish" | `language: es` plus `strings/es.yaml` (translate the output of `"{exe}" strings`) |
 | "Keep Valerie on top" / "see-through window" / "frosted sidebar" | `window.always_on_top: true`, `window.opacity: 0.9`, `window.vibrancy: sidebar` |
+| "Liquid Glass" / "glass in my Work space" / "glass on my phone" | `liquid_glass: true` (every space, computer and phone), `settings: {{ liquid_glass: true }}` in one space, `mobile.space.liquid_glass: true` for the phone's Mobile space |
+| "Square corners by the sidebar on my iPad or iPhone" | `mobile.sidebar_corner_radius: 0` (default 24; on a computer, `layout.corner_radius`) |
 | "Hide the Tools menu" / "rename Spaces to Desks" / "don't quit with ⌘Q" | `menu.hide: [Tools]`, `menu.rename: {{ Spaces: Desks }}`, `menu.quit_shortcut: ""` or `menu.confirm_quit: true` |
 | "Put the menus back the old way" / "no File, History or Help menus" | `menu.browser_menus: false` (Edit, Tabs, Spaces, View, Tools, Window only) |
 | "No recent pages in the History menu" / "no Bookmarks menu" | `menu.recent_pages: 0`, `menu.bookmarks: false` |
