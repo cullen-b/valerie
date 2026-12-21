@@ -264,7 +264,7 @@ import WebKit
         list.asked = true
         save()
         let a = UIAlertController(title: "Save to your Downloads folder?",
-                                  message: "Choose it once, and Valerie saves everything there. On the next screen, find Downloads under Browse, open it and tap Open. Until then, files are in Valerie’s own folder in the Files app.",
+                                  message: "Choose it once, and Valerie saves everything there. On the next screen, tap Browse (the folder) if you see it, then open Downloads and tap Open. Until then, files are in Valerie’s own folder in the Files app.",
                                   preferredStyle: .alert)
         a.addAction(UIAlertAction(title: "Not Now", style: .cancel))
         let yes = UIAlertAction(title: "Choose Folder", style: .default) { [weak self] _ in self?.chooseFolder() }

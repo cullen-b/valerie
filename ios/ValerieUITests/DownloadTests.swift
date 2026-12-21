@@ -11,6 +11,11 @@ import XCTest
         folder = FileManager.default.temporaryDirectory.appending(path: "downloads-" + UUID().uuidString).appending(path: "Downloads")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         app = XCUIApplication()
+        app.terminate()
+        // What a test before this one left in Valerie's own folder would move to the chosen one.
+        for own in inside("Data/Application").map({ $0.appending(path: "Documents") }) {
+            for f in (try? FileManager.default.contentsOfDirectory(at: own, includingPropertiesForKeys: nil)) ?? [] where f.lastPathComponent.hasPrefix("report") { try? FileManager.default.removeItem(at: f) }
+        }
         app.launchEnvironment = ["VALERIE_PROFILE": "downloads", "VALERIE_FRESH": "1", "VALERIE_WELCOMED": "1", "VALERIE_SPACE": "Personal", "VALERIE_UNDO_STAYS": "20",
                                  "VALERIE_SETTINGS": "mobile: {tour: false\(settings)}", "VALERIE_OPEN": site.address + "/"]
         if chosen { app.launchEnvironment["VALERIE_DOWNLOADS"] = folder.path }
@@ -82,7 +87,8 @@ import XCTest
         settle(2)
         site.cut()
         settle(3)
-        check(there("big.bin") == nil, "half a file is in the folder")
+        // Where the app still runs, it may have gone on already.
+        check(there("big.bin").map { $0 == FileSite.big } ?? true, "half a file is in the folder")
         app.activate()
         let end = Date(timeIntervalSinceNow: 30)
         while there("big.bin") != FileSite.big, Date() < end { settle(0.3) }
@@ -98,13 +104,15 @@ import XCTest
         wait(choose, 15)
         shot("downloads-question")
         choose.tap()
-        let open = app.buttons["Open"].firstMatch
-        wait(open, 20)
-        settle(3)
-        app.tabBars.buttons["Browse"].firstMatch.tap()
+        // Browse is a tab, on a folded iPhone Duo a folder at the side, and an iPad lists the places instead.
+        let browse = app.buttons["Browse"].firstMatch, phone = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'On My iP'")).firstMatch
+        let shown = Date(timeIntervalSinceNow: 25)
+        while !browse.exists, !phone.exists, Date() < shown { settle(0.5) }
         settle(2)
-        let phone = app.cells.matching(NSPredicate(format: "label CONTAINS 'On My iP'")).firstMatch
+        shot("downloads-picker-first")
+        if browse.exists { browse.tap(); settle(2) } else if !phone.exists { print("DOWNLOAD no Browse: \(app.debugDescription)") }
         if phone.exists { phone.tap(); settle(2) }
+        shot("downloads-picker-phone")
         let place = try XCTUnwrap(onMyPhone, "no folder for On My iPhone")
         // A simulator starts without it. A phone gets it with the first thing that Safari saves there.
         try FileManager.default.createDirectory(at: place.appending(path: "Downloads"), withIntermediateDirectories: true)
@@ -117,7 +125,9 @@ import XCTest
         downloads.tap()
         settle(2)
         shot("downloads-picked")
-        open.tap()
+        // The message about the first file has an Open too.
+        until("the message stayed", 30) { !self.message("Saved report").exists }
+        app.buttons["Open"].firstMatch.tap()
         wait(message("Downloads go to Downloads now"), 15)
         settle()
         follow("Attachment")

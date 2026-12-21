@@ -25,7 +25,7 @@ struct DownloadsView: View {
                 }
             } footer: {
                 if downloads.list.folder == nil, browser.config.mobile.downloadsFolder {
-                    Text("To save to your Downloads folder, tap Save To, find Downloads under Browse, open it and tap Open. iOS needs you to choose it once.")
+                    Text("To save to your Downloads folder, tap Save To, then Browse (the folder) if you see it, open Downloads and tap Open. iOS needs you to choose it once.")
                 }
             }
             .listRowBackground(look.tile)
