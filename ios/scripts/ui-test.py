@@ -205,6 +205,14 @@ def run_batch(requests):
     found = remote(stamp, what, plan)
     if found["build"]:
         if len(patches) > 1:
+            suspects = [r for r in requests if r["patch"] and touches(r["patch"], found["build"])]
+            others = [r for r in requests if r not in suspects]
+            if suspects and others:
+                say("the changes don't build together, so these run apart:", ", ".join(r["who"] for r in suspects))
+                run_batch(others)
+                for r in suspects:
+                    run_batch([r])
+                return
             say("the changes don't build together, so each one runs alone")
             for r in requests:
                 run_batch([r])
@@ -237,6 +245,12 @@ def run_batch(requests):
         requests_left = requests
     for r in requests_left:
         report(r, requests, base, stamp, found, bad, blame)
+
+
+def touches(patch, errors):
+    """The patch changes a file that an error of the build is in."""
+    files = re.findall(r"^\+\+\+ b/(ios/\S+)", patch.decode(errors="replace"), re.M)
+    return any("/" + f + ":" in e for f in files for e in errors)
 
 
 def worth_trying(r, bad, plain):
