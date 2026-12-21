@@ -90,15 +90,18 @@ final class HostController: UIViewController {
         keepClear()
     }
 
-    /// Pages are laid out clear of the clock and of the controls at the side, and are told that nothing is left to avoid there.
+    /// Pages are laid out clear of the clock, of the controls at the side and of the bar, and are told that nothing is left to avoid.
     /// Without this, one that asks for the whole screen (`viewport-fit=cover`, as Google does) leaves that room free a second time.
     private func keepClear() {
         guard #available(iOS 26.0, *), let web else { return }
         var taken = view.safeAreaInsets
-        // The bottom isn't counted twice, and with it WebKit puts a field there behind the keyboard's own toolbar.
-        taken.bottom = 0
         if noClock { taken.top = 0 }
         if web.obscuredContentInsets != taken { web.obscuredContentInsets = taken }
+        // The same for 100vh and 100svh. WebKit throws when these insets leave nothing of the view, so a small one waits for its next layout.
+        let size = web.frame.size
+        if web.minimumViewportInset != taken, size.width > 2 * (taken.left + taken.right), size.height > 2 * (taken.top + taken.bottom) {
+            web.setMinimumViewportInset(taken, maximumViewportInset: taken)
+        }
     }
 }
 #endif
