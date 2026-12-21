@@ -421,8 +421,8 @@ struct Sidebar: View {
     private func turns(_ width: CGFloat = StageLayout.button) -> some View {
         let page = browser.activePage
         return HStack(spacing: 0) {
-            Button { page?.web.goBack() } label: { Image(systemName: "chevron.backward").opacity(page?.canGoBack == true ? 1 : 0.32).target(width) }
-                .disabled(page?.canGoBack != true).accessibilityLabel("Back")
+            Button { page?.stepBack() } label: { Image(systemName: "chevron.backward").opacity(page?.canStepBack == true ? 1 : 0.32).target(width) }
+                .disabled(page?.canStepBack != true).accessibilityLabel("Back")
             Button { page?.web.goForward() } label: { Image(systemName: "chevron.forward").opacity(page?.canGoForward == true ? 1 : 0.32).target(width) }
                 .disabled(page?.canGoForward != true).accessibilityLabel("Forward")
         }
