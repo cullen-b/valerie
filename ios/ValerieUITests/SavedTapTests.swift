@@ -5,7 +5,7 @@ import XCTest
 @MainActor final class SavedTapTests: Walk {
     private var site: Site!
     private var folder: URL!
-    private let names = ["Pinned one", "Pinned two", "Kept one", "Kept two", "Kyoto", "Porto", "Star", "Mobile one", "Mobile two"]
+    private let names = ["Pinned one", "Pinned two", "Kept one", "Kept two", "Kyoto", "Porto", "Favorite", "Mobile one", "Mobile two"]
     private func path(_ name: String) -> String { "/" + name.lowercased().replacingOccurrences(of: " ", with: "-") }
 
     private func begin(_ settings: String = ", double_tap_saved_tab: close", space: String = "Personal", open: Bool = true) async throws {
@@ -18,7 +18,7 @@ import XCTest
         try Data(config.utf8).write(to: folder.appending(path: "config.yaml"))
         func tab(_ name: String) -> String { "{\"type\":\"tab\",\"title\":\"\(name)\",\"url\":\"\(address)\(path(name))\",\"custom_title\":null}" }
         let mac = """
-        {"device":"Test Mac","id":"0123456789ab","updated":1,"favorites":[\(tab("Star"))],"favorites_modified":1765000000,
+        {"device":"Test Mac","id":"0123456789ab","updated":1,"favorites":[\(tab("Favorite"))],"favorites_modified":1765000000,
          "spaces":[{"name":"Personal","pinned":[],"tabs":[],"modified":1765000000,"tree":[\(tab("Pinned one")),\(tab("Pinned two"))],
          "kept":[\(tab("Kept one")),\(tab("Kept two")),{"type":"folder","name":"Trips","children":[\(tab("Kyoto")),\(tab("Porto"))]}]}]}
         """
@@ -43,8 +43,9 @@ import XCTest
     /// Where its row is, once it's in view: a closed iPhone Duo shows only a part of the list.
     private func middle(_ name: String) -> CGPoint {
         let list = app.descendants(matching: .any)[sheetOpen ? "sheet" : "sidebar"].firstMatch.frame, top = list.minY + 60, end = min(list.maxY, app.windows.firstMatch.frame.maxY) - 90
-        for _ in 0..<6 {
-            let y = row(name).frame.midY
+        for i in 0..<8 {
+            // A row far out of view isn't there at all: first down to the end, then up.
+            let y = row(name).exists ? row(name).frame.midY : i < 3 ? end + 150 : top - 150
             if y > top && y < end { break }
             let way: CGFloat = y >= end ? -1 : 1, from = way < 0 ? end - 10 : top + 60
             drag(point(list.midX, from), point(list.midX, from + way * min(abs(y - (way < 0 ? end : top)) + 50, end - top - 80)), speed: 300, hold: 0.3)
@@ -112,7 +113,9 @@ import XCTest
         print("SAVED \(name): list \(listOpen), from \(f) to \(now), felt \(hand)")
         check(listOpen && !barOpen, "\(name): list \(listOpen), command bar \(barOpen)", file: file, line: line)
         check(row(name).exists && abs(now.midY - f.midY) < 3, "\(name) moved from \(f) to \(now)", file: file, line: line)
-        check(row("Start").isSelected && !row(name).isSelected, "\(name): another tab is on screen", file: file, line: line)
+        let selected = row(name).isSelected
+        _ = middle("Start")
+        check(row("Start").isSelected && !selected, "\(name): another tab is on screen", file: file, line: line)
         XCTAssertEqual(hand, ["snap"], "\(name)", file: file, line: line)
         putListAway()
         check(text("Start").exists, "\(name): the page before isn’t back", file: file, line: line)
@@ -122,7 +125,7 @@ import XCTest
     /// The menu, with nothing changed behind it. Its Close Tab closes the page of any saved tab, and the tab stays.
     func testMenu() async throws {
         try await begin("")
-        for name in ["Pinned one", "Star", "Kept one", "Porto"] {
+        for name in ["Pinned one", "Favorite", "Kept one", "Porto"] {
             pair("the menu of \(name)") {
                 visit(name)
                 visit("Start")
@@ -134,7 +137,9 @@ import XCTest
             check(app.buttons["Share…"].exists == false && listOpen && !barOpen, "\(name): list \(listOpen), command bar \(barOpen)")
             app.buttons["Close Tab"].tap()
             settle(1.5)
-            check(listOpen && row(name).exists && row("Start").isSelected, "\(name): the tab or the list is gone, or another one is on screen")
+            check(listOpen && row(name).exists, "\(name): the tab or the list is gone")
+            _ = middle("Start")
+            check(row("Start").isSelected, "\(name): another tab is on screen")
             putListAway()
             check(text("Start").exists, "\(name): the page before isn’t there")
             expect(name, closed: true, "Close Tab in the menu")
@@ -176,7 +181,7 @@ import XCTest
     func testPinned() async throws {
         try await begin()
         closes("Pinned one")
-        closes("Star")
+        closes("Favorite")
     }
 
     func testKept() async throws {
