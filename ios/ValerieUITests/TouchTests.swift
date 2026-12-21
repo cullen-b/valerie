@@ -318,12 +318,21 @@ import XCTest
         settle(1.5)
         if sidebarShown { toggle.tap(); settle() }
         let upright = bar.frame.height > bar.frame.width, before = currentSpace
-        drag(bar.at(upright ? 0.5 : 0.7, upright ? 0.7 : 0.5), bar.at(upright ? 0.5 : 0.25, upright ? 0.3 : 0.5), speed: 900)
+        // In a strip, up and down on the spaces' icons and the gaps around them scrolls the icons, so this starts at a button.
+        let from = upright ? app.buttons["search"].firstMatch.middle : bar.at(0.7, 0.5)
+        drag(from, upright ? from.withOffset(CGVector(dx: 0, dy: -130)) : bar.at(0.25, 0.5), speed: 900)
         until("the space didn’t change") { self.currentSpace != before }
+        if upright {
+            settle()
+            let on = currentSpace, icons = app.descendants(matching: .any)["strip-spaces"].firstMatch.middle
+            drag(icons, icons.withOffset(CGVector(dx: -120, dy: 0)), speed: 900)
+            until("sideways on the icons didn’t change the space") { self.currentSpace != on }
+        }
         check(!app.textFields["address"].exists, "the swipe also pressed a button")
         // A swipe that comes back changes nothing.
         let now = currentSpace
-        drag(bar.at(0.5, 0.5), bar.at(upright ? 0.5 : 0.56, upright ? 0.56 : 0.5), speed: 200, hold: 0.3)
+        let back = upright ? from : bar.middle
+        drag(back, upright ? back.withOffset(CGVector(dx: 0, dy: -12)) : bar.at(0.56, 0.5), speed: 200, hold: 0.3)
         settle(0.6)
         XCTAssertEqual(currentSpace, now)
     }
