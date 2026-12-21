@@ -27,6 +27,9 @@ import XCTest
     func testReorderTabs() throws {
         try start("reorder")
         let alpha = row("alpha"), charlie = row("charlie")
+        // The sheet of a folded iPhone Duo ends below the clock, and the last tab is further down.
+        if !charlie.exists { app.collectionViews.firstMatch.swipeUp(velocity: .slow); settle() }
+        shot("reorder")
         XCTAssertLessThan(alpha.frame.minY, charlie.frame.minY)
         // On a low list the last row is partly under the row of spaces.
         let end = app.collectionViews.firstMatch.frame.maxY
