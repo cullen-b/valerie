@@ -92,7 +92,7 @@ private struct ClockPlace: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 27.1, *) {
-            content.toolbarVerticalBehavior(width == .regular && mobile.clockInSidebar && (mobile.sidebar == .never || mobile.sidebarSide == .right) && mobile.bar != .beside && !(wide && mobile.unfoldedAtTheSide) ? .disabled : .automatic)
+            content.toolbarVerticalBehavior(width == .regular && mobile.clockInSidebar && mobile.bar != .beside && !(wide && mobile.unfoldedAtTheSide) ? .disabled : .automatic)
         } else {
             content
         }
@@ -358,8 +358,8 @@ private struct Stage: View {
         if l.barEdge != .bottom { return l.strip > 0 && (l.sidebarShows && l.sidebarEdge == l.barEdge || browser.drawerOpen && !browser.config.mobile.tabListFromBottom) ? nil : page.scheme }
         // On Valerie's own glass.
         if l.underTopClock || l.underClock, browser.config.mobile.clockGlass == .theme { return nil }
-        // With the sidebar shown the battery stands on it and the time on the page: one colour has to do for both.
-        return l.sidebarShows ? nil : page.scheme
+        // With the sidebar shown the battery stands on it and the time on the page: one colour has to do for both. A clock that floats is all on the page.
+        return l.sidebarShows && !(l.underTopClock && l.clockPlate != nil) ? nil : page.scheme
     }
 
     private func hidden(_ l: StageLayout) -> Bool { l.barEdge == .bottom && browser.activePage?.barHidden == true && !browser.drawerOpen }

@@ -199,6 +199,13 @@ struct LayoutTests {
         #expect(hidden.page == CGRect(x: 0, y: 0, width: 951, height: 669) && hidden.inset.top == 82 && hidden.barEdge == .bottom && hidden.bar != nil)
         let other = StageLayout(Self.with(Self.clockWide) { $0.sidebarEdge = .leading })
         #expect(other.inset.top == 82 && other.besideClock == 3 && other.clockButton == 44 && other.clockTakes == (0, 0))
+        // With the page under the clock, a sidebar at the left leaves the clock floating over the page, and its buttons stand in the clock's row.
+        for w in [Self.clockUpright, Self.clockLive, Self.clockWide] {
+            let l = StageLayout(Self.with(w) { ($0.sidebarEdge, $0.underTopClock) = (.leading, true) }), s = l.sidebar!, plate = l.clockPlate!
+            #expect(l.underTopClock && l.page.minY == 0 && l.inset.top == 0 && l.clockRoom == 82 && l.page.minX == s.maxX && l.page.maxX == w.size.width)
+            #expect(l.page.contains(plate) && !plate.intersects(s) && l.besideClock == 3 && s.minY == w.clock!.midY - StageLayout.button / 2)
+        }
+        #expect(!StageLayout(Self.with(Self.clockUnknown) { ($0.sidebarEdge, $0.underTopClock) = (.leading, true) }).underTopClock, "a clock across the whole row is over the sidebar too")
         // A finger that brings the sidebar from the bar keeps the bar until it lets go.
         let pulled = StageLayout(Self.with(Self.clockWide) { ($0.sidebar, $0.sliding, $0.pulledByBar) = (0.4, true, true) })
         #expect(pulled.bar == hidden.bar && pulled.sidebarShows && StageLayout(Self.with(Self.clockWide) { ($0.sidebar, $0.sliding) = (0.4, true) }).bar == nil)

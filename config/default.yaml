@@ -1437,7 +1437,9 @@ mobile:
   sidebar: never           # a sidebar with your tabs on an iPad or an open iPhone Duo. one of: never (the tab list comes up from the
                            # bar at the bottom, as on every phone) | shown | hidden (how the sidebar starts; once you hide or show
                            # it there, that device remembers your choice)
-  sidebar_side: right      # the side of the screen that sidebar is on. one of: right | left
+  sidebar_side: right      # the side of the screen that sidebar is on. one of: right | left (on an open iPhone Duo held upright, left
+                           # leaves the clock on the page side, where it floats over the page, and back, forward and reload stand
+                           # at the top of the sidebar)
   sidebar_corner_radius: 24 # rounds the page's two corners where it meets that sidebar, as on a computer; 0 to 60 points, 0 = square
   sidebar_space_name: false # the line with the space's name at the top of that sidebar. true | false
   sidebar_save_button: false # a button that saves the page at the top of that sidebar, as bar.save_button has in the bar. true |
@@ -1446,8 +1448,7 @@ mobile:
                            # sidebar | sheet (the tab list that comes up from the bottom, as on a phone)
   clock_in_sidebar: true   # on an open iPhone Duo, show the clock and the battery in the top row, so pages get the whole width; with
                            # a sidebar, back, forward and reload stand next to them there.
-                           # true | false (false keeps clock and controls in a strip at the side, as sidebar_side: left and
-                           # bar.position: beside always do)
+                           # true | false (false keeps clock and controls in a strip at the side, as bar.position: beside always does)
   unfolded_sideways: side  # an open iPhone Duo held sideways. one of: side (the controls in the strip at the side with the clock and the
                            # camera, a swipe left or right brings a sidebar with your tabs, and pages have the full height) |
                            # as_upright (the same as when you hold it upright: see bar.position, sidebar and clock_in_sidebar)

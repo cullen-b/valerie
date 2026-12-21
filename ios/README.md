@@ -256,7 +256,7 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   `mobile.unfolded_blank_swipe: sidebar` moves the sidebar from any space, `space` never. Up and down on the controls always changes space. A finger can catch the
   sidebar while it slides. It starts hidden, and the Duo remembers the choice. `as_upright` gives it the same layout as upright.
 - **The controls at the side** are for an iPhone Duo with `mobile.bar.position: auto`: closed, they're in the strip with its clock
-  and camera. So are those of an open one with `mobile.clock_in_sidebar: false`, `sidebar_side: left` or `bar.position: beside`. `UIView.LayoutRegion.bar(onEdge:extent:)` (iOS 27.1) says where in that strip an app may put a bar. What doesn't
+  and camera. So are those of an open one with `mobile.clock_in_sidebar: false` or `bar.position: beside`. `UIView.LayoutRegion.bar(onEdge:extent:)` (iOS 27.1) says where in that strip an app may put a bar. What doesn't
   fit goes in this order: Forward, New Tab, the row of all spaces, Reload (`StripPlan`). Each is also in a menu or the list.
 - **An open iPhone Duo held upright** normally has no such strip (`toolbarVerticalBehavior(.disabled)`, iOS 27.1). The system then puts the clock and its
   marks in the window's top row. The clock goes away with the bar while you scroll down. With `mobile.sidebar: shown`,
@@ -264,6 +264,8 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   sidebar's buttons stand there: back, forward and reload on its side (39 points wide, to fit), back and forward when it's
   upright, and none where the system doesn't say (what doesn't fit goes a row lower). Everything beside the page takes 28% of the width, but the sidebar is never
   under 236 points. The gear is next to the address. The page has no empty band at its top while the clock is over the sidebar. With the
+  sidebar at the left (`mobile.sidebar_side: left`), the clock is on the page's side: the page goes on under it and the clock floats on its
+  plate, as with no sidebar, while back, forward and reload stand in the sidebar's top row, level with it. With the
   sidebar hidden, the controls are at the bottom.
 - **The sidebar** of an iPad or an open Duo (`mobile.sidebar: shown` or `hidden`, which is how it starts) is at the right (`mobile.sidebar_side`) and slides in over the page. It's the only tab
   list there: while it's hidden, a swipe up on the bar or a tap on the tab count brings it. `mobile.hidden_sidebar_opens: sheet`

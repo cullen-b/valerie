@@ -190,8 +190,9 @@ public struct StageLayout: Equatable, Sendable {
         let y = full ? 0 : w.barEdge == .bottom ? top : max(top, gap), end = corners == .all ? size.height - gap : size.height
         inset = Insets(top: max(0, w.safe.top - y), leading: max(0, left - lo), bottom: full ? w.safe.bottom : 0, trailing: max(0, hi - right))
         page = CGRect(x: lo, y: y, width: hi - lo, height: end - y)
-        // A sidebar at rest has the clock over it, or stands across from it and leaves the page its own top.
-        if w.underTopClock, full, w.regular, w.barEdge == .bottom, !(w.hasSidebar && (w.fold != nil || w.sidebar >= 1 && !w.sliding)) {
+        // A sidebar at rest has the clock over it. Across from it, with the clock on the page's side, the clock floats over the page.
+        let across = w.clock.map { c in c.width < size.width - 1 && (sidebarEdge == .leading ? c.minX > size.width / 2 : c.maxX < size.width / 2) } ?? false
+        if w.underTopClock, full, w.regular, w.barEdge == .bottom, !(w.hasSidebar && (w.fold != nil || w.sidebar >= 1 && !w.sliding && !across)) {
             underTopClock = true
             (clockRoom, inset.top) = (inset.top, 0)
             if let c = w.clock {

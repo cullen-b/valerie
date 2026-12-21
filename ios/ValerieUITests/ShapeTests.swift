@@ -1106,6 +1106,26 @@ import XCTest
         if toggle.exists, sidebarShown { check(app.otherElements["sidebar"].frame.midX < window.midX, "the sidebar isn’t on the left") }
     }
 
+    /// An open Duo with the sidebar at the left: the clock stays in the top row on the page's side and floats over the page, and back,
+    /// forward and reload stand at the top of the sidebar.
+    func testLeftSidebarLeavesTheClockOverThePage() throws {
+        guard unfolded else { throw XCTSkip("only an open iPhone Duo") }
+        try launch("left", synced: false, open: [linkPage], settings: "mobile: {sidebar_side: left}", atTheSide: true)
+        stand(wide: false)
+        let web = app.webViews.firstMatch, side = app.otherElements["sidebar"], plate = app.descendants(matching: .any)["clock-plate"].firstMatch
+        wait(web.links.firstMatch, 40)
+        if !sidebarShown { toggle.tap() }
+        settle(2)
+        shot("left-sidebar")
+        let w = window, back = side.buttons["Back"].frame, reload = side.buttons["Reload"].frame
+        print("LEFT window \(w) sidebar \(side.frame) web \(web.frame) plate \(plate.exists ? plate.frame : .zero) back \(back) reload \(reload)")
+        check(side.frame.minX < 1 && side.frame.maxX < w.width / 2, "the sidebar isn’t on the left: \(side.frame)")
+        check(abs(web.frame.maxX - w.width) < 1 && abs(web.frame.minY) < 1 && abs(web.frame.minX - side.frame.maxX) < 2, "the page doesn’t go on under the clock: \(web.frame)")
+        check(plate.exists && web.frame.contains(plate.frame), "the clock doesn’t float over the page")
+        check(back.minY < 70 && abs(back.midY - reload.midY) < 1, "back and reload aren’t in the clock’s row: \(back), \(reload)")
+        check(!app.buttons["Forward"].exists || side.buttons["Forward"].frame.maxX < side.frame.maxX + 1, "forward is outside the sidebar")
+    }
+
     private func close() {
         app.buttons["close-tabs"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.08)).tap()
         until("the list stayed open") { !self.sheetOpen }
