@@ -24,7 +24,7 @@ DEVICES = {
 # Two at once on macOS 27.3 left 38% of mbp2's memory free, and each test took about 1.5 times as long.
 LANES = int(os.environ.get("VALERIE_TEST_LANES", "4"))  # simulators at once; each one more also needs ROOM free
 ROOM = 35  # free memory, in percent, that another simulator needs beside a running one
-SHARD = 8  # tests for one device that make it worth a second simulator of the same kind
+SHARD = 10  # tests for one device that make it worth another simulator of the same kind
 WAIT = 30 * 60  # seconds that a bigger request waits at most while quick ones go first
 QUICK = 3  # a request with at most this many tests on one device goes before bigger ones
 HOME = pathlib.Path.home() / "Library/Caches/valerie-ui-tests"
@@ -644,9 +644,9 @@ def worker():
                 finally:
                     busy.remove(unit)
 
-        # A device with many tests gets more than one simulator when lanes are left over.
-        room = max(1, asked["lanes"] // max(1, len([d for d in plan if d != "core"])))
-        units = [(d, u, t) for d in plan for u, t in ([(d, plan[d])] if d == "core" else shards(d, plan[d], room))]
+        # A device with many tests gets more than one simulator; the lanes take the parts in turn, biggest first.
+        units = [(d, u, t) for d in plan for u, t in ([(d, plan[d])] if d == "core" else shards(d, plan[d], asked["lanes"]))]
+        units.sort(key=lambda x: (x[0] != "core", -len(x[2])))
         with concurrent.futures.ThreadPoolExecutor(len(units)) as pool:
             for (device, unit, _), job in [(x, pool.submit(lane, *x)) for x in units]:
                 try:
