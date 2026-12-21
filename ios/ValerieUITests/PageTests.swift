@@ -49,6 +49,7 @@ import XCTest
 
     /// The tab behind was used last, but the page that opened the window is the one that waits for it.
     func testAWindowThatClosesItself() async throws {
+        if env["DEVICE"]?.hasPrefix("open") == true { throw XCTSkip("touch paths don’t reach an open iPhone Duo’s inner screen") }
         try await begin("<p><a href='/two'>A link</a></p><p><button onclick=\"window.open('/window')\">Sign in</button></p>",
                         more: ["/window": "<p>The window</p><script>setTimeout(() => window.close(), 2500)</script>"])
         let link = app.webViews.links["A link"].firstMatch.frame
