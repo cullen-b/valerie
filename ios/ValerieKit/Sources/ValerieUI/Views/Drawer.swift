@@ -98,6 +98,8 @@ struct Drawer: View {
             .padding(side ? .horizontal : .vertical, 8)
             .frame(maxWidth: side ? 20 : .infinity, maxHeight: side ? 120 : 44, alignment: side ? .center : .top)
             .contentShape(Rectangle()).gesture(pulling).accessibilityHidden(true)
+            // It lies over the list's first line, which is a place to drop.
+            .allowsHitTesting(browser.dragging == nil)
     }
 
     private var pulling: some Gesture {
@@ -322,6 +324,7 @@ struct AddressButton: View {
                 .contentShape(Rectangle())
         }
         .accessibilityIdentifier("search-sidebar").contextMenu { PageMenu() }
+        .modifier(PinDrop())
     }
 }
 

@@ -319,6 +319,8 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
 - **Drags** are the system's, so a second finger can scroll, change space or open a folder. Hold a tab over a closed folder
   or a space's icon for a moment and it opens. A tab dropped on one side of the page opens beside it; the divider shares
   the width, and pushing it all the way over ends the split. Links and text from other apps can be dropped in.
+  While you drag, the free place after the last tile is outlined. In a space with nothing pinned, the line with its name turns into
+  "Drop to pin", and with nothing saved the line above Today turns into "Drop to keep". They take the room that's there, so no row moves.
 - **Without dragging**: every tab has "Move to…" in its menu, and VoiceOver has the same moves as actions.
 - **The order of spaces** is this device's own, because the phone never writes `config.yaml`.
 - **Keyboard shortcuts** are the desktop's, from `keybindings` in the synced settings, for the commands the phone has.

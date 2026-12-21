@@ -56,6 +56,12 @@ import XCTest
         if let folder = env["SHOTS"] { try? s.pngRepresentation.write(to: URL(filePath: folder).appending(path: (env["DEVICE"].map { $0 + "-" } ?? "") + name + ".png")) }
     }
 
+    /// The same, about three seconds from now: in the middle of a drag, which XCTest waits for. Only with TEST_RUNNER_SNAP.
+    func shotSoon(_ name: String) {
+        guard let folder = env["SNAP"] else { return }
+        try? Data().write(to: URL(filePath: folder).appending(path: (env["DEVICE"].map { $0 + "-" } ?? "") + name + ".later"))
+    }
+
     /// XCTest can't turn an open iPhone Duo. With TEST_RUNNER_SNAP, whoever runs the tests does it, and moves the `<pose>.turn` file away.
     func turn(_ pose: String) {
         guard let folder = env["SNAP"] else { return }

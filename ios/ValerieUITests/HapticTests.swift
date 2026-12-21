@@ -191,8 +191,11 @@ import XCTest
         }
         expect([], "a short swipe on a tab") { swipe("alpha", -70) }
         expect(["snap"], "its Close button") { app.buttons["swipe-close"].firstMatch.tap() }
+        // The sheet keeps its height for a moment after a tab closes, and then the rows move down.
+        settle(1.5)
         expect(["threshold"], "a long swipe that closes") { swipe("bravo", -w * 0.65) }
         check(!row("bravo").exists, "bravo is still open")
+        settle(1.5)
         expect(["threshold", "done"], "a long swipe that keeps") { swipe("charlie", w * 0.65) }
     }
 
@@ -243,10 +246,53 @@ import XCTest
         try begin()
         openTabs()
         wait(app.buttons["Trips"].firstMatch)
-        let quick = feel { carry(row("alpha"), to: app.buttons["Trips"].firstMatch.middle, hold: 0.4) }
+        // The system's drag service starts at a simulator's first drag, too late for that one.
+        carry(row("bravo"), to: row("charlie").at(0.5, 0.9))
+        settle(2)
+        let quick = feel(2) { carry(row("alpha"), to: app.buttons["Trips"].firstMatch.middle, hold: 0.4) }
         print("FELT into a folder: \(quick)")
+        check(!row("alpha").exists, "alpha isn’t in the folder")
         XCTAssertEqual([quick.first, quick.last], ["lift", "drop"])
         XCTAssertTrue(quick.dropFirst().dropLast().allSatisfy { $0 == "snap" } && quick.count > 2, "\(quick)")
+    }
+
+    /// With nothing pinned or saved, a drag offers places for that. They take the room of what's there, so that nothing moves away
+    /// from under your finger: a quick drop on the first folder goes into it.
+    func testPlacesToDrop() throws {
+        try begin()
+        openTabs()
+        let trips = app.buttons["Trips"].firstMatch
+        wait(trips)
+        carry(row("bravo"), to: row("charlie").at(0.5, 0.9))
+        settle(1.5)
+        shot("before-drag")
+        shotSoon("during-drag")
+        carry(row("charlie"), to: row("alpha").at(0.5, 0.5), hold: 5)
+        settle(1.5)
+        // iOS can call a drag off that's over before it began: then the tab is where it was, and never at a place on the way.
+        for _ in 0..<5 where row("charlie").exists {
+            drag(row("charlie").middle, trips.middle, press: 0.6, speed: 900, hold: 0.1)
+            settle(1.5)
+            check(!row("charlie").exists || row("charlie").frame.midY > todayLine.frame.midY, "charlie landed at a place on the way")
+        }
+        check(!row("charlie").exists, "charlie isn’t in the folder")
+        let top = sidebarShown ? app.buttons["search-sidebar"].firstMatch.middle : app.descendants(matching: .any)["space-title"].firstMatch.middle
+        carry(row("alpha"), to: top)
+        settle()
+        shot("now-pinned")
+        check(row("alpha").frame.midY < trips.frame.midY && row("alpha").frame.width < 120, "alpha isn’t a tile: \(row("alpha").frame)")
+
+        try begin(space: "Work")
+        openTabs()
+        wait(row("charlie"))
+        shot("before-drag-empty")
+        shotSoon("during-drag-empty")
+        carry(row("charlie"), to: row("bravo").middle, hold: 5)
+        settle(1.5)
+        carry(row("alpha"), to: todayLine.middle)
+        settle()
+        shot("kept")
+        check(row("alpha").frame.midY < todayLine.frame.midY, "alpha isn’t kept")
     }
 
     func testOntoASpace() throws {

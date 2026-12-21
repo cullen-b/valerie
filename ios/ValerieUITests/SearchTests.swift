@@ -149,7 +149,8 @@ import XCTest
     func testASavedTileFromTheSearchField() throws {
         try start("bytile")
         openSearch()
-        let tile = app.buttons.matching(identifier: "saved-tile").matching(NSPredicate(format: "label CONTAINS 'Wikipedia'")).firstMatch
+        // A low screen shows only the first few.
+        let tile = app.buttons.matching(identifier: "saved-tile").firstMatch
         wait(tile)
         tile.tap()
         until("the saved site didn't open", 10) { !field.exists && tiles.count == 0 }

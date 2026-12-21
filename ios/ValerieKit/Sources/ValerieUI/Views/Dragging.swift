@@ -48,6 +48,82 @@ extension Browser {
 
 // MARK: - Places to drop
 
+extension Browser {
+    /// While you drag, a space with nothing pinned offers a place to pin, and one with nothing saved a place to keep.
+    func offers(_ place: TabPlace, in space: Int) -> Bool {
+        guard let id = dragging, state.spaces.indices.contains(space), state.spaces[space].kind != .private else { return false }
+        return place == .pinned ? state.tabs[id] != nil && state.tiles(in: space).isEmpty : state.savedRows(in: space).isEmpty
+    }
+}
+
+/// What a free place to drop looks like: dashed, and filled while a drag would land there.
+struct DropOutline: ViewModifier {
+    var target: Bool
+    var radius: CGFloat = 11
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content.foregroundStyle(target ? look.accentText : look.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { if target { shape.fill(look.active) } }
+            .overlay(shape.strokeBorder(target ? look.accentText : look.dim.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: target ? [] : [5, 4])))
+    }
+}
+
+/// Turns something into a place to drop while you drag. It takes exactly the room that's there, so nothing you're aiming at moves away.
+struct BecomesPlace: ViewModifier {
+    var place: TabPlace
+    var space: Int
+    var target: Bool
+    var on = true
+    @Environment(Browser.self) private var browser
+
+    func body(content: Content) -> some View {
+        let offers = on && browser.offers(place, in: space)
+        content.opacity(offers ? 0 : 1).overlay {
+            if offers {
+                Label(place == .pinned ? "Drop to pin" : "Drop to keep", systemImage: place == .pinned ? "pin" : "tray.full")
+                    .font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.5)
+                    .modifier(DropOutline(target: target)).padding(.vertical, 1).transition(.opacity)
+            }
+        }
+        .animation(Motion.fade, value: offers)
+    }
+}
+
+/// A sidebar's list has no line with the space's name, so there the address above it is the place to pin.
+struct PinDrop: ViewModifier {
+    @Environment(Browser.self) private var browser
+    @State private var over = false
+
+    func body(content: Content) -> some View {
+        let space = browser.state.activeSpace, on = !browser.drawerOpen && !browser.config.mobile.sidebarSpaceName
+        content.modifier(BecomesPlace(place: .pinned, space: space, target: over, on: on))
+            .overlay { if on && browser.offers(.pinned, in: space) { Color.clear.contentShape(Rectangle()).onDrop(of: [.valerieTab], delegate: Pin(browser: browser, over: $over)) } }
+    }
+
+    private struct Pin: DropDelegate {
+        var browser: Browser
+        @Binding var over: Bool
+        func dropEntered(info: DropInfo) {
+            browser.feel(.snap)
+            over = true
+        }
+        func dropExited(info: DropInfo) { over = false }
+        func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+        func performDrop(info: DropInfo) -> Bool {
+            over = false
+            guard let id = browser.dragging else { return false }
+            browser.feel(.drop)
+            browser.leaveSplitIfDraggedOut(id)
+            let space = browser.state.activeSpace
+            withAnimation(Motion.move) { browser.move(id) { $0.move(id, to: .pinned, in: space) } }
+            browser.dragEnded()
+            return true
+        }
+    }
+}
+
 /// Something happens when you hold a drag over a place for a moment.
 final class HoverTimer {
     private var task: Task<Void, Never>?

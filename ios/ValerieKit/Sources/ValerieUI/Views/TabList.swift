@@ -2,7 +2,7 @@
 import SwiftUI
 import ValerieCore
 
-nonisolated enum ListSection: Hashable, Sendable { case title, favorites, pinned, pinZone, saved, keepZone, today }
+nonisolated enum ListSection: Hashable, Sendable { case title, favorites, pinned, saved, today }
 
 nonisolated enum ListItem: Hashable, Sendable {
     case title
@@ -10,8 +10,6 @@ nonisolated enum ListItem: Hashable, Sendable {
     case row(TabRow)
     case divider
     case newTab
-    /// Somewhere to drop while you drag, when there's nothing pinned or kept yet.
-    case zone(TabPlace)
 }
 
 /// One space's tabs: tiles, saved tabs in folders, and today's. A collection view, so long lists scroll at full speed and
@@ -119,20 +117,14 @@ final class TabList: UICollectionView {
             snap.appendSections([.favorites])
             snap.appendItems(s.shownFavorites.map(ListItem.tile))
         }
-        let tiles = s.tiles(in: space), saved = s.savedRows(in: space), dragged = kind == .private ? nil : browser.dragging
+        let tiles = s.tiles(in: space), saved = s.savedRows(in: space)
         if !tiles.isEmpty {
             snap.appendSections([.pinned])
             snap.appendItems(tiles.map(ListItem.tile))
-        } else if let dragged, s.tabs[dragged] != nil {
-            snap.appendSections([.pinZone])
-            snap.appendItems([.zone(.pinned)])
         }
         if !saved.isEmpty {
             snap.appendSections([.saved])
             snap.appendItems(saved.map(ListItem.row))
-        } else if dragged != nil {
-            snap.appendSections([.keepZone])
-            snap.appendItems([.zone(.kept)])
         }
         snap.appendSections([.today])
         snap.appendItems([.divider, .newTab] + s.spaces[space].today.map { .row(TabRow(id: $0, depth: 0, section: .today, folderOpen: nil)) })
@@ -208,7 +200,7 @@ final class TabList: UICollectionView {
         case nil, .title, .divider: .blank
         case .newTab: .newTab
         case .row(let r): r.folderOpen == nil ? .tab : .folder
-        case .tile, .zone: .tile
+        case .tile: .tile
         }
     }
 }
@@ -336,7 +328,11 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     private func proposal(_ session: UIDropSession, _ path: IndexPath?, of id: TabID?, inRoom: Bool) -> UICollectionViewDropProposal {
         let how: UIDropOperation = id == nil ? .copy : .move
         guard let path, let section = source.sectionIdentifier(for: path.section) else { return UICollectionViewDropProposal(operation: how, intent: .unspecified) }
-        if section == .pinZone || section == .keepZone { return UICollectionViewDropProposal(operation: how, intent: .insertIntoDestinationIndexPath) }
+        // The name at the top and the line above Today's tabs are places to drop while there's nothing pinned or saved.
+        let item = source.itemIdentifier(for: path)
+        if item == .title && browser.offers(.pinned, in: space) || item == .divider && browser.offers(.kept, in: space) {
+            return UICollectionViewDropProposal(operation: how, intent: .insertIntoDestinationIndexPath)
+        }
         // Folders are saved things: they have no place among the tiles or in Today.
         if let id, browser.state.tabs[id] == nil, section != .saved, !(section == .today && path.item == 0) { return UICollectionViewDropProposal(operation: .cancel) }
         if inRoom { return UICollectionViewDropProposal(operation: how, intent: .unspecified) }
@@ -389,9 +385,12 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     }
 
     func collectionView(_ view: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
-        let room = room(at: coordinator.session.location(in: self))
-        let path = room ?? coordinator.destinationIndexPath ?? IndexPath(item: numberOfItems(inSection: numberOfSections - 1), section: numberOfSections - 1)
-        let into = room == nil && coordinator.proposal.intent == .insertIntoDestinationIndexPath
+        // After a quick throw the system still names a place that the finger only passed. What counts is where you let go.
+        let session = coordinator.session, end = session.location(in: self), room = room(at: end), here = room ?? indexPathForItem(at: end)
+        let p = here.map { proposal(session, $0, of: dragged(in: session), inRoom: room != nil) } ?? coordinator.proposal
+        guard p.operation != .cancel else { return }
+        let path = here ?? coordinator.destinationIndexPath ?? IndexPath(item: numberOfItems(inSection: numberOfSections - 1), section: numberOfSections - 1)
+        let into = p.intent == .insertIntoDestinationIndexPath
         guard let item = coordinator.items.first?.dragItem, let id = item.localObject as? TabID else {
             let place = landing(path, into: into, atEnd: room != nil, of: nil), space = space
             return browser.take(coordinator.session.items.map(\.itemProvider)) { [browser] url in
@@ -438,10 +437,10 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
         let other = atEnd ? nil : self.id(at: before), saved = row(at: before)?.section ?? .kept, atTop = path.item <= 2, aboveToday = path.item == 0
         return { s, id in
             switch section {
-            case .title, .pinZone: s.move(id, before: s.tiles(in: space).first, in: .pinned, space: space)
+            case .title: s.move(id, before: s.tiles(in: space).first, in: .pinned, space: space)
             case .favorites: s.move(id, before: other, in: .favorites, space: space)
             case .pinned: s.move(id, before: other, in: .pinned, space: space)
-            case .saved, .keepZone: s.move(id, before: other, in: saved, space: space)
+            case .saved: s.move(id, before: other, in: saved, space: space)
             case .today where aboveToday: s.move(id, before: nil, in: .kept, space: space)
             case .today: s.move(id, before: other ?? (atTop ? s.spaces[space].today.first { $0 != id } : nil), in: .today, space: space)
             }
@@ -454,15 +453,9 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
 private struct Slot: View {
     /// A drag would land here.
     var target: Bool
-    @Environment(\.look) private var look
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-        Image(systemName: "pin").font(.system(size: 16, weight: .semibold)).foregroundStyle(target ? look.accentText : look.dim)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { if target { shape.fill(look.active) } }
-            .overlay(shape.strokeBorder(target ? look.accentText : look.dim.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: target ? [] : [5, 4])))
-            .accessibilityHidden(true)
+        Image(systemName: "pin").font(.system(size: 16, weight: .semibold)).modifier(DropOutline(target: target, radius: 13)).accessibilityHidden(true)
     }
 }
 
@@ -477,18 +470,10 @@ private struct ListCell: View {
 
     var body: some View {
         switch item {
-        case .title: title
+        case .title: title.modifier(BecomesPlace(place: .pinned, space: space, target: target))
         case .tile(let id): Tile(id: id, pressed: pressed).opacity(browser.dragging == id ? 0.35 : 1).modifier(Moves(id: id))
         case .row(let r): Row(row: r, pressed: pressed, target: target).opacity(browser.dragging == r.id ? 0.35 : 1).modifier(Moves(id: r.id))
-        case .zone(let place):
-            let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-            Label(place == .pinned ? "Drop to pin" : "Drop to keep", systemImage: place == .pinned ? "pin" : "tray.full")
-                .font(.footnote.weight(.semibold)).foregroundStyle(target ? look.accentText : look.dim)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .background { if target { shape.fill(look.active) } }
-                .overlay(shape.strokeBorder(target ? look.accentText : look.dim.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: target ? [] : [5, 4])))
-                .padding(.vertical, 3)
-        case .divider: divider
+        case .divider: divider.modifier(BecomesPlace(place: .kept, space: space, target: target))
         case .newTab:
             HStack(spacing: 10) {
                 Image(systemName: "plus").font(.system(size: 14, weight: .semibold)).frame(width: 20)
@@ -509,7 +494,7 @@ private struct ListCell: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10).frame(minHeight: 40)
-        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader).accessibilityIdentifier("space-title")
     }
 
     @ViewBuilder private var divider: some View {
