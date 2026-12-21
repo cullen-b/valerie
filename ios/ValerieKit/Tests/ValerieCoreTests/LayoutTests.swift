@@ -125,6 +125,35 @@ struct LayoutTests {
         #expect(!sideways.unfoldedAtTheSide && !sideways.foldedFullScreen && !sideways.clockHidesForButtons && sideways.iconsSwipeSideways(besideSidebar: true))
     }
 
+    /// Folded, a page has the whole screen: the clock floats on a plate over it, and the sheet ends below that, or beside it in a low window.
+    @Test func foldedPagesHaveTheWholeScreen() {
+        let folded = Self.with(Self.duoClosed) { ($0.barEdge, $0.hasSidebar, $0.underClock) = (.bottom, false, true) }, l = StageLayout(folded), plate = l.clockPlate!
+        #expect(l.page == CGRect(origin: .zero, size: folded.size) && l.inset == .init() && l.underClock && l.sides == .init())
+        #expect(plate == CGRect(x: 392, y: 17, width: 53, height: 138) && l.sheet == .init(top: 163) && l.bar!.midX == 233 && l.bar!.minY > plate.maxY)
+        // Turned, the strip is at the other side.
+        let turned = StageLayout(Self.with(folded) { ($0.size, $0.safe, $0.covered) = (CGSize(width: 678, height: 466), .init(leading: 84), [CGRect(x: 29, y: 25, width: 37, height: 122)]) })
+        #expect(turned.sheet == .init(leading: 84) && turned.clockPlate!.minX == 21 && turned.inset == .init() && turned.bar!.midX == 339)
+        // The clock moves with a Focus on, and before the system says where it is there's no plate.
+        #expect(StageLayout(Self.with(folded) { $0.covered.append(CGRect(x: 396, y: 70, width: 46, height: 94)) }).clockPlate!.maxY == 172)
+        #expect(StageLayout(Self.with(folded) { ($0.covered, $0.strip) = ([], nil) }).clockPlate == nil)
+        #expect(StageLayout(Self.with(folded) { $0.covered = [] }).clockPlate == CGRect(x: 397.5, y: 17, width: 53, height: 138), "from where bars may start")
+        for w in [Self.with(folded) { $0.underClock = false }, Self.with(folded) { $0.edgeToEdge = false }, Self.with(folded) { $0.barEdge = .trailing }] {
+            let old = StageLayout(w)
+            #expect(!old.underClock && old.clockPlate == nil && old.sides.trailing >= 84 && old.sheet == old.sides)
+        }
+        for w in [Self.phone, Self.pad] { #expect(StageLayout(Self.with(w) { $0.underClock = true }) == StageLayout(w), "other devices don’t change") }
+    }
+
+    /// Unfolded and held sideways: the controls stay in the strip, the sidebar comes in next to them, and the page has the full height.
+    @Test func unfoldedSideways() {
+        let away = StageLayout(Self.with(Self.duoOpen) { $0.sidebar = 0 }), out = StageLayout(Self.duoOpen)
+        #expect(away.page == CGRect(x: 0, y: 0, width: 951, height: 669) && away.inset.top == 0 && away.covered == 0 && !away.sidebarShows)
+        #expect(out.page.height == 669 && out.inset.top == 0 && out.sidebar!.maxX == 951 - 84 && out.bar == away.bar)
+        let m = MobileConfig(), sideways = AppConfig(yaml: "mobile: {strip_space_swipe: sideways, unfolded_sideways: as_upright, folded_full_screen: false, clock_hides_for_buttons: false}").mobile
+        #expect(m.unfoldedAtTheSide && m.foldedFullScreen && m.clockHidesForButtons && !m.iconsSwipeSideways(besideSidebar: true) && m.iconsSwipeSideways(besideSidebar: false))
+        #expect(!sideways.unfoldedAtTheSide && !sideways.foldedFullScreen && !sideways.clockHidesForButtons && sideways.iconsSwipeSideways(besideSidebar: true))
+    }
+
     @Test func theControlsStandInTheStrip() {
         for w in [Self.duoClosed, Self.duoOpen, Self.with(Self.duoOpen) { $0.sidebar = 0 }] {
             let l = StageLayout(w), b = l.bar!
