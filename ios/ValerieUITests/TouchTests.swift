@@ -27,8 +27,7 @@ import XCTest
     func testReorderTabs() throws {
         try start("reorder")
         let alpha = row("alpha"), charlie = row("charlie")
-        // The sheet of a folded iPhone Duo ends below the clock, and the last tab is further down.
-        if !charlie.exists { app.collectionViews.firstMatch.swipeUp(velocity: .slow); settle() }
+        reveal("charlie")
         shot("reorder")
         XCTAssertLessThan(alpha.frame.minY, charlie.frame.minY)
         // On a low list the last row is partly under the row of spaces.
@@ -181,6 +180,7 @@ import XCTest
     func testTwoTapsOpenTheMenu() throws {
         try start("two-taps")
         for name in ["bravo", "charlie"] {
+            reveal(name)
             row(name).doubleTap()
             wait(app.buttons["Copy Link"], 5)
             shot("two-taps-" + name)
@@ -248,6 +248,7 @@ import XCTest
     private func checkNothingIsStuck(_ after: String, closing last: String = "charlie") {
         openTabs()
         if currentSpace != "Personal" { app.buttons["Personal"].firstMatch.tap(); settle() }
+        reveal(last)
         wait(row(last))
         settle(1.5)
         shot("after-" + after)
@@ -265,10 +266,12 @@ import XCTest
         }
         slide(-120, to: "Work")
         slide(120, to: "Personal")
+        for name in ["alpha", "bravo"] { reveal(name) }
         let first = row("alpha").frame.minY < row("bravo").frame.minY
         carry(row("bravo"), to: row("alpha").at(0.5, first ? 0.05 : 0.95))
         until("\(after): the next drag does nothing", 4) { (self.row("alpha").frame.minY < self.row("bravo").frame.minY) != first }
         settle()
+        reveal(last)
         let list = app.collectionViews.firstMatch.frame, y = row(last).frame.midY
         drag(point(list.maxX - 70, y), point(list.maxX - 70 - list.width * 0.65, y), speed: 400, hold: 0.2)
         until("\(after): a swipe doesn’t close a tab", 4) { !self.row(last).exists }

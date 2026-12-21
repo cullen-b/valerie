@@ -171,6 +171,18 @@ import XCTest
     /// A tab, tile or folder in the list (not the page's name in the bar).
     func row(_ name: String) -> XCUIElement { app.collectionViews.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ AND NOT identifier IN {'close-tab', 'swipe-close', 'swipe-keep'}", name)).firstMatch }
 
+    /// Scrolls down until the whole row is in view: the sheet of a folded iPhone Duo ends below the clock and shows only a part of the list.
+    func reveal(_ name: String) {
+        for _ in 0..<4 {
+            let list = app.collectionViews.firstMatch.frame, r = row(name)
+            if r.exists, r.frame.maxY <= list.maxY { return }
+            print("REVEAL \(name): \(r.exists ? "\(r.frame)" : "not there") in a list that ends at \(list.maxY)")
+            let x = app.windows.firstMatch.frame.intersection(app.descendants(matching: .any)[sheetOpen ? "sheet" : "sidebar"].firstMatch.frame).midX
+            drag(point(x, list.maxY - 30), point(x, list.maxY - 150), speed: 300, hold: 0.3)
+            settle(0.8)
+        }
+    }
+
     /// The space you're in, from whichever button says so.
     var currentSpace: String {
         let button = app.buttons.matching(NSPredicate(format: "label ENDSWITH ' space'")).firstMatch
