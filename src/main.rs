@@ -204,6 +204,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["both", "sidebar", "space"].contains(&c.mobile.unfolded_blank_swipe.as_str()) {
                 problems.push(format!("mobile: unfolded_blank_swipe is {:?}; use both, sidebar or space", c.mobile.unfolded_blank_swipe));
             }
+            if !["page", "theme", "off"].contains(&c.mobile.clock_glass.as_str()) {
+                problems.push(format!("mobile: clock_glass is {:?}; use page, theme or off", c.mobile.clock_glass));
+            }
             if c.mobile.space.liquid_glass.as_bool().is_none() && c.mobile.space.liquid_glass.as_str() != Some("same") {
                 problems.push("mobile: space.liquid_glass has to be same, true or false".into());
             }

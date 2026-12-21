@@ -121,6 +121,7 @@ pub struct MobileConfig {
     pub unfolded_blank_swipe: String,
     pub folded_full_screen: bool,
     pub unfolded_full_screen: bool,
+    pub clock_glass: String,
     pub clock_hides_for_buttons: bool,
     #[serde(deserialize_with = "link_tap")]
     pub double_tap_link: String,

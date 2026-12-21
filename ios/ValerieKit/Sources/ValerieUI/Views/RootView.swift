@@ -265,9 +265,8 @@ private struct Stage: View {
             }
             PageStage(layout: l).tourSpot(.page)
                 .placed(l.page, in: size).modifier(pageSlide)
-            if l.underTopClock, let plate = l.clockPlate, let page = browser.activePage, page.problem == nil {
-                // The same glass as the bar's, so the clock reads well on any page.
-                Color.clear.glass(Capsule(), look: look).placed(plate, in: size).opacity(clockHidden ? 0 : 1)
+            if l.underTopClock || l.underClock, browser.config.mobile.clockGlass != .off, let plate = l.clockPlate, let page = browser.activePage, page.problem == nil {
+                ClockGlass(tone: page.tone, themed: browser.config.mobile.clockGlass == .theme).placed(plate, in: size).opacity(clockHidden ? 0 : 1)
                     .allowsHitTesting(false).accessibilityElement().accessibilityIdentifier("clock-plate").transition(.opacity)
             }
             ClockBand(height: l.inset.top, plain: l.sidebarShows && scheme != nil && scheme != browser.activePage?.scheme)
@@ -358,7 +357,7 @@ private struct Stage: View {
         guard l.corners == .none, browser.commandBar == nil, browser.between == nil, browser.device.welcomed, let page = browser.activePage, page.problem == nil else { return nil }
         if l.barEdge != .bottom { return l.strip > 0 && (l.sidebarShows && l.sidebarEdge == l.barEdge || browser.drawerOpen && !browser.config.mobile.tabListFromBottom) ? nil : page.scheme }
         // On Valerie's own glass.
-        if l.underTopClock { return nil }
+        if l.underTopClock || l.underClock, browser.config.mobile.clockGlass == .theme { return nil }
         // With the sidebar shown the battery stands on it and the time on the page: one colour has to do for both.
         return l.sidebarShows ? nil : page.scheme
     }
@@ -376,6 +375,24 @@ private struct Away: ViewModifier {
     var hidden: Bool
     var by: CGFloat
     func body(content: Content) -> some View { content.offset(y: hidden ? by : 0).animation(Motion.move, value: hidden) }
+}
+
+/// Behind a clock that floats over the page: frosted glass in the page's own colour, so the clock reads well and the glass melts into
+/// the page, or the bar's glass.
+private struct ClockGlass: View {
+    var tone: UIColor
+    var themed: Bool
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if themed {
+            Color.clear.glass(Capsule(), look: look)
+        } else if #available(iOS 26.0, *) {
+            Color.clear.glassEffect(.regular.tint(Color(tone).opacity(0.6)), in: Capsule())
+        } else {
+            Capsule().fill(.ultraThinMaterial).overlay(Capsule().fill(Color(tone).opacity(0.6)))
+        }
+    }
 }
 
 /// Behind the clock: the page's own colour, so that you can read the time over whatever scrolls under it.

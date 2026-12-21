@@ -141,6 +141,9 @@ struct LayoutTests {
         #expect(StageLayout(Self.with(Self.clockUpright) { $0.underTopClock = true }) == StageLayout(Self.clockUpright))
         #expect(AppConfig(yaml: "mobile: {unfolded_full_screen: false, unfolded_blank_swipe: space}").mobile.unfoldedFullScreen == false)
         #expect(MobileConfig().unfoldedFullScreen)
+        #expect(MobileConfig().clockGlass == .page)
+        #expect(AppConfig(yaml: "mobile: {clock_glass: theme}").mobile.clockGlass == .theme)
+        #expect(AppConfig(yaml: "mobile: {clock_glass: nonsense}").mobile.clockGlass == .page)
     }
 
     /// On blank space in that sidebar: to the other spaces, and off the first one the sidebar goes. It never slides against the finger.

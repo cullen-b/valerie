@@ -135,6 +135,7 @@ enum Defaults {
       unfolded_blank_swipe: both
       folded_full_screen: true
       unfolded_full_screen: true
+      clock_glass: page
       clock_hides_for_buttons: true
       double_tap_link: background_tab
       two_finger_tap_link: background_tab

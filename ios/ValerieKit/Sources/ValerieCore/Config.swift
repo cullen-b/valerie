@@ -158,6 +158,9 @@ public struct MobileConfig: Sendable, Equatable {
         case .space: false
         }
     }
+    /// Behind that clock: glass in the page's colour, in the theme's, or none.
+    public enum ClockGlass: String, Sendable { case page, theme, off }
+    public var clockGlass = ClockGlass.page
     /// That clock goes while it covers a button of the page.
     public var clockHidesForButtons = true
     /// On an open iPhone Duo.
@@ -270,6 +273,7 @@ public struct AppConfig: Sendable, Equatable {
         m.sideGrip = pick(["mobile", "side_grip"], \.bool) ?? m.sideGrip
         m.stripSwipe = pick(["mobile", "strip_space_swipe"]) { $0.string.flatMap(MobileConfig.StripSwipe.init) } ?? m.stripSwipe
         m.unfoldedAtTheSide = pick(["mobile", "unfolded_sideways"]) { $0.string.flatMap { ["side": true, "as_upright": false][$0] } } ?? m.unfoldedAtTheSide
+        m.clockGlass = pick(["mobile", "clock_glass"]) { $0.string.flatMap(MobileConfig.ClockGlass.init) } ?? m.clockGlass
         m.clockHidesForButtons = pick(["mobile", "clock_hides_for_buttons"], \.bool) ?? m.clockHidesForButtons
         m.foldedFullScreen = pick(["mobile", "folded_full_screen"], \.bool) ?? m.foldedFullScreen
         m.unfoldedFullScreen = pick(["mobile", "unfolded_full_screen"], \.bool) ?? m.unfoldedFullScreen

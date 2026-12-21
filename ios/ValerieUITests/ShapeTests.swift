@@ -608,6 +608,8 @@ import XCTest
         shot("folded")
         XCTAssertEqual(web.frame.size, window.size)
         check(wide.frame.minX < 1 && wide.frame.maxX > window.width - 1 && wide.frame.minY < 1, "the page doesn’t have the whole screen: \(wide.frame)")
+        let plate = app.descendants(matching: .any)["clock-plate"].firstMatch
+        check(plate.exists && plate.frame.height > plate.frame.width, "no glass up the side behind the clock: \(plate.exists ? plate.frame : .zero)")
         let at = bar.frame.minY
         web.swipeUp()
         settle(1.5)
