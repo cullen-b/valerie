@@ -1,0 +1,73 @@
+import XCTest
+
+/// Going between pages, tabs and windows. The pages come from the small server in LinkTapTests.
+@MainActor final class PageTests: Walk {
+    private var site: Site!
+    private var tabs: Int { Int(app.buttons["tabs"].firstMatch.label.split(separator: " ").first ?? "") ?? -1 }
+    private func shows(_ words: String) -> Bool { app.webViews.staticTexts[words].exists }
+
+    private func begin(_ body: String, open: [String] = ["/"], more: [String: String] = [:]) async throws {
+        let phone = "<meta name=viewport content='width=device-width'>"
+        site = try await Site(main: phone + "<title>First</title><body style='font:24px system-ui;padding:80px 24px'><p>The first page</p>" + body, more: more.mapValues { phone + $0 })
+        try launch("pages", synced: false, open: open.map { site.address + $0 })
+        until("the first page didn’t open", 40) { self.shows("The first page") }
+        settle(1.5)
+    }
+
+    private func askAddress() {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch.tap()
+        wait(app.textFields["address"])
+        settle()
+    }
+
+    /// The first suggestion is what a tap on it opens; Return on the untouched address loads the page again.
+    func testTheFirstSuggestion() async throws {
+        try await begin("", open: ["/", "/two"])
+        askAddress()
+        let rows = app.buttons.matching(NSPredicate(format: "identifier IN {'result', 'best-result'}")), y = app.textFields["address"].frame.midY
+        wait(rows.firstMatch)
+        let row = rows.allElementsBoundByIndex.min { abs($0.frame.midY - y) < abs($1.frame.midY - y) }!
+        row.tap()
+        until("the other tab didn’t open", 15) { self.shows("The second page") }
+        settle()
+        askAddress()
+        site.forget()
+        app.textFields["address"].typeText("\n")
+        until("Return didn’t load the page again", 10) { self.site.asked.contains { $0.path == "/two" } }
+        check(shows("The second page"), "Return went somewhere else")
+    }
+
+    func testBackFromAPageThatFailed() async throws {
+        try await begin("<p><a href='http://localhost:59999/'>A dead link</a></p>")
+        app.webViews.links["A dead link"].firstMatch.tap()
+        until("no message", 20) { self.app.buttons["Try Again"].exists }
+        shot("page-failed")
+        check(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'localhost'")).count > 0, "the message is about another site")
+        app.buttons["Back"].firstMatch.tap()
+        until("Back didn’t show the page you came from") { !self.app.buttons["Try Again"].exists && self.shows("The first page") }
+    }
+
+    /// The tab behind was used last, but the page that opened the window is the one that waits for it.
+    func testAWindowThatClosesItself() async throws {
+        try await begin("<p><a href='/two'>A link</a></p><p><button onclick=\"window.open('/window')\">Sign in</button></p>",
+                        more: ["/window": "<p>The window</p><script>setTimeout(() => window.close(), 2500)</script>"])
+        let link = app.webViews.links["A link"].firstMatch.frame
+        twoTaps(CGPoint(x: link.midX, y: link.midY))
+        until("no tab opened behind", 8) { self.tabs == 2 }
+        settle(2)
+        app.webViews.buttons["Sign in"].firstMatch.tap()
+        until("the window didn’t open", 10) { self.shows("The window") }
+        until("the window didn’t close", 10) { !self.shows("The window") }
+        settle()
+        check(shows("The first page") && tabs == 2, "you aren’t back on the page that opened it: \(tabs) tabs")
+    }
+
+    func testAPageWithoutATitle() async throws {
+        try await begin("<p><a href='/plain'>A link</a></p>", more: ["/plain": "<p>No title</p>"])
+        app.webViews.links["A link"].firstMatch.tap()
+        until("the page didn’t open", 10) { self.shows("No title") }
+        settle()
+        openTabs()
+        check(!row("First").exists && row("127.0.0.1").exists, "the tab has the title of the page before it")
+    }
+}

@@ -11,9 +11,17 @@ struct CodeScanner: View {
     @Environment(\.look) private var look
     @Environment(\.dismiss) private var dismiss
 
+    /// The scanner only counts as available once you've answered the system's camera question.
+    @State private var asking = AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            if DataScannerViewController.isSupported, DataScannerViewController.isAvailable {
+            if asking {
+                Color.black.ignoresSafeArea().task {
+                    _ = await AVCaptureDevice.requestAccess(for: .video)
+                    asking = false
+                }
+            } else if DataScannerViewController.isSupported, DataScannerViewController.isAvailable {
                 Scanner { text in
                     dismiss()
                     browser.feel(.done)

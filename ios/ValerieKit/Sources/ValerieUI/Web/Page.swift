@@ -14,7 +14,7 @@ struct PageProblem: Equatable {
         // Stopped by the person, turned into a download, or handed to another app: not failures.
         if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return nil }
         if e.domain == "WebKitErrorDomain", [102, 204, 104].contains(e.code) { return nil }
-        self.url = (e.userInfo[NSURLErrorFailingURLStringErrorKey] as? String) ?? url
+        self.url = (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? (e.userInfo[NSURLErrorFailingURLStringErrorKey] as? String) ?? url
         let site = Routing.site(self.url).isEmpty ? self.url : Routing.site(self.url)
         switch e.code {
         case NSURLErrorNotConnectedToInternet, NSURLErrorDataNotAllowed, NSURLErrorInternationalRoamingOff:
@@ -48,6 +48,8 @@ struct PageProblem: Equatable {
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var rulesOn = false
     @ObservationIgnored private var asked: URL?
+    /// Where the page was last headed, for errors that don’t say which address failed.
+    @ObservationIgnored private var headed: URL?
     @ObservationIgnored var downloads: [WKDownload: URL] = [:]
     @ObservationIgnored let began = ContinuousClock.now
     @ObservationIgnored private var swipes: PageSwipes?
@@ -58,6 +60,11 @@ struct PageProblem: Equatable {
     private(set) var canGoForward = false
     private(set) var secure = true
     private(set) var problem: PageProblem?
+    /// The problem lies over the page you came from, which is still loaded: Back only has to uncover it.
+    private var coversPage = false
+    var canStepBack: Bool { coversPage || canGoBack }
+    /// The tab whose page opened this one as a window.
+    @ObservationIgnored var opener: TabID?
     /// The page has drawn something, so its saved picture can go.
     private(set) var painted = false
     var barHidden = false
@@ -134,7 +141,9 @@ struct PageProblem: Equatable {
 
     private func report() {
         guard let url = web.url?.absoluteString, url.hasPrefix("http") else { return }
-        browser?.pageChanged(id, url: url, title: web.title ?? "")
+        // Until a new page arrives, the title is still the one before it's.
+        let early = web.isLoading && web.backForwardList.currentItem.map { $0.url != web.url } ?? false
+        browser?.pageChanged(id, url: url, title: early ? "" : web.title ?? "")
     }
 
     // MARK: loading
@@ -155,8 +164,12 @@ struct PageProblem: Equatable {
             Log.line("page", "an address couldn't be read")
             return
         }
-        problem = nil
+        (problem, coversPage) = (nil, false)
         web.load(URLRequest(url: u))
+    }
+
+    func stepBack() {
+        if coversPage { (problem, coversPage) = (nil, false) } else { web.goBack() }
     }
 
     func reload() {
@@ -262,6 +275,7 @@ extension Page: WKNavigationDelegate {
             }
         }
         setRules(for: url.host())
+        headed = url
         decisionHandler(.allow, preferences)
     }
 
@@ -286,7 +300,7 @@ extension Page: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        problem = nil
+        (problem, coversPage) = (nil, false)
         barHidden = false
         allowLinkDrags()
         paintedSoon()
@@ -294,15 +308,19 @@ extension Page: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        report()
         saveSoon()
         browser?.pageFinished(self)
     }
 
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { fail(error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        fail(error)
+        if let problem, let under = web.backForwardList.currentItem { coversPage = under.url.absoluteString != problem.url }
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { fail(error) }
 
     private func fail(_ error: any Error) {
-        guard let p = PageProblem(error as NSError, url: browser?.state.tabs[id]?.url ?? "") else { return }
+        guard let p = PageProblem(error as NSError, url: headed?.absoluteString ?? browser?.state.tabs[id]?.url ?? "") else { return }
         problem = p
         painted = true
         barHidden = false
@@ -356,7 +374,12 @@ extension Page: WKUIDelegate {
         return browser.openWindow(from: id, configuration: configuration, url: action.request.url?.absoluteString ?? "about:blank")
     }
 
-    func webViewDidClose(_ webView: WKWebView) { browser?.close(id, quietly: true) }
+    func webViewDidClose(_ webView: WKWebView) {
+        guard let browser else { return }
+        // Back to the page that opened it, such as one that signs you in.
+        if browser.activeTab == id, let opener, browser.state.place(of: opener) != nil { browser.go(to: opener) }
+        browser.close(id, quietly: true)
+    }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
         let a = UIAlertController(title: frame.securityOrigin.host, message: message, preferredStyle: .alert)

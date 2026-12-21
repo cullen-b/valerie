@@ -131,8 +131,8 @@ private struct StepButton: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        let page = browser.activePage, can = back ? page?.canGoBack == true : page?.canGoForward == true
-        Button { back ? page?.web.goBack() : page?.web.goForward() } label: {
+        let page = browser.activePage, can = back ? page?.canStepBack == true : page?.canGoForward == true
+        Button { if back { page?.stepBack() } else { page?.web.goForward() } } label: {
             Image(systemName: back ? "chevron.backward" : "chevron.forward").font(.system(size: 17, weight: .semibold)).opacity(can ? 1 : 0.32).target(52, StripPlan.item)
         }
         .disabled(!can).accessibilityLabel(back ? "Back" : "Forward")

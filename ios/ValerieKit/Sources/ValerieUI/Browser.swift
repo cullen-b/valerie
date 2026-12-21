@@ -665,7 +665,7 @@ import WebKit
         case .pin:
             if let id = activeTab, !isPrivate(id), let p = state.place(of: id) { move(id, to: p.section == .pinned ? .today : .pinned) }
         case .reload: activePage?.reload()
-        case .back: activePage?.web.goBack()
+        case .back: activePage?.stepBack()
         case .forward: activePage?.web.goForward()
         case .find: activePage?.find()
         case .sync: Task { await sync.runByHand() }
@@ -755,6 +755,7 @@ import WebKit
         var new = 0
         edit { s in new = s.open(url, in: s.place(of: opener)?.space ?? s.activeSpace, after: opener) }
         let p = Page(id: new, web: PageWebView(frame: .zero, configuration: configuration), browser: self)
+        p.opener = opener
         add(p)
         return p.web
     }

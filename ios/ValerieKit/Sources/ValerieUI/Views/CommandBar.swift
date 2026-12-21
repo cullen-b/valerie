@@ -198,7 +198,7 @@ private struct CommandBar: View {
 
     private var field: some View {
         HStack(spacing: 4) {
-            AddressField(text: $text, edited: $edited, hit: $hit, look: look, pace: pace, complete: complete, second: { !edited && mode == .thisTab && browser.secondKey() }) { choose(results.first) }
+            AddressField(text: $text, edited: $edited, hit: $hit, look: look, pace: pace, complete: complete, second: { !edited && mode == .thisTab && browser.secondKey() }) { enter() }
             if !text.isEmpty {
                 Button { (text, edited, hit) = ("", true, nil) } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(look.dim).target() }
                     .buttonStyle(.press).accessibilityLabel("Clear text")
@@ -270,19 +270,22 @@ private struct CommandBar: View {
         return out
     }
 
+    /// Return on the untouched address just loads the page again.
+    private func enter() {
+        guard !edited, mode == .thisTab, let page = browser.activePage else { return choose(results.first) }
+        page.reload()
+        browser.commandBar = nil
+        browser.showTabs(false)
+    }
+
     private func choose(_ item: CommandItem?) {
         let newTab = mode == .newTab || browser.activeTab == nil
         guard let item else { return browser.commandBar = nil }
-        if !edited, mode == .thisTab, item.id == results.first?.id, text == browser.activeTab.flatMap({ browser.state.tabs[$0]?.url }) {
-            // Return on the untouched address just loads it again.
-            browser.activePage?.reload()
-        } else {
-            switch item.kind {
-            case .go, .suggestion: browser.go(item.title, newTab: newTab)
-            case .tab(let id), .saved(let id): browser.go(to: id)
-            case .closed(let id): browser.reopen(id)
-            case .history, .synced: newTab ? { _ = browser.open(item.url, title: item.title) }() : browser.go(item.url, newTab: false)
-            }
+        switch item.kind {
+        case .go, .suggestion: browser.go(item.title, newTab: newTab)
+        case .tab(let id), .saved(let id): browser.go(to: id)
+        case .closed(let id): browser.reopen(id)
+        case .history, .synced: newTab ? { _ = browser.open(item.url, title: item.title) }() : browser.go(item.url, newTab: false)
         }
         browser.commandBar = nil
         browser.showTabs(false)

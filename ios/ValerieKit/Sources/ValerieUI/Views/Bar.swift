@@ -80,9 +80,9 @@ struct BackButton: View {
     var width: CGFloat = 44
     @Environment(Browser.self) private var browser
     var body: some View {
-        let page = browser.activePage, can = page?.canGoBack == true
+        let page = browser.activePage, can = page?.canStepBack == true
         if can || browser.config.mobile.backAlways {
-            Button { page?.web.goBack() } label: { Image(systemName: "chevron.backward").font(.system(size: 17, weight: .semibold)).opacity(can ? 1 : 0.32).target(width, 52) }
+            Button { page?.stepBack() } label: { Image(systemName: "chevron.backward").font(.system(size: 17, weight: .semibold)).opacity(can ? 1 : 0.32).target(width, 52) }
                 .disabled(!can).contextMenu { if can, let page { StepMenu(page: page, back: true) } }
                 .accessibilityLabel("Back").transition(.opacity).animation(Motion.fade, value: can)
         }
