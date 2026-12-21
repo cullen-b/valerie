@@ -8,8 +8,13 @@ except the files you name.
   ios/scripts/ui-test.py -d 17e --files ios/ValerieKit/Sources/ValerieUI/Browser.swift -- ShapeTests
                                                                     the last commit plus these files as they are in this folder now
   ios/scripts/ui-test.py -d 17e --patch my.patch ShapeTests         the last commit plus a patch (git diff HEAD)
-  ios/scripts/ui-test.py --status                                   what waits and what runs
+  ios/scripts/ui-test.py --submit -d 17e ShapeTests                 only asks, prints the id and ends
+  ios/scripts/ui-test.py --wait ID                                  waits for that result and prints it; as often as you like, for a week
+  ios/scripts/ui-test.py --cancel ID                                takes back a request that hasn't started
+  ios/scripts/ui-test.py --status                                   what waits and what runs, with ids
 
+A request stays in the queue when the command that asked is stopped: --wait gets its result, and asking for exactly the same
+again joins the one that still waits. One that hasn't started after 12 hours is dropped.
 When a test fails, it runs once more, and then without your change and with each change alone, to find out whose it is.
 Exit: 0 everything passed, if need be with your change alone (skipped tests are listed), 1 something failed or didn't run, 2 it doesn't build, 64 wrong use."""
 import argparse, concurrent.futures, contextlib, fcntl, json, os, pathlib, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
@@ -25,6 +30,7 @@ DEVICES = {
 LANES = int(os.environ.get("VALERIE_TEST_LANES", "4"))  # simulators at once; each one more also needs ROOM free
 ROOM = 35  # free memory, in percent, that another simulator needs beside a running one
 SHARD = 10  # tests for one device that make it worth another simulator of the same kind
+EXPIRES = 12 * 3600  # seconds after which a request that never started is dropped
 WAIT = 30 * 60  # seconds that a bigger request waits at most while quick ones go first
 QUICK = 3  # a request with at most this many tests on one device goes before bigger ones
 HOME = pathlib.Path.home() / "Library/Caches/valerie-ui-tests"
@@ -104,9 +110,8 @@ def pending():
             patch = (f.parent / "patch").read_bytes()
         except (OSError, ValueError):
             continue  # just taken away, or still being written
-        if not alive(request["pid"]):  # whoever asked is gone; a running batch still writes into its folder
-            if request["id"] not in busy:
-                shutil.rmtree(f.parent, ignore_errors=True)
+        if request["id"] not in busy and time.time() - f.stat().st_mtime > EXPIRES:
+            answer({"folder": f.parent}, 1, "Dropped: it waited 12 hours without starting. Nothing is known about your tests.")
             continue
         found.append(request | {"folder": f.parent, "patch": patch})
     return found
@@ -209,15 +214,27 @@ def run_batch(requests):
         return
     bad, blame = failed(found, plan), {}
     if bad and patches:
-        trials = {"": {}} | ({r["id"]: {r["id"]: r["patch"]} for r in requests if r["patch"]} if len(patches) > 1 else {})
-        for n, (who, some) in enumerate(trials.items()):
-            say("looking for the cause:", "without any change" if not who else "only the change of " + next(r["who"] for r in requests if r["id"] == who))
+        def trial(who, some, tests):
+            say("looking for the cause:", "without any change" if not who else "only the change of " + next(r["who"] for r in requests if r["id"] == who), json.dumps(tests))
             try:
-                blame[who] = remote(f"{stamp}-{n}", tree(base, some)[0], bad)
+                blame[who] = remote(f"{stamp}-{len(blame)}", tree(base, some)[0], tests)
             except RuntimeError as e:
                 blame[who] = {"build": [], "results": {}, "broke": str(e)}
+
+        trial("", {}, bad)
+        for r in requests if len(patches) > 1 else []:
+            if r["patch"] and (tests := worth_trying(r, bad, blame[""])):
+                trial(r["id"], {r["id"]: r["patch"]}, tests)
     for r in requests:
         report(r, requests, base, stamp, found, bad, blame)
+
+
+def worth_trying(r, bad, plain):
+    """What a trial with only this change can tell. A test that fails without any change needs one only for whoever
+    asked for it, because their change may be what repairs it."""
+    asked = lambda d, t: r["core"] if d == "core" else d in r["devices"] and any(matches(s, t) for s in r["tests"])
+    left = {d: [t for t in ts if verdict(plain, d, t) != "failed" or asked(d, t)] for d, ts in bad.items()}
+    return {d: ts for d, ts in left.items() if ts}
 
 
 def verdict(found, device, test):
@@ -256,6 +273,8 @@ def report(r, requests, base, stamp, found, bad, blame):
             code = code if innocent else 1
             lines.append(("  not yours: " if innocent else "") + f"  FAILED twice: {t}: " + " | ".join(got[t]["errors"])[:900])
             for who, trial in blame.items():
+                if who and verdict(blame[""], device, t) == "failed" and verdict(trial, device, t) == "not there":
+                    continue  # it fails without any change, so this one wasn't tried
                 name = "without any change" if not who else "only the change of " + next(o["who"] for o in requests if o["id"] == who)
                 lines.append(f"    {name}: {verdict(trial, device, t)}")
     lines.append(f"\nLogs and pictures: {RUNS / stamp / 'out'}")
@@ -277,8 +296,13 @@ def run_queue(lane):
     except BlockingIOError:
         return 0  # another runner has it
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    mine = lambda: [r for r in pending() if bool(lane) == core_only(r)]
+    script = pathlib.Path(__file__).resolve()
+    began = script.read_bytes()
     try:
-        while waiting := [r for r in pending() if bool(lane) == core_only(r)]:
+        while waiting := mine():
+            if script.read_bytes() != began and compiles(script):
+                break  # the next batch gets a runner with the new script
             batch = waiting if lane else choose(waiting)
             (HOME / f"running{lane}.json").write_text(json.dumps({"pid": os.getpid(), "since": time.strftime("%H:%M:%S"), "who": [r["who"] for r in batch], "ids": [r["id"] for r in batch]}))
             try:
@@ -291,7 +315,17 @@ def run_queue(lane):
                 (HOME / f"running{lane}.json").unlink(missing_ok=True)
     finally:
         fcntl.flock(place, fcntl.LOCK_UN)
+    if mine():  # the script changed, or somebody asked while this one was ending
+        start_runner(lane)
     return 0
+
+
+def compiles(script):
+    try:
+        compile(script.read_bytes(), str(script), "exec")
+    except (SyntaxError, ValueError):
+        return False
+    return True
 
 
 def start_runner(lane):
@@ -302,19 +336,26 @@ def start_runner(lane):
                    stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 
 
-def wait_for(folder):
-    """Waits for the result, and starts a runner when none runs. Core tests alone need no simulator, so they have a lane of their own."""
+def ensure_runner(folder):
+    """Starts a runner when none runs. Core tests alone need no simulator, so they have a lane of their own."""
     lane = "-core" if core_only(json.loads((folder / "request.json").read_text())) else ""
-    place, last = open(HOME / f"lock{lane}", "w"), 0.0
+    with open(HOME / f"lock{lane}", "w") as place:
+        try:
+            fcntl.flock(place, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+    start_runner(lane)
+
+
+def wait_for(folder):
+    last = 0.0
     while not (folder / "result.json").exists():
+        if not folder.exists():
+            print("somebody took this request back")
+            return 1
         if time.time() - last > 10:
-            try:
-                fcntl.flock(place, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                fcntl.flock(place, fcntl.LOCK_UN)
-                start_runner(lane)
-                last = time.time()
-            except BlockingIOError:
-                pass
+            ensure_runner(folder)
+            last = time.time()
         time.sleep(2)
     result = json.loads((folder / "result.json").read_text())
     print(result["text"])
@@ -327,10 +368,10 @@ def status():
         running = HOME / f"running{lane}.json"
         now = json.loads(running.read_text()) if running.exists() else {"pid": 0}
         if now["pid"] and alive(now["pid"]):
-            print(f"running{lane and ' (core tests)'} since {now['since']}: {', '.join(now['who'])}")
+            print(f"running{lane and ' (core tests)'} since {now['since']}: {', '.join(f'{w} ({i})' for w, i in zip(now['who'], now['ids']))}")
             ids += now.get("ids", [])
     for r in [r for r in pending() if r["id"] not in ids]:
-        print(f"asked {r['at']}: {r['who']}: {','.join(r['devices'])} {' '.join(r['tests'])}{' + core' if r['core'] else ''}{' + a change' if r['patch'] else ''}")
+        print(f"asked {r['at']}: {r['who']} ({r['id']}): {','.join(r['devices'])} {' '.join(r['tests'])}{' + core' if r['core'] else ''}{' + a change' if r['patch'] else ''}")
 
 
 def main():
@@ -339,18 +380,27 @@ def main():
     if sys.argv[1:2] == ["--run-queue"]:
         return run_queue("" if sys.argv[2] == "-" else sys.argv[2])
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.error = lambda why: (p.print_usage(sys.stderr), p.exit(64, f"ui-test.py: {why}\n"))  # 2 means that it doesn't build
     p.add_argument("tests", nargs="*", help="Class or Class/test")
     p.add_argument("-d", "--devices", default="", help="of " + ",".join(DEVICES) + ", or all")
     p.add_argument("--core", action="store_true", help="also the core tests (swift test), which need no device")
     p.add_argument("--files", nargs="+", default=[], help="changed, new or deleted files to take from this folder; put -- after them")
     p.add_argument("--patch", help="a patch on the last commit")
     p.add_argument("--name", default=os.environ.get("CLAUDE_CODE_SESSION_ID", "")[:8] or "somebody", help="who asks, for the others to see")
+    p.add_argument("--submit", action="store_true", help="only ask: print the id and end")
+    p.add_argument("--wait", metavar="ID", help="wait for the result of an earlier request")
+    p.add_argument("--cancel", metavar="ID", help="take back a request that hasn't started")
     p.add_argument("--status", action="store_true")
     a = p.parse_args()
     for d in (QUEUE, RUNS):
         d.mkdir(parents=True, exist_ok=True)
     if a.status:
         return status()
+    if earlier := a.wait or a.cancel:
+        folder = QUEUE / pathlib.Path(earlier).name
+        if not (folder / "request.json").exists():
+            p.error(f"no request {earlier}")
+        return wait_for(folder) if a.wait else cancel(folder)
     devices = list(DEVICES) if a.devices == "all" else [d for d in a.devices.split(",") if d]
     tests = [t.removeprefix("ValerieUITests/") for t in a.tests]
     if unknown := [d for d in devices if d not in DEVICES]:
@@ -363,15 +413,37 @@ def main():
     for old in [*RUNS.iterdir(), *QUEUE.iterdir()]:  # both hold only what this script made
         if time.time() - old.stat().st_mtime > 7 * 86400:
             shutil.rmtree(old, ignore_errors=True)
+    same = {"who": a.name, "tests": tests, "devices": devices, "core": a.core, "patch": patch}
+    busy = held()
+    if again := next((r for r in pending() if r["id"] not in busy and all(r[k] == v for k, v in same.items())), None):
+        say("already in the queue as", again["id"])
+        return asked(again["folder"], a.submit)
     name = f"{time.strftime('%m%d-%H%M%S')}-{os.getpid()}"
     folder = QUEUE / name
     folder.mkdir()
     (folder / "patch").write_bytes(patch)
-    (folder / "request.tmp").write_text(json.dumps({"id": name, "who": a.name, "pid": os.getpid(), "at": time.strftime("%H:%M:%S"), "tests": tests, "devices": devices, "core": a.core}))
+    (folder / "request.tmp").write_text(json.dumps({"id": name, "who": a.name, "pid": 1, "at": time.strftime("%H:%M:%S"), "tests": tests, "devices": devices, "core": a.core}))
     (folder / "request.tmp").rename(folder / "request.json")
     say("in the queue as", name)
+    return asked(folder, a.submit)
+
+
+def asked(folder, submit):
+    print(f"If this stops before the result is there: ios/scripts/ui-test.py --wait {folder.name}" if not submit else folder.name, flush=True)
+    if submit:
+        ensure_runner(folder)
+        return 0
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     return wait_for(folder)
+
+
+def cancel(folder):
+    if (folder / "result.json").exists() or folder.name in held():
+        print("too late: it runs or is done; --wait shows the result")
+        return 1
+    shutil.rmtree(folder)
+    print("taken back")
+    return 0
 
 
 # ---- On mbp2: one build, then each device once ----

@@ -95,7 +95,9 @@ may boot, open or use an iOS simulator there: not for tests, not for screenshots
   - While you build something: only your own new tests, on one device. Unfinished work goes along with `--files` or `--patch`.
   - When it's done: commit it, and name its tests. Whoever makes the TestFlight build uploads once it builds and the core
     tests pass, then runs the named tests together on every shape (`-d all … --core`) and tells the owner what is off.
-  - Start it in the background and wait for it: a batch can take long. If the script lacks something, improve the script.
+  - A batch can take long, so ask with `--submit` (it prints an id and ends), then run `--wait <id>` in the background. If your
+    wait is stopped, run `--wait <id>` again: the request keeps its place and its result. Don't ask a second time. Take back
+    what you no longer need with `--cancel <id>`. If the script lacks something, improve the script.
 - **Test lightly** (owner, 2026-12-20: "we can be more relaxed around testing"). The owner would rather try a build on the
   phone soon than wait for long simulator runs. Enough for a commit and a TestFlight build: it builds, the core tests pass, and
   the change's own UI tests pass on the device it's for. Not needed: other shapes (unless the change is about that shape),
