@@ -583,6 +583,9 @@ def on_device(device, tests, products, unit=None):
         simctl("bootstatus", udid, "-b", timeout=600)
         say(unit, "started")
         simctl("spawn", udid, "defaults", "write", "com.apple.keyboard.preferences", "DidShowContinuousPathIntroduction", "-bool", "true")
+        if device == "pad":
+            # An iPad remembers its "Hide keyboard" key, and every later test would have no keyboard.
+            simctl("spawn", udid, "defaults", "write", "com.apple.keyboard.preferences", "AutomaticMinimizationEnabled", "-bool", "false")
         if angle is not None:
             hinge("set", angle, 4)
             time.sleep(6)
