@@ -41,7 +41,7 @@ struct PageStage: View {
             .overlay(alignment: .leading) {
                 if shown.count == 2 { Divider(room: room, first: first, pair: shown, share: $share).modifier(Slide(x: first + StageLayout.gap / 2 - 22)) }
             }
-            .overlay { if browser.canSplit, !shown.isEmpty, let d = browser.dragging, browser.state.tabs[d] != nil, shown != [d] { SplitDrop() } }
+            .overlay { if browser.canSplit, !shown.isEmpty { SplitDrop() } }
             .modifier(Slide(x: -moved * width))
             if moved != 0 {
                 let next = here + (moved > 0 ? 1 : -1)

@@ -218,11 +218,11 @@ struct BarDrop: DropDelegate {
     }
 }
 
-/// Lies over the page while you drag a tab, and shows which side it would take.
+/// Lies over the page while you drag a tab, and shows which side it would take. UIKit, because that asks for each touch whether there's
+/// a drag: SwiftUI can draw the old answer once more as the drag ends and never ask again, and then the pages take no touches.
 struct SplitDrop: View {
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
-    @Environment(\.layoutDirection) private var direction
     @State private var leading: Bool?
     /// The side the highlight was last on, kept while it fades away so it doesn't slide across as it goes.
     @State private var shownSide = true
@@ -238,39 +238,64 @@ struct SplitDrop: View {
                         .transition(.opacity)
                 }
             }
-            .contentShape(Rectangle())
-            .onDrop(of: [.valerieTab], delegate: Sides(browser: browser, width: g.size.width, mirrored: direction == .rightToLeft, leading: $leading, shownSide: $shownSide))
         }
+        .allowsHitTesting(false)
+        .overlay { Sides(browser: browser, over: over) }
         .accessibilityHidden(true)
     }
 
-    private struct Sides: DropDelegate {
-        var browser: Browser
-        var width: CGFloat
-        var mirrored: Bool
-        @Binding var leading: Bool?
-        @Binding var shownSide: Bool
+    private func over(_ side: Bool?) {
+        guard leading != side else { return }
+        guard let side else { return withAnimation(Motion.fade) { leading = nil } }
+        // Picked up from the page itself, it's over a side right away.
+        if leading != nil || !browser.draggedFromPage { browser.feel(.snap) }
+        withAnimation(Motion.space) { (leading, shownSide) = (side, side) }
+    }
 
-        func dropUpdated(info: DropInfo) -> DropProposal? {
-            let side = (info.location.x < width / 2) != mirrored
-            if leading != side {
-                // Picked up from the page itself, it's over a side right away.
-                if leading != nil || !browser.draggedFromPage { browser.feel(.snap) }
-                withAnimation(Motion.space) { (leading, shownSide) = (side, side) }
-            }
-            return DropProposal(operation: .move)
+    private struct Sides: UIViewRepresentable {
+        var browser: Browser
+        var over: (Bool?) -> Void
+
+        func makeUIView(context: Context) -> Area { Area(browser) }
+        func updateUIView(_ v: Area, context: Context) { v.over = over }
+    }
+
+    private final class Area: UIView, UIDropInteractionDelegate {
+        private let browser: Browser
+        var over: (Bool?) -> Void = { _ in }
+
+        init(_ b: Browser) {
+            browser = b
+            super.init(frame: .zero)
+            addInteraction(UIDropInteraction(delegate: self))
         }
 
-        func dropExited(info: DropInfo) { withAnimation(Motion.fade) { leading = nil } }
+        required init?(coder: NSCoder) { nil }
 
-        func performDrop(info: DropInfo) -> Bool {
-            let side = leading ?? true
-            leading = nil
-            guard let id = browser.dragging else { return false }
+        /// A tab that can open beside the page. The only one on screen can't.
+        private var carried: TabID? { browser.dragging.flatMap { browser.state.tabs[$0] != nil && browser.visible != [$0] ? $0 : nil } }
+
+        override func point(inside p: CGPoint, with event: UIEvent?) -> Bool { carried != nil && super.point(inside: p, with: event) }
+
+        func dropInteraction(_ i: UIDropInteraction, canHandle session: any UIDropSession) -> Bool { carried != nil }
+
+        func dropInteraction(_ i: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
+            over(leads(session))
+            return UIDropProposal(operation: .move)
+        }
+
+        func dropInteraction(_ i: UIDropInteraction, sessionDidExit session: any UIDropSession) { over(nil) }
+        func dropInteraction(_ i: UIDropInteraction, sessionDidEnd session: any UIDropSession) { over(nil) }
+
+        func dropInteraction(_ i: UIDropInteraction, performDrop session: any UIDropSession) {
+            let side = leads(session)
+            over(nil)
+            guard let id = carried else { return }
             browser.drop(id, leading: side)
             browser.dragEnded()
-            return true
         }
+
+        private func leads(_ session: any UIDropSession) -> Bool { (session.location(in: self).x < bounds.midX) == (effectiveUserInterfaceLayoutDirection == .leftToRight) }
     }
 }
 
