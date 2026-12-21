@@ -128,7 +128,8 @@ import XCTest
         // The message about the first file has an Open too.
         until("the message stayed", 30) { !self.message("Saved report").exists }
         app.buttons["Open"].firstMatch.tap()
-        wait(message("Downloads go to Downloads now"), 15)
+        // The message that says so is gone after two seconds, too soon for a busy simulator. The first file moves there too.
+        until("the first file didn't move to the chosen folder", 15) { self.there("report.csv") == FileSite.small }
         settle()
         follow("Attachment")
         wait(message("Saved report"), 15)
@@ -144,6 +145,15 @@ import XCTest
         follow("Attachment")
         wait(message("Saved report"), 15)
         check(message("Saved report").label.hasSuffix("to Downloads"), "after a restart: " + message("Saved report").label)
+    }
+
+    func testSavingALink() async throws {
+        try await begin()
+        app.webViews.links["Attachment"].press(forDuration: 1.2)
+        let save = app.buttons["Download Linked File"].firstMatch
+        wait(save, 8)
+        save.tap()
+        until("the linked file isn't in the folder", 15) { self.there("report.csv") == FileSite.small }
     }
 
     func testNeverAsksWithItsOwnFolder() async throws {

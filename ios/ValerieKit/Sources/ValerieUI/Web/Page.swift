@@ -363,7 +363,8 @@ extension Page: WKNavigationDelegate {
     var isFile: Bool { web.url.map { files.contains($0.absoluteString) } ?? false }
 
     func save(_ url: URL) {
-        Task { browser?.began(await web.startDownload(using: URLRequest(url: url)), on: self) }
+        // Not `await`: WebKit would ask where the file goes before anybody listens.
+        web.startDownload(using: URLRequest(url: url)) { [weak self] d in if let self { browser?.began(d, on: self) } }
     }
 }
 

@@ -128,15 +128,17 @@ import WebKit
         change(id) { ($0.state, $0.problem, $0.got) = (.running, nil, 0) }
         let data = d.profile.map { browser.engine.store(profile: $0.isEmpty ? "Personal" : $0) } ?? browser.engine.privateDataStore()
         let web = WKWebView(frame: .zero, configuration: browser.engine.configuration(store: data)), rest = rest.removeValue(forKey: id)
-        Task {
-            let again = if let rest { await web.resumeDownload(fromResumeData: rest.data) } else { await web.startDownload(using: URLRequest(url: url)) }
+        // Not `await`: a short rest can be there before that returns, and then nobody hears that it finished.
+        let go: @MainActor @Sendable (WKDownload) -> Void = { [weak self] again in
+            guard let self else { return }
             guard item(id)?.state == .running else {
                 discard(rest?.file)
-                return await withCheckedContinuation { c in again.cancel { _ in c.resume() } }
+                return again.cancel { _ in }
             }
             Log.line("download", rest == nil ? "starts over" : "goes on")
             run(id, again, web, file: rest?.file)
         }
+        if let rest { web.resumeDownload(fromResumeData: rest.data, completionHandler: go) } else { web.startDownload(using: URLRequest(url: url), completionHandler: go) }
     }
 
     private func cameBack() {
