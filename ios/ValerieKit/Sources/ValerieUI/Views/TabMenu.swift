@@ -42,16 +42,25 @@ extension Browser {
                 out.append(MenuEntry(title: "Pin", symbol: "pin") { self.move(id, to: .pinned) })
             }
             out.append(MenuEntry(title: "Move to…", symbol: "arrow.up.arrow.down", children: nudges(id) + places(id, place) + spacesToMove(id, place)))
-            out.append(MenuEntry(title: "Rename", symbol: "pencil") { self.renaming = id })
         }
         if canSplit, let active = activeTab, id != active, place.space == state.activeSpace {
             out.append(MenuEntry(title: "Open Beside This Page", symbol: "rectangle.split.2x1") { self.split(with: id) })
         }
         out.append(MenuEntry(title: "Copy Link", symbol: "doc.on.doc") { self.copy(tab.url) })
+        if let url = Routing.shareable(tab.url) { out.append(MenuEntry(title: "Share…", symbol: "square.and.arrow.up") { self.share(url) }) }
+        if !isPrivate(id) { out.append(MenuEntry(title: "Rename", symbol: "pencil") { self.renaming = id }) }
         let saved = place.section != .today
         if canClose(id) { out.append(MenuEntry(title: "Close Tab", symbol: saved ? "minus" : "xmark", destructive: !saved) { withAnimation(Motion.move) { self.close(id) } }) }
         if saved { out.append(MenuEntry(title: "Close and Remove from Sidebar", symbol: "trash", destructive: true) { withAnimation(Motion.move) { self.remove(id) } }) }
         return out
+    }
+
+    /// The system's share sheet, over whatever is on screen.
+    private func share(_ url: URL) {
+        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+        guard var top = windows.first?.rootViewController else { return }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        top.present(Page.shareSheet([url], from: top.view), animated: true)
     }
 
     /// Everything a drag can do, for when you can't or would rather not drag.
@@ -90,11 +99,11 @@ extension Browser {
 
 struct TabMenu: View {
     var id: TabID
-    /// Off where the menu around it already copies the link.
+    /// Off where the menu around it already copies and shares the link.
     var link = true
     @Environment(Browser.self) private var browser
 
-    var body: some View { ForEach(browser.menu(for: id).filter { link || $0.title != "Copy Link" }) { Entry(entry: $0) } }
+    var body: some View { ForEach(browser.menu(for: id).filter { link || !["Copy Link", "Share…"].contains($0.title) }) { Entry(entry: $0) } }
 
     private struct Entry: View {
         var entry: MenuEntry

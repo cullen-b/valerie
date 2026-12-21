@@ -41,6 +41,20 @@ public enum Routing {
         return isIPv4(host[..<colon]) && UInt16(host[host.index(after: colon)...]) != nil
     }
 
+    /// A page that others can open too: on the web, at a public name or address, and without a password in it.
+    public static func shareable(_ address: String) -> URL? {
+        guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased()), url.user == nil, url.password == nil,
+              let host = url.host?.lowercased(), !isIPv6(host) else { return nil }
+        if isIPv4(host) {
+            let n = host.split(separator: ".").compactMap { Int($0) }
+            let own = [0, 10, 127].contains(n[0]) || n[0] >= 224 || (n[0], n[1]) == (192, 168) || (n[0], n[1]) == (169, 254)
+                || n[0] == 172 && 16...31 ~= n[1] || n[0] == 100 && 64...127 ~= n[1]
+            return own ? nil : url
+        }
+        let end = host.split(separator: ".").last.map(String.init) ?? ""
+        return host.contains(".") && !["local", "localhost", "internal", "lan", "test"].contains(end) && !host.hasSuffix(".home.arpa") ? url : nil
+    }
+
     /// Whether typed text is an address rather than a search.
     public static func isAddress(_ input: String) -> Bool { address(input) != nil }
 

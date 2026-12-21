@@ -117,6 +117,83 @@ import XCTest
         }
     }
 
+    /// Until its menu opens, moving a tab that you hold is a drag, also towards where the menu would be. Not to the end of the tiles, where Pin
+    /// in the menu would put it too.
+    func testHoldingLongerStillDrags() throws {
+        for press in [0.6, 0.8, 1] {
+            try launch("longer\(press)", open: tabs, space: "Work")
+            settle(1.5)
+            openTabs()
+            let rust = app.buttons["Rust"], bravo = row("bravo")
+            wait(rust)
+            wait(bravo)
+            settle(0.8)
+            drag(bravo.middle, rust.at(0.1, 0.5), press: press, speed: 260, hold: 0.4)
+            until("bravo isn’t the first tile after \(press) s") { abs(bravo.frame.midY - rust.frame.midY) < 2 && bravo.frame.minX < rust.frame.minX }
+            let alpha = row("alpha")
+            drag(rust.middle, alpha.middle, press: press, speed: 260, hold: 0.4)
+            until("Rust isn’t among the open tabs after \(press) s") { rust.frame.minY > self.todayLine.frame.minY }
+        }
+    }
+
+    /// Held and let go: the menu, and the tab doesn't open. A tile has it too.
+    func testLettingGoOpensTheMenu() throws {
+        try start("letgo")
+        for (n, held) in [row("bravo"), app.buttons["GitHub"]].enumerated() {
+            for press in [0.6, 1.5] {
+                held.press(forDuration: press)
+                wait(app.buttons["Copy Link"], 5)
+                shot("let-go-\(n)-\(press)")
+                app.buttons["Copy Link"].tap()
+                until("the menu is still there") { !self.app.buttons["Copy Link"].exists }
+                settle()
+                check(sidebarShown || sheetOpen, "holding a tab went to it")
+            }
+        }
+        // A quick tap still goes to the tab.
+        row("bravo").tap()
+        if !wide { until("the list is still open") { !self.sheetOpen } }
+    }
+
+    /// Held still, the menu opens while the finger is down. One at a time, and a tap elsewhere closes it.
+    func testHoldingStillOpensTheMenu() throws {
+        try start("still")
+        for (n, held) in [row("bravo"), app.buttons["GitHub"]].enumerated() {
+            let was = held.frame, copy = app.buttons.matching(identifier: "Copy Link")
+            shotSoon("still-\(n)")
+            drag(held.middle, held.middle.withOffset(CGVector(dx: 1, dy: 2)), press: 1, speed: 100, hold: 4)
+            wait(copy.firstMatch, 5)
+            shot("still-\(n)-let-go")
+            check(copy.count == 1, "\(copy.count) menus")
+            let w = app.windows.firstMatch.frame
+            point(w.width * 0.4, w.height * 0.08).tap()
+            until("the menu stays") { copy.count == 0 }
+            settle()
+            openTabs()
+            check(held.exists && abs(held.frame.midY - was.midY) < 3, "it was dragged after its menu opened")
+        }
+    }
+
+    /// Two quick taps on a tab: you stay where you were, with its menu open.
+    func testTwoTapsOpenTheMenu() throws {
+        try start("two-taps")
+        for name in ["bravo", "charlie"] {
+            row(name).doubleTap()
+            wait(app.buttons["Copy Link"], 5)
+            shot("two-taps-" + name)
+            check(app.buttons["Share…"].exists && app.buttons["Pin"].exists, "the menu isn’t \(name)’s")
+            check(sidebarShown || sheetOpen, "the list is gone")
+            app.buttons["Copy Link"].tap()
+            settle()
+            check(sidebarShown || sheetOpen, "the list went after the menu")
+        }
+        row("bravo").doubleTap()
+        wait(app.buttons["Share…"], 5)
+        app.buttons["Share…"].tap()
+        settle(2.5)
+        shot("share-sheet")
+    }
+
     /// Taking a kept tab or a whole folder out can be undone. Undo stays longer here: on iOS 27 the test tool waits a minute
     /// around each menu.
     func testUndoRemoving() throws {

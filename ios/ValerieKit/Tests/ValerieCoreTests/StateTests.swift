@@ -12,7 +12,8 @@ struct ConfigTests {
         #expect(c.mobile.opensInMobile && c.mobile.edgeToEdge && c.mobile.sidebarSide == .right && c.mobile.bar == .bottom && c.mobile.sidebar == .never && c.mobile.spaceSwipe == .blank)
         #expect(c.mobile.reloadButton && !c.mobile.spaceButton && c.mobile.tabListFromBottom && !c.mobile.todayLabels && c.mobile.spaceIcons == 3 && !c.mobile.privateButton)
         #expect(!c.mobile.sidebarSpaceName && !c.mobile.sidebarSaveButton && !c.mobile.hiddenSidebarOpensSheet)
-        let old = AppConfig(yaml: "mobile: {tab_list_from: side, today_labels: true, space_icons: 0, private_button: true, sidebar_space_name: true, sidebar_save_button: true, hidden_sidebar_opens: sheet}").mobile
+        let old = AppConfig(yaml: "mobile: {tab_list_from: side, today_labels: true, space_icons: 0, private_button: true, sidebar_space_name: true, sidebar_save_button: true, hidden_sidebar_opens: sheet, tab_menu_after: 0}").mobile
+        #expect(c.mobile.tabMenuAfter == 1.2 && old.tabMenuAfter == 0)
         #expect(!old.tabListFromBottom && old.todayLabels && old.spaceIcons == 0 && old.privateButton && old.sidebarSpaceName && old.sidebarSaveButton && old.hiddenSidebarOpensSheet)
         for (word, want) in [("never", MobileConfig.Sidebar.never), ("shown", .shown), ("hidden", .hidden), ("sometimes", .never)] { #expect(AppConfig(yaml: "mobile: {sidebar: \(word)}").mobile.sidebar == want) }
         #expect(c.trackingParams.contains("utm_*"))

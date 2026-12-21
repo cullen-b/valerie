@@ -309,9 +309,11 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
   tab list, the sidebar button, the tab count, and the address in the bar or the sidebar. One tap never waits. It acts at once, and
   when a second comes down within 0.4 seconds of it and 24 points, `SecondTap` takes it before anything that the first one put there, and the
   list goes back to how it was.
-- **Two taps on a saved tab** (`mobile.double_tap_saved_tab`: `close` or `off`), in the list, a folder or on the Mobile start page, close
-  its page as the − does, and the tab stays saved. The first tap opens it at once; the second takes that back, so the page and the list
-  that you had are there again. A tab that was closed before the first tap just opens, and the second tap does nothing.
+- **Two taps on a tab** open its menu (`TabMenu`), over the page and the list that you had: `mobile.double_tap_tab` (`menu` or `off`), and
+  `mobile.double_tap_saved_tab` (`menu`, `close` or `off`) for pinned and kept tabs and favorites, in the list, a folder or on the Mobile start
+  page. With `close` they close the page as the − does, and the tab stays saved. The first tap opens it at once; the second takes that back, so the page and the list
+  that you had are there again. With `close`, a tab
+  that was closed before the first tap just opens, and the second tap does nothing.
 - **A long swipe on a tab** acts from 60% of the way between your finger and the edge of the screen, at least 48 points and at
   most 42% of the row (`RowSwipe`). So it works from anywhere on the row. The button changes and there's a tap under your finger
   at that point; going back over it calls it off. A flick (900 points a second) acts too, and a slow short swipe only shows
@@ -329,6 +331,11 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
   the width, and pushing it all the way over ends the split. Links and text from other apps can be dropped in.
   While you drag, the free place after the last tile is outlined. In a space with nothing pinned, the line with its name turns into
   "Drop to pin", and with nothing saved the line above Today turns into "Drop to keep". They take the room that's there, so no row moves.
+- **A held tab** lifts after 0.4 seconds, with a tap under your finger, and from then on moving it is a drag. Its menu opens once you
+  have held it still for `mobile.tab_menu_after` seconds, or when you let go without having moved (`HoldMenu`). The system's own menu
+  opens after 0.85 seconds, between a tab and the tiles, and lets a finger that enters it choose from it instead of dragging
+  (measured: 0 of 12 drags). Closing it as the finger moves doesn't help, because the system then starts no drag.
+  Before iOS 17.4 it's still that menu. Private tabs can't be dragged, so theirs is too.
 - **Without dragging**: every tab has "Move to…" in its menu, and VoiceOver has the same moves as actions.
 - **The order of spaces** is this device's own, because the phone never writes `config.yaml`.
 - **Keyboard shortcuts** are the desktop's, from `keybindings` in the synced settings, for the commands the phone has.
@@ -363,7 +370,7 @@ Each feel means one thing everywhere. Code says what happened, `browser.feel(.sn
 | `snap` | light tick | Something snapped into place | Another space, a tab closed or copied, Undo, the next match, a row passed while dragging |
 | `threshold` | the same tick | From here on, letting go does it | A long swipe on a tab, pulling the tab list, back and forward, the bar |
 | `edge` | soft bump | You're at an end | No more spaces, nothing to go back to, find starts over or finds nothing |
-| `lift`, `drop` | firm tap | Picked up, put down | Tabs, folders, spaces |
+| `lift`, `drop` | firm tap | Picked up (as soon as it lifts, before it moves), put down | Tabs, folders, spaces |
 | `done` | success | What you asked for is saved or finished | A saved page, Sync Now, an accepted key, a download |
 | `failed` | error | What you asked for didn't work | The same, when it fails |
 | `heavy` | heavier tap | One action on many things | Clear Today, Close Private Tabs, deleting a folder with its tabs |

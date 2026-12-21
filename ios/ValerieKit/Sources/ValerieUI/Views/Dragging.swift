@@ -26,7 +26,8 @@ extension Browser {
 
     func dragBegan(_ id: TabID, _ session: any UIDragSession, from source: AnyObject, fromPage: Bool) {
         settleList()
-        feel(.lift)
+        // A tab in a list or on the start page was felt as it lifted.
+        if fromPage { feel(.lift) }
         (dragging, draggedFromPage) = (id, fromPage)
         (dragSession, dragSource) = (session, source)
     }

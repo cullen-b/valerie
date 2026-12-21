@@ -109,6 +109,7 @@ pub struct MobileConfig {
     pub private_button: bool,
     pub swipe_closes: bool,
     pub swipe_keeps: bool,
+    pub tab_menu_after: f64,
     pub sidebar: String,
     pub sidebar_side: String,
     pub sidebar_corner_radius: f64,
@@ -129,6 +130,7 @@ pub struct MobileConfig {
     pub double_tap_controls: String,
     #[serde(deserialize_with = "saved_tab_tap")]
     pub double_tap_saved_tab: String,
+    pub double_tap_tab: String,
     #[serde(deserialize_with = "haptics_level")]
     pub haptics: String,
     pub live_tabs: u32,

@@ -123,6 +123,7 @@ enum Defaults {
       private_button: false
       swipe_closes: true
       swipe_keeps: true
+      tab_menu_after: 1.2
       sidebar: never
       sidebar_side: right
       sidebar_corner_radius: 24
@@ -137,7 +138,8 @@ enum Defaults {
       two_finger_tap_link: background_tab
       double_tap_page: command_bar
       double_tap_controls: command_bar
-      double_tap_saved_tab: close
+      double_tap_saved_tab: menu
+      double_tap_tab: menu
       haptics: full
       live_tabs: 4
       from_other_devices: true

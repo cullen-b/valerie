@@ -23,9 +23,16 @@ struct LinkTapSettingTests {
     }
 
     @Test func whatTwoTapsOnASavedTabDo() {
-        func closes(_ s: String) -> Bool { AppConfig(yaml: "mobile: {\(s)}").mobile.doubleTapCloses }
-        #expect(AppConfig.standard.mobile.doubleTapCloses && closes("double_tap_saved_tab: close") && closes("double_tap_saved_tab: shut"))
+        func closes(_ s: String) -> Bool { AppConfig(yaml: "mobile: {\(s)}").mobile.doubleTapSavedTab == .close }
+        #expect(AppConfig.standard.mobile.doubleTapSavedTab == .menu && closes("double_tap_saved_tab: close") && !closes("double_tap_saved_tab: shut"))
         #expect(!closes("double_tap_saved_tab: off") && !closes("double_tap_saved_tab: \"off\""))
-        #expect(closes("double_tap_controls: off"))
+        func other(_ s: String) -> MobileConfig.TabTap { AppConfig(yaml: "mobile: {double_tap_tab: \(s)}").mobile.doubleTapTab }
+        #expect(AppConfig.standard.mobile.doubleTapTab == .menu && other("off") == .off && other("close") == .menu)
+    }
+
+    @Test func whatCanBeShared() {
+        for a in ["https://example.com/a?b=c", "http://8.8.8.8/", "https://xn--bcher-kva.example/"] { #expect(Routing.shareable(a) != nil, "\(a)") }
+        for a in ["about:blank", "file:///a", "http://localhost:3000", "http://mac.local/", "http://nas/", "http://192.168.1.4/", "http://127.0.0.1:80/",
+                  "http://172.20.0.1/", "http://[::1]/", "https://me:secret@example.com/"] { #expect(Routing.shareable(a) == nil, "\(a)") }
     }
 }

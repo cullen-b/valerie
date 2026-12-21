@@ -21,6 +21,14 @@ final class TabList: UICollectionView {
     private var source: UICollectionViewDiffableDataSource<ListSection, ListItem>!
     private var watching: NSKeyValueObservation?
     private(set) lazy var swiper = RowSwiper(self)
+    /// Private tabs can't be dragged, so their menu opens while you hold, as New Tab's does.
+    private lazy var holdMenu = HoldMenu(on: self, browser: { [browser] in browser }, endLift: { [unowned self] in
+        dragInteractionEnabled = false
+        dragInteractionEnabled = true
+    }) { [unowned self] p in
+        guard browser.state.spaces[space].kind != .private, let path = indexPathForItem(at: p), let id = id(at: path), let f = layoutAttributesForItem(at: path)?.frame else { return nil }
+        return (f, { [browser] in browser.menu(for: id) })
+    }
     /// In the sheet at the bottom, pulling the list down past its top takes the sheet along.
     private let sheet: Bool
     private var pulledFrom: CGFloat?
@@ -65,7 +73,7 @@ final class TabList: UICollectionView {
         dragInteractionEnabled = true
         source = makeSource()
         setCollectionViewLayout(makeLayout(), animated: false)
-        _ = swiper
+        _ = (swiper, holdMenu)
         addGestureRecognizer(twice)
         pullToSync.addAction(UIAction { [weak self] _ in
             Task {
@@ -260,7 +268,7 @@ extension TabList: UICollectionViewDelegate {
     }
 
     func collectionView(_ view: UICollectionView, contextMenuConfigurationForItemsAt paths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
-        guard let path = paths.first, let item = source.itemIdentifier(for: path) else { return nil }
+        guard !holdMenu.waits, let path = paths.first, let item = source.itemIdentifier(for: path) else { return nil }
         let id = id(at: path)
         guard id != nil || !entries(for: item).isEmpty else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
@@ -290,6 +298,7 @@ extension TabList: UICollectionViewDelegate {
 extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     func collectionView(_ view: UICollectionView, itemsForBeginning session: UIDragSession, at path: IndexPath) -> [UIDragItem] {
         guard browser.state.spaces[space].kind != .private, let id = id(at: path) else { return [] }
+        browser.feel(.lift)
         return [browser.dragItem(for: id)]
     }
 

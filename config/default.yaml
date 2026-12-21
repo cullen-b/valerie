@@ -1432,6 +1432,8 @@ mobile:
                            # shows the Close button, as a short swipe does)
   swipe_keeps: true        # in the tab list, swipe a tab to the right to keep it: as a tile in the Mobile space, under the
                            # pinned tabs elsewhere. true | false
+  tab_menu_after: 1.2      # seconds from the touch until the menu of a tab opens while you hold it still, up to 10. Until then moving it
+                           # is always a drag, and letting go opens the menu too. 0 = only when you let go or tap twice
   sidebar: never           # a sidebar with your tabs on an iPad or an open iPhone Duo. one of: never (the tab list comes up from the
                            # bar at the bottom, as on every phone) | shown | hidden (how the sidebar starts; once you hide or show
                            # it there, that device remembers your choice)
@@ -1459,8 +1461,9 @@ mobile:
                            # field) | zoom (the page zooms, as in other browsers) | off (Valerie leaves them to the page too)
   double_tap_controls: command_bar # what two quick taps on a blank part of the tab list, the sidebar button, the tab count or the address do:
                            # command_bar (a new search) | off. One tap never waits for a second
-  double_tap_saved_tab: close # what two quick taps on a pinned or kept tab or a favorite do when its page is open: close (the page closes
-                           # and the tab stays saved) | off. One tap opens it as always
+  double_tap_saved_tab: menu # what two quick taps on a pinned or kept tab or a favorite do. one of: menu (the tab's menu; you stay where
+                           # you were) | close (when its page is open, the page closes and the tab stays saved) | off. One tap opens it as always
+  double_tap_tab: menu     # what two quick taps on any other tab do. one of: menu | off. One tap opens it as always
   haptics: full            # small taps you feel as you use the app. one of: full | light (only when something is saved, finished or
                            # failed, and at the point of a swipe where letting go does it) | off. true means full, false means off
   live_tabs: 4             # how many pages stay loaded at once, from 1 to 20; older ones come back where you left them

@@ -81,6 +81,8 @@ public struct MobileConfig: Sendable, Equatable {
     public var privateButton = false
     public var swipeCloses = true
     public var swipeKeeps = true
+    /// Seconds from the touch until a tab held still opens its menu; 0 only when you let go.
+    public var tabMenuAfter = 1.2
     /// What two quick taps on a link do, and one tap with two fingers.
     public enum LinkTap: String, Sendable {
         case backgroundTab = "background_tab", newTab = "new_tab", off
@@ -103,8 +105,17 @@ public struct MobileConfig: Sendable, Equatable {
     public var doubleTapPage = PageTap.commandBar
     /// Two quick taps on a blank part of the list, the sidebar button, the tab count or the address open the command bar.
     public var doubleTapSearches = true
-    /// Two quick taps on a saved tab close its page; the tab stays.
-    public var doubleTapCloses = true
+    /// What two quick taps on a tab do. Closing is for saved ones: the page goes, the tab stays.
+    public enum TabTap: String, Sendable {
+        case close, menu, off
+        // YAML reads a bare `off` as false.
+        init?(_ y: YAMLValue) {
+            guard let tap = y.bool == false ? .off : y.string.flatMap({ TabTap(rawValue: $0) }) else { return nil }
+            self = tap
+        }
+    }
+    public var doubleTapSavedTab = TabTap.menu
+    public var doubleTapTab = TabTap.menu
     public var haptics = HapticLevel.full
     public var liveTabs = 4
     public var fromOtherDevices = true
@@ -252,12 +263,14 @@ public struct AppConfig: Sendable, Equatable {
         m.tabCloseButtons = pick(["mobile", "tab_close_buttons"], \.bool) ?? m.tabCloseButtons
         m.swipeCloses = pick(["mobile", "swipe_closes"], \.bool) ?? m.swipeCloses
         m.swipeKeeps = pick(["mobile", "swipe_keeps"], \.bool) ?? m.swipeKeeps
+        m.tabMenuAfter = min(10, max(0, pick(["mobile", "tab_menu_after"], \.double) ?? m.tabMenuAfter))
         m.doubleTapLink = pick(["mobile", "double_tap_link"], MobileConfig.LinkTap.init) ?? m.doubleTapLink
         m.twoFingerTapLink = pick(["mobile", "two_finger_tap_link"], MobileConfig.LinkTap.init) ?? m.twoFingerTapLink
         m.doubleTapPage = pick(["mobile", "double_tap_page"], MobileConfig.PageTap.init) ?? m.doubleTapPage
         // YAML reads a bare `off` as false.
         m.doubleTapSearches = pick(["mobile", "double_tap_controls"]) { $0.bool ?? $0.string.flatMap { ["command_bar": true, "off": false][$0] } } ?? m.doubleTapSearches
-        m.doubleTapCloses = pick(["mobile", "double_tap_saved_tab"]) { $0.bool ?? $0.string.flatMap { ["close": true, "off": false][$0] } } ?? m.doubleTapCloses
+        m.doubleTapSavedTab = pick(["mobile", "double_tap_saved_tab"], MobileConfig.TabTap.init) ?? m.doubleTapSavedTab
+        m.doubleTapTab = pick(["mobile", "double_tap_tab"], MobileConfig.TabTap.init).flatMap { $0 == .close ? nil : $0 } ?? m.doubleTapTab
         m.haptics = pick(["mobile", "haptics"], HapticLevel.init) ?? m.haptics
         m.liveTabs = min(20, max(1, Int(pick(["mobile", "live_tabs"], \.double) ?? Double(m.liveTabs))))
         m.fromOtherDevices = pick(["mobile", "from_other_devices"], \.bool) ?? m.fromOtherDevices

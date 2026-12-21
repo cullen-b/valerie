@@ -1,6 +1,6 @@
 import XCTest
 
-/// Two quick taps on a saved tab close its page and keep the tab. The app syncs with a computer made up here, whose saved tabs are pages
+/// Two quick taps on a saved tab open its menu, or with `double_tap_saved_tab: close` close its page and keep the tab. The app syncs with a computer made up here, whose saved tabs are pages
 /// of a small server that knows what was loaded: a closed tab asks for its page again, and an open one doesn't.
 @MainActor final class SavedTapTests: Walk {
     private var site: Site!
@@ -8,7 +8,7 @@ import XCTest
     private let names = ["Pinned one", "Pinned two", "Kept one", "Kept two", "Kyoto", "Porto", "Star", "Mobile one", "Mobile two"]
     private func path(_ name: String) -> String { "/" + name.lowercased().replacingOccurrences(of: " ", with: "-") }
 
-    private func begin(_ settings: String = "", space: String = "Personal", open: Bool = true) async throws {
+    private func begin(_ settings: String = ", double_tap_saved_tab: close", space: String = "Personal", open: Bool = true) async throws {
         func page(_ name: String) -> String { "<meta name=viewport content='width=device-width'><title>\(name)</title><body style='font:24px system-ui;padding:24px'>" + String(repeating: "<p>This is \(name)</p>", count: 12) }
         site = try await Site(main: page("Start"), more: Dictionary(uniqueKeysWithValues: names.map { (path($0), page($0)) }))
         folder = FileManager.default.temporaryDirectory.appending(path: "saved-" + UUID().uuidString)
@@ -119,6 +119,60 @@ import XCTest
         expect(name, closed: true, "two taps", file: file, line: line)
     }
 
+    /// The menu, with nothing changed behind it. Its Close Tab closes the page of any saved tab, and the tab stays.
+    func testMenu() async throws {
+        try await begin("")
+        for name in ["Pinned one", "Star", "Kept one", "Porto"] {
+            pair("the menu of \(name)") {
+                visit(name)
+                visit("Start")
+                list()
+                return middle(name)
+            }
+            wait(app.buttons["Close Tab"], 5)
+            shot("saved-\(path(name).dropFirst())-menu")
+            check(app.buttons["Share…"].exists == false && listOpen && !barOpen, "\(name): list \(listOpen), command bar \(barOpen)")
+            app.buttons["Close Tab"].tap()
+            settle(1.5)
+            check(listOpen && row(name).exists && row("Start").isSelected, "\(name): the tab or the list is gone, or another one is on screen")
+            putListAway()
+            check(text("Start").exists, "\(name): the page before isn’t there")
+            expect(name, closed: true, "Close Tab in the menu")
+        }
+    }
+
+    /// Its page was closed, and stays so.
+    func testMenuOfAClosedOne() async throws {
+        try await begin("")
+        pair("a closed one") {
+            if app.buttons["Copy Link"].exists { point(3, 30).tap(); settle() }
+            list()
+            return middle("Kept two")
+        }
+        wait(app.buttons["Copy Link"], 5)
+        shot("saved-closed-menu")
+        check(!app.buttons["Close Tab"].exists && listOpen, "a closed tab offers to close, or the list is gone")
+        app.buttons["Copy Link"].tap()
+        settle()
+        putListAway()
+        check(text("Start").exists, "the page before isn’t there")
+        expect("Kept two", closed: true, "two taps for the menu")
+    }
+
+    func testMenuOnTheStartPage() async throws {
+        try await begin("", space: "Mobile", open: false)
+        let tiles = app.buttons.matching(identifier: "tile")
+        until("no tiles", 20) { tiles.count == 2 }
+        let f = tiles.element(boundBy: 0).frame
+        pair("a tile’s menu") {
+            if app.buttons["Copy Link"].exists { point(3, 30).tap(); settle() }
+            return CGPoint(x: f.midX, y: f.midY)
+        }
+        wait(app.buttons["Remove"], 5)
+        shot("saved-tile-menu")
+        check(tiles.count == 2 && !text("Mobile one").exists && !barOpen, "the start page isn’t there")
+    }
+
     func testPinned() async throws {
         try await begin()
         closes("Pinned one")
@@ -219,7 +273,7 @@ import XCTest
 
     /// Without the taps on the controls this one still works.
     func testWithoutTheControls() async throws {
-        try await begin(", double_tap_controls: off")
+        try await begin(", double_tap_saved_tab: close, double_tap_controls: off")
         closes("Kept one")
     }
 

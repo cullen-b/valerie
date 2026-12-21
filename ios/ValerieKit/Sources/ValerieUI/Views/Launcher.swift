@@ -248,13 +248,17 @@ private struct TileTouch: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIControl {
         let v = UIControl(), c = context.coordinator
-        v.addAction(UIAction { [weak c, weak v] _ in c.map { $0.tile.browser.tap($0.tile.id, in: v.map { $0.convert($0.bounds, to: nil) }) } }, for: .touchUpInside)
+        v.addAction(UIAction { [weak c, weak v] _ in c.map { $0.tile.browser.tap($0.tile.id, in: v.map { $0.convert($0.bounds, to: nil) }, startPage: true) } }, for: .touchUpInside)
         v.addAction(UIAction { [weak c] _ in c?.tile.pressed = true }, for: [.touchDown, .touchDragEnter])
         v.addAction(UIAction { [weak c] _ in c?.tile.pressed = false }, for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
         let drag = UIDragInteraction(delegate: c)
         drag.isEnabled = true
         v.addInteraction(drag)
         v.addInteraction(UIContextMenuInteraction(delegate: c))
+        c.holdMenu = HoldMenu(on: v, browser: { [unowned c] in c.tile.browser }, endLift: { [unowned drag] in
+            drag.isEnabled = false
+            drag.isEnabled = true
+        }) { [unowned v, unowned c] _ in (v.bounds, { c.tile.browser.tileMenu(for: c.tile.id) }) }
         return v
     }
 
@@ -262,6 +266,7 @@ private struct TileTouch: UIViewRepresentable {
 
     final class Coordinator: NSObject, UIDragInteractionDelegate, UIContextMenuInteractionDelegate {
         var tile: TileTouch
+        var holdMenu: HoldMenu?
         init(_ t: TileTouch) { tile = t }
 
         /// A picture of the tile itself: the control that takes the touches is empty.
@@ -273,12 +278,16 @@ private struct TileTouch: UIViewRepresentable {
             return UITargetedDragPreview(view: shot, parameters: p, target: UIDragPreviewTarget(container: v, center: CGPoint(x: v.bounds.midX, y: v.bounds.midY)))
         }
 
-        func dragInteraction(_ i: UIDragInteraction, itemsForBeginning session: UIDragSession) -> [UIDragItem] { [tile.browser.dragItem(for: tile.id)] }
+        func dragInteraction(_ i: UIDragInteraction, itemsForBeginning session: UIDragSession) -> [UIDragItem] {
+            tile.browser.feel(.lift)
+            return [tile.browser.dragItem(for: tile.id)]
+        }
         func dragInteraction(_ i: UIDragInteraction, previewForLifting item: UIDragItem, session: UIDragSession) -> UITargetedDragPreview? { lifted(i.view) }
         func dragInteraction(_ i: UIDragInteraction, sessionWillBegin session: UIDragSession) { tile.browser.dragBegan(tile.id, session, from: self, fromPage: false) }
         func dragInteraction(_ i: UIDragInteraction, session: UIDragSession, didEndWith operation: UIDropOperation) { tile.browser.dragEnded() }
 
         func contextMenuInteraction(_ i: UIContextMenuInteraction, configurationForMenuAtLocation p: CGPoint) -> UIContextMenuConfiguration? {
+            if holdMenu?.waits == true { return nil }
             let t = tile
             return UIContextMenuConfiguration(actionProvider: { _ in UIMenu(children: t.browser.tileMenu(for: t.id).map(\.element)) })
         }
