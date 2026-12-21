@@ -83,9 +83,14 @@ import WebKit
     var controlsAtSide = false
     /// False where an iPhone Duo's clock floats over the page or stands in the strip at its side.
     @ObservationIgnored var clockHasBand = true { didSet { if clockHasBand != oldValue { pages.values.forEach { $0.colorAround() } } } }
-    /// That sidebar comes from the controls' own side, so swipes on them and on blank space in it move it.
-    var sidebarAtControls = false
-    var blankMovesSidebar: Bool { sidebarAtControls && config.mobile.blankMovesSidebar }
+    /// That sidebar comes from the controls' own side, so swipes on them move it.
+    var sidebarAtControlsEdge: StageLayout.Edge?
+    var sidebarAtControls: Bool { sidebarAtControlsEdge != nil }
+    /// Whether a swipe that starts now on blank space in it is the sidebar's. While the spaces still slide it's for them.
+    func blankMovesSidebar(next: Bool) -> Bool {
+        guard let edge = sidebarAtControlsEdge else { return false }
+        return (between == nil || config.mobile.blankSwipe == .sidebar) && config.mobile.blankMovesSidebar(next: next, edge: edge, here: state.activeSpace, count: state.spaces.count)
+    }
     /// Where the sidebar is while it slides by itself, so that a finger can catch it there.
     @ObservationIgnored let sidebarSpot = SidebarSpot()
     /// Where a finger that comes down now finds it, from 0 to 1.

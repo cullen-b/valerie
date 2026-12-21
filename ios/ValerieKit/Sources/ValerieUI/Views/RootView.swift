@@ -249,7 +249,7 @@ private struct Stage: View {
             return w
         }()
         let l = StageLayout(window), size = window.size, arrangement = Arrangement(regular: window.regular, folded: window.fold != nil, barEdge: l.barEdge)
-        let scheme = clockScheme(l), floats = window.clock != nil || l.underClock, side = atSide, atControls = side && l.sidebar != nil && l.sidebarEdge == l.barEdge
+        let scheme = clockScheme(l), floats = window.clock != nil || l.underClock, side = atSide, atControls = side && l.sidebar != nil && l.sidebarEdge == l.barEdge ? l.sidebarEdge : nil
         let spot = (l.underClock || l.underTopClock) && browser.config.mobile.clockHidesForButtons && clockSpot?.size == size ? clockSpot?.plate : nil
         let away = hidden(l) || spot != nil && buttonUnderClock && !browser.drawerOpen && browser.commandBar == nil
         ZStack(alignment: .topLeading) {
@@ -339,7 +339,7 @@ private struct Stage: View {
         .modifier(Follows(at: window.sidebar, spot: browser.sidebarSpot))
         .onChange(of: side, initial: true) { _, now in browser.controlsAtSide = now }
         .onChange(of: !l.underClock && !l.underTopClock && l.strip == 0, initial: true) { _, now in browser.clockHasBand = now }
-        .onChange(of: atControls, initial: true) { _, now in browser.sidebarAtControls = now }
+        .onChange(of: atControls, initial: true) { _, now in browser.sidebarAtControlsEdge = now }
         .onChange(of: scheme, initial: true) { _, now in clock = now }
         // Hidden, the clock has no place to tell it by any more, so a hidden one stays so until the bar is back.
         .onChange(of: l.clockPlate, initial: true) { _, now in if !clockHidden, let now { clockSpot = (now, size) } }

@@ -696,22 +696,9 @@ import XCTest
         toggle.tap()
         until("the button didn’t bring the sidebar") { self.sidebarShown }
         settle()
-        let side = app.otherElements["sidebar"].frame, x = side.minX + 60, below = window.height - 60
+        let side = app.otherElements["sidebar"].frame
         let close = app.buttons["close-tab"].firstMatch.frame
         print("SIDEBAR \(side) controls \(bar.frame) page \(web.frame) close \(close)")
-        // Back again halfway, and small moves change nothing.
-        drag(point(x, below), point(x + 40, below), speed: 200, hold: 0.4)
-        settle()
-        check(sidebarShown && currentSpace == space, "a small pull that stops should go back")
-        drag(point(x + 80, below), point(x - 40, below), speed: 900, hold: 0)
-        settle()
-        check(sidebarShown && currentSpace == space, "towards the page it changed something: \(currentSpace)")
-        drag(point(x, below), point(x + 70, below), speed: 900, hold: 0)
-        until("a flick on blank space didn’t put the sidebar away") { !self.sidebarShown }
-        settle()
-        check(currentSpace == space, "it changed space too")
-        toggle.tap()
-        settle()
         // A tab keeps its own swipes.
         let tab = app.buttons["close-tab"].firstMatch.frame
         drag(point(side.minX + 50, tab.midY), point(side.minX + 95, tab.midY), speed: 200, hold: 0.4)
@@ -731,6 +718,47 @@ import XCTest
         try launch("unfolded-off", synced: false, open: [linkPage], settings: "mobile: {unfolded_sideways: as_upright}")
         settle(2)
         check(!toggle.exists && !strip && bar.frame.minY > window.height - 110, "the setting doesn’t bring the bar back: \(bar.frame)")
+    }
+
+    /// Blank space in the sidebar next to the controls changes space, and off the first space it puts the sidebar away.
+    func testUnfoldedBlankSwipes() throws {
+        guard unfolded else { throw XCTSkip("only an open iPhone Duo") }
+        let spaces = "spaces: [{name: Personal}, {name: Work}]"
+        /// From the middle of the sidebar's empty part, `by` points to the right.
+        func swipe(_ by: CGFloat, speed: XCUIGestureVelocity = 900, hold: Double = 0) {
+            let s = app.otherElements["sidebar"].frame, y = window.height - 60
+            drag(point(s.midX - by / 2, y), point(s.midX + by / 2, y), speed: speed, hold: hold)
+            settle()
+        }
+        func expect(_ what: String, _ space: String, shown: Bool = true) {
+            until("\(what): in \(currentSpace), the sidebar is \(sidebarShown ? "out" : "away")") { self.currentSpace == space && self.sidebarShown == shown }
+        }
+        try launch("blank", synced: false, open: tabs, settings: spaces)
+        stand(wide: true)
+        settle(1.5)
+        toggle.tap()
+        settle()
+        expect("at first", "Personal")
+        swipe(140); expect("back from the second space", "Mobile")
+        shot("blank-mobile")
+        swipe(40, speed: 200, hold: 0.4); expect("a small pull in the first space", "Mobile")
+        swipe(-140); expect("on from the first space", "Personal")
+        swipe(-140); expect("on from the second space", "Work")
+        swipe(-140); expect("past the last space", "Work")
+        swipe(140); expect("back from the last space", "Personal")
+        swipe(140); expect("back to the first space", "Mobile")
+        swipe(70); expect("a flick off the first space", "Mobile", shown: false)
+        // The controls bring it from any space, as before.
+        drag(point(bar.frame.midX, stripSpaces.frame.midY), point(bar.frame.midX - 60, stripSpaces.frame.midY), speed: 900, hold: 0)
+        settle()
+        expect("a flick on the icons", "Mobile")
+        try launch("blank-sidebar", synced: false, open: tabs, settings: "mobile: {unfolded_blank_swipe: sidebar}\n" + spaces)
+        stand(wide: true)
+        settle(1.5)
+        toggle.tap()
+        settle()
+        swipe(-140); expect("with the setting, towards the page", "Personal")
+        swipe(70); expect("with the setting, a flick", "Personal", shown: false)
     }
 
     /// An open iPhone Duo held upright: no band above the page, whatever color it asks for, and the clock floats. It goes for a button under it.

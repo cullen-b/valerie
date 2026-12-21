@@ -132,7 +132,7 @@ enum Defaults {
       hidden_sidebar_opens: sidebar
       clock_in_sidebar: true
       unfolded_sideways: side
-      unfolded_blank_swipe: sidebar
+      unfolded_blank_swipe: both
       folded_full_screen: true
       unfolded_full_screen: true
       clock_hides_for_buttons: true

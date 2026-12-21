@@ -145,8 +145,19 @@ public struct MobileConfig: Sendable, Equatable {
     public var foldedFullScreen = true
     /// The same on an open one with the clock in the top row.
     public var unfoldedFullScreen = true
-    /// In the sidebar next to the controls of an open iPhone Duo, blank space moves the sidebar instead of changing space.
-    public var blankMovesSidebar = true
+    /// What a sideways swipe on blank space does in the sidebar next to the controls of an open iPhone Duo. Both: it changes space, and in the space
+    /// at the end, towards the side with no more spaces, it puts the sidebar away.
+    public enum BlankSwipe: String, Sendable { case both, sidebar, space }
+    public var blankSwipe = BlankSwipe.both
+    /// Whether such a swipe is the sidebar's, in space `here` of `count`. `next`: that way lies the next space, not the one before. The sidebar only
+    /// leaves with the finger, so at the trailing edge that's in the first space, and at the leading edge in the last.
+    public func blankMovesSidebar(next: Bool, edge: StageLayout.Edge, here: Int, count: Int) -> Bool {
+        switch blankSwipe {
+        case .both: endSwipeCloses && next == (edge == .leading) && here == (next ? count - 1 : 0)
+        case .sidebar: true
+        case .space: false
+        }
+    }
     /// That clock goes while it covers a button of the page.
     public var clockHidesForButtons = true
     /// On an open iPhone Duo.
@@ -262,7 +273,7 @@ public struct AppConfig: Sendable, Equatable {
         m.clockHidesForButtons = pick(["mobile", "clock_hides_for_buttons"], \.bool) ?? m.clockHidesForButtons
         m.foldedFullScreen = pick(["mobile", "folded_full_screen"], \.bool) ?? m.foldedFullScreen
         m.unfoldedFullScreen = pick(["mobile", "unfolded_full_screen"], \.bool) ?? m.unfoldedFullScreen
-        m.blankMovesSidebar = pick(["mobile", "unfolded_blank_swipe"]) { $0.string.flatMap { ["sidebar": true, "space": false][$0] } } ?? m.blankMovesSidebar
+        m.blankSwipe = pick(["mobile", "unfolded_blank_swipe"]) { $0.string.flatMap(MobileConfig.BlankSwipe.init) } ?? m.blankSwipe
         m.endSwipeCloses = pick(["mobile", "end_swipe_closes"], \.bool) ?? m.endSwipeCloses
         m.privateButton = pick(["mobile", "private_button"], \.bool) ?? m.privateButton
         m.sidebarSpaceName = pick(["mobile", "sidebar_space_name"], \.bool) ?? m.sidebarSpaceName

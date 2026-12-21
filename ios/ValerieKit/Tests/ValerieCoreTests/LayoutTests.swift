@@ -140,7 +140,18 @@ struct LayoutTests {
         for f in [0, 0.5] { #expect(StageLayout(Self.with(Self.clockUpright) { ($0.sidebar, $0.sliding, $0.underTopClock) = (f, f > 0, true) }).inset.top == 0) }
         #expect(StageLayout(Self.with(Self.clockUpright) { $0.underTopClock = true }) == StageLayout(Self.clockUpright))
         #expect(AppConfig(yaml: "mobile: {unfolded_full_screen: false, unfolded_blank_swipe: space}").mobile.unfoldedFullScreen == false)
-        #expect(!AppConfig(yaml: "mobile: {unfolded_blank_swipe: space}").mobile.blankMovesSidebar && MobileConfig().blankMovesSidebar && MobileConfig().unfoldedFullScreen)
+        #expect(MobileConfig().unfoldedFullScreen)
+    }
+
+    /// On blank space in that sidebar: to the other spaces, and off the first one the sidebar goes. It never slides against the finger.
+    @Test func blankSpaceChangesSpaceFirst() {
+        func moves(_ how: String, _ edge: StageLayout.Edge = .trailing, count: Int = 3) -> [String] {
+            let m = AppConfig(yaml: "mobile: {\(how)}").mobile
+            return (0..<count).flatMap { i in [false, true].filter { m.blankMovesSidebar(next: $0, edge: edge, here: i, count: count) }.map { "\(i)\($0 ? ">" : "<")" } }
+        }
+        #expect(moves("") == ["0<"] && moves("", .leading) == ["2>"] && moves("", count: 1) == ["0<"])
+        #expect(moves("end_swipe_closes: false") == [] && moves("unfolded_blank_swipe: space") == [])
+        #expect(moves("unfolded_blank_swipe: sidebar").count == 6)
     }
 
     /// Next to the controls a clear pull or a short flick is enough, as for changing space.

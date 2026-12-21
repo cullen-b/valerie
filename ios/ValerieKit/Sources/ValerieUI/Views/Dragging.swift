@@ -379,6 +379,8 @@ struct SidebarPull: UIViewRepresentable {
         private var start: CGFloat = 0
         /// Where the finger came down: the recognizer's own distance leaves out whatever happened before it was sure.
         private var landed: CGFloat = 0
+        /// It came down on blank space in the list, which is the spaces' too.
+        private var onBlank = false
         var layout: StageLayout?
 
         init(_ b: Browser) {
@@ -414,14 +416,16 @@ struct SidebarPull: UIViewRepresentable {
             guard p.y > l.page.minY, p.y < l.page.maxY, l.toggle?.contains(p) != true, l.bar?.contains(p) != true else { return false }
             if l.sidebarShows {
                 let edge = trailing ? p.x > l.page.maxX - 22 && p.x < bar.minX + l.rows.leading : p.x > bar.maxX - l.rows.trailing && p.x < l.page.minX + 22
-                return edge || browser.blankMovesSidebar && changesSpace(touch)
+                onBlank = !edge && browser.sidebarAtControls && changesSpace(touch)
+                return edge || onBlank
             }
+            onBlank = false
             // At the edge of the screen the page swipes back or forward, so there the sidebar only takes the grip.
             let page = browser.activePage, steps = l.strip == 0 && (trailing ? page?.canGoForward : page?.canGoBack) == true
             return (trailing ? p.x > handle.maxX - 24 : p.x < handle.minX + 24) && (!steps || p.y > handle.minY && p.y < handle.maxY)
         }
 
-        /// Where a sideways swipe in the list would change space, it moves the sidebar here. So never on a tab.
+        /// Whether a sideways swipe there may change space. So never on a tab.
         private func changesSpace(_ touch: UITouch) -> Bool {
             var v = touch.view
             while let here = v {
@@ -434,6 +438,8 @@ struct SidebarPull: UIViewRepresentable {
         override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard g === pan else { return super.gestureRecognizerShouldBegin(g) }
             let v = pan.velocity(in: window)
+            // Decided once, as it starts: a finger that turns back goes on with what it began.
+            if onBlank, !browser.blankMovesSidebar(next: (v.x < 0) != mirrored) { return false }
             return browser.dragging == nil && abs(v.x) > abs(v.y) * (browser.sidebarAtControls ? 1.2 : 1) && (layout?.sidebarShows == true ? v.x * sign < 0 : v.x * sign > 0)
         }
 

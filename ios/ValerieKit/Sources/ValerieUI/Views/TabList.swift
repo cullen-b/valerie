@@ -802,8 +802,9 @@ struct SpacePager: UIViewRepresentable {
             // Two fingers on a trackpad always change space.
             guard g === panGestureRecognizer, g.numberOfTouches > 0, lists.indices.contains(active) else { return super.gestureRecognizerShouldBegin(g) }
             let list = lists[active]
-            // Next to an iPhone Duo's controls the same swipe moves the sidebar: SidebarPull.
-            return (sheet || !browser.blankMovesSidebar) && list.changesSpace(at: list.swiper.landed) && super.gestureRecognizerShouldBegin(g)
+            // Next to an iPhone Duo's controls some of these swipes are the sidebar's: SidebarPull.
+            let next = (panGestureRecognizer.velocity(in: self).x < 0) != mirrored
+            return (sheet || !browser.blankMovesSidebar(next: next)) && list.changesSpace(at: list.swiper.landed) && super.gestureRecognizerShouldBegin(g)
         }
 
         func scrollViewDidScroll(_ s: UIScrollView) {

@@ -250,8 +250,10 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 - **An open iPhone Duo held sideways** has the controls in the strip with the clock and the camera, and pages have the full height
   (`mobile.unfolded_sideways: side`). A swipe toward the page, on the controls or at the page's edge, brings a sidebar with the tabs, and
   a swipe back or the button puts it away. The sidebar is 218 points wide and ends at the controls. It takes the same moves as changing space does
-  (`StageLayout.sidebarOpens`), on all of the controls, the spaces' icons too, and in the list wherever `mobile.space_swipe` has a swipe change space elsewhere: blank
-  space and folders' names, never a tab. `mobile.unfolded_blank_swipe: space` leaves those to the spaces. Up and down on the controls always changes space. A finger can catch the
+  (`StageLayout.sidebarOpens`), on all of the controls, the spaces' icons too. In the list, blank space and folders' names change space as everywhere
+  (`mobile.space_swipe`), but in the first space, where nothing comes before it, the swipe towards the controls puts the sidebar away. What a swipe does is
+  decided as it starts, also when the finger turns back. The last space only stops softly, because the sidebar never slides against the finger.
+  `mobile.unfolded_blank_swipe: sidebar` moves the sidebar from any space, `space` never. Up and down on the controls always changes space. A finger can catch the
   sidebar while it slides. It starts hidden, and the Duo remembers the choice. `as_upright` gives it the same layout as upright.
 - **The controls at the side** are for an iPhone Duo with `mobile.bar.position: auto`: closed, they're in the strip with its clock
   and camera. So are those of an open one with `mobile.clock_in_sidebar: false`, `sidebar_side: left` or `bar.position: beside`. `UIView.LayoutRegion.bar(onEdge:extent:)` (iOS 27.1) says where in that strip an app may put a bar. What doesn't
