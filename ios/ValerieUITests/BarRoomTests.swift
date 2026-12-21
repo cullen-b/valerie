@@ -3,7 +3,8 @@ import XCTest
 /// The room of the floating bar is taken from a page once: either the page ends above the bar and `env(safe-area-inset-bottom)` is 0,
 /// or it runs on under the bar and that says how much is covered.
 final class BarRoomTests: Walk {
-    private let settings = "spaces: [{name: Personal}]\nmobile: {bar: {position: bottom}, sidebar: hidden}"
+    /// The bar stands at the bottom everywhere, also on an open iPhone Duo held sideways.
+    private let settings = "spaces: [{name: Personal}]\nmobile: {unfolded_sideways: as_upright}"
     private var wrong: [String] = []
 
     /// Says what the page measures, on a button at the top of what the page thinks is its screen.
@@ -12,14 +13,14 @@ final class BarRoomTests: Walk {
         <!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1\(cover ? ", viewport-fit=cover" : "")'><title>\(name)</title>
         <style>*{box-sizing:border-box}body{margin:0;font:17px system-ui;background:#dfe7f2}i{position:fixed;top:0;width:1px;visibility:hidden}
         #m{position:fixed;top:0;left:0;width:100%;height:24px;border:0;font:11px ui-monospace;background:#fd6;z-index:2}
-        textarea,.fixed button{height:44px;font:17px system-ui;border:0;border-radius:0}textarea{background:#383;color:#fff}.fixed button{background:#c33;color:#fff;width:90px}\(css)</style>
+        textarea,button:not(#m){height:44px;font:17px system-ui;border:0;border-radius:0}textarea{background:#383;color:#fff}button:not(#m){background:#c33;color:#fff;width:90px}\(css)</style>
         <button id=m></button><i id=d style='height:100dvh'></i><i id=s style='height:100svh'></i><i id=v style='height:100vh'></i><i id=e style='height:env(safe-area-inset-bottom)'></i>
         \(body)<script>setInterval(()=>{let t='\(name) '+Math.round(innerHeight);for(const k of 'dsve')t+=' '+Math.round(document.getElementById(k).getBoundingClientRect().height);if(m.textContent!=t)m.textContent=t},100)</script>
         """
     }
     private var chat: String {
-        page("Chat", cover: true, css: "body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}main{flex:1;min-height:0;overflow:auto;padding:30px 16px}.dock{padding-bottom:env(safe-area-inset-bottom);background:#203050}textarea{display:block;width:100%}",
-             body: "<main>" + String(repeating: "<p>Words to read.</p>", count: 40) + "</main><div class=dock><textarea aria-label=Reply></textarea></div>")
+        page("Chat", cover: true, css: "body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}main{flex:1;min-height:0;overflow:auto;padding:30px 16px}.dock{display:flex;padding-bottom:env(safe-area-inset-bottom);background:#203050}textarea{flex:1}",
+             body: "<main>" + String(repeating: "<p>Words to read.</p>", count: 40) + "</main><div class=dock><textarea aria-label=Reply></textarea><button>Send</button></div>")
     }
     private func long(_ name: String, cover: Bool) -> String {
         page(name, cover: cover, css: "body{padding:30px 16px 52px}.fixed{position:fixed;left:0;right:0;bottom:0;display:flex}textarea{flex:1}",
@@ -58,18 +59,36 @@ final class BarRoomTests: Walk {
 
     private func typing(_ name: String, _ when: String, meanwhile: () -> Void = {}) {
         let reply = app.webViews.textViews["Reply"].firstMatch, keys = app.keyboards.firstMatch
-        reply.middle.tap()
-        _ = keys.waitForExistence(timeout: 6)
+        // A busy simulator can miss a tap that comes right after the page has moved.
+        for _ in 0..<2 where !keys.exists {
+            reply.middle.tap()
+            _ = keys.waitForExistence(timeout: 8)
+        }
         settle(1.5)
+        let done = app.buttons["Done"].firstMatch, tools = app.toolbars.firstMatch, came = Date()
+        var r = CGRect.zero, edge: CGFloat = 0
+        // A busy simulator shows the keyboard a while before the page has moved out of its way.
+        repeat {
+            r = reply.frame
+            edge = [keys, done, tools].filter(\.exists).map(\.frame).filter { $0.height > 10 && $0.minY > 60 }.map(\.minY).min() ?? window.maxY
+        } while (r.maxY > edge + 1 || r.minY <= 0) && Date().timeIntervalSince(came) < 6
+        let late = Date().timeIntervalSince(came)
         shot("\(name)-typing-\(when)")
-        let r = reply.frame, done = app.buttons["Done"].firstMatch, tools = app.toolbars.firstMatch
-        let edge = [keys, done, tools].filter(\.exists).map(\.frame).filter { $0.height > 10 && $0.minY > 60 }.map(\.minY).min() ?? window.maxY
-        print("BARROOM \(this) \(name) | typing \(when) | field \(r) keyboard \(keys.exists ? keys.frame : .zero) done \(done.exists ? done.frame : .zero) toolbar \(tools.exists ? tools.frame : .zero) | \(meter(name).label)")
-        need(keys.exists, "\(name), \(when): no keyboard")
+        print("BARROOM \(this) \(name) | typing \(when) | after \(String(format: "%.1f", late)) s field \(r) keyboard \(keys.exists ? keys.frame : .zero) done \(done.exists ? done.frame : .zero) toolbar \(tools.exists ? tools.frame : .zero) | \(meter(name).label)")
+        need(keys.exists && keys.frame.height > 100, "\(name), \(when): no keyboard")
         need(r.maxY <= edge + 1 && r.minY > 0, "\(name), typing \(when): the field ends at \(r.maxY), the keyboard and its toolbar start at \(edge)")
         meanwhile()
-        if done.exists { done.middle.tap() } else { meter(name).middle.tap() }
-        until("the keyboard stayed") { !keys.exists }
+        // An iPad has no Done, and its own key for this would keep the keyboard small in every later test. So Send has to be in reach there.
+        if done.exists { done.middle.tap() } else {
+            let send = app.webViews.buttons["Send"].firstMatch
+            // After a turn the page is back at its top, with the field behind the keyboard, as in Safari. The next letter brings it out.
+            if keys.exists, send.frame.maxY > keys.frame.minY {
+                app.typeText("a")
+                until("typing didn’t bring the field out", 15) { send.frame.maxY <= keys.frame.minY + 1 }
+            }
+            send.middle.tap()
+        }
+        until("the keyboard stayed", 20) { !keys.exists }
     }
 
     private func begin(_ name: String, _ html: String) throws {
@@ -171,13 +190,13 @@ final class BarRoomTests: Walk {
 
     /// Beside another page, where there's room for two.
     func testSplit() throws {
+        guard this.hasPrefix("open") || UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("no room for two pages") }
         try begin("Chat", chat)
-        guard toggle.exists else { throw XCTSkip("no room for two pages") }
         openTabs()
         let page = app.webViews.firstMatch.frame, divider = app.descendants(matching: .any)["divider"].firstMatch
-        carry(row("page=Other"), to: point(page.maxX - page.width * 0.2, page.midY), hold: 0.5)
-        until("no second page") { divider.exists }
-        showBar()
+        // Above the tab list. The first drag on a busy simulator lifts the tab late.
+        carry(row("page=Other"), to: point(page.maxX - page.width * 0.2, page.minY + page.height * 0.22), hold: 1.5)
+        until("no second page") { divider.exists && !self.sheetOpen }
         settle(1.5)
         low = bar.frame.minY
         shot("Split")
