@@ -44,7 +44,7 @@ final class Engine {
 
     func forgetPrivate() { privateStore = nil }
 
-    func configuration(store: WKWebsiteDataStore) -> WKWebViewConfiguration {
+    func configuration(store: WKWebsiteDataStore, passkeys: Bool) -> WKWebViewConfiguration {
         let c = WKWebViewConfiguration()
         c.websiteDataStore = store
         c.applicationNameForUserAgent = Self.userAgentName
@@ -54,6 +54,7 @@ final class Engine {
         c.ignoresViewportScaleLimits = true
         c.preferences.isElementFullscreenEnabled = true
         c.preferences.isFraudulentWebsiteWarningEnabled = true
+        if !passkeys { c.userContentController.addUserScript(Passkeys.hidden) }
         return c
     }
 

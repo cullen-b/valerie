@@ -425,7 +425,9 @@ Each feel means one thing everywhere. Code says what happened, `browser.feel(.sn
 
 - Sign in with GitHub: register the GitHub app and put its client ID in `VALERIE_GITHUB_CLIENT_ID` (`Config/Valerie.xcconfig`).
   Until then the button is hidden and a fine-grained token works.
-- Being the default browser (Apple has to grant the entitlement), passkeys, and opening links sent from other apps
+- Being the default browser and passkeys: both wait for Apple's `com.apple.developer.web-browser` entitlement. Until `VALERIE_DEFAULT_BROWSER`
+  is YES, `passwords.offer_passkeys: auto` hides passkeys from sites (`Web/Passkeys.swift`), so they offer another way to sign in
+- Opening links sent from other apps
 - Valerie's own passwords and one-time codes; AutoFill from iCloud Keychain works through the system
 - A CloudKit backend behind `SyncBackend`
 - Share extension and widgets

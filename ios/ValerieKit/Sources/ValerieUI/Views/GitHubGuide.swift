@@ -180,7 +180,7 @@ private struct WebViewHolder: UIViewRepresentable {
 
     init(_ address: URL, browser: Browser) {
         let first = browser.config.spaces.first
-        web = WKWebView(frame: .zero, configuration: browser.engine.configuration(store: browser.engine.store(profile: first?.profile ?? first?.name ?? "Personal")))
+        web = WKWebView(frame: .zero, configuration: browser.engine.configuration(store: browser.engine.store(profile: first?.profile ?? first?.name ?? "Personal"), passkeys: browser.offersPasskeys))
         super.init()
         web.navigationDelegate = self
         web.uiDelegate = self

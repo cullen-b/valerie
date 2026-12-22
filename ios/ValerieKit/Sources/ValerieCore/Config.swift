@@ -204,6 +204,8 @@ public struct AppConfig: Sendable, Equatable {
     public private(set) var pinnedHint: Bool
     public private(set) var closedTabGoesHome: Bool
     public private(set) var iCloudKeychain: Bool
+    /// nil is `auto`: only when they work.
+    public private(set) var offerPasskeys: Bool?
     public private(set) var shortcuts: [Shortcut]
 
     public static let standard = AppConfig(yaml: "")
@@ -241,6 +243,8 @@ public struct AppConfig: Sendable, Equatable {
         newTabsOnTop = pick(["tabs", "new_tab_position"], \.string) == "top"
         pinnedHint = raw["sidebar"]["pinned_hint"].bool ?? true
         iCloudKeychain = raw["passwords"]["icloud_keychain"].bool ?? true
+        // YAML reads a bare `on` or `off` as true or false.
+        offerPasskeys = raw["passwords"]["offer_passkeys"].bool ?? raw["passwords"]["offer_passkeys"].string.flatMap { ["on": true, "off": false][$0] }
         closedTabGoesHome = raw["sidebar"]["closed_tab_goes_home"].bool ?? true
         shortcuts = Shortcut.all(raw["keybindings"])
 

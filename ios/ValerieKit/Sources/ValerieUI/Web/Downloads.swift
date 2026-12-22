@@ -127,7 +127,7 @@ import WebKit
         waiting.remove(id)
         change(id) { ($0.state, $0.problem, $0.got) = (.running, nil, 0) }
         let data = d.profile.map { browser.engine.store(profile: $0.isEmpty ? "Personal" : $0) } ?? browser.engine.privateDataStore()
-        let web = WKWebView(frame: .zero, configuration: browser.engine.configuration(store: data)), rest = rest.removeValue(forKey: id)
+        let web = WKWebView(frame: .zero, configuration: browser.engine.configuration(store: data, passkeys: browser.offersPasskeys)), rest = rest.removeValue(forKey: id)
         // Not `await`: a short rest can be there before that returns, and then nobody hears that it finished.
         let go: @MainActor @Sendable (WKDownload) -> Void = { [weak self] again in
             guard let self else { return }

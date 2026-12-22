@@ -28,4 +28,5 @@ VALERIE_GITHUB_CLIENT_ID =
 
 // YES once Apple has given the app the default browser entitlement: add com.apple.developer.web-browser (true) to
 // Valerie.entitlements at the same time. Until then Valerie can't be picked as the default, so it neither asks nor offers it.
+// The same entitlement makes passkeys work in pages, so until then Valerie hides them from sites (passwords.offer_passkeys: auto).
 VALERIE_DEFAULT_BROWSER = NO

@@ -6,10 +6,10 @@ import XCTest
     private var tabs: Int { Int(app.buttons["tabs"].firstMatch.label.split(separator: " ").first ?? "") ?? -1 }
     private func shows(_ words: String) -> Bool { app.webViews.staticTexts[words].exists }
 
-    private func begin(_ body: String, open: [String] = ["/"], more: [String: String] = [:]) async throws {
+    private func begin(_ body: String, open: [String] = ["/"], more: [String: String] = [:], settings: String? = nil) async throws {
         let phone = "<meta name=viewport content='width=device-width'>"
         site = try await Site(main: phone + "<title>First</title><body style='font:24px system-ui;padding:80px 24px'><p>The first page</p>" + body, more: more.mapValues { phone + $0 })
-        try launch("pages", synced: false, open: open.map { site.address + $0 })
+        try launch("pages", synced: false, open: open.map { site.address + $0 }, settings: settings)
         until("the first page didn’t open", 40) { self.shows("The first page") }
         settle(1.5)
     }
@@ -70,6 +70,21 @@ import XCTest
         settle()
         openTabs()
         check(!row("First").exists && row("127.0.0.1").exists, "the tab has the title of the page before it")
+    }
+
+    /// Passkeys can't work before Apple's entitlement, so sites must not see them; `on` shows that the page would.
+    func testPasskeysAreHidden() async throws {
+        let asks = """
+        <p id=has></p><p id=got></p><script>
+        has.textContent = window.PublicKeyCredential ? 'Passkeys offered' : 'Passkeys hidden';
+        if (!window.PublicKeyCredential) navigator.credentials.get({ publicKey: { challenge: new Uint8Array(16) } }).catch(e => { got.textContent = e.name; });
+        </script>
+        """
+        try await begin(asks)
+        until("the page was offered passkeys", 10) { self.shows("Passkeys hidden") }
+        until("asking for one anyway didn’t end at once", 10) { self.shows("NotSupportedError") }
+        try await begin(asks, settings: "passwords: {offer_passkeys: on}")
+        until("offer_passkeys: on didn’t offer them", 10) { self.shows("Passkeys offered") }
     }
 
     func testUndoBringsBackEveryTab() async throws {

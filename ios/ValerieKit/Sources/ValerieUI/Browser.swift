@@ -765,7 +765,7 @@ import WebKit
         let began = ContinuousClock.now
         let space = state.place(of: id).map { state.spaces[$0.space] } ?? self.space
         let data = space.kind == .private ? engine.privateDataStore() : engine.store(profile: profile(of: space))
-        let p = Page(id: id, web: PageWebView(frame: .zero, configuration: engine.configuration(store: data)), browser: self)
+        let p = Page(id: id, web: PageWebView(frame: .zero, configuration: engine.configuration(store: data, passkeys: offersPasskeys)), browser: self)
         add(p)
         let file = store
         p.start(state.tabs[id]?.url ?? "about:blank") { file.data("tabs/\(id).state") }
