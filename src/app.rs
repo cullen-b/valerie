@@ -8342,7 +8342,7 @@ impl App {
             }
         }
         let interval = (self.config.sync.interval_minutes * 60.0) as u64;
-        if !self.config.sync.repo.is_empty() && interval > 0 && t.saturating_sub(self.last_sync) > interval {
+        if !self.config.sync.repo.is_empty() && interval > 0 && t.saturating_sub(self.last_sync) >= interval {
             self.start_sync();
         }
         let every = (self.config.updates.every_hours.max(1.0) * 3600.0) as u64;

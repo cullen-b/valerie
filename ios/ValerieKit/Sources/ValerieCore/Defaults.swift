@@ -80,7 +80,7 @@ enum Defaults {
       repo_key: true
       on_change: true
       delay_seconds: 10
-      interval_minutes: 5
+      interval_minutes: 1
       start_over_after_commits: 2000
       repo_name: valerie-sync
       github_client_id: ""
