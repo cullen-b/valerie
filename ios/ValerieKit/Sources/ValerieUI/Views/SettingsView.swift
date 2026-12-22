@@ -61,6 +61,7 @@ struct SettingsView: View {
                 }
                 .listRowBackground(look.tile)
 
+                if browser.agents.isOn { AgentRow().listRowBackground(look.tile) }
                 if Browser.canBeDefault { DefaultBrowserRow().listRowBackground(look.tile) }
 
                 Section {

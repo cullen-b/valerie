@@ -121,6 +121,10 @@ pub enum UserEvent {
     PhoneAnswer { ask: crate::phone_requests::Ask, answer: Result<String, String>, again: bool },
     /// A phone asked for something lately: look for more now instead of at the next interval.
     PhoneLook,
+    /// What you answered on your phone to an agent's request (mcp.ask_on_phone).
+    AskAnswered(Box<crate::phone_asks::Answer>),
+    /// The sign-in that came with it (this many cookies) is in the tab's profile now.
+    AskSignedIn(TabId, Box<crate::phone_asks::Answer>, usize),
     /// The answer about saved tabs not opened in a long while: 0 keep all, 1 remove all, 2 one by one.
     SavedAnswer(Vec<TabId>, Option<usize>),
     /// The answer about one of them (true = keep); the rest still to ask.
@@ -434,6 +438,9 @@ pub struct App {
     helping: HashMap<TabId, Help>,
     /// The user's answers to ask_user that the agent stopped waiting for, handed over when it asks again.
     help_answers: HashMap<TabId, Value>,
+    /// The requests that are on your phone too, and the way there (made with the first one).
+    phone_asks: HashMap<TabId, String>,
+    phone_post: Option<crate::phone_asks::Post>,
     /// What's uncommitted in each coding chat's project folder, by folder.
     chat_changes: HashMap<String, Value>,
     /// Chats that were closed, for the Closed list in the Chats sidebar.
@@ -1897,6 +1904,8 @@ impl App {
             agent_tabs: HashMap::new(),
             helping: HashMap::new(),
             help_answers: HashMap::new(),
+            phone_asks: HashMap::new(),
+            phone_post: None,
             chat_changes: HashMap::new(),
             closed_chats: crate::ai::load_closed(&chats_dir(&config)),
             other_chats: Vec::new(),
@@ -5047,6 +5056,78 @@ impl App {
             crate::log::event("mcp", format!("notified the user that {who} needs them"));
             self.notify_valerie(&format!("{who} needs you"), &note, None);
         }
+        self.ask_on_phone();
+    }
+
+    /// Send what agents are waiting for to your phone too, once you're away (mcp.ask_on_phone).
+    fn ask_on_phone(&mut self) {
+        let waiting: Vec<TabId> = self.helping.keys().filter(|t| !self.phone_asks.contains_key(t)).copied().collect();
+        let time = match self.config.mcp.ask_on_phone.as_str() {
+            _ if waiting.is_empty() || !self.config.sync.encrypt => false,
+            "always" => true,
+            "away" => platform::idle_seconds() >= crate::phone_asks::AWAY_SECONDS,
+            _ => false,
+        };
+        if !time {
+            return;
+        }
+        for t in waiting {
+            let (Some(h), Some(tab)) = (self.helping.get(&t), self.state.tabs.get(&t)) else { continue };
+            let space = self.state.space_of(t).map(|s| &self.state.spaces[s].name);
+            let ask = crate::phone_asks::Ask {
+                from: self.config.device_name(),
+                who: h.who.clone(),
+                note: h.note.clone(),
+                choices: h.choices.clone(),
+                url: if tab.url.starts_with("http") { tab.url.clone() } else { String::new() },
+                title: tab.display_title().to_string(),
+                profile: space.and_then(|n| self.config.spaces.iter().find(|c| c.name == *n)).map(|c| c.profile.clone().unwrap_or_else(|| c.name.clone())).unwrap_or_default(),
+                ..crate::phone_asks::Ask::new(now())
+            };
+            self.phone_asks.insert(t, ask.id.clone());
+            let p = self.proxy.clone();
+            self.phone_post.get_or_insert_with(|| crate::phone_asks::Post::new(move |a| send(&p, UserEvent::AskAnswered(Box::new(a))))).ask(ask);
+        }
+    }
+
+    /// Your answer from the phone. A sign-in's cookies go into the tab's profile first.
+    fn ask_answered(&mut self, a: crate::phone_asks::Answer) {
+        let Some(t) = self.phone_asks.iter().find(|(_, id)| **id == a.id).map(|(t, _)| *t) else { return };
+        let host = self.state.tabs.get(&t).and_then(|x| url::Url::parse(&x.url).ok()).and_then(|u| u.host_str().map(str::to_lowercase)).unwrap_or_default();
+        let base = cookie_base(&host);
+        let cookies = if a.done && !host.is_empty() { a.cookies_for(&base, now() as f64) } else { Vec::new() };
+        match self.views.get(&t) {
+            Some(v) if !cookies.is_empty() => {
+                crate::log::line("phone-asks", format!("{} cookies for {base} came from the phone", cookies.len()));
+                let p = self.proxy.clone();
+                let a = std::cell::Cell::new(Some(Box::new(a)));
+                platform::set_cookies(v, cookies, move |n| {
+                    if let Some(a) = a.take() {
+                        send(&p, UserEvent::AskSignedIn(t, a, n));
+                    }
+                });
+            }
+            _ => self.ask_done_on_phone(t, &a, 0),
+        }
+    }
+
+    fn ask_done_on_phone(&mut self, t: TabId, a: &crate::phone_asks::Answer, signed_in: usize) {
+        if self.phone_asks.get(&t) != Some(&a.id) {
+            return; // Answered here meanwhile.
+        }
+        if let Some(v) = self.views.get(&t) {
+            let _ = v.evaluate_script("window.__valerie && __valerie.helpBarClose()");
+            if signed_in > 0 {
+                let _ = v.evaluate_script("location.reload()");
+            }
+        }
+        let how = if signed_in > 0 {
+            "They signed in on their iPhone: the site's sign-in was copied here and the tab is reloading (wait_for the page). If it still isn't signed in, this site ties sign-ins to one device: ask again, and say in the note that it has to be on the computer. "
+        } else {
+            "They answered on their iPhone. "
+        };
+        let m = json!({ "note": a.note, "gave_up": !a.done, "choice": a.choice });
+        self.finish_helping(t, &m, Some((how, &a.url)));
     }
 
     fn show_help_bar(&self, t: TabId) {
@@ -5060,6 +5141,11 @@ impl App {
         if self.helping.get(&t).is_none_or(|h| m["nonce"].as_str() != Some(h.nonce.as_str())) {
             return;
         }
+        self.finish_helping(t, m, None);
+    }
+
+    /// `phone`: how it went there, and where the page ended up.
+    fn finish_helping(&mut self, t: TabId, m: &Value, phone: Option<(&str, &str)>) {
         let Some(h) = self.helping.remove(&t) else { return };
         let note: String = m["note"].as_str().unwrap_or("").trim().chars().take(2000).collect();
         let gave_up = m["gave_up"].as_bool() == Some(true);
@@ -5082,12 +5168,19 @@ impl App {
             (false, true) => "The page is back in your hidden tab: carry on there (read_page, snapshot).",
             (false, false) => "Carry on in this tab.",
         };
-        let answer = json!({ "done": !gave_up, "choice": choice, "user_note": if note.is_empty() { Value::Null } else { json!(note) }, "tab": t, "url": url, "title": title, "next": next });
+        let mut answer = json!({ "done": !gave_up, "choice": choice, "user_note": if note.is_empty() { Value::Null } else { json!(note) }, "tab": t, "url": url, "title": title, "next": next });
+        if let Some((how, there)) = phone.filter(|_| !gave_up) {
+            answer["next"] = json!(format!("{how}{next}"));
+            answer["url_on_phone"] = json!(there);
+        }
         self.answer_help(t, h.reply, Ok(answer));
     }
 
     /// Hand an answer to the waiting agent, or keep it for when it asks again (its call may have timed out).
     fn answer_help(&mut self, t: TabId, reply: Option<std::sync::mpsc::Sender<Result<Value, String>>>, answer: Result<Value, String>) {
+        if let (Some(id), Some(p)) = (self.phone_asks.remove(&t), &self.phone_post) {
+            p.withdraw(id);
+        }
         let unsent = match reply {
             Some(r) => r.send(answer).err().map(|e| e.0),
             None => Some(answer),
@@ -8469,6 +8562,7 @@ impl App {
             self.replacement_failed(&page, "it never said it was ready");
         }
         self.close_idle_agent_tabs();
+        self.ask_on_phone();
         let shown: Vec<(Target, PathBuf)> = self.md_watch.lock().map(|w| w.iter().map(|(t, f)| (*t, f.clone())).collect()).unwrap_or_default();
         let gone: Vec<Target> = shown.into_iter().filter(|(t, f)| self.markdown_file(*t).as_ref() != Some(f)).map(|(t, _)| t).collect();
         if let Ok(mut w) = self.md_watch.lock() {
@@ -11560,6 +11654,8 @@ impl App {
                 }
             }
             UserEvent::PhoneAnswer { ask, answer, again } => self.phone_answer(ask, answer, again),
+            UserEvent::AskAnswered(a) => self.ask_answered(*a),
+            UserEvent::AskSignedIn(t, a, n) => self.ask_done_on_phone(t, &a, n),
             UserEvent::PhoneLook => {
                 self.phone_looking = false;
                 if self.config.agents.phone_requests && !self.config.sync.repo.is_empty() && !self.syncing {

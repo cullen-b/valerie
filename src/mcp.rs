@@ -1580,7 +1580,7 @@ pub fn tools() -> Vec<Value> {
         tool("ask_user", "Hand the user a page for anything only a person can do, then carry on: make an account, sign in, a \
              CAPTCHA or code, pay or pick a plan, create an API key, or a decision. The page (url, or your tab) comes to the \
              front with your note and a Done button (or your choices); this waits for them and returns what they wrote and \
-             chose. A hidden tab comes back to you afterwards. One step per ask.", json!({
+             chose. When they're away from the computer it can reach them on their iPhone too. A hidden tab comes back to you afterwards. One step per ask.", json!({
             "tab": tab_prop(),
             "url": { "type": "string", "description": "A page to open for the user instead of a tab you have, e.g. a sign-up or API keys page" },
             "note": { "type": "string", "description": "What you need, in a sentence, e.g. \"Please make a Resend account and create an API key, then press Done\"" },
@@ -5564,7 +5564,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
                 Err(e) if e.starts_with("timed out") => Ok(json!({ "done": false, "still_with_user": true, "tab": tab,
                     // Where the page is now: a sign-in left waiting can expire ("Your session ended").
                     "page_now": eval(proxy, tab.as_i64(), &format!("{FIND_JS}\nreturn {{ url: location.href, title: document.title, text: pageText().replace(/\\s+/g, ' ').slice(0, 300) }};")).ok(),
-                    "waited_seconds": wait, "next": "The user hasn't pressed Done yet. They got a notification on this computer (another comes each time you wait on), but they may be away from it: also tell them through your own channel if you have one (a push notification, a chat message), then call ask_user again with this tab (no note or url) to keep waiting. Check page_now: a sign-in page can expire while it waits (\"session ended\", an error page); if it has, open it again and ask again." })),
+                    "waited_seconds": wait, "next": "The user hasn't pressed Done yet. They got a notification on this computer (another comes each time you wait on) and, if they set that up, on their iPhone, where they can sign in for you too. They may see neither: also tell them through your own channel if you have one (a push notification, a chat message), then call ask_user again with this tab (no note or url) to keep waiting. Check page_now: a sign-in page can expire while it waits (\"session ended\", an error page); if it has, open it again and ask again." })),
                 r => r,
             }
         }

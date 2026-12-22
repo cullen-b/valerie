@@ -133,6 +133,25 @@ if [[ "$IDENTITY" == Developer\ ID* ]] && [ -f "$PROFILE" ] && [ -z "${VALERIE_N
   echo "Provisioning profile: $PROFILE ($APP_ID)"
 fi
 
+# The small app that carries agents' requests to your iPhone through iCloud (src/phone_asks.rs). Its iCloud permission needs a
+# profile of its own, so it's a separate app: macOS refuses to open an app whose permissions don't fit its profile, and this way
+# that could never be Valerie itself. Only in Developer ID builds; without it Valerie asks on the computer alone.
+PHONE_PROFILE="${VALERIE_PHONE_PROFILE:-assets/ValeriePhone.provisionprofile}"
+if [[ "$IDENTITY" == Developer\ ID* ]] && [ -f "$PHONE_PROFILE" ] && [ -z "${VALERIE_NO_PROFILE:-}" ]; then
+  PHONE="$APP/Contents/Helpers/ValeriePhone.app"
+  mkdir -p "$PHONE/Contents/MacOS"
+  SLICES=()
+  for ARCH in $(lipo -archs "$APP/Contents/MacOS/valerie"); do
+    xcrun swiftc -swift-version 6 -O -target "$ARCH-apple-macos14.0" -o "target/valerie-phone-$ARCH" mac/phone-helper/main.swift
+    SLICES+=("target/valerie-phone-$ARCH")
+  done
+  lipo -create -output "$PHONE/Contents/MacOS/valerie-phone" "${SLICES[@]}"
+  sed "s/@VERSION@/$VERSION/g" mac/phone-helper/Info.plist > "$PHONE/Contents/Info.plist"
+  cp "$PHONE_PROFILE" "$PHONE/Contents/embedded.provisionprofile"
+  codesign --force --options runtime "${SIGN_ARGS[@]}" --entitlements mac/phone-helper/entitlements.plist --sign "$IDENTITY" "$PHONE"
+  echo "iCloud helper: added"
+fi
+
 if [ -n "$IDENTITY" ]; then
   codesign --force --options runtime "${SIGN_ARGS[@]}" --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP/Contents/MacOS/valerie"
   codesign --force --options runtime "${SIGN_ARGS[@]}" --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP"

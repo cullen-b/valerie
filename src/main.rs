@@ -23,6 +23,7 @@ mod mcp;
 mod office;
 mod game_host;
 mod passwords;
+mod phone_asks;
 mod phone_requests;
 mod otp;
 mod permission_tile;
@@ -487,6 +488,7 @@ fn check_new_settings(c: &Config) -> Vec<String> {
     one_of(&mut p, "updates: channel".into(), &c.updates.channel, &["stable", "edge"]);
     one_of(&mut p, "agents: fallback_note".into(), &c.agents.fallback_note, &["once", "every_launch"]);
     one_of(&mut p, "mcp: network_log".into(), &c.mcp.network_log, &["when_asked", "always", "never"]);
+    one_of(&mut p, "mcp: ask_on_phone".into(), &c.mcp.ask_on_phone, &["away", "always", "never"]);
     one_of(&mut p, "vim: hint_labels".into(), &c.vim.hint_labels, &["stable", "reading_order"]);
     one_of(&mut p, "vim: hint_mode".into(), &c.vim.hint_mode, &["stay", "once"]);
     one_of(&mut p, "app: linux_nvidia_fix".into(), &c.app.linux_nvidia_fix, &["auto", "on", "off"]);

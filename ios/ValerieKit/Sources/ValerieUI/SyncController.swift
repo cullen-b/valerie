@@ -24,6 +24,13 @@ import ValerieCore
 
     private static let account = "github"
 
+    /// The repo's key, once this device has the passphrase. The key file (which holds no secret) is remembered, so that a
+    /// notification can be read before the first sync of the day.
+    var key: Crypt.Key? {
+        guard isOn, let kf = keyFile ?? browser.store.load(Crypt.KeyFile.self, "key-file.json") else { return nil }
+        return keychain.get(Crypt.keyService, kf.salt).flatMap(Crypt.unhex).flatMap { Crypt.fits(kf, $0) ? $0 : nil }
+    }
+
     init(browser: Browser, folder: URL?, githubClientID: String) {
         (self.browser, self.folder, self.githubClientID) = (browser, folder, githubClientID)
         connectIfPossible()
@@ -81,6 +88,9 @@ import ValerieCore
         engine = nil
         status = .off
         browser.forgetDevices()
+        keyFile = nil
+        browser.store.write(nil, "key-file.json")
+        browser.agents.stop()
         try? FileManager.default.removeItem(at: browser.store.folder.appending(path: "sync"))
     }
 
@@ -158,7 +168,10 @@ import ValerieCore
             let found = try await engine.read()
             // Turned off, or moved to another repo, while this was on its way.
             guard engine === self.engine else { return }
+            let known = key != nil
+            if found.keyFile != keyFile { found.keyFile.map { browser.store.save($0, "key-file.json", backedUp: false) } ?? browser.store.write(nil, "key-file.json") }
             keyFile = found.keyFile
+            if !known, key != nil { browser.agents.cameBack() }
             browser.applied(config: found.config, devices: found.devices, own: found.own, from: place, locked: found.locked)
             guard !found.locked else { return status = .locked }
             let sealed = found.keyFile != nil && browser.config.syncEncrypted || Self.asksUnsealed

@@ -658,7 +658,9 @@ use the small windows sites open, such as "Sign in with Google" (tabs with secti
 `mcp.popup_windows: false`),
 hand the user a page for anything only a person can do, such as making an account, signing in, paying, creating an API key
 or picking an option (`ask_user` with a `url` or `tab`, a note, and a Done button or `choices`; off with
-`mcp.ask_user: false`), and read
+`mcp.ask_user: false`; when nobody has touched the computer for a minute it's asked on the user's iPhone too, where they
+can sign in or pick, and the site's sign-in comes over: `mcp.ask_on_phone: away | always | never`, needs sync with a
+passphrase and Valerie on the phone with the same Apple Account), and read
 a page's requests (`read_network`: a tab starts recording when first read; `mcp.network_log: always` records every page
 from its load, `never` turns it off). A `click`, Enter or form submit on a button that
 looks like spending money (`mcp.paying_words`), or any of those on a page that takes payment (card fields, a payment form or

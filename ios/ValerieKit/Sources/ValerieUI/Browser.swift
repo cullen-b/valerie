@@ -114,6 +114,8 @@ import WebKit
     @ObservationIgnored let icons: IconStore
     @ObservationIgnored let pictures: PictureStore
     @ObservationIgnored private(set) var sync: SyncController!
+    /// Agents on your computer that wait for you.
+    @ObservationIgnored private(set) var agents: AgentDesk!
     @ObservationIgnored private var pages: [TabID: Page] = [:]
     /// Loaded tabs, the one used last at the end.
     @ObservationIgnored private var recent: [TabID] = []
@@ -131,6 +133,7 @@ import WebKit
         readSaved()
         vpn.begin(self)
         sync = SyncController(browser: self, folder: syncFolder, githubClientID: githubClientID)
+        agents = AgentDesk(self)
         if let id = activeTab { pictures.loadNow(id) }
         engine.rulesReady = { [weak self] in self?.pages.values.forEach { $0.setRules() } }
         Task { await engine.loadRules() }
@@ -774,7 +777,7 @@ import WebKit
     }
 
     /// The Mobile space uses the first space's logins, so you don't sign in to the same sites twice.
-    private func profile(of s: Space) -> String {
+    func profile(of s: Space) -> String {
         let c = config.spaces.first { $0.name == s.name && s.kind == .shared } ?? config.spaces.first
         return c?.profile ?? c?.name ?? "Personal"
     }
@@ -917,6 +920,7 @@ import WebKit
         gone.forEach(forget)
         store.dropPages(keeping: Set(state.tabs.keys))
         sync.soon(after: 0.3)
+        agents.cameBack()
     }
 
     /// Everything on disk before the system may stop the app.

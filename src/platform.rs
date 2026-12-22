@@ -2344,8 +2344,10 @@ mod mac {
         put("Name", st(&c.name));
         put("Path", st(if c.path.is_empty() { "/" } else { &c.path }));
         put("Value", st(&c.value));
-        let date: *mut AnyObject = msg_send![class!(NSDate), dateWithTimeIntervalSince1970: c.expires];
-        put("Expires", date);
+        if c.expires > 0.0 {
+            let date: *mut AnyObject = msg_send![class!(NSDate), dateWithTimeIntervalSince1970: c.expires];
+            put("Expires", date);
+        }
         if c.secure {
             put("Secure", st("TRUE"));
         }
@@ -4903,13 +4905,14 @@ fn local_time(secs: u64) -> Option<LocalTime> {
 }
 
 /// A saved cookie (from WebKit's Cookies.binarycookies).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Cookie {
     pub domain: String,
     pub name: String,
     pub path: String,
     pub value: String,
-    /// Seconds since 1970.
+    /// Seconds since 1970; 0 for one that lasts until the browser quits.
     pub expires: f64,
     pub secure: bool,
     pub http_only: bool,

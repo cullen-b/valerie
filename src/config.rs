@@ -1496,6 +1496,8 @@ pub struct McpConfig {
     #[serde(default = "yes")]
     pub popup_windows: bool,
     pub ask_user: bool,
+    /// "away" | "always" | "never"
+    pub ask_on_phone: String,
     /// "when_asked" | "always" | "never" (true and false from older settings files mean always and never).
     #[serde(deserialize_with = "network_log_mode")]
     pub network_log: String,

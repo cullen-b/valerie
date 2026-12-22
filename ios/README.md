@@ -223,6 +223,11 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   travel as `asks` in the phone's own sealed file, and a computer replies with `answers` in its own. It writes a claim first and
   starts only when that claim is in the repo and no other computer has one. One request runs at a time, on all computers together.
   A claim stops counting after 25 minutes, and its computer uses no answer later than 15. Without a sync passphrase nothing is sent.
+- **Agents' requests** (`ValerieCore/AgentAsks.swift`, `AgentDesk.swift`, `AgentCloud.swift`, `Views/AgentCard.swift`, on the computer
+  `src/phone_asks.rs` and `mac/phone-helper`): when an agent calls `ask_user` and nobody is at the computer (`mcp.ask_on_phone`), the request
+  also lies in your private iCloud database (zone `Agents`, types `AgentAsk` and `AgentAnswer`, one field `sealed`), sealed with the sync key. A
+  subscription there makes iCloud send the notification. Done on the request's page sends that site's cookies back; a pick sends none. TestFlight
+  and release builds use the container's Production schema, so a new type or field has to be deployed there first. `AgentTests` uses a folder instead.
 - **Buttons, gestures, widgets and scripts of your own** (`ValerieCore/Custom.swift`, `Views/OwnButtons.swift`, `Web/Custom.swift`)
   are settings (`mobile.buttons` and so on). Anything with code waits for an OK on each phone. The OK is for that exact code,
   is kept in `asks.json` and never syncs. The code runs only in web views, in Valerie's own content world.

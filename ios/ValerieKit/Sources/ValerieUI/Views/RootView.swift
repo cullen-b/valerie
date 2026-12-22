@@ -25,6 +25,7 @@ public struct RootView: View {
         .background { OwnGestures(browser: browser).allowsHitTesting(false).accessibilityHidden(true) }
         .background { SecondTap(browser: browser).allowsHitTesting(false).accessibilityHidden(true) }
         .tour(browser)
+        .overlay { AgentCard() }
         .overlay { CommandBarLayer() }
         .overlay { if !browser.device.welcomed { Welcome().transition(.opacity) } }
         .environment(browser)
@@ -60,6 +61,8 @@ public struct RootView: View {
         .onAppear {
             LaunchClock.firstFrame()
             browser.cameOnScreen()
+            // The app can start in front already, and then `phase` never changes to active.
+            browser.agents.cameBack()
         }
     }
 }
