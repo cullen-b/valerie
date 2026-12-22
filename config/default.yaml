@@ -1400,6 +1400,7 @@ mobile:
     position: bottom       # where it sits (unfolded_sideways decides for an open iPhone Duo held sideways). one of: bottom | auto (at the bottom, but on an iPhone Duo in the strip at the side with the
                            # clock and camera) | beside (as auto, but next to that strip instead of in it)
     hide_on_scroll: true   # slide it away while you scroll down a page, and back when you scroll up. true | false
+    strip_search_button: false # Keep Search in the side strip and Settings beside the address. true | false
     save_button: true      # a button that saves the page: as a tile in the Mobile space, as a pinned tab elsewhere. true | false
     back_button: always    # Back in the bar at the bottom while a page is open. one of: always (dimmed when there's nothing to go back
                            # to) | when_useful
@@ -1442,6 +1443,7 @@ mobile:
                            # at the top of the sidebar)
   sidebar_corner_radius: 24 # rounds the page's two corners where it meets that sidebar, as on a computer; 0 to 60 points, 0 = square
   sidebar_space_name: false # the line with the space's name at the top of that sidebar. true | false
+  fill_tile_rows: true # Stretch favorites and pinned tiles to fill each row. true | false
   sidebar_save_button: false # a button that saves the page at the top of that sidebar, as bar.save_button has in the bar. true |
                            # false (hold the address to save the page, or swipe its tab to the right)
   hidden_sidebar_opens: sidebar # while that sidebar is hidden, what a swipe up on the bar or a tap on the tab count brings. one of:

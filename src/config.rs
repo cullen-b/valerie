@@ -114,6 +114,7 @@ pub struct MobileConfig {
     pub sidebar_side: String,
     pub sidebar_corner_radius: f64,
     pub sidebar_space_name: bool,
+    pub fill_tile_rows: bool,
     pub sidebar_save_button: bool,
     pub hidden_sidebar_opens: String,
     pub clock_in_sidebar: bool,
@@ -179,6 +180,7 @@ pub struct MobileSpaceConfig {
 pub struct MobileBarConfig {
     pub position: String,
     pub hide_on_scroll: bool,
+    pub strip_search_button: bool,
     pub save_button: bool,
     pub back_button: String,
     pub reload_button: bool,

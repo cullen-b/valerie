@@ -174,9 +174,23 @@ final class TabList: UICollectionView {
             guard let self, let section = source.sectionIdentifier(for: i) else { return nil }
             if section == .favorites || section == .pinned {
                 let gap = tileGap, columns = Self.columns
-                let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(columns)), heightDimension: .fractionalHeight(1)))
-                let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(54)), repeatingSubitem: item, count: columns)
-                group.interItemSpacing = .fixed(gap)
+                func row(_ count: Int) -> NSCollectionLayoutGroup {
+                    let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .fractionalHeight(1)))
+                    let row = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(54)), repeatingSubitem: item, count: count)
+                    row.interItemSpacing = .fixed(gap)
+                    return row
+                }
+                let count = source.snapshot().numberOfItems(inSection: section)
+                let group: NSCollectionLayoutGroup
+                if browser.config.mobile.fillTileRows && count % columns != 0 {
+                    var rows = Array(repeating: row(columns), count: count / columns)
+                    rows.append(row(count % columns))
+                    let height = CGFloat(rows.count) * (54 + gap) - gap
+                    group = .vertical(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height)), subitems: rows)
+                    group.interItemSpacing = .fixed(gap)
+                } else {
+                    group = row(columns)
+                }
                 let s = NSCollectionLayoutSection(group: group)
                 s.interGroupSpacing = gap
                 // With no name above them, the tiles keep the same gap to the address as to each other.
@@ -376,7 +390,7 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
         for section in [ListSection.favorites, .pinned] {
             let over = overTiles?.section == section ? overTiles : nil
             // Over a tile, the tiles themselves make room.
-            guard let id = browser.dragging, browser.state.tabs[id] != nil, browser.state.spaces[space].kind != .private, over?.beside != false,
+            guard !browser.config.mobile.fillTileRows, let id = browser.dragging, browser.state.tabs[id] != nil, browser.state.spaces[space].kind != .private, over?.beside != false,
                   let last = lastTile(of: section), (last.item + 1) % Self.columns != 0, let f = layoutAttributesForItem(at: last)?.frame else {
                 slots.removeValue(forKey: section)?.removeFromSuperview()
                 continue

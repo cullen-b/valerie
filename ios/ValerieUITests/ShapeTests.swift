@@ -8,6 +8,7 @@ import XCTest
     private let coverPage = "data:text/html," + ("<meta name=viewport content='width=device-width,viewport-fit=cover'><style>body{margin:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);font:17px system-ui;background:#203050;color:#fff}button,input{box-sizing:border-box;width:100%;height:50px;font:17px system-ui;border:0;border-radius:0;background:#c33;color:#fff}div{position:fixed;left:0;right:0;bottom:env(safe-area-inset-bottom);height:50px}input{background:#383}</style><button>Wide</button><p>" + String(repeating: "Words to read. ", count: 900) + "</p><div><input aria-label=Reply placeholder=Reply></div>").addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
     private var window: CGRect { app.windows.firstMatch.frame }
     /// An iPhone Duo's controls stand at the side.
+    private var stripControl: XCUIElement { bar.buttons["Settings"].exists ? bar.buttons["Settings"] : bar.buttons["search"] }
     private var strip: Bool { bar.exists && bar.frame.height > bar.frame.width }
 
     private var folded: Bool { env["DEVICE"]?.hasPrefix("closed") == true }
@@ -172,7 +173,7 @@ import XCTest
         if sheetOpen { close() }
         guard bar.exists else { return }
         // In a strip the spaces' icons scroll that way, so this is on the buttons below them.
-        func along(_ d: CGFloat) { let m = strip ? app.buttons["search"].firstMatch.middle : bar.middle; drag(m, m.withOffset(strip ? CGVector(dx: 0, dy: d) : CGVector(dx: d, dy: 0)), speed: 900); settle(0.7) }
+        func along(_ d: CGFloat) { let m = strip ? stripControl.middle : bar.middle; drag(m, m.withOffset(strip ? CGVector(dx: 0, dy: d) : CGVector(dx: d, dy: 0)), speed: 900); settle(0.7) }
         along(-130)
         until("the controls didn’t change space") { self.currentSpace == "Work" }
         along(130)
@@ -722,7 +723,7 @@ import XCTest
         check(wide.frame.minY < 1, "a band above the page: \(wide.frame)")
         let y = window.height * 0.6
         // From the controls, from the spaces' icons, and from the page's own edge.
-        for (name, x, y) in [("controls", bar.frame.midX, bar.buttons["search"].frame.midY), ("icons", bar.frame.midX, stripSpaces.frame.midY), ("page", window.width - 92, y)] {
+        for (name, x, y) in [("controls", bar.frame.midX, stripControl.frame.midY), ("icons", bar.frame.midX, stripSpaces.frame.midY), ("page", window.width - 92, y)] {
             drag(point(x, y), point(x - 200, y), speed: 700, hold: 0.1)
             until("\(name): a swipe didn’t bring the sidebar") { self.sidebarShown }
             settle()
@@ -948,8 +949,13 @@ import XCTest
         guard strip else { throw XCTSkip("only an iPhone Duo has a strip") }
         for shown in toggle.exists ? [true, false] : [false] {
             if toggle.exists, sidebarShown != shown { toggle.tap(); settle() }
-            let wanted = [bar.buttons["Back"], bar.buttons["Reload"], bar.buttons["save-page"], bar.buttons["search"], bar.buttons["Work"], toggle.exists ? toggle : bar.buttons["tabs"]]
+            let wanted = [bar.buttons["Back"], bar.buttons["Reload"], bar.buttons["save-page"], stripControl, bar.buttons["Work"], toggle.exists ? toggle : bar.buttons["tabs"]]
             for b in wanted { check(b.exists && b.frame.minX > window.width - 84 && b.frame.height >= 38, "not in the strip: \(b)") }
+            if toggle.exists && bar.buttons["New tab"].exists {
+                XCTAssertFalse(bar.buttons["search"].exists)
+                XCTAssertLessThan(bar.buttons["New tab"].frame.midY, bar.buttons["Settings"].frame.midY)
+                XCTAssertLessThan(bar.buttons["Settings"].frame.midY, toggle.frame.midY)
+            }
             let all = wanted.map(\.frame)
             for (i, a) in all.enumerated() { for b in all[(i + 1)...] { check(!a.insetBy(dx: 1, dy: 1).intersects(b.insetBy(dx: 1, dy: 1)), "controls overlap: \(a) \(b)") } }
         }

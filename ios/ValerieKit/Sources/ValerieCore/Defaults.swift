@@ -106,6 +106,7 @@ enum Defaults {
       bar:
         position: bottom
         hide_on_scroll: true
+        strip_search_button: false
         save_button: true
         back_button: always
         reload_button: true
@@ -128,6 +129,7 @@ enum Defaults {
       sidebar_side: right
       sidebar_corner_radius: 24
       sidebar_space_name: false
+      fill_tile_rows: true
       sidebar_save_button: false
       hidden_sidebar_opens: sidebar
       clock_in_sidebar: true

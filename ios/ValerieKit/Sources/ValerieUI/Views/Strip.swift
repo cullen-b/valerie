@@ -14,6 +14,7 @@ struct Strip: View {
     var body: some View {
         let _ = SlideMeter.note("controls")
         let plan = StripPlan(height: layout.bar?.height ?? 0, browser)
+        let moveSettings = layout.sidebar != nil && plan.newTab && !browser.config.mobile.stripSearchButton
         VStack(spacing: 0) {
             VStack(spacing: 0) {
                 if browser.activeTab != nil {
@@ -31,17 +32,21 @@ struct Strip: View {
             .modifier(swipes)
             spaces(plan)
             Group {
-                Button { browser.askAddress() } label: {
-                    Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold)).target(52, StripPlan.item)
+                if !moveSettings {
+                    Button { browser.askAddress() } label: {
+                        Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold)).target(52, StripPlan.item)
+                    }
+                    .accessibilityLabel("Search or go to a site").accessibilityIdentifier("search")
+                    .contextMenu { PageMenu() }.tourSpot(.search)
                 }
-                .accessibilityLabel("Search or go to a site").accessibilityIdentifier("search")
-                .contextMenu { PageMenu() }.tourSpot(.search)
                 if plan.newTab {
                     Button { browser.home(); browser.commandBar = .newTab } label: {
                         Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).target(52, StripPlan.item)
                     }
                     .accessibilityLabel("New tab").contextMenu { NewTabMenu() }
+                    .tourSpot(.search, moveSettings)
                 }
+                if moveSettings { SettingsButton().frame(width: 52, height: StripPlan.item) }
                 if layout.sidebar == nil {
                     TabCount(height: StripPlan.item)
                 } else if !folded {

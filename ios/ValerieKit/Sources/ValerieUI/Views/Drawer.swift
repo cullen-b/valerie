@@ -303,11 +303,12 @@ struct SettingsButton: View {
 struct StripHeader: View {
     /// What the list below leaves free at its sides.
     var sides = StageLayout.Insets(leading: 12, trailing: 12)
+    var showSettings = true
     @Environment(Browser.self) private var browser
 
     var body: some View {
         HStack(spacing: 0) {
-            SettingsButton()
+            if showSettings { SettingsButton() }
             AddressButton()
             if browser.config.mobile.privateButton, !browser.state.spaces.contains(where: { $0.kind == .private }) {
                 PrivateButton(width: 44)
@@ -315,7 +316,7 @@ struct StripHeader: View {
                 Color.clear.frame(width: sides.trailing, height: 1)
             }
         }
-        .buttonStyle(.press).padding(.leading, max(0, sides.leading - 8))
+        .buttonStyle(.press).padding(.leading, showSettings ? max(0, sides.leading - 8) : sides.leading)
     }
 }
 
@@ -366,7 +367,7 @@ struct Sidebar: View {
         // Room at the end of the last row for the button that hides the sidebar.
         let button = layout.toggle == nil ? 4 : StageLayout.gap + StageLayout.barThickness
         VStack(spacing: 4) {
-            if strip { StripHeader(sides: layout.rows) } else if let n = layout.besideClock { clockHeader(n) } else { header }
+            if strip { StripHeader(sides: layout.rows, showSettings: browser.config.mobile.stripSearchButton || !StripPlan(height: layout.bar?.height ?? 0, browser).newTab) } else if let n = layout.besideClock { clockHeader(n) } else { header }
             SpacePager(height: nil, sides: layout.rows).tourSpot(.list, layout.sidebarShows)
             SyncNotice()
             if !strip || !StripPlan(height: layout.bar?.height ?? 0, browser).allSpaces {

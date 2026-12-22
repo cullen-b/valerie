@@ -55,6 +55,7 @@ public struct MobileConfig: Sendable, Equatable {
     public var spaceButtons = false
     public var bar = Bar.bottom
     public var hideBarOnScroll = true
+    public var stripSearchButton = false
     public var saveButton = true
     public var reloadButton = true
     /// Back keeps its place in the bar when there's nothing to go back to.
@@ -136,6 +137,7 @@ public struct MobileConfig: Sendable, Equatable {
     /// The page's corners where it meets the sidebar.
     public var sidebarCornerRadius = 24.0
     public var sidebarSpaceName = false
+    public var fillTileRows = true
     public var sidebarSaveButton = false
     /// While the sidebar is hidden, the controls at the bottom bring the sheet instead of the sidebar.
     public var hiddenSidebarOpensSheet = false
@@ -265,6 +267,7 @@ public struct AppConfig: Sendable, Equatable {
         m.spaceButtons = pick(["mobile", "space", "buttons"], \.bool) ?? m.spaceButtons
         m.bar = pick(["mobile", "bar", "position"]) { $0.string.flatMap(MobileConfig.Bar.init) } ?? m.bar
         m.hideBarOnScroll = pick(["mobile", "bar", "hide_on_scroll"], \.bool) ?? m.hideBarOnScroll
+        m.stripSearchButton = pick(["mobile", "bar", "strip_search_button"], \.bool) ?? m.stripSearchButton
         m.saveButton = pick(["mobile", "bar", "save_button"], \.bool) ?? m.saveButton
         m.reloadButton = pick(["mobile", "bar", "reload_button"], \.bool) ?? m.reloadButton
         m.backAlways = pick(["mobile", "bar", "back_button"]) { $0.string.flatMap { ["always": true, "when_useful": false][$0] } } ?? m.backAlways
@@ -283,6 +286,7 @@ public struct AppConfig: Sendable, Equatable {
         m.endSwipeCloses = pick(["mobile", "end_swipe_closes"], \.bool) ?? m.endSwipeCloses
         m.privateButton = pick(["mobile", "private_button"], \.bool) ?? m.privateButton
         m.sidebarSpaceName = pick(["mobile", "sidebar_space_name"], \.bool) ?? m.sidebarSpaceName
+        m.fillTileRows = pick(["mobile", "fill_tile_rows"], \.bool) ?? m.fillTileRows
         m.sidebarSaveButton = pick(["mobile", "sidebar_save_button"], \.bool) ?? m.sidebarSaveButton
         m.hiddenSidebarOpensSheet = pick(["mobile", "hidden_sidebar_opens"]) { $0.string.flatMap { ["sheet": true, "sidebar": false][$0] } } ?? m.hiddenSidebarOpensSheet
         m.pullDownCloses = pick(["mobile", "pull_down_list"]) { $0.string.flatMap { ["close": true, "sync": false][$0] } } ?? m.pullDownCloses
