@@ -38,7 +38,8 @@ Nothing has been uploaded yet, and nothing is until someone runs the last line h
    not the folder, so unfinished edits stay out. The build number is the number of commits, so it goes up by itself.
    Xcode's compile cache makes a build after a small change take seconds, not a minute.
 3. **Upload**: `ios/scripts/testflight.sh upload --yes-upload`. The build is for testers on your own team only
-   (`testFlightInternalTestingOnly`), so Apple doesn't review it first. The first time, Xcode asks Apple for a distribution
+   (`testFlightInternalTestingOnly`), so Apple doesn't review it first. With `TESTFLIGHT_EXTERNAL=1` in front, the build can
+   also go to the external group "Public" and its public link, once Beta App Review approves it. The first time, Xcode asks Apple for a distribution
    certificate that Apple keeps ("cloud-managed"), because this Mac has none of its own.
    `ios/scripts/testflight.sh ship --yes-upload [commit]` does steps 2 and 3 in one go and says how long each took.
 4. **The encryption question.** Valerie encrypts synced tabs with libsodium's XChaCha20-Poly1305 and Argon2id, which are

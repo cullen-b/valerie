@@ -3,6 +3,7 @@
 #   ios/scripts/testflight.sh archive [commit]             a Release archive of that commit (default: HEAD); nothing is uploaded
 #   ios/scripts/testflight.sh upload --yes-upload          signs that archive for the App Store and uploads it to App Store Connect
 #   ios/scripts/testflight.sh ship --yes-upload [commit]   both, and says how long each took
+# TESTFLIGHT_EXTERNAL=1 before upload or ship makes a build that external groups and the public link can get too (after Beta App Review).
 # Uploading needs an app record for dev.valerie.browser in App Store Connect first (see "TestFlight" in ios/README.md).
 set -eu
 BUILD="$HOME/Library/Caches/valerie-ios-phone"
@@ -34,7 +35,9 @@ archive() {
 upload() {
     [ -d "$ARCHIVE" ] || { echo "There is no archive yet. Run: $0 archive" >&2; exit 1; }
     # Internal only: people on the team can test it at once, without Apple reviewing it, and it can never go to the App Store.
-    cat >"$BUILD/upload.plist" <<'PLIST'
+    internal=true
+    [ "${TESTFLIGHT_EXTERNAL:-}" = 1 ] && internal=false
+    cat >"$BUILD/upload.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -43,7 +46,7 @@ upload() {
 <key>teamID</key><string>69JL3L3WVB</string>
 <key>signingStyle</key><string>automatic</string>
 <key>manageAppVersionAndBuildNumber</key><false/>
-<key>testFlightInternalTestingOnly</key><true/>
+<key>testFlightInternalTestingOnly</key><$internal/>
 </dict></plist>
 PLIST
     # The system's own rsync first: Xcode's copy step fails ("Copy failed") when another rsync, such as Homebrew's, answers.
