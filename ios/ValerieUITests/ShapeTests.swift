@@ -206,6 +206,57 @@ import XCTest
         print("BLANK " + spots.map(\.0).joined(separator: ", "))
     }
 
+    /// Opening and closing a long folder at the top, scrolled or not, leaves every folder below it the same distance apart:
+    /// they once kept gaps.
+    func testFoldersStayEvenlySpaced() throws {
+        let names = ["Wishlist", "Television", "Journeys", "Reading", "Projects", "Learning", "Recipes", "Ledger", "Models", "Garage", "Music", "Health"]
+        func tab(_ t: String) -> [String: Any] { ["type": "tab", "title": t, "url": "https://\(t.lowercased().replacingOccurrences(of: " ", with: "-")).example.com/"] }
+        func folder(_ n: String, _ tabs: [String]) -> [String: Any] { ["type": "folder", "name": n, "children": tabs.map(tab)] }
+        // In larger text, as the owner has it.
+        try launch("even", open: [tabs[0]], atTheSide: unfolded, arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXL"]) { json in
+            var spaces = json["spaces"] as! [[String: Any]]
+            // Rows of tiles above, as the owner has them, whose cells the folders' rows can come to use.
+            spaces[0]["tree"] = (1...20).map { tab("Tile \($0)") }
+            spaces[0]["kept"] = [folder("Mine", (1...30).map { "Inside \($0)" })] + names.map { folder($0, ["\($0) page"]) }
+            json["spaces"] = spaces
+        }
+        if !unfolded { stand(wide: false) }
+        settle(1.5)
+        openTabs()
+        wait(row("Mine"))
+        settle(0.8)
+        let list = app.collectionViews.firstMatch.frame
+        func spacing(_ when: String) {
+            // Clear of the controls that float over the end of the list.
+            let ys = names.map { row($0) }.filter { $0.exists && $0.frame.minY > list.minY && $0.frame.maxY < list.maxY - 90 }.map(\.frame.minY)
+            let gaps = zip(ys.dropFirst(), ys).map { $0 - $1 }
+            print("GAPS \(when): \(gaps)")
+            check(gaps.allSatisfy { abs($0 - (gaps.first ?? 0)) < 1.5 }, "the folders aren’t evenly spaced \(when): \(gaps)")
+        }
+        func scroll(_ dy: CGFloat) {
+            drag(point(list.midX, list.midY + dy / 2), point(list.midX, list.midY - dy / 2), speed: 400, hold: 0.2)
+            settle()
+        }
+        spacing("at first")
+        for (i, dy) in [CGFloat(60), 600].enumerated() {
+            row("Mine").tap()
+            until("the folder didn’t open") { self.row("Inside 1").exists }
+            settle()
+            // Down the long folder, and back up as far as the folder's name.
+            for _ in 0..<(i == 0 ? 1 : 3) { scroll(dy) }
+            for _ in 0..<8 where !row("Mine").exists || row("Mine").frame.minY < list.minY + 20 { scroll(-80) }
+            shot("folders-scrolled-\(i)")
+            row("Mine").tap()
+            until("the folder didn’t close") { !self.row("Inside 1").exists }
+            settle()
+            shot("folders-closed-\(i)")
+            spacing("after it closed (\(i))")
+            scroll(120)
+            spacing("scrolled after it closed (\(i))")
+            scroll(-400)
+        }
+    }
+
     /// A folder's own row is as good as blank space for a swipe, but the tabs in it keep theirs, and a tap still folds it.
     func testSpaceSwipesOnFolders() throws {
         try start("folders", open: [tabs[0]])

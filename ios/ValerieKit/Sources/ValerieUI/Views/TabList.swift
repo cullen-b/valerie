@@ -148,7 +148,7 @@ final class TabList: UICollectionView {
     }
 
     private func makeSource() -> UICollectionViewDiffableDataSource<ListSection, ListItem> {
-        let cell = UICollectionView.CellRegistration<WideCell, ListItem> { [weak self] cell, _, item in
+        let handler: UICollectionView.CellRegistration<WideCell, ListItem>.Handler = { [weak self] cell, _, item in
             guard let self else { return }
             let browser = browser, look = look, space = space
             cell.backgroundConfiguration = .clear()
@@ -161,8 +161,11 @@ final class TabList: UICollectionView {
                 .margins(.all, 0).minSize(width: 0, height: 0)
             }
         }
+        // Tiles fill whatever room they get, so a row never takes over a tile's cell and its height.
+        let tile = UICollectionView.CellRegistration<WideCell, ListItem>(handler: handler), line = UICollectionView.CellRegistration<WideCell, ListItem>(handler: handler)
         return UICollectionViewDiffableDataSource(collectionView: self) { view, path, item in
-            view.dequeueConfiguredReusableCell(using: cell, for: path, item: item)
+            if case .tile = item { return view.dequeueConfiguredReusableCell(using: tile, for: path, item: item) }
+            return view.dequeueConfiguredReusableCell(using: line, for: path, item: item)
         }
     }
 
