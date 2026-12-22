@@ -56,6 +56,7 @@ struct Launcher: View {
                         }
                     }
                     .opacity(order == nil ? 1 : 0)
+                    OwnStart().opacity(order == nil ? 1 : 0)
                     let columns = type.isAccessibilitySize ? 2 : g.size.width > 560 ? 6 : 3
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
                         ForEach(tiles, id: \.self) { BigTile(id: $0) }
@@ -309,7 +310,7 @@ extension Browser {
                 return r
             default: return e
             }
-        }
+        } + changeThis("the tiles on the start page of the space \(space.name)")
     }
 }
 

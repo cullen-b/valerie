@@ -162,6 +162,18 @@ enum Defaults {
         keyboard_on_open: false
       tour: true
       ask_default_browser: true
+      customize:
+        enabled: true
+        hold_menu: true
+        in_tour: true
+      buttons: []
+      gestures:
+        shake: off
+        three_finger_tap: off
+        three_finger_swipe_up: off
+        three_finger_swipe_down: off
+      widgets: []
+      scripts: []
     themes: {}
     keybindings:
       "CmdOrCtrl+D": open_command_bar

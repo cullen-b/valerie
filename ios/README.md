@@ -211,6 +211,13 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   the device, not in a backup either. Site icons come from a site's front page and its usual icon files; the full address
   of a tab is never fetched for one. Only text in the shape of a GitHub token is ever sent to
   GitHub, and a token that worked is cleared from the clipboard after Paste.
+- **Changes you ask a computer for** (`ValerieCore/Asks.swift`, `Views/Customize.swift`, on the computer `src/phone_requests.rs`)
+  travel as `asks` in the phone's own sealed file, and a computer replies with `answers` in its own. It writes a claim first and
+  starts only when that claim is in the repo and no other computer has one. One request runs at a time, on all computers together.
+  A claim stops counting after 25 minutes, and its computer uses no answer later than 15. Without a sync passphrase nothing is sent.
+- **Buttons, gestures, widgets and scripts of your own** (`ValerieCore/Custom.swift`, `Views/OwnButtons.swift`, `Web/Custom.swift`)
+  are settings (`mobile.buttons` and so on). Anything with code waits for an OK on each phone. The OK is for that exact code,
+  is kept in `asks.json` and never syncs. The code runs only in web views, in Valerie's own content world.
 - **Saved state** (`ValerieCore/Saved.swift`) is read field by field, so a new field needs a line there with its standard
   value. A file that can't be read is set aside as `<name>.unreadable-<time>`, never overwritten.
 - **Downloads** (`Web/Downloads.swift`) arrive in a hidden folder and go to the Downloads folder in Files when they're whole. iOS lets no

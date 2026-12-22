@@ -118,7 +118,12 @@ public actor SyncEngine {
                 continue
             }
             guard let plain else { continue }
-            do { out.devices.append(try JSONDecoder().decode(DeviceTabs.self, from: plain)) } catch {
+            do {
+                var d = try JSONDecoder().decode(DeviceTabs.self, from: plain)
+                // Where files are encrypted, a plain one could be anybody's who can write to the repo.
+                if out.keyFile != nil, !name.hasSuffix(".enc") { (d.asks, d.answers) = (nil, nil) }
+                out.devices.append(d)
+            } catch {
                 Log.line("sync", "another device's tabs file has a shape this version doesn't know")
             }
         }

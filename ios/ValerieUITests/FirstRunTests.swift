@@ -214,7 +214,7 @@ import XCTest
         settle()
         shot("first-choose")
         app.buttons["Start Without Sync"].tap()
-        walkTheTour("tour")
+        check(walkTheTour("tour").last == "Make a wish", "the tour doesn’t end with asking for changes")
         app.terminate()
         try launch("alone", fresh: false, welcomed: false, synced: false, space: nil)
         settle(3)

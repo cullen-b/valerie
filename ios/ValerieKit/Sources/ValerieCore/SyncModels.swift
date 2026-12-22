@@ -77,6 +77,9 @@ public struct DeviceTabs: Codable, Sendable, Equatable {
     public var mobile: SyncedSpace?
     /// In a phone's file: this version knows that a list can go up one below its number, with the real one in `theirs`.
     public var below: Bool?
+    /// What this phone asks computers for, and what this computer says about it (Asks.swift).
+    public var asks: [Ask]?
+    public var answers: [Answer]?
 
     public init(device: String, id: String, updated: Int, spaces: [SyncedSpace], favorites: [SyncNode] = [], favoritesModified: Int = 0, mobile: SyncedSpace? = nil) {
         (self.device, self.id, self.updated, self.spaces) = (device, id, updated, spaces)
@@ -93,5 +96,7 @@ public struct DeviceTabs: Codable, Sendable, Equatable {
         favorites_modified = try c.decodeIfPresent(Int.self, forKey: .favorites_modified) ?? 0
         below = try c.decodeIfPresent(Bool.self, forKey: .below)
         mobile = (try? c.decodeIfPresent(SyncedSpace.self, forKey: .mobile)) ?? nil
+        asks = (try? c.decodeIfPresent([Ask].self, forKey: .asks)) ?? nil
+        answers = (try? c.decodeIfPresent([Answer].self, forKey: .answers)) ?? nil
     }
 }

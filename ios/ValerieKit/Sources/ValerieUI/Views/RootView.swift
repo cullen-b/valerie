@@ -22,6 +22,7 @@ public struct RootView: View {
         .modifier(ClockPlace(mobile: browser.config.mobile, wide: browser.shape == "wide")).statusBarHidden(clockHidden)
         .ignoresSafeArea(.keyboard)
         .background { OtherKeys() }
+        .background { OwnGestures(browser: browser).allowsHitTesting(false).accessibilityHidden(true) }
         .background { SecondTap(browser: browser).allowsHitTesting(false).accessibilityHidden(true) }
         .tour(browser)
         .overlay { CommandBarLayer() }
@@ -42,6 +43,7 @@ public struct RootView: View {
                 case .scanner: CodeScanner()
                 case .voice: VoiceSearch()
                 case .defaultBrowser: DefaultBrowserSheet()
+                case .customize: CustomizeSheet()
                 }
             }
             .environment(browser).environment(\.look, look).tint(look.accentText)

@@ -9,6 +9,9 @@ import ValerieCore
 
     private(set) var status = Status.off
     private(set) var unlocking = false
+    /// The repo as last read has no passphrase, so nothing in it can prove that it's from you.
+    private(set) var needsPassphrase = false
+    @ObservationIgnored private var asking: Task<Void, Never>?
     let githubClientID: String
     @ObservationIgnored private unowned let browser: Browser
     @ObservationIgnored private let keychain = Keychain()
@@ -74,6 +77,7 @@ import ValerieCore
         keychain.set(Keychain.githubService, Self.account, nil, synced: false)
         browser.device.repo = nil
         waiting?.cancel()
+        asking?.cancel()
         engine = nil
         status = .off
         browser.forgetDevices()
@@ -106,10 +110,10 @@ import ValerieCore
     }
 
     /// One look at the repo, then this phone's own file if it changed. Calls that overlap share a run.
-    func run() async {
+    func run(quietly: Bool = false) async {
         if let running { return await running.value }
         guard let engine else { return }
-        let task = Task { await once(engine) }
+        let task = Task { await once(engine, quietly: quietly) }
         running = task
         await task.value
         running = nil
@@ -131,8 +135,25 @@ import ValerieCore
         }
     }
 
-    private func once(_ engine: SyncEngine) async {
-        status = .working
+    /// While a computer has a request of yours, its answer can come any moment. Out of sight the system stops the app.
+    private func lookForAnswers() {
+        asking?.cancel()
+        guard let wait = browser.asks.lookAgain(), UIApplication.shared.applicationState != .background else { return }
+        asking = Task {
+            try? await Task.sleep(for: .seconds(wait))
+            if !Task.isCancelled, UIApplication.shared.applicationState != .background { await run(quietly: true) }
+        }
+    }
+
+    #if DEBUG
+    /// Test runs share a readable folder.
+    private static let asksUnsealed = ProcessInfo.processInfo.environment["VALERIE_ASK_UNSEALED"] != nil
+    #else
+    private static let asksUnsealed = false
+    #endif
+
+    private func once(_ engine: SyncEngine, quietly: Bool) async {
+        if !quietly || status != .idle { status = .working }
         do {
             let found = try await engine.read()
             // Turned off, or moved to another repo, while this was on its way.
@@ -140,11 +161,22 @@ import ValerieCore
             keyFile = found.keyFile
             browser.applied(config: found.config, devices: found.devices, own: found.own, from: place, locked: found.locked)
             guard !found.locked else { return status = .locked }
-            let me = browser.state.deviceTabs(name: deviceName, id: browser.device.id)
+            let sealed = found.keyFile != nil && browser.config.syncEncrypted || Self.asksUnsealed
+            needsPassphrase = !sealed
+            if sealed { browser.heard(found.devices) }
+            var me = browser.state.deviceTabs(name: deviceName, id: browser.device.id)
+            let asks = sealed ? browser.asks.outgoing() : []
+            if !asks.isEmpty { me.asks = asks }
             browser.sending(me)
             let published = try await engine.publish(me, after: found, encrypted: browser.config.syncEncrypted)
             guard engine === self.engine else { return }
-            if published != .withheld { browser.uploaded(me) }
+            if published != .withheld {
+                browser.uploaded(me)
+                browser.asks.uploaded(asks)
+            }
+            lookForAnswers()
+            // Asked, or called off, while this was on its way.
+            if sealed, browser.asks.outgoing() != asks { soon(after: 0.5) }
             browser.device.lastSync = BrowserState.now()
             failures = 0
             status = .idle

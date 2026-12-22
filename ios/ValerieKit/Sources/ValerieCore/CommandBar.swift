@@ -32,7 +32,7 @@ public struct History: Codable, Sendable, Equatable {
 
 /// One row of the command bar.
 public struct CommandItem: Sendable, Identifiable, Equatable {
-    public enum Kind: Sendable, Equatable { case go(isAddress: Bool), tab(TabID), saved(TabID), history, synced(device: String), suggestion, closed(TabID) }
+    public enum Kind: Sendable, Equatable { case go(isAddress: Bool), tab(TabID), saved(TabID), history, synced(device: String), suggestion, closed(TabID), button, customize }
     public var kind: Kind
     public var title: String
     public var url: String
@@ -47,6 +47,8 @@ public struct CommandItem: Sendable, Identifiable, Equatable {
         case .synced(let d): "synced:\(d):\(url)"
         case .history: "history:" + url
         case .closed(let t): "closed\(t)"
+        case .button: "button:" + title
+        case .customize: "customize"
         }
     }
 
@@ -79,6 +81,8 @@ public struct CommandSearch: Sendable {
         case .history: 8
         case .synced: 6
         case .closed: 4
+        case .button: 28
+        case .customize: 0
         case .suggestion: 0
         }
     }

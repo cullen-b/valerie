@@ -61,6 +61,7 @@ private struct TourLayer: View {
         var place = TourPlace(controls: controls,
                          sidebar: browser.hasSidebar, device: browser.fromOtherDevices.first?.device, saveButton: controls == .inSidebar ? m.sidebarSaveButton : m.saveButton, spaces: browser.state.spaces.count,
                          mobile: m.spaceEnabled ? m.spaceName : nil, swipes: m.swipeCloses && m.swipeKeeps)
+        (place.customizes, place.synced) = (m.customizes && m.customizeInTour, browser.sync.isOn)
         place.doubleTap = m.doubleTapPage == .commandBar
         place.sidebarSwipes = browser.hasSidebar && (controls == .right || controls == .left) && (m.sidebar == .never || (m.sidebarSide == .right) == (controls == .right))
         place.iconsSideways = m.iconsSwipeSideways(besideSidebar: place.sidebarSwipes)
@@ -106,6 +107,7 @@ private struct TourLayer: View {
         .onChange(of: browser.pageSaved) { tried(.save) }
         .onChange(of: browser.state.activeSpace) { tried(.spaces) }
         .onChange(of: browser.commandBar) { _, now in if now == nil { tried(.search) } }
+        .onChange(of: browser.asks.entries.count) { tried(.customize) }
         .onChange(of: browser.drawerOpen) { _, open in if open { tried(.tabs) } }
         .onChange(of: browser.sidebarShown) { tried(.sidebar) }
     }

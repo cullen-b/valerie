@@ -7,7 +7,7 @@ import WebKit
 /// The app's model: the tabs and spaces, the pages that are loaded, and what's open on top of them.
 @Observable public final class Browser {
     enum Sheet: Identifiable, Equatable {
-        case settings, sync, scanner, voice, downloads, defaultBrowser
+        case settings, sync, scanner, voice, downloads, defaultBrowser, customize
         var id: Self { self }
     }
 
@@ -25,6 +25,10 @@ import WebKit
     /// Other devices' tabs as last read, so they're there before the first sync of the day.
     private(set) var devices: [DeviceTabs] = []
     var device = DeviceSettings() { didSet { if device != oldValue { store.save(device, "device.json") } } }
+    /// What you asked your computer's AI to change, and the code that you let run here.
+    var asks = Asks() { didSet { if asks != oldValue { store.save(asks, "asks.json") } } }
+    /// What you held for "Change This…", in words.
+    var askAbout = ""
 
     var sheet: Sheet? { didSet { if sheet != nil { endWait() } } }
     var commandBar: CommandBarMode? { didSet { if commandBar != nil { endWait() } } }
@@ -147,6 +151,7 @@ import WebKit
         history = store.load(History.self, "history.json") ?? History()
         devices = store.load([DeviceTabs].self, "devices.json") ?? []
         device = store.load(DeviceSettings.self, "device.json") ?? DeviceSettings()
+        asks = store.load(Asks.self, "asks.json") ?? Asks()
         s.reconcile(with: config)
         _ = s.archiveOldTabs(config: config)
         s.trackChanges()
@@ -260,6 +265,7 @@ import WebKit
             let next = AppConfig(yaml: yaml)
             if next != config {
                 config = next
+                applyScripts()
                 withAnimation(Motion.move) { edit { $0.reconcile(with: next) } }
             }
         }
@@ -725,10 +731,23 @@ import WebKit
         case .space(let i): go(toSpace: i)
         case .tab(let i): if list.indices.contains(i) { go(to: list[i]) }
         case .lastTab: if let id = list.last { go(to: id) }
+        case .home: home()
+        case .savePage: savePage()
+        case .share: activePage?.share()
+        case .desktopSite: if let id = activeTab, let t = state.tabs[id] { setDesktopSite(!t.desktopSite, for: id) }
+        case .scan: sheet = .scanner
+        case .speak: sheet = .voice
+        case .clearToday: clearToday(in: state.activeSpace)
+        case .scrollTop: activePage?.scroll(toTop: true)
+        case .scrollBottom: activePage?.scroll(toTop: false)
+        case .customize: customize()
         }
     }
 
     // MARK: pages
+
+    /// After the settings or your OK to them changed.
+    func applyScripts() { pages.values.forEach { $0.setScripts() } }
 
     /// The loaded page for a tab, made (and filled from its saved state) if it isn't there.
     func page(_ id: TabID) -> Page {

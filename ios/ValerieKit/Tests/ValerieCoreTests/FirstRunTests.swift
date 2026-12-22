@@ -29,6 +29,12 @@ struct FirstRunTests {
         #expect(ids(TourPlace(device: "Test Mac")) == [.search, .spaces, .save, .tabs, .devices])
         #expect(ids(TourPlace(sidebar: true, device: "Test Mac")) == [.search, .spaces, .save, .tabs, .devices, .split, .sidebar])
         #expect(ids(TourPlace(saveButton: false, spaces: 1)) == [.search, .tabs])
+        for synced in [true, false] {
+            var p = TourPlace(sidebar: true, device: "Test Mac")
+            (p.customizes, p.synced) = (true, synced)
+            let last = TourStep.steps(in: p).last!
+            #expect(last.id == .customize && last.text.count < 160 && last.text.contains("Sync with") != synced)
+        }
         for c in [TourPlace.Controls.bottom, .left, .right, .inSidebar] {
             for side in [true, false] {
                 let steps = TourStep.steps(in: TourPlace(controls: c, sidebar: side, device: "Test Mac"))

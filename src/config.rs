@@ -145,6 +145,78 @@ pub struct MobileConfig {
     pub search: MobileSearchConfig,
     pub tour: bool,
     pub ask_default_browser: bool,
+    pub customize: MobileCustomizeConfig,
+    pub buttons: Vec<MobileButton>,
+    pub gestures: MobileGesturesConfig,
+    pub widgets: Vec<MobileWidget>,
+    pub scripts: Vec<MobileScript>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileCustomizeConfig {
+    pub enabled: bool,
+    pub hold_menu: bool,
+    pub in_tour: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MobileButton {
+    pub name: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(rename = "in", default)]
+    pub places: Vec<String>,
+    /// A command, one step, or a list of them.
+    #[serde(rename = "do")]
+    pub run: serde_yaml::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileGesturesConfig {
+    #[serde(deserialize_with = "gesture")]
+    pub shake: String,
+    #[serde(deserialize_with = "gesture")]
+    pub three_finger_tap: String,
+    #[serde(deserialize_with = "gesture")]
+    pub three_finger_swipe_up: String,
+    #[serde(deserialize_with = "gesture")]
+    pub three_finger_swipe_down: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MobileWidget {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub links: Option<Vec<MobileLink>>,
+    #[serde(default)]
+    pub html: Option<String>,
+    #[serde(default = "widget_height")]
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MobileLink {
+    pub name: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MobileScript {
+    pub name: String,
+    pub sites: Vec<String>,
+    #[serde(default)]
+    pub css: String,
+    #[serde(default)]
+    pub js: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1465,6 +1537,17 @@ fn link_tap<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Strin
     })
 }
 
+fn gesture<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    Ok(match network_log_mode(d)?.as_str() {
+        "never" => "off".into(),
+        s => s.into(),
+    })
+}
+
+fn widget_height() -> f64 {
+    160.0
+}
+
 fn page_tap<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
     Ok(match network_log_mode(d)?.as_str() {
         "always" => "command_bar".into(),
@@ -1608,6 +1691,8 @@ pub struct BlockingConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentsConfig {
     pub timeout_minutes: f64,
+    /// Make the changes to Valerie that you ask for on your phone (`src/phone_requests.rs`).
+    pub phone_requests: bool,
     /// Name the company next to an AI app in the welcome guide: "Codex (OpenAI)".
     pub provider_names: bool,
     /// Offer an AI app's own download page in the welcome guide when installing it fails.
@@ -1736,7 +1821,7 @@ pub fn set_setting(path: &[&str], value: &str) -> Result<()> {
 }
 
 /// `set_setting` on text; None when a parent key holds a one-line value it can't edit in place.
-fn set_in_text(text: &str, path: &[&str], value: &str) -> Option<String> {
+pub(crate) fn set_in_text(text: &str, path: &[&str], value: &str) -> Option<String> {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let indent_of = |l: &str| l.len() - l.trim_start().len();
     let blank = |l: &str| l.trim().is_empty() || l.trim_start().starts_with('#');

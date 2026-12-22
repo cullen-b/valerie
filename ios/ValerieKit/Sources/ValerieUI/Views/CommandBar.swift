@@ -240,6 +240,13 @@ private struct CommandBar: View {
         let tiles = Set(savedTiles.compactMap { browser.state.tabs[$0] }.map { $0.pinnedURL ?? $0.url })
         var rows = search.results(for: query, limit: 14, skipping: tiles)
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty, let go = rows.first else { return rows }
+        if let ask = wish {
+            // The search is still there: with some search engines a ! has a meaning of its own.
+            return [CommandItem(kind: .customize, title: ask, url: ""), go]
+        }
+        if browser.config.mobile.customizes, query.count > 2, "customize valerie".hasPrefix(query.lowercased()) {
+            rows.insert(CommandItem(kind: .customize, title: "", url: ""), at: 1)
+        }
         if let hit {
             rows.removeAll { $0.id == hit.id || $0.url == hit.url }
             rows.insert(hit, at: 0)
@@ -250,6 +257,12 @@ private struct CommandBar: View {
         // Right under what you typed, but after a tab or page that clearly matches.
         rows = [go] + rows.dropFirst().prefix(5) + extra + rows.dropFirst(6)
         return rows
+    }
+
+    /// What you'd like changed about Valerie: what you type after a "!".
+    private var wish: String? {
+        let t = query.trimmingCharacters(in: .whitespaces)
+        return browser.config.mobile.customizes && t.hasPrefix("!") ? t.dropFirst().trimmingCharacters(in: .whitespaces) : nil
     }
 
     /// Open tabs first, then saved ones, other devices and history. Private tabs only see themselves.
@@ -270,6 +283,7 @@ private struct CommandBar: View {
             out += s.savedTabs(in: i).compactMap { tab($0, .saved($0), s.spaces[i]) }
         }
         out += s.shownFavorites.compactMap { tab($0, .saved($0), browser.space) }
+        out += browser.config.mobile.buttons.map { CommandItem(kind: .button, title: $0.name, url: "valerie-button:" + $0.name) }
         out += browser.fromOtherDevices.map { CommandItem(kind: .synced(device: $0.device), title: $0.tab.title, url: $0.tab.url, detail: $0.device) }
         out += browser.history.entries.prefix(2000).map { CommandItem(kind: .history, title: $0.title.isEmpty ? Routing.site($0.url) : $0.title, url: $0.url, visits: $0.visits) }
         out += s.closed.map { CommandItem(kind: .closed($0.id), title: $0.tab.displayTitle, url: $0.tab.url) }
@@ -288,6 +302,10 @@ private struct CommandBar: View {
         let newTab = mode == .newTab || browser.activeTab == nil
         guard let item else { return browser.commandBar = nil }
         switch item.kind {
+        case .customize, .button:
+            browser.commandBar = nil
+            if item.kind == .button { return browser.config.mobile.buttons.first { $0.name == item.title }.map(browser.run) ?? () }
+            return browser.sync.isOn && !browser.sync.needsPassphrase && browser.sync.status != .locked ? browser.ask(item.title) : browser.customize()
         case .go, .suggestion: browser.go(item.title, newTab: newTab)
         case .tab(let id), .saved(let id): browser.go(to: id)
         case .closed(let id): browser.reopen(id)
@@ -327,6 +345,8 @@ private struct ResultRow: View {
         switch item.kind {
         case .go(let address): Image(systemName: address ? "arrow.up.forward" : "magnifyingglass").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
         case .suggestion: Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(look.dim)
+        case .customize: Image(systemName: "wand.and.stars").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
+        case .button: OwnIcon(icon: browser.config.mobile.buttons.first { $0.name == item.title }?.icon ?? "", size: 16).foregroundStyle(look.accentText)
         default: SiteIcon(url: item.url, title: item.title, size: 24, fetches: fetches)
         }
     }
@@ -342,7 +362,8 @@ private struct ResultRow: View {
     /// A page without a title of its own goes by its site's name, so the address isn't there twice.
     private var title: String {
         switch item.kind {
-        case .go, .suggestion: item.title
+        case .go, .suggestion, .button: item.title
+        case .customize: item.title.isEmpty ? String(localized: "Customize Valerie") : item.title
         default: [item.url, Routing.site(item.url)].contains(item.title) || item.title.isEmpty ? Routing.name(item.url) : item.title
         }
     }
@@ -351,6 +372,8 @@ private struct ResultRow: View {
         switch item.kind {
         case .go(let address): address ? String(localized: "Open this address") : String(localized: "Search")
         case .suggestion: nil
+        case .customize: item.title.isEmpty ? String(localized: "Ask your computer’s AI for a change") : String(localized: "Customize Valerie")
+        case .button: String(localized: "Your button")
         default: Routing.site(item.url)
         }
     }

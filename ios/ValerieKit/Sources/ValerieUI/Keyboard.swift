@@ -111,6 +111,8 @@ private struct KeyButton: View {
         case .space(let i): browser.state.spaces.indices.contains(i) ? browser.state.spaces[i].name : "Space \(i + 1)"
         case .tab(let i): "Tab \(i + 1)"
         case .lastTab: "Last Tab"
+        // No key has the others.
+        default: ""
         }
     }
 }

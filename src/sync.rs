@@ -54,6 +54,12 @@ pub struct DeviceTabs {
     pub favorites: Vec<SyncNode>,
     #[serde(default)]
     pub favorites_modified: u64,
+    /// Changes to Valerie that this phone asks your computers' AI for (`src/phone_requests.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<crate::phone_requests::Ask>,
+    /// What this computer says about such requests.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<crate::phone_requests::Answer>,
 }
 
 /// How to reach the repo and what to sync.
@@ -365,7 +371,10 @@ fn read_theirs(dir: &Path, me: &DeviceTabs, opt: &Options, st: &mut State, chang
             }
         } else if name.ends_with(".json") {
             // From a machine still on a Valerie that doesn't encrypt.
-            if let Ok(d) = serde_json::from_slice::<DeviceTabs>(&bytes) {
+            if let Ok(mut d) = serde_json::from_slice::<DeviceTabs>(&bytes) {
+                // Anyone who can write to the repo could have made this one, so nobody here acts on what it asks for.
+                d.asks.clear();
+                d.answers.clear();
                 out.devices.push(d);
             }
         }
@@ -648,6 +657,8 @@ mod tests {
             spaces: vec![SyncedSpace { name: "Personal".into(), pinned: vec![], tabs: vec![tab], tree: vec![], kept: vec![], modified: 0 }],
             favorites: vec![],
             favorites_modified: 0,
+            asks: vec![],
+            answers: vec![],
         }
     }
 
@@ -816,6 +827,15 @@ mod tests {
         on(&b);
         let out = run(&b.join("config"), &me_b, &opt(&b, Some(k3), false)).unwrap();
         assert!(out.devices.iter().any(|d| d.device == "Mac A"), "A's tabs didn't come back after starting over");
+
+        // What a phone asks for counts only from an encrypted file: anyone who can write to the repo can leave a readable one.
+        let mut phone = tabs("cccc", "Phone", "https://c.example");
+        phone.asks = vec![crate::phone_requests::Ask { id: "r1".into(), text: "smaller bar".into(), ..Default::default() }];
+        std::fs::write(b.join("config/devices/dddd.json"), serde_json::to_vec(&DeviceTabs { id: "dddd".into(), device: "Stranger".into(), ..phone.clone() }).unwrap()).unwrap();
+        std::fs::write(b.join("config/devices/cccc.json.enc"), crate::crypt::seal(&k3, &serde_json::to_vec(&phone).unwrap())).unwrap();
+        let out = run(&b.join("config"), &me_b, &opt(&b, Some(k3), false)).unwrap();
+        let asks = |name: &str| out.devices.iter().find(|d| d.device == name).unwrap().asks.len();
+        assert_eq!((asks("Phone"), asks("Stranger")), (1, 0));
 
         std::env::remove_var("VALERIE_CONFIG_DIR");
         std::env::remove_var("VALERIE_DATA_DIR");

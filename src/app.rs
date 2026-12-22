@@ -117,6 +117,10 @@ pub enum UserEvent {
     /// The system's password store has been slow to answer, so it's probably asking the user something.
     PasswordStoreWaiting,
     SyncDone(Result<sync::Outcome, String>),
+    /// What the AI said to a request from a phone; `again` when it already had a second try.
+    PhoneAnswer { ask: crate::phone_requests::Ask, answer: Result<String, String>, again: bool },
+    /// A phone asked for something lately: look for more now instead of at the next interval.
+    PhoneLook,
     /// The answer about saved tabs not opened in a long while: 0 keep all, 1 remove all, 2 one by one.
     SavedAnswer(Vec<TabId>, Option<usize>),
     /// The answer about one of them (true = keep); the rest still to ask.
@@ -563,6 +567,13 @@ pub struct App {
     dirty: bool,
     last_sync: u64,
     syncing: bool,
+    /// What phones ask this computer's AI to change (`agents.phone_requests`), what this computer's file said about it
+    /// in the sync that's going on, and whether a `PhoneLook` is on its way.
+    phone_desk: crate::phone_requests::Desk,
+    phone_sent: Vec<crate::phone_requests::Answer>,
+    phone_looking: bool,
+    /// Answers that came while a sync was changing the same files.
+    phone_waiting: Vec<UserEvent>,
     sync_problem_told: Option<String>,
     /// The AI was picked in the welcome guide on this machine (kept for this machine if the synced settings differ).
     ai_picked_here: bool,
@@ -1966,6 +1977,10 @@ impl App {
             dirty: false,
             last_sync: 0,
             syncing: false,
+            phone_desk: crate::phone_requests::Desk::load(),
+            phone_sent: Vec::new(),
+            phone_looking: false,
+            phone_waiting: Vec::new(),
             ai_picked_here: false,
             welcome_ai: None,
             welcome_only: None,
@@ -7928,7 +7943,10 @@ impl App {
         if self.state.track_changes() {
             self.dirty = true;
         }
+        self.phone_sent = if self.config.sync.encrypt { self.phone_desk.published(now()) } else { Vec::new() };
         let me = sync::DeviceTabs {
+            asks: Vec::new(),
+            answers: self.phone_sent.clone(),
             device: self.config.device_name(),
             id: config::device_id(),
             updated: now(),
@@ -8003,6 +8021,101 @@ impl App {
             }
             send(&p, UserEvent::SyncDone(sync::run(&dir, &me, &opt).map_err(|e| format!("{e:#}"))))
         });
+    }
+
+    /// Claim, start, stop or take back what phones asked for, as the sync that just worked shows it.
+    fn look_at_phone_requests(&mut self) {
+        if !self.config.agents.phone_requests || !self.config.sync.encrypt || self.remote.iter().all(|d| d.asks.is_empty()) {
+            return;
+        }
+        let (_, def) = self.config.agent_for("customize");
+        let able = !def.command.is_empty() || config::installed(&def.cli);
+        let (jobs, mut news) = self.phone_desk.look(&self.remote, &self.phone_sent, able, now());
+        for job in jobs {
+            match job {
+                crate::phone_requests::Job::Run(ask) => {
+                    let prompt = self.phone_desk.prompt(&self.config, &ask, now());
+                    self.run_phone_request(ask, prompt, false);
+                }
+                crate::phone_requests::Job::Undo { ask, of } => {
+                    snapshot_config("Undo from your phone");
+                    self.phone_desk.undo(&ask, &of, now());
+                    self.reload_config();
+                    news = true;
+                }
+                crate::phone_requests::Job::Stop(id) => {
+                    crate::ai::stop(&crate::phone_requests::run_name(&id));
+                }
+            }
+        }
+        if news {
+            self.start_sync();
+        }
+        self.look_again_soon();
+    }
+
+    fn look_again_soon(&mut self) {
+        if self.phone_looking || !self.phone_desk.hot(now()) {
+            return;
+        }
+        self.phone_looking = true;
+        let p = self.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(crate::phone_requests::HOT_SECONDS));
+            send(&p, UserEvent::PhoneLook);
+        });
+    }
+
+    fn run_phone_request(&self, ask: crate::phone_requests::Ask, prompt: String, again: bool) {
+        let (_, def) = self.config.agent_for("customize");
+        let p = self.proxy.clone();
+        std::thread::spawn(move || {
+            let answer = crate::phone_requests::ask_ai(&ask.id, &def, &prompt).map_err(|e| format!("{e:#}"));
+            send(&p, UserEvent::PhoneAnswer { ask, answer, again });
+        });
+    }
+
+    fn phone_answer(&mut self, ask: crate::phone_requests::Ask, answer: Result<String, String>, again: bool) {
+        if !self.phone_desk.working_on(&ask.id) {
+            return; // Cancelled.
+        }
+        if self.syncing {
+            return self.phone_waiting.push(UserEvent::PhoneAnswer { ask, answer, again });
+        }
+        let late = self.phone_desk.too_late(&ask.id, now());
+        let (answer, again) = if late { (Err("it took too long. Ask again".to_string()), true) } else { (answer, again) };
+        let done = answer.map_err(|e| (e, None)).and_then(|text| {
+            let reply = crate::phone_requests::read_reply(&text);
+            reply.and_then(|r| {
+                if !r.changes.is_empty() {
+                    snapshot_config(&format!("From your phone: {}", ask.text));
+                }
+                self.phone_desk.apply(&ask, &r, now()).map(|()| r)
+            })
+            .map_err(|e| (format!("{e:#}"), Some(text)))
+        });
+        match done {
+            Ok(r) => {
+                if !r.changes.is_empty() {
+                    self.reload_config();
+                    self.toast(&format!("From your phone: {}", r.summary));
+                }
+            }
+            Err((e, Some(text))) if !again => {
+                crate::log::line("phone", format!("the AI's answer couldn't be used, asking once more: {e}"));
+                let prompt = format!(
+                    "{}\n\nYour last answer was:\n{text}\n\nValerie couldn't use it, and nothing changed: {e}\nAnswer again with the whole corrected JSON object.",
+                    self.phone_desk.prompt(&self.config, &ask, now())
+                );
+                return self.run_phone_request(ask, prompt, true);
+            }
+            Err((e, _)) => {
+                crate::log::line("phone", format!("a request failed: {e}"));
+                self.phone_desk.finish(&ask.id, "failed", &format!("Your computer's AI couldn't do this: {e}"), false, now());
+            }
+        }
+        self.start_sync();
+        self.look_again_soon();
     }
 
     fn after_sync(&mut self, plugins: Vec<String>, programs: Vec<String>, has_passphrase: bool, locked: bool, passwords: usize, chats: bool) {
@@ -11393,6 +11506,9 @@ impl App {
             },
             UserEvent::SyncDone(r) => {
                 self.syncing = false;
+                for e in std::mem::take(&mut self.phone_waiting) {
+                    send(&self.proxy, e);
+                }
                 if let Err(e) = &r {
                     crate::log::line("sync", format!("failed: {e}"));
                 }
@@ -11418,6 +11534,7 @@ impl App {
                         self.layout();
                         self.render();
                         self.after_sync(out.held_plugins, out.held_programs, out.has_passphrase, out.locked, out.passwords_changed, out.chats_changed);
+                        self.look_at_phone_requests();
                     }
                     Err(e) => {
                         let problem = if e.contains("Permission denied (publickey)") || e.contains("denied to deploy key") {
@@ -11435,6 +11552,14 @@ impl App {
                 if std::mem::take(&mut self.resync) {
                     self.start_sync();
                 }
+            }
+            UserEvent::PhoneAnswer { ask, answer, again } => self.phone_answer(ask, answer, again),
+            UserEvent::PhoneLook => {
+                self.phone_looking = false;
+                if self.config.agents.phone_requests && !self.config.sync.repo.is_empty() && !self.syncing {
+                    self.start_sync();
+                }
+                self.look_again_soon();
             }
             UserEvent::AskHeld(plugins, programs, allowed) => {
                 if allowed {

@@ -5,6 +5,25 @@ public struct Shortcut: Sendable, Equatable, Identifiable {
         case search, address, newTab, closeTab, reopenTab, privateTab, copyLink, sidebar, pin, reload, back, forward, find, sync, settings, downloads
         case nextTab, previousTab, nextSpace, previousSpace, endSplit
         case space(Int), tab(Int), lastTab
+        // Only for `mobile.buttons` and `mobile.gestures`.
+        case home, savePage, share, desktopSite, scan, speak, clearToday, scrollTop, scrollBottom, customize
+
+        fileprivate static let desktop: [String: Command] = [
+            "new_tab": .newTab, "close_tab": .closeTab, "reopen_closed_tab": .reopenTab, "new_private_window": .privateTab, "copy_url": .copyLink,
+            "toggle_sidebar": .sidebar, "toggle_pin": .pin, "reload": .reload, "hard_reload": .reload, "back": .back, "forward": .forward,
+            "find_in_page": .find, "sync": .sync, "open_config": .settings, "downloads": .downloads, "next_tab": .nextTab, "prev_tab": .previousTab,
+            "next_space": .nextSpace, "prev_space": .previousSpace, "unsplit": .endSplit,
+        ]
+        private static let phone: [String: Command] = [
+            "open_command_bar": .search, "home": .home, "save_page": .savePage, "share": .share, "desktop_site": .desktopSite, "scan": .scan,
+            "speak": .speak, "clear_today": .clearToday, "scroll_top": .scrollTop, "scroll_bottom": .scrollBottom, "customize": .customize,
+        ]
+
+        /// The names that buttons and gestures use (`PHONE_COMMANDS` in src/phone_requests.rs).
+        public init?(named name: String) {
+            guard let c = Self.desktop[name] ?? Self.phone[name] else { return nil }
+            self = c
+        }
     }
 
     public var key: String
@@ -25,32 +44,15 @@ public struct Shortcut: Sendable, Equatable, Identifiable {
         let name = value.string ?? value["cmd"].string ?? "", index = value["index"].string.flatMap(Int.init)
         switch name {
         case "open_command_bar": runs = value["mode"].string == "current" ? .address : .search
-        case "new_tab": runs = .newTab
-        case "close_tab": runs = .closeTab
-        case "reopen_closed_tab": runs = .reopenTab
-        case "new_private_window": runs = .privateTab
-        case "copy_url": runs = .copyLink
-        case "toggle_sidebar": runs = .sidebar
-        case "toggle_pin": runs = .pin
-        case "reload", "hard_reload": runs = .reload
-        case "back": runs = .back
-        case "forward": runs = .forward
-        case "find_in_page": runs = .find
-        case "sync": runs = .sync
-        case "open_config": runs = .settings
-        case "downloads": runs = .downloads
-        case "next_tab": runs = .nextTab
-        case "prev_tab": runs = .previousTab
-        case "next_space": runs = .nextSpace
-        case "prev_space": runs = .previousSpace
-        case "unsplit": runs = .endSplit
         case "switch_space":
             guard let index else { return nil }
             runs = .space(index)
         case "go_to_tab":
             guard let index else { runs = .lastTab; return }
             runs = .tab(index)
-        default: return nil
+        default:
+            guard let c = Command.desktop[name] else { return nil }
+            runs = c
         }
     }
 

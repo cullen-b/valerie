@@ -3,7 +3,7 @@ import CoreGraphics
 /// The tour after the first setup. Everything it says, and in which order, is in `steps(in:)`; the interface only points
 /// at the spot that each step names.
 public struct TourStep: Identifiable, Sendable, Equatable {
-    public enum ID: String, Sendable, CaseIterable { case search, spaces, save, tabs, devices, split, sidebar }
+    public enum ID: String, Sendable, CaseIterable { case search, spaces, save, tabs, devices, split, sidebar, customize }
     /// Parts of the interface that a step can point at.
     public enum Spot: Sendable, Hashable { case bar, search, save, spaces, list, page, sidebarButton }
     /// The move that a step shows with a moving dot, as your finger would make it.
@@ -39,6 +39,9 @@ public struct TourPlace: Sendable, Equatable {
     public var iconsSideways = true
     /// Whether a swipe from the controls at the side brings the sidebar.
     public var sidebarSwipes = false
+    /// Whether you can ask a computer's AI to change the app, and whether there's sync to do it with.
+    public var customizes = false
+    public var synced = false
 
     public init(controls: Controls = .bottom, sidebar: Bool = false, device: String? = nil, saveButton: Bool = true, spaces: Int = 2, mobile: String? = "Mobile", swipes: Bool = true) {
         (self.controls, self.sidebar, self.device, self.saveButton, self.spaces, self.mobile, self.swipes) = (controls, sidebar, device, saveButton, spaces, mobile, swipes)
@@ -77,6 +80,11 @@ extension TourStep {
             out.append(TourStep(id: .split, title: "Two pages at once", text: "Drag a tab onto one side of the page to see both side by side.", spot: .page))
             out.append(TourStep(id: .sidebar, title: "More room for the page", text: p.sidebarSwipes ? "Swipe from the page toward these controls to put the sidebar away, and back to bring it. This button does it too." : "This button hides the sidebar and brings it back.",
                                 spot: .sidebarButton, move: .tap))
+        }
+        if p.customizes {
+            let how = p.synced ? "Type ! and your wish here, and the AI in Valerie on your computer changes this app. Not a fan? Tap Undo."
+                : "Sync with Valerie on your computer, type ! and your wish here, and the AI there changes this app."
+            out.append(TourStep(id: .customize, title: "Make a wish", text: "A Translate button? YouTube without Shorts? \(how)", spot: .search, move: .tap, symbol: "wand.and.stars"))
         }
         return out
     }

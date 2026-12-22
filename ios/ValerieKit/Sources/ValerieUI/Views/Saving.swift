@@ -44,6 +44,7 @@ struct SaveButton: View {
                     .foregroundStyle(saved ? look.accentText : look.text)
                     .contentTransition(.symbolEffect(.replace)).target(width, height)
             }
+            .contextMenu { ChangeThis("the save button in the bar") }
             .accessibilityLabel(mobile ? (saved ? "Remove from \(browser.space.name)" : "Save to \(browser.space.name)") : (saved ? "Unpin (no longer saved)" : "Pin"))
             .accessibilityIdentifier("save-page")
             .accessibilityAddTraits(saved ? .isSelected : [])

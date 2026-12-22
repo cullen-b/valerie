@@ -21,7 +21,7 @@ fn tab(title: &str, url: &str) -> SyncNode {
 }
 
 fn device(id: &str, spaces: Vec<SyncedSpace>) -> DeviceTabs {
-    DeviceTabs { device: id.into(), id: id.into(), updated: 1, spaces, favorites: vec![], favorites_modified: 0 }
+    DeviceTabs { device: id.into(), id: id.into(), updated: 1, spaces, favorites: vec![], favorites_modified: 0, asks: vec![], answers: vec![] }
 }
 
 /// A state whose spaces hold `spaces` as they are.

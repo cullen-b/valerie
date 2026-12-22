@@ -94,6 +94,7 @@ struct PageProblem: Equatable {
         }, for: .valueChanged)
         web.scrollView.refreshControl = pull
         setRules()
+        setScripts()
         watch()
         swipes = PageSwipes(self)
         browser.engine.taps.watch(self)
@@ -185,6 +186,14 @@ struct PageProblem: Equatable {
         if let p = problem { return load(p.url) }
         if web.url == nil, let url = browser?.state.tabs[id]?.url { return load(url) }
         web.reload()
+    }
+
+    /// To one end of the page. The top is below what lies over it.
+    func scroll(toTop: Bool) {
+        let s = web.scrollView, top = -s.adjustedContentInset.top
+        let y = toTop ? top : max(top, s.contentSize.height + s.adjustedContentInset.bottom - s.bounds.height)
+        s.setContentOffset(CGPoint(x: s.contentOffset.x, y: y), animated: !UIAccessibility.isReduceMotionEnabled)
+        barHidden = false
     }
 
     @ObservationIgnored private var finding: Task<Void, Never>?

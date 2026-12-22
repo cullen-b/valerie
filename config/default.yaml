@@ -1237,6 +1237,9 @@ mcp:
 agents:
   default: claude          # the agent used when a job below doesn't name one (a name from `available`)
   timeout_minutes: 20      # stop an agent that's still running after this long
+  phone_requests: true     # this computer's AI makes the changes to Valerie that you ask for on your phone (mobile.customize). It can only change
+                           # how the phone and your spaces look and work, never anything that runs on this computer. true | false (put
+                           # it in this-mac.yaml to turn it off for one computer)
   provider_names: true     # welcome guide: name the company next to an AI app, like "Codex (OpenAI)". true | false
   setup_help_link: true    # welcome guide: offer an AI app's own download page while setting it up or if it fails. true | false
   quiet_install: true      # Windows: install an AI app in the background; a terminal only opens if it needs you to sign in. true | false
@@ -1503,6 +1506,38 @@ mobile:
   tour: true               # a short tour of the app after the first setup; Settings on the phone can always show it again. true | false
   ask_default_browser: true # ask whether Valerie should be the phone's default browser: once while setting up, and again the 8th time
                            # you open it. true | false (false never asks; Settings on the phone can always make it the default)
+  customize:               # ask your computer's AI to change Valerie from the phone: type "!" and what you want in the search field ("!make the
+                           # bar smaller"). It needs sync with a passphrase and a computer that's on (see agents.phone_requests)
+    enabled: true          # true | false
+    hold_menu: true        # "Change This…" in the menus of buttons, the bar and tiles, to ask for a change to that thing. true | false
+    in_tour: true          # the tour after the first setup ends by telling you that you can ask for changes like this. true | false
+  buttons: []              # your own buttons, a list. Each has a name, an icon (an SF Symbol's name like sun.max, or an emoji), `in` (where it
+                           # shows, any of: bar (the bar at the bottom; the first two) | menu (the address's menu) | start (the Mobile
+                           # space's start page)) and `do` (what it does, or a list of things in order). You can also find each one by
+                           # name in the search field. `do` takes: a command: open_command_bar | new_tab | close_tab |
+                           # reopen_closed_tab | new_private_window | copy_url | toggle_sidebar | toggle_pin | reload | back | forward | find_in_page |
+                           # sync | open_config | downloads | next_tab | prev_tab | next_space | prev_space | unsplit | home | save_page |
+                           # share | desktop_site | scan | speak | clear_today | scroll_top | scroll_bottom | customize; or one of
+                           # { open: address, in: new_tab | this_tab | background } | { space: name } | { copy: text } | { script: JavaScript to run in
+                           # the page }. Addresses and texts can hold {url}, {title} and {site} of the page (after a ? in an address
+                           # they're written the way addresses need it). E.g.
+                           # - { name: Archive, icon: archivebox, in: [bar], do: { open: "https://archive.ph/{url}" } }
+                           # - { name: Morning, icon: sun.max, in: [start], do: [{ open: "https://news.ycombinator.com", in: background }, { space: Work }] }
+  gestures:                # what these do: a command from the list above, or the name of one of your buttons. off = nothing
+    shake: off             # shake the phone
+    three_finger_tap: off  # tap a page with three fingers
+    three_finger_swipe_up: off # swipe up on a page with three fingers
+    three_finger_swipe_down: off # swipe down on a page with three fingers
+  widgets: []              # things on the Mobile space's start page, above its tiles, a list. Each has a name (its heading; "" = none) and
+                           # one of: text ("{weekday}, {date}"; also {time} and {days_until:2027-06-01}) | links (a list of { name, url }) |
+                           # html (a small page of your own, shown with `height` in points, from 40 to 600, on a see-through background; it can load
+                           # things from the web, and it's told your colors as the CSS variables --text, --dim and --accent). E.g.
+                           # - { name: Trip, text: "{days_until:2027-06-01} days to go" }
+  scripts: []              # changes to websites on the phone, a list. Each has a name, sites (["reddit.com"], which covers its subdomains, or
+                           # ["*"] for every site), and css or js (run when the page's own content is there, apart from the page's own
+                           # scripts) or both, and can be switched off with enabled: false. Scripts, html widgets
+                           # and buttons with a script wait until you allow them on each phone, because they can read the page. E.g.
+                           # - { name: Calm YouTube, sites: [youtube.com], css: "ytm-shorts-lockup-view-model { display: none }" }
 
 # Your own themes, used by name in `spaces` (same shape as the inline theme above).
 themes: {}

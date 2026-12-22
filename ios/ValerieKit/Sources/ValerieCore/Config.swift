@@ -171,6 +171,15 @@ public struct MobileConfig: Sendable, Equatable {
     public var tour = true
     /// Ask once while setting up, and once more later, whether Valerie should be the default browser.
     public var askDefaultBrowser = true
+    /// Ask your computer's AI for changes to Valerie, and from the menus of what you want changed.
+    public var customizes = true
+    public var customizeInMenus = true
+    public var customizeInTour = true
+    public var buttons: [CustomButton] = []
+    /// The command or the button's name for each gesture that does something.
+    public var gestures: [PhoneGesture: String] = [:]
+    public var widgets: [CustomWidget] = []
+    public var scripts: [CustomScript] = []
 }
 
 /// Valerie's settings as the phone uses them: the shared defaults with the synced config.yaml on top.
@@ -323,6 +332,17 @@ public struct AppConfig: Sendable, Equatable {
         m.clockInSidebar = pick(["mobile", "clock_in_sidebar"], \.bool) ?? m.clockInSidebar
         m.tour = pick(["mobile", "tour"], \.bool) ?? m.tour
         m.askDefaultBrowser = pick(["mobile", "ask_default_browser"], \.bool) ?? m.askDefaultBrowser
+        m.customizes = pick(["mobile", "customize", "enabled"], \.bool) ?? m.customizes
+        m.customizeInMenus = pick(["mobile", "customize", "hold_menu"], \.bool) ?? m.customizeInMenus
+        m.customizeInTour = pick(["mobile", "customize", "in_tour"], \.bool) ?? m.customizeInTour
+        var names = Set<String>()
+        m.buttons = (raw["mobile"]["buttons"].list ?? []).compactMap(CustomButton.init).filter { names.insert($0.name).inserted }
+        for g in PhoneGesture.allCases {
+            // YAML reads a bare `off` as false.
+            if let does = raw["mobile"]["gestures"][g.rawValue].string, !["off", "false"].contains(does) { m.gestures[g] = does }
+        }
+        m.widgets = (raw["mobile"]["widgets"].list ?? []).compactMap(CustomWidget.init)
+        m.scripts = (raw["mobile"]["scripts"].list ?? []).compactMap(CustomScript.init)
         mobile = m
     }
 

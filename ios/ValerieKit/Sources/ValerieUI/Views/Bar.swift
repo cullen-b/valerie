@@ -15,6 +15,7 @@ struct Bar: View {
             if m.spaceButton { SpaceButton() }
             if m.reloadButton, browser.activeTab != nil { ZStack { ReloadButton(width: 52) }.frame(width: 52) }
             Pill()
+            OwnBarButtons()
             TabCount()
         }
         .buttonStyle(.press)
@@ -64,6 +65,7 @@ struct SpaceButton: View {
                 Button("New Private Tab", systemImage: "eye.slash") { browser.startPrivate() }
             }
             Button("Settings", systemImage: "gearshape") { browser.sheet = .settings }
+            ChangeThis("the space button in the bar")
         } label: {
             SpaceIcon(icon: browser.icon(at: i), name: name, size: 19).foregroundStyle(look.accentText)
                 .contentTransition(.opacity).target(52, height)
@@ -83,7 +85,10 @@ struct BackButton: View {
         let page = browser.activePage, can = page?.canStepBack == true
         if can || browser.config.mobile.backAlways {
             Button { page?.stepBack() } label: { Image(systemName: "chevron.backward").font(.system(size: 17, weight: .semibold)).opacity(can ? 1 : 0.32).target(width, 52) }
-                .disabled(!can).contextMenu { if can, let page { StepMenu(page: page, back: true) } }
+                .disabled(!can).contextMenu {
+                    if can, let page { StepMenu(page: page, back: true) }
+                    ChangeThis("the back button in the bar")
+                }
                 .accessibilityLabel("Back").transition(.opacity).animation(Motion.fade, value: can)
         }
     }
@@ -99,6 +104,7 @@ struct ReloadButton: View {
                 Image(systemName: p.loading ? "xmark" : "arrow.clockwise").font(.system(size: 15, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace)).target(width, height)
             }
+            .contextMenu { ChangeThis("the reload button in the bar") }
             .accessibilityLabel(p.loading ? "Stop" : "Reload").transition(.opacity)
         }
     }
@@ -111,7 +117,8 @@ private struct Pill: View {
     var body: some View {
         let id = browser.activeTab, m = browser.config.mobile, saves = id != nil && m.saveButton, reloads = id != nil && m.reloadButton
         // How much wider the buttons after the name are than those before it: the name stays in the middle of the bar.
-        let lean = (saves ? 96.0 : 52) - (m.spaceButton ? 52 : 0) - (reloads ? 52 : 0) - (id == nil ? 0 : 40)
+        // With buttons of your own there's no room for that, and it takes what's left.
+        let lean = browser.buttons(.bar).isEmpty ? (saves ? 96.0 : 52) - (m.spaceButton ? 52 : 0) - (reloads ? 52 : 0) - (id == nil ? 0 : 40) : 0
         HStack(spacing: 0) {
             if id != nil { ZStack { BackButton(width: 40) }.frame(width: 40) }
             Button { browser.askAddress() } label: {
@@ -192,6 +199,7 @@ struct TabCount: View {
             NewTabMenu()
             if let c = browser.state.closed.first { Button("Reopen \(c.tab.displayTitle)", systemImage: "arrow.uturn.backward") { browser.reopen() } }
             if let id = browser.activeTab { Button("Close This Tab", systemImage: "xmark", role: .destructive) { browser.close(id) } }
+            ChangeThis("the button with the tab count, which opens the tab list")
         }
         .accessibilityLabel(n == 1 ? "1 open tab" : "\(n) open tabs").accessibilityValue(Text(verbatim: browser.space.name))
         .accessibilityIdentifier("tabs")
@@ -254,6 +262,8 @@ struct PageMenu: View {
             Divider()
             TabMenu(id: id, link: false)
         }
+        OwnMenuButtons()
+        ChangeThis("the address and search field in the bar")
     }
 }
 

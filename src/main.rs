@@ -23,6 +23,7 @@ mod mcp;
 mod office;
 mod game_host;
 mod passwords;
+mod phone_requests;
 mod otp;
 mod permission_tile;
 mod platform;
@@ -168,6 +169,7 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !(16.0..=120.0).contains(&c.sidebar.tab_height) {
                 problems.push(format!("sidebar: tab_height is {}; use a number of pixels from 16 to 120", c.sidebar.tab_height));
             }
+            problems.extend(phone_requests::problems(&c.mobile));
             if !["first", "last"].contains(&c.mobile.space.position.as_str()) {
                 problems.push(format!("mobile: space.position is {:?}; use first or last", c.mobile.space.position));
             }
