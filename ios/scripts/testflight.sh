@@ -35,8 +35,6 @@ archive() {
 
 upload() {
     [ -d "$ARCHIVE" ] || { echo "There is no archive yet. Run: $0 archive" >&2; exit 1; }
-    # Remove this line once the owner has confirmed the encryption answer with Tailscale in the app (README, "The encryption question").
-    [ ! -d "$SRC/ios/vpn" ] || { echo "Not uploaded: only the owner can confirm to Apple the encryption that Tailscale adds. See \"The encryption question\" in ios/README.md." >&2; exit 1; }
     # Internal only: people on the team can test it at once, without Apple reviewing it, and it can never go to the App Store.
     internal=true
     [ "${TESTFLIGHT_EXTERNAL:-}" = 1 ] && internal=false

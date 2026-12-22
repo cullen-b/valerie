@@ -47,8 +47,8 @@ Nothing has been uploaded yet, and nothing is until someone runs the last line h
    757 on 2026-12-19 ("standard encryption algorithms"), and Apple recorded that the app uses no non-exempt encryption.
    `ITSAppUsesNonExemptEncryption` in `Config/Info.plist` carries that answer, so later builds aren't asked. It is a legal
    statement by the account owner: ask them before changing it, and again if the app's encryption changes or it is to be
-   sold in France. **Open since 2026-12-22:** Tailscale adds WireGuard, Noise and Go's own TLS. `testflight.sh` doesn't upload until
-   the owner confirms that the answer still holds; then remove its check and this note.
+   sold in France. On 2026-12-22 the owner confirmed
+   that the answer still holds with Tailscale, which adds WireGuard, Noise and Go's own TLS (all published, standard methods).
 5. **The tester.** In the app's TestFlight tab, make an internal group with your Apple account in it, then install TestFlight on the phone.
 
 ## Build and run
