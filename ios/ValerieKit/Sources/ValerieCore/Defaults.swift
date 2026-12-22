@@ -158,6 +158,7 @@ enum Defaults {
         top_hit: true
         saved_first: true
         buttons: true
+        close_button: true
         keyboard_on_open: false
       tour: true
       ask_default_browser: true

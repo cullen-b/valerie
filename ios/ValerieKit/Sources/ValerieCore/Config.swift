@@ -131,6 +131,7 @@ public struct MobileConfig: Sendable, Equatable {
     public var searchTopHit = true
     public var searchSavedFirst = true
     public var searchButtons = true
+    public var searchCloseButton = true
     public var searchOpensKeyboard = false
     public var sidebar = Sidebar.never
     public var sidebarSide = Side.right
@@ -314,6 +315,7 @@ public struct AppConfig: Sendable, Equatable {
         m.searchTopHit = pick(["mobile", "search", "top_hit"], \.bool) ?? m.searchTopHit
         m.searchSavedFirst = pick(["mobile", "search", "saved_first"], \.bool) ?? m.searchSavedFirst
         m.searchButtons = pick(["mobile", "search", "buttons"], \.bool) ?? m.searchButtons
+        m.searchCloseButton = pick(["mobile", "search", "close_button"], \.bool) ?? m.searchCloseButton
         m.searchOpensKeyboard = pick(["mobile", "search", "keyboard_on_open"], \.bool) ?? m.searchOpensKeyboard
         m.sidebar = pick(["mobile", "sidebar"]) { $0.string.flatMap(MobileConfig.Sidebar.init) } ?? m.sidebar
         m.sidebarSide = pick(["mobile", "sidebar_side"]) { $0.string.flatMap(MobileConfig.Side.init) } ?? m.sidebarSide

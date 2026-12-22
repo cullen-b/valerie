@@ -371,6 +371,8 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
   begins with what you typed. The rest goes in behind the caret, selected. Delete takes it away, and then Return searches.
 - **Saved sites come first** (`mobile.search.saved_first`): as tiles by the empty field in the Mobile space, and above open tabs
   as you type. The tiles are always in view, in one row or two, depending on the room (`CommandSearch.tileRows`).
+- **You can always get out of the search field**: the panel leaves at least a fifth of the height above the keyboard free, and a
+  tap there closes it. So does the x at the left of the field (`mobile.search.close_button`).
 - **Paste, Scan and Speak** are in the empty field (`mobile.search.buttons`). Paste is the system's button, and Valerie only asks
   whether there is text, so iOS shows no notice.
 - **`mobile.search.keyboard_on_open`** brings up the keyboard as soon as the Mobile space's start page opens. It's off, so that

@@ -69,6 +69,13 @@ import Testing
         #expect(rows(462, true) == 1 && rows(170, true) == 0 && rows(0) == 0)
     }
 
+    @Test func thereIsAlwaysRoomToTapOut() {
+        for room in [300.0, 365, 403, 462, 503, 900] { #expect(CommandSearch.tapOut(room: room) >= max(52, room * 0.2)) }
+        #expect(CommandSearch.tapOut(room: 170) == 12)
+        #expect(AppConfig.standard.mobile.searchCloseButton)
+        #expect(!AppConfig(yaml: "mobile: {search: {close_button: false}}").mobile.searchCloseButton)
+    }
+
     @Test func theFieldIsByTheKeyboard() {
         #expect(AppConfig.standard.mobile.searchFieldLow)
         #expect(!AppConfig(yaml: "mobile: {search: {field: top}}").mobile.searchFieldLow)

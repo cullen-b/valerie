@@ -1493,6 +1493,7 @@ mobile:
                            # reddit.com). true | false (false always searches for exactly what you typed)
     saved_first: true      # saved sites come first: as tiles by the field in the Mobile space, and above open tabs as you type. true | false
     buttons: true          # buttons in the empty field to paste, scan a QR code or speak. true | false
+    close_button: true     # an x at the left of the field that closes the search. true | false (a tap beside the panel closes it too)
     keyboard_on_open: false # have the keyboard up as soon as Valerie opens to the Mobile space's start page. true | false (false
                            # leaves room for its tiles; one tap on the field brings the keyboard)
   tour: true               # a short tour of the app after the first setup; Settings on the phone can always show it again. true | false

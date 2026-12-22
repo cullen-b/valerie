@@ -142,6 +142,10 @@ public struct CommandSearch: Sendable {
         return left < 76 ? 0 : left < 340 ? 1 : 2
     }
 
+    /// The height that stays free beside the panel, so you can always tap out of it. A phone on its side has that room at the
+    /// panel's left and right instead.
+    public static func tapOut(room: Double) -> Double { room < 260 ? 12 : max(52, room * 0.2) }
+
     /// What you typed first, then the best matches, one row per page. With nothing typed, the latest; `skipping` leaves out
     /// pages that are on screen already.
     public func results(for text: String, limit: Int = 24, skipping: Set<String> = []) -> [CommandItem] {

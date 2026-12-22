@@ -159,6 +159,7 @@ pub struct MobileSearchConfig {
     pub top_hit: bool,
     pub saved_first: bool,
     pub buttons: bool,
+    pub close_button: bool,
     pub keyboard_on_open: bool,
 }
 

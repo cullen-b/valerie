@@ -105,7 +105,7 @@ private struct CommandBar: View {
         // The whole bar fits between the top of the screen and the keyboard, whatever is in it: the list gives way, never the
         // field.
         GeometryReader { g in
-            panel.padding(.horizontal, 8).padding(.bottom, wide ? 12 : 8).padding(.top, margin(g))
+            panel.padding(.horizontal, 8).padding(.bottom, top ? CommandSearch.tapOut(room: g.size.height) : wide ? 12 : 8).padding(.top, margin(g))
                 .frame(width: g.size.width, height: g.size.height, alignment: top ? .top : .bottom)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
@@ -133,10 +133,10 @@ private struct CommandBar: View {
         .accessibilityAction(.escape) { browser.commandBar = nil }
     }
 
-    /// Never at the edge: clear of the clock where that's above, a wider margin where nothing is.
+    /// Never at the edge, and never all the height: there's always room to tap beside the panel, which closes it.
     private func margin(_ g: GeometryProxy) -> CGFloat {
         if top { return max(16, min(72, g.size.height * 0.1)) }
-        return g.safeAreaInsets.top > 0 ? 8 : g.size.height < 260 ? 12 : 20
+        return CommandSearch.tapOut(room: g.size.height)
     }
 
     private var panel: some View {
@@ -198,6 +198,10 @@ private struct CommandBar: View {
 
     private var field: some View {
         HStack(spacing: 4) {
+            if closes {
+                Button { browser.commandBar = nil } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .medium)).foregroundStyle(look.dim).target() }
+                    .buttonStyle(.press).accessibilityLabel("Close").accessibilityIdentifier("close-search")
+            }
             AddressField(text: $text, edited: $edited, hit: $hit, look: look, pace: pace, complete: complete, second: { !edited && mode == .thisTab && browser.secondKey() }) { enter() }
             if !text.isEmpty {
                 Button { (text, edited, hit) = ("", true, nil) } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(look.dim).target() }
@@ -205,9 +209,11 @@ private struct CommandBar: View {
             }
             if shortcuts { Shortcuts(search: text.isEmpty) { choose(CommandItem(kind: .go(isAddress: Routing.isAddress($0)), title: $0, url: "")) } }
         }
-        .padding(.leading, 20).padding(.trailing, text.isEmpty && !shortcuts ? 20 : 6)
+        .padding(.leading, closes ? 6 : 20).padding(.trailing, text.isEmpty && !shortcuts ? 20 : 6)
         .layoutPriority(1)
     }
+
+    private var closes: Bool { browser.config.mobile.searchCloseButton }
 
     private var query: String { edited ? text : "" }
 

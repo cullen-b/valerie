@@ -53,6 +53,22 @@ import XCTest
         checkField("upright again")
     }
 
+    /// However long the list is, a tap above the panel closes it, and so does the x.
+    func testAlwaysAWayOut() throws {
+        XCUIDevice.shared.orientation = .portrait
+        try start("wayout", open: "abcdefghijkl".map { "https://\($0).example.com/" })
+        openSearch(on: "a.example.com")
+        checkField("with a long list")
+        let p = app.otherElements["command-bar"].frame
+        check(p.minY >= 52, "no room to tap above the panel: \(p)")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: p.midX, dy: p.minY - 22)).tap()
+        until("a tap above the panel didn't close it") { !field.exists }
+        settle()
+        openSearch(on: "a.example.com")
+        app.buttons["close-search"].tap()
+        until("the x didn't close it") { !field.exists }
+    }
+
     /// The same on every screen: the field by the keys, saved sites right above it, then the list with the best result lowest.
     func testFieldByTheKeyboard() throws {
         try start("low")
