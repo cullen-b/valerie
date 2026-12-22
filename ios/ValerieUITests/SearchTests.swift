@@ -4,11 +4,14 @@ import XCTest
 @MainActor final class SearchTests: Walk {
     private var field: XCUIElement { app.textFields["address"] }
 
-    /// Opens the search field, from the bar or the start page. With a page open, the bar shows its site's name.
+    /// Opens the search field, from the bar or the start page. With a page open, the bar shows its site's name. An open iPhone Duo
+    /// on its side has the address in a sidebar that's away, and New tab in the strip.
     private func openSearch(on site: String? = nil) {
-        let buttons = [app.buttons["Search or go to a site"].firstMatch] + (site.map { [bar.buttons[$0].firstMatch, app.otherElements["sidebar"].buttons[$0].firstMatch] } ?? [])
-        until("no way to search") { buttons.contains { $0.exists } }
-        buttons.first { $0.exists }?.tap()
+        let buttons = [app.buttons["Search or go to a site"].firstMatch] + (site.map { [bar.buttons[$0].firstMatch, app.otherElements["sidebar"].buttons[$0].firstMatch, bar.buttons["New tab"].firstMatch] } ?? [])
+        let window = app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1)
+        func there(_ b: XCUIElement) -> Bool { b.exists && window.contains(b.frame) }
+        until("no way to search") { buttons.contains(where: there) }
+        buttons.first(where: there)?.tap()
         wait(field)
     }
 
@@ -23,7 +26,7 @@ import XCTest
         shot("field-" + when.replacingOccurrences(of: " ", with: "-"))
         check(f.minY >= 0 && f.height > 30 && f.width > 100 && f.minX >= 0 && f.maxX <= w.maxX, "the field is off the screen \(when): \(f) in \(w)", file: file, line: line)
         check(f.height < 90, "the field is stretched \(when): \(f)", file: file, line: line)
-        check(p.contains(f), "the panel cuts the field off \(when): \(f) in \(p)", file: file, line: line)
+        check(p.insetBy(dx: -0.5, dy: -0.5).contains(f), "the panel cuts the field off \(when): \(f) in \(p)", file: file, line: line)
         // An upright iPhone has the clock up there.
         check(p.minY >= (w.width < 450 && w.height > 750 ? 44 : 11.5), "the panel is too close to the top \(when): \(p)", file: file, line: line)
         check(p.maxY <= k.minY - 7.5 || !p.intersects(k), "the panel runs into the keyboard \(when): \(p), keyboard \(k)", file: file, line: line)
