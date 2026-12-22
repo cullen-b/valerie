@@ -55,7 +55,11 @@ struct SettingsView: View {
 
                 if browser.config.mobile.customizes || !browser.config.mobile.code.isEmpty { Section { NavigationLink("Customize Valerie") { CustomizeView() } }.listRowBackground(look.tile) }
 
-                Section { NavigationLink("Downloads") { DownloadsView() } }.listRowBackground(look.tile)
+                Section {
+                    NavigationLink("Downloads") { DownloadsView() }
+                    NavigationLink("VPN") { VPNSettings() }
+                }
+                .listRowBackground(look.tile)
 
                 if Browser.canBeDefault { DefaultBrowserRow().listRowBackground(look.tile) }
 

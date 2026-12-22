@@ -21,6 +21,7 @@ archive() {
     # By content, so that only changed files get a new time and the build compiles only those.
     /usr/bin/rsync -a -c --delete "$SRC.new/ios/" "$SRC/ios/"
     rm -rf "$SRC.new"
+    if [ -x "$SRC/ios/scripts/build-vpn.sh" ]; then "$SRC/ios/scripts/build-vpn.sh" >"$BUILD/vpn.log" 2>&1 || { tail -5 "$BUILD/vpn.log" >&2; echo "Building ios/vpn failed. The whole log is in $BUILD/vpn.log" >&2; exit 1; }; fi
     # An archive always starts from nothing; the compile cache gives it back what it compiled before from the same sources.
     (cd "$SRC/ios" && $(command -v lowpri || true) xcodebuild -project Valerie.xcodeproj -scheme Valerie -configuration Release -destination generic/platform=iOS \
         -derivedDataPath "$BUILD" -archivePath "$ARCHIVE" -allowProvisioningUpdates CURRENT_PROJECT_VERSION="$number" COMPILATION_CACHE_ENABLE_CACHING=YES \
@@ -34,6 +35,8 @@ archive() {
 
 upload() {
     [ -d "$ARCHIVE" ] || { echo "There is no archive yet. Run: $0 archive" >&2; exit 1; }
+    # Remove this line once the owner has confirmed the encryption answer with Tailscale in the app (README, "The encryption question").
+    [ ! -d "$SRC/ios/vpn" ] || { echo "Not uploaded: only the owner can confirm to Apple the encryption that Tailscale adds. See \"The encryption question\" in ios/README.md." >&2; exit 1; }
     # Internal only: people on the team can test it at once, without Apple reviewing it, and it can never go to the App Store.
     internal=true
     [ "${TESTFLIGHT_EXTERNAL:-}" = 1 ] && internal=false

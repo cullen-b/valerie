@@ -103,6 +103,16 @@ enum Defaults {
           - https://www.reddit.com
           - https://en.wikipedia.org
         buttons: false
+      vpn:
+        shortcut_on: ""
+        shortcut_off: ""
+        shortcut_off_after: 2
+        tailscale:
+          connect: links
+          sites: []
+          stay_minutes: 10
+          name: ""
+          control_url: ""
       bar:
         position: bottom
         hide_on_scroll: true

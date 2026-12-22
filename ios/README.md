@@ -47,7 +47,8 @@ Nothing has been uploaded yet, and nothing is until someone runs the last line h
    757 on 2026-12-19 ("standard encryption algorithms"), and Apple recorded that the app uses no non-exempt encryption.
    `ITSAppUsesNonExemptEncryption` in `Config/Info.plist` carries that answer, so later builds aren't asked. It is a legal
    statement by the account owner: ask them before changing it, and again if the app's encryption changes or it is to be
-   sold in France.
+   sold in France. **Open since 2026-12-22:** Tailscale adds WireGuard, Noise and Go's own TLS. `testflight.sh` doesn't upload until
+   the owner confirms that the answer still holds; then remove its check and this note.
 5. **The tester.** In the app's TestFlight tab, make an internal group with your Apple account in it, then install TestFlight on the phone.
 
 ## Build and run
@@ -211,6 +212,10 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   the device, not in a backup either. Site icons come from a site's front page and its usual icon files; the full address
   of a tab is never fetched for one. Only text in the shape of a GitHub token is ever sent to
   GitHub, and a token that worked is cleared from the clipboard after Paste.
+- **VPNs** (`ValerieCore/VPN.swift`, `ValerieUI/VPN.swift`, `vpn/`): Tailscale is a Go library that `scripts/build-vpn.sh` builds. Run that once
+  before you open the project in Xcode; the other scripts run it themselves. `scripts/build-vpn.sh --licenses` also rewrites the licenses
+  that the app shows, so use it after a change to `vpn/go.mod`. `VPNTests` uses `vpn/testnet`, a tailnet without an account.
+  The design is in `docs/superpowers/specs/2026-12-22-space-vpn-design.md`.
 - **Changes you ask a computer for** (`ValerieCore/Asks.swift`, `Views/Customize.swift`, on the computer `src/phone_requests.rs`)
   travel as `asks` in the phone's own sealed file, and a computer replies with `answers` in its own. It writes a claim first and
   starts only when that claim is in the repo and no other computer has one. One request runs at a time, on all computers together.

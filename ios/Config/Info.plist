@@ -19,6 +19,14 @@
 				<string>https</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Back from a shortcut</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>valerie-app</string>
+			</array>
+		</dict>
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
@@ -80,6 +88,8 @@
 	<string>Websites such as maps can ask for your location. Each site asks you first.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Valerie saves pictures from websites to your photos when you ask it to.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Valerie opens pages from devices on your network, and connects to your Tailscale computers directly when they’re near.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Websites can use Face ID to sign you in.</string>
 </dict>

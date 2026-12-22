@@ -95,6 +95,7 @@ pub struct MobileConfig {
     pub open_in: String,
     pub edge_to_edge: bool,
     pub space: MobileSpaceConfig,
+    pub vpn: MobileVpnConfig,
     pub bar: MobileBarConfig,
     pub tab_list_from: String,
     pub pull_down_list: String,
@@ -247,6 +248,49 @@ pub struct MobileSpaceConfig {
     pub archive_after_hours: f64,
     pub sites: Vec<String>,
     pub buttons: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileVpnConfig {
+    pub shortcut_on: String,
+    pub shortcut_off: String,
+    pub shortcut_off_after: f64,
+    pub tailscale: MobileTailscaleConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileTailscaleConfig {
+    pub connect: String,
+    pub sites: Vec<String>,
+    pub stay_minutes: f64,
+    pub name: String,
+    pub control_url: String,
+}
+
+impl MobileVpnConfig {
+    /// What `valerie check-config` says about it.
+    pub fn problems(&self) -> Vec<String> {
+        let (mut out, t) = (vec![], &self.tailscale);
+        if !self.shortcut_off.is_empty() && self.shortcut_on.is_empty() {
+            out.push("mobile: vpn.shortcut_off does nothing without vpn.shortcut_on".into());
+        }
+        if !(0.0..=600.0).contains(&self.shortcut_off_after) {
+            out.push(format!("mobile: vpn.shortcut_off_after is {}; use seconds from 0 to 600", self.shortcut_off_after));
+        }
+        if !["links", "open", "off"].contains(&t.connect.as_str()) {
+            out.push(format!("mobile: vpn.tailscale.connect is {:?}; use links, open or off", t.connect));
+        }
+        if !(0.0..=1440.0).contains(&t.stay_minutes) {
+            out.push(format!("mobile: vpn.tailscale.stay_minutes is {}; use minutes from 0 to 1440", t.stay_minutes));
+        }
+        if !t.control_url.is_empty() && !t.control_url.starts_with("http") {
+            out.push(format!("mobile: vpn.tailscale.control_url is {:?}; use an address that starts with https://", t.control_url));
+        }
+        for s in t.sites.iter().filter(|s| s.contains("://") || (s.contains('/') && s.split('/').nth(1).is_none_or(|n| n.parse::<u8>().is_err()))) {
+            out.push(format!("mobile: vpn.tailscale.sites has {s:?}; use a name like nas.home or a range like 192.168.1.0/24"));
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

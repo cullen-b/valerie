@@ -107,6 +107,7 @@ import WebKit
 
     @ObservationIgnored let store: Store
     @ObservationIgnored let engine = Engine()
+    @ObservationIgnored let vpn = VPN()
     @ObservationIgnored let downloads: Downloads
     /// Goes up with each link that opens behind the page, so that the tab count can show it.
     var tabsOpenedBehind = 0
@@ -128,6 +129,7 @@ import WebKit
         pictures = PictureStore(folder: folder.appending(path: "tabs"))
         downloads.browser = self
         readSaved()
+        vpn.begin(self)
         sync = SyncController(browser: self, folder: syncFolder, githubClientID: githubClientID)
         if let id = activeTab { pictures.loadNow(id) }
         engine.rulesReady = { [weak self] in self?.pages.values.forEach { $0.setRules() } }
@@ -359,6 +361,7 @@ import WebKit
         guard activeTab != nil else { return }
         leave()
         edit { $0.spaces[$0.activeSpace].active = nil }
+        vpn.look()
     }
 
     /// Keeps a picture of the page you're leaving, to show at once when you come back.
@@ -375,6 +378,7 @@ import WebKit
     }
 
     private func arrived() {
+        vpn.look()
         guard let id = activeTab else { return }
         switched = (id, .now, pages[id] != nil)
     }
@@ -871,6 +875,7 @@ import WebKit
             if !title.isEmpty { s.tabs[id]?.title = title }
         }
         if !isPrivate(id) { history.visit(url, title: title) }
+        if visible.contains(id) { vpn.look() }
     }
 
     func pageFinished(_ p: Page) {
@@ -902,6 +907,7 @@ import WebKit
 
     public func becameActive() {
         cameOnScreen()
+        vpn.cameBack()
         endLostDrag()
         var gone: [TabID] = []
         edit { s in
@@ -915,6 +921,7 @@ import WebKit
 
     /// Everything on disk before the system may stop the app.
     public func willLeave() async {
+        vpn.left()
         pages.values.forEach { $0.save() }
         saveEverything()
         for id in visible {

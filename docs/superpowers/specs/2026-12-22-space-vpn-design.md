@@ -1,46 +1,49 @@
-# A VPN for each space (iPhone app)
+# VPNs in the iPhone app
 
-Status: ZeroTier inside Valerie was dropped on 2026-12-22 (owner). The test worked, but Valerie joins as a new device, and
-the owner doesn't want to add one to a work network. Tailscale is next if the owner confirms it; nothing is built.
-The ZeroTier notes below are kept only so that nobody repeats the test.
+Status: built on 2026-12-22. Tailscale runs inside Valerie; every other VPN app is switched with Apple Shortcuts.
+ZeroTier inside Valerie was tested and dropped (owner): it joins as a new device, which the owner doesn't want on a work network.
 
 ## Why
 
-Work pages live on a private network. Today that means opening the VPN's own app before using the work space and again
-after. Swiping to the space should be enough.
+Private pages need a VPN. Before, that meant opening the VPN's own app before and after. Opening the page should be enough.
 
 ## What people get
 
-- Each space has a **VPN** setting: off (the default), Tailscale or WireGuard.
-- Swiping in connects. Swiping out disconnects after about 30 seconds, so a quick swipe away and back doesn't reconnect.
-- A small dot shows when it's ready.
-- A page that needs the VPN shows an error when it can't connect. It never tries the normal internet instead.
-- Only pages in Valerie use it. Other apps and other spaces don't.
-- Keys stay in the device's keychain and don't sync, so each device is set up once.
-- Spaces that share a profile share its connection. Valerie says so when their settings conflict.
-
-Not included: company VPNs such as Cisco AnyConnect, OpenVPN, ExpressVPN (no setup file found), covering other apps.
+- **Tailscale** (Settings, VPN): sign in once. After that, opening an address on your tailnet connects by itself, and Valerie disconnects
+  10 minutes after the last such page left the screen. Only Tailscale addresses go through it; other apps don't.
+- **Any other VPN app**: a space can name two shortcuts made with the "Set VPN" action. One runs when you open a page in the space,
+  the other 2 seconds after you leave it. iOS shows the Shortcuts app for a moment each time.
+- All of it is configurable: `mobile.vpn` in `config/default.yaml`, also for one space through its `settings`. Choices made on
+  the phone go before the file and stay on that phone.
+- Before you've signed in to Tailscale in Valerie, nothing changes, so the Tailscale app keeps working as it did.
 
 ## Approaches
 
-1. **The network inside Valerie, per profile (picked).** No app switching, no Apple VPN permission, nothing else on the
-   phone changes. Only covers Valerie.
-2. Apple Shortcuts switching the real VPN. Quick to build, but iOS shows the Shortcuts app on every swipe. The only
-   one that uses the ZeroTier app's existing device. iOS lets an app control only VPNs that it created, so there is no direct way.
-3. Valerie as a full VPN app. Covers the whole phone, but is a second VPN client with Apple's extra permissions.
+1. **Tailscale in the app, for Valerie's pages only (picked).** No app switching and no VPN permission from Apple.
+2. **Apple Shortcuts for the rest (picked).** iOS lets an app control only VPNs that it created, so this is the only way to
+   switch another app's VPN. It keeps that app's existing device.
+3. Valerie as a full VPN app. Covers the whole phone, but it's a second VPN client with Apple's extra permissions.
+
+WireGuard files inside Valerie (`wireguard-go`) could come later. Two Go libraries in one app must be built as one.
 
 ## How it works
 
-The VPN library runs in the app and keeps its own network stack. A SOCKS5 proxy on 127.0.0.1 with a random password for
-each launch joins it to WebKit through `WKWebsiteDataStore.proxyConfigurations` (iOS 17), set on the profile's store in
-`Engine.store(profile:)` with `allowFailover = false`.
+- `ios/vpn/vpn.go` wraps Tailscale's `tsnet`. `ios/scripts/build-vpn.sh` builds it into `ValerieVPN.xcframework`, which isn't in the repo;
+  the scripts that build the app run it first, and it keeps its result until `ios/vpn` changes.
+- It opens a SOCKS5 proxy on 127.0.0.1 with a random password for each launch. `WKWebsiteDataStore.proxyConfigurations` sends the
+  tailnet's names there (`matchDomains`), never around it (`allowFailover = false`). WebKit takes no address ranges, so an
+  address behind a subnet router is added when you go to it.
+- The page waits in `decidePolicyFor` until Tailscale is connected, for 15 seconds at most.
+- Keys are in the keychain on this device only. Tailscale's log upload is off.
+- iOS closes sockets of a suspended app: after a short absence the proxy opens anew, after 20 seconds Tailscale restarts.
+- Shortcuts come back through `valerie-app://vpn/…` with a key for each launch, so a website can't pretend to be one.
 
-- ZeroTier (dropped): `libzt` (C++, about 1 MB in the app). Its licenses turned into Apache 2.0 on 2025-01-01 and 2026-01-01.
-- Tailscale: `libtailscale` / TailscaleKit (BSD-3), which already has such a proxy.
-- WireGuard: `wireguard-go` with its netstack (MIT), from an imported `.conf`. NordVPN, Proton VPN, Surfshark and Mullvad
-  offer these files. Two Go libraries in one app must be built as one.
+## Checked
 
-Order: Tailscale with the setting, then WireGuard.
+`VPNTests` on an iPhone 17e simulator with `ios/vpn/testnet`, a tailnet without an account: sign in from a page that failed, a
+link that connects by itself after a restart, coming back after 30 seconds, disconnecting, and a shortcut with a wrong name.
+
+Not checked: a real Tailscale account, a real iPhone, a real "Set VPN" shortcut, subnet routers. WebRTC doesn't use the proxy.
 
 ## What the ZeroTier test showed (2026-12-22)
 
@@ -56,13 +59,3 @@ Three things a ZeroTier version would need:
   reconnecting took 18 to 47 seconds. With a saved port, 16 of 16 starts reached the server in about 2.5 seconds.
 - **Check more often while offline.** `Node::processBackgroundTasks` only looks every 5 s; use 500 ms until `_online`.
 - **`NodeService::join` must return an error while `_node` is null.** Joining right after `zts_node_start` crashed.
-
-## Still open
-
-- ZeroTier only, routes through a gateway: `VirtualTap.cpp` gives every interface 127.0.0.1 as its gateway, so `libzt` can't reach
-  networks behind another member. Needs a patch if the network has such routes.
-- Names: which DNS server answers for private names (the proxy gets names, not addresses, from WebKit).
-- Public sites in a space with a VPN: ZeroTier and Tailscale normally send only private addresses through the network.
-  Proposal: the same here, and everything through it for WireGuard files that say so (`AllowedIPs = 0.0.0.0/0`).
-- After iOS suspends the app the loopback socket can die; the proxy must be checked and reopened on return.
-- WebRTC doesn't use the proxy.

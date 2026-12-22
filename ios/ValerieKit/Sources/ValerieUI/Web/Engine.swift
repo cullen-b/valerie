@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import CryptoKit
+import Network
 import ValerieCore
 import WebKit
 
@@ -9,6 +10,10 @@ final class Engine {
     private(set) var rules: WKContentRuleList?
     private var stores: [String: WKWebsiteDataStore] = [:]
     private var privateStore: WKWebsiteDataStore?
+    /// The way to a tailnet, for every store: the ones there are and the ones still to come.
+    var proxies: [ProxyConfiguration] = [] {
+        didSet { for s in Array(stores.values) + [privateStore].compactMap(\.self) { s.proxyConfigurations = proxies } }
+    }
     /// Told when the rules are ready, so pages that opened before then get them too.
     var rulesReady: () -> Void = {}
 
@@ -23,6 +28,7 @@ final class Engine {
         let h = Array(SHA256.hash(data: Data("valerie-profile:\(profile)".utf8)))
         let id = UUID(uuid: (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], h[9], h[10], h[11], h[12], h[13], h[14], h[15]))
         let s = WKWebsiteDataStore(forIdentifier: id)
+        if !proxies.isEmpty { s.proxyConfigurations = proxies }
         stores[profile] = s
         return s
     }
@@ -31,6 +37,7 @@ final class Engine {
     func privateDataStore() -> WKWebsiteDataStore {
         if let s = privateStore { return s }
         let s = WKWebsiteDataStore.nonPersistent()
+        if !proxies.isEmpty { s.proxyConfigurations = proxies }
         privateStore = s
         return s
     }

@@ -9,6 +9,11 @@ struct PageProblem: Equatable {
     var title: String
     var detail: String
     var url: String
+    /// A button that can help more than trying again.
+    enum Fix { case signIn, setUp }
+    var fix: Fix?
+
+    init(title: String, detail: String, url: String, fix: Fix? = nil) { (self.title, self.detail, self.url, self.fix) = (title, detail, url, fix) }
 
     init?(_ e: NSError, url: String) {
         // Stopped by the person, turned into a download, or handed to another app: not failures.
@@ -294,7 +299,12 @@ extension Page: WKNavigationDelegate {
         }
         setRules(for: url.host())
         headed = url
-        decisionHandler(.allow, preferences)
+        guard browser.vpn.wants(url) else { return decisionHandler(.allow, preferences) }
+        Task {
+            let trouble = await browser.vpn.ready(for: url)
+            decisionHandler(trouble == nil ? .allow : .cancel, preferences)
+            if let trouble, headed == url { show(trouble) }
+        }
     }
 
     private func openElsewhere(_ url: URL, tapped: Bool) {
@@ -337,16 +347,21 @@ extension Page: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         fail(error)
-        if let problem, let under = web.backForwardList.currentItem { coversPage = under.url.absoluteString != problem.url }
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { fail(error) }
 
     private func fail(_ error: any Error) {
-        guard let p = PageProblem(error as NSError, url: headed?.absoluteString ?? browser?.state.tabs[id]?.url ?? "") else { return }
+        guard var p = PageProblem(error as NSError, url: headed?.absoluteString ?? browser?.state.tabs[id]?.url ?? "") else { return }
+        if browser?.vpn.offers(for: p.url) == true { p.fix = .setUp }
+        show(p)
+        Log.line("page", "a page didn't load: \((error as NSError).domain) \((error as NSError).code)")
+    }
+
+    private func show(_ p: PageProblem) {
         problem = p
         painted = true
         barHidden = false
-        Log.line("page", "a page didn't load: \((error as NSError).domain) \((error as NSError).code)")
+        if let under = web.backForwardList.currentItem { coversPage = under.url.absoluteString != p.url }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

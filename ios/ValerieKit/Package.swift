@@ -18,8 +18,11 @@ let package = Package(
             .product(name: "Clibsodium", package: "swift-sodium"),
             .product(name: "Yams", package: "Yams"),
         ]),
-        .target(name: "ValerieUI", dependencies: ["ValerieCore"], resources: [.copy("Resources/blocklist.json.zlib")],
-                swiftSettings: [.defaultIsolation(MainActor.self)]),
+        // Made by ios/scripts/build-vpn.sh. If it isn't there, run that once.
+        .binaryTarget(name: "ValerieVPN", path: "Vendor/ValerieVPN.xcframework"),
+        .target(name: "ValerieUI", dependencies: ["ValerieCore", .target(name: "ValerieVPN", condition: .when(platforms: [.iOS]))],
+                resources: [.copy("Resources/blocklist.json.zlib"), .copy("Resources/vpn-licenses.txt")],
+                swiftSettings: [.defaultIsolation(MainActor.self)], linkerSettings: [.linkedLibrary("resolv")]),
         .testTarget(name: "ValerieCoreTests", dependencies: ["ValerieCore"]),
     ]
 )

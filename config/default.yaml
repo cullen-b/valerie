@@ -1403,6 +1403,21 @@ mobile:
       - https://en.wikipedia.org
     buttons: false         # Paste, Scan and Speak buttons under the tiles. true | false (the open search field has its own small ones,
                            # see search.buttons)
+  vpn:                     # VPNs on the phone. For one space only, put `settings: { mobile: { vpn: { shortcut_on: Work VPN On,
+                           # shortcut_off: Work VPN Off } } }` in it under `spaces`
+    shortcut_on: ""        # any VPN app (ZeroTier, WireGuard, NordVPN…): the name of a shortcut in the Shortcuts app, made with its
+                           # "Set VPN" action, that runs when you open a page in the space. "" = none. iOS shows the Shortcuts app
+                           # for a moment. You can also choose these on the phone, in Settings, VPN
+    shortcut_off: ""       # the shortcut that turns it off again when you leave the space. "" = it stays on
+    shortcut_off_after: 2  # seconds in another space before that one runs, 0 to 600, so that a quick look doesn't switch it off
+    tailscale:             # Tailscale inside Valerie, without its app. Sign in once on the phone, in Settings, VPN
+      connect: links       # when it connects. one of: links (as you open a Tailscale address) | open (while Valerie is open) | off
+                           # (only by hand, in Settings)
+      sites: []            # more addresses that go through it, such as those behind a subnet router: [nas.home, "*.corp.example",
+                           # 192.168.1.0/24]. Your tailnet's own names and addresses always do; nothing else does
+      stay_minutes: 10     # minutes without a Tailscale page on screen before it disconnects, 0 to 1440; 0 = it stays connected
+      name: ""             # the phone's name on your tailnet; "" = valerie-iphone or valerie-ipad
+      control_url: ""      # the address of your own control server, such as Headscale; "" = Tailscale's
   bar:                     # the bar with reload, back, the site, save and your tabs
     position: bottom       # where it sits (unfolded_sideways decides for an open iPhone Duo held sideways). one of: bottom | auto (at the bottom, but on an iPhone Duo in the strip at the side with the
                            # clock and camera) | beside (as auto, but next to that strip instead of in it)

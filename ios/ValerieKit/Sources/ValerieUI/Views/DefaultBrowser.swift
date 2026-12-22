@@ -37,7 +37,7 @@ extension Browser {
 
     /// A web address another app hands over: it opens in a new tab.
     func openFromOutside(_ url: URL) {
-        guard ["http", "https"].contains(url.scheme?.lowercased()) else { return }
+        guard !vpn.takes(url), ["http", "https"].contains(url.scheme?.lowercased()) else { return }
         sheet = nil
         commandBar = nil
         go(url.absoluteString, newTab: true)

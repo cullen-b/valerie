@@ -620,7 +620,7 @@ def on_device(device, tests, products, unit=None):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    udid, stop, stub = simulator(device, unit), threading.Event(), None
+    udid, stop, stub, tailnet = simulator(device, unit), threading.Event(), None, None
     hinge = lambda *a: simctl("spawn", udid, HERE / "hinge_helper", *a)
     try:
         stub = subprocess.Popen([sys.executable, str(HERE / "ios/ValerieUITests/github-stub.py"), str(github), str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -636,12 +636,22 @@ def on_device(device, tests, products, unit=None):
         app = next(products.glob("*-iphonesimulator/Valerie.app"))
         simctl("uninstall", udid, "dev.valerie.browser")
         simctl("install", udid, app)
+        if any(t.startswith("VPNTests") for t in tests):
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                tailport = s.getsockname()[1]
+            net = out / "testnet"
+            if sh("sh", BUILT / "src/ios/scripts/build-vpn.sh", "--testnet", net, log=out / "testnet.log", timeout=1200):
+                raise RuntimeError("the test network didn't build: " + (out / "testnet.log").read_text(errors="replace").strip()[-400:])
+            tailnet = subprocess.Popen([net, "-login", "-port", str(tailport)], stdout=subprocess.DEVNULL, stderr=open(out / "testnet.log", "a"))
         # The first start and the first drag after it are slow, so they happen before the tests.
         simctl("launch", udid, "dev.valerie.browser", env={"SIMCTL_CHILD_VALERIE_PROFILE": "warm", "SIMCTL_CHILD_VALERIE_WELCOMED": "1"})
         time.sleep(10)
         simctl("terminate", udid, "dev.valerie.browser")
         threading.Thread(target=helper, args=(udid, display, snap, hinge, stop), daemon=True).start()
         env = {"TEST_RUNNER_SNAP": str(snap), "TEST_RUNNER_SYNC": str(demo), "TEST_RUNNER_DEVICE": device, "TEST_RUNNER_GITHUB": f"http://127.0.0.1:{port}"}
+        if tailnet:
+            env["TEST_RUNNER_TAILNET"] = f"http://127.0.0.1:{tailport}"
 
         def run(some, n):
             if STOPPED.is_set():
@@ -668,6 +678,8 @@ def on_device(device, tests, products, unit=None):
         stop.set()
         if stub:
             stub.kill()
+        if tailnet:
+            tailnet.kill()
         simctl("shutdown", udid)
         say(unit, "switched off")
 
@@ -721,8 +733,10 @@ def worker():
     (BUILT / "src").mkdir(exist_ok=True)
     # By content, so that only changed files get a new time and the build compiles only those.
     subprocess.run(["/usr/bin/rsync", "-a", "-c", "--delete", "--exclude", ".build", f"{HERE}/ios", f"{HERE}/config", f"{HERE}/src", f"{BUILT}/src/"], check=True)
+    if (vpn := BUILT / "src/ios/scripts/build-vpn.sh").exists() and sh("sh", vpn, log=OUT / "vpn.log", timeout=1800):
+        found["build"] = ["ios/scripts/build-vpn.sh failed: " + (OUT / "vpn.log").read_text(errors="replace").strip()[-400:]]
     devices = [d for d in plan if d != "core"]
-    if devices:
+    if devices and not found["build"]:
         began, log = time.time(), OUT / "build.log"
         shutil.rmtree(BUILT / "dd/Build/Products", ignore_errors=True) if not (BUILT / "dd/ok").exists() else None
         (BUILT / "dd/ok").unlink(missing_ok=True)

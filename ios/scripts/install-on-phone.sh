@@ -14,6 +14,7 @@ say() { printf '%s\n' "$1"; }
 fail() { say "$1" >&2; exit 1; }
 
 build() { # extra xcodebuild arguments
+    scripts/build-vpn.sh >"$LOG" 2>&1 || fail "Building ios/vpn failed. The whole log is in $LOG"
     run=$(command -v lowpri || true) # keeps the live trading app first in line, where there is one
     $run xcodebuild -project Valerie.xcodeproj -scheme Valerie -configuration Release -derivedDataPath "$BUILD" \
         -allowProvisioningUpdates "$@" build >"$LOG" 2>&1

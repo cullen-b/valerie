@@ -247,6 +247,7 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["bottom", "top"].contains(&c.mobile.search.field.as_str()) {
                 problems.push(format!("mobile: search.field is {:?}; use bottom or top", c.mobile.search.field));
             }
+            problems.extend(c.mobile.vpn.problems());
             if !["never", "shown", "hidden"].contains(&c.mobile.sidebar.as_str()) {
                 problems.push(format!("mobile: sidebar is {:?}; use never, shown or hidden", c.mobile.sidebar));
             }

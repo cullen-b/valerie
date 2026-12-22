@@ -31,6 +31,9 @@ public enum Routing {
     private static func isIPv4(_ s: some StringProtocol) -> Bool { var a = in_addr(); return inet_pton(AF_INET, String(s), &a) == 1 }
     private static func isIPv6(_ s: some StringProtocol) -> Bool { var a = in6_addr(); return inet_pton(AF_INET6, String(s), &a) == 1 }
 
+    /// An IP address without a port or brackets.
+    public static func isIPAddress(_ host: String) -> Bool { isIPv4(host) || isIPv6(host) }
+
     private static func isIP(_ host: String) -> Bool {
         if isIPv4(host) { return true }
         if host.hasPrefix("["), let end = host.lastIndex(of: "]") {

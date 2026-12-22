@@ -252,6 +252,7 @@ struct ProblemView: View {
     var problem: PageProblem
     var layout: StageLayout
     var retry: () -> Void
+    @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
 
     var body: some View {
@@ -265,6 +266,14 @@ struct ProblemView: View {
                     Text("Try Again").font(.body.weight(.semibold)).foregroundStyle(look.onAccent).padding(.horizontal, 22).frame(minHeight: 46).background(look.tint, in: Capsule())
                 }
                 .buttonStyle(.press).padding(.top, 10)
+                if let fix = problem.fix {
+                    HStack(spacing: 12) {
+                        Button(fix == .signIn ? "Sign In to Tailscale" : "Set Up Tailscale in Valerie") { browser.vpn.signIn() }
+                            .font(.body.weight(.medium)).foregroundStyle(look.accentText).frame(minHeight: 44).buttonStyle(.press)
+                        if browser.vpn.phase == .connecting { ProgressView() }
+                    }
+                    if case .failed(let why) = browser.vpn.phase { Text(verbatim: why).font(.callout).foregroundStyle(look.dim).accessibilityIdentifier("vpn-trouble") }
+                }
             }
             .frame(maxWidth: 420, alignment: .leading).padding(28)
             .frame(maxWidth: .infinity)
