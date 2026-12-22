@@ -176,9 +176,128 @@ mod mac {
     use objc2::runtime::AnyObject;
     use wry::{WebView, WebViewExtMacOS};
 
-    fn ptr(wv: &WebView) -> *mut AnyObject {
-        let v = wv.webview();
-        objc2::rc::Retained::as_ptr(&v) as *mut AnyObject
+    /// A page's WKWebView: a tab's (wry's WebView) or a pop-up window's.
+    pub trait PageView {
+        fn raw(&self) -> *mut AnyObject;
+    }
+
+    impl PageView for WebView {
+        fn raw(&self) -> *mut AnyObject {
+            let v = self.webview();
+            objc2::rc::Retained::as_ptr(&v) as *mut AnyObject
+        }
+    }
+
+    fn ptr(wv: &impl PageView) -> *mut AnyObject {
+        wv.raw()
+    }
+
+    thread_local! {
+        /// Pop-up windows by the id agents use for them. Weak: the window owns its page, and closing it frees both.
+        static POPUPS: std::cell::RefCell<Vec<(u64, objc2::rc::Weak<AnyObject>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// Give a pop-up's page an id, so agents and saved logins can reach it while its window is open.
+    pub fn note_popup(webview: &impl objc2::Message) -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(super::FIRST_POPUP_ID);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let view = unsafe { objc2::rc::Retained::retain(webview as *const _ as *mut AnyObject) };
+        if let Some(view) = view {
+            POPUPS.with_borrow_mut(|p| {
+                p.retain(|(_, v)| v.load().is_some());
+                p.push((id, objc2::rc::Weak::from_retained(&view)));
+            });
+        }
+        id
+    }
+
+    /// The id of the pop-up whose web view is at `address` (wry's "valerie-view"), if it is one.
+    pub fn popup_at(address: usize) -> Option<u64> {
+        POPUPS.with_borrow(|p| p.iter().find(|(_, v)| v.load().is_some_and(|v| objc2::rc::Retained::as_ptr(&v) as usize == address)).map(|(id, _)| *id))
+    }
+
+    /// An open pop-up window's page. Hold it only for the moment: it keeps the page alive.
+    pub struct PopupPage(objc2::rc::Retained<AnyObject>);
+
+    impl PageView for PopupPage {
+        fn raw(&self) -> *mut AnyObject {
+            objc2::rc::Retained::as_ptr(&self.0) as *mut AnyObject
+        }
+    }
+
+    /// The pop-up with this id, while its window is open.
+    pub fn popup(id: u64) -> Option<PopupPage> {
+        let view = POPUPS.with_borrow(|p| p.iter().find(|(n, _)| *n == id).and_then(|(_, v)| v.load()))?;
+        let page = PopupPage(view);
+        (!page.window().is_null()).then_some(page)
+    }
+
+    impl PopupPage {
+        fn window(&self) -> *mut AnyObject {
+            unsafe { msg_send![self.raw(), window] }
+        }
+
+        pub fn url(&self) -> Option<String> {
+            unsafe {
+                let url: *mut AnyObject = msg_send![self.raw(), URL];
+                if url.is_null() {
+                    return None;
+                }
+                let text: *mut objc2_foundation::NSString = msg_send![url, absoluteString];
+                (!text.is_null()).then(|| (*text).to_string())
+            }
+        }
+
+        pub fn title(&self) -> String {
+            unsafe {
+                let title: *mut objc2_foundation::NSString = msg_send![self.raw(), title];
+                if title.is_null() { String::new() } else { (*title).to_string() }
+            }
+        }
+
+        /// Run a script that returns a string. `done` gets "" when the script threw, and None when the page left first.
+        pub fn eval(&self, js: &str, done: impl FnOnce(Option<String>) + 'static) {
+            let done = std::cell::RefCell::new(Some(done));
+            let block = block2::RcBlock::new(move |value: *mut AnyObject, error: *mut AnyObject| {
+                let Some(done) = done.borrow_mut().take() else { return };
+                unsafe {
+                    if !error.is_null() {
+                        let code: isize = msg_send![error, code];
+                        return done((code == 4).then(String::new)); // WKErrorJavaScriptExceptionOccurred
+                    }
+                    let is_text = !value.is_null() && msg_send![value, isKindOfClass: objc2::class!(NSString)];
+                    done(Some(if is_text { (*(value as *mut objc2_foundation::NSString)).to_string() } else { String::new() }))
+                }
+            });
+            let js = objc2_foundation::NSString::from_str(js);
+            unsafe {
+                let _: () = msg_send![self.raw(), evaluateJavaScript: &*js, completionHandler: &*block];
+            }
+        }
+
+        pub fn raise(&self) {
+            let _: () = unsafe { msg_send![self.window(), makeKeyAndOrderFront: std::ptr::null_mut::<AnyObject>()] };
+        }
+
+        pub fn close(&self) {
+            let _: () = unsafe { msg_send![self.window(), close] };
+        }
+
+        pub fn real_click(&self, x: f64, y: f64, right: bool, clicks: isize) -> Result<(), String> {
+            real_click(self, x, y, right, clicks)
+        }
+
+        pub fn snapshot(&self, width: f64, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+            snapshot(self, width, done);
+        }
+
+        pub fn snapshot_full(&self, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+            snapshot_full(self, done);
+        }
+
+        pub fn page_pdf(&self, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+            page_pdf(self, done);
+        }
     }
 
     /// Whether the page is using the camera and the microphone (WKMediaCaptureState: 0 none, 1 active, 2 muted).
@@ -196,7 +315,7 @@ mod mac {
 
     /// A real mouse click at (x, y) in the page's CSS pixels, sent straight to the web view: the page sees it as the
     /// user's own (isTrusted), and the user's own cursor doesn't move. Needs the view to be in a window.
-    pub fn real_click(wv: &WebView, x: f64, y: f64, right: bool, clicks: isize) -> Result<(), String> {
+    pub fn real_click(wv: &impl PageView, x: f64, y: f64, right: bool, clicks: isize) -> Result<(), String> {
         use objc2::class;
         use objc2_foundation::{NSPoint, NSRect};
         let v = ptr(wv);
@@ -612,7 +731,7 @@ mod mac {
         }
     }
 
-    pub fn snapshot(wv: &WebView, width: f64, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+    pub fn snapshot(wv: &impl PageView, width: f64, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
         use objc2::class;
         let v = ptr(wv);
         let done = std::cell::RefCell::new(Some(done));
@@ -646,7 +765,7 @@ mod mac {
 
     /// The whole page, top to bottom, as a PNG: WebKit makes a PDF of all of it, which is drawn at up to 2× (fewer for very
     /// long pages, to stay near 30 million pixels).
-    pub fn snapshot_full(wv: &WebView, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+    pub fn snapshot_full(wv: &impl PageView, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
         use objc2::class;
         use objc2_foundation::{NSRect, NSSize};
         let v = ptr(wv);
@@ -704,7 +823,7 @@ mod mac {
     }
 
     /// The whole page as one long PDF page.
-    pub fn page_pdf(wv: &WebView, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+    pub fn page_pdf(wv: &impl PageView, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
         use objc2::class;
         let v = ptr(wv);
         let done = std::cell::RefCell::new(Some(done));
@@ -4155,7 +4274,33 @@ pub fn local_timestamp() -> String {
 
 /// Make `alert()`, `confirm()` and `prompt()` in web pages show real dialogs (pass any webview Valerie made).
 #[cfg(target_os = "macos")]
-pub use mac::popup_window;
+pub use mac::{note_popup, popup, popup_at, popup_window};
+
+/// Pop-up windows count from here, far above any tab's id, so agents can use either as `tab`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const FIRST_POPUP_ID: u64 = 900_000_001;
+
+/// Windows and Linux: pop-up windows there can't be reached yet.
+#[cfg(not(target_os = "macos"))]
+pub enum PopupPage {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn popup(_id: u64) -> Option<PopupPage> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+impl PopupPage {
+    pub fn url(&self) -> Option<String> { match *self {} }
+    pub fn title(&self) -> String { match *self {} }
+    pub fn eval(&self, _js: &str, _done: impl FnOnce(Option<String>) + 'static) { match *self {} }
+    pub fn raise(&self) { match *self {} }
+    pub fn close(&self) { match *self {} }
+    pub fn real_click(&self, _x: f64, _y: f64, _right: bool, _clicks: isize) -> Result<(), String> { match *self {} }
+    pub fn snapshot(&self, _width: f64, _done: impl FnOnce(Result<Vec<u8>, String>) + 'static) { match *self {} }
+    pub fn snapshot_full(&self, _done: impl FnOnce(Result<Vec<u8>, String>) + 'static) { match *self {} }
+    pub fn page_pdf(&self, _done: impl FnOnce(Result<Vec<u8>, String>) + 'static) { match *self {} }
+}
 
 /// A test copy of Valerie keeps out of the way (`scripts/test-copy.sh`): it never takes focus, and its windows open on
 /// a display other than the main one, if there is one.

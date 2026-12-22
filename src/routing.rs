@@ -159,9 +159,31 @@ pub fn with_account(url: &str, query: &str, account: &str) -> String {
     u.to_string()
 }
 
+/// Whether a new window must stay linked to the page that opened it: a blank one the page fills in itself, or an OAuth,
+/// OpenID or SAML sign-in, which reports back to it.
+pub fn needs_its_opener(url: &str) -> bool {
+    if matches!(url, "" | "about:blank") {
+        return true;
+    }
+    let Ok(u) = url::Url::parse(url) else { return false };
+    let has = |k: &str| u.query_pairs().any(|(n, _)| n.eq_ignore_ascii_case(k));
+    matches!(u.scheme(), "http" | "https") && (has("SAMLRequest") || (has("client_id") && (has("redirect_uri") || has("response_type"))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sign_ins_and_blank_windows_need_their_opener() {
+        for url in ["", "about:blank", "https://github.com/login/oauth/authorize?client_id=a&redirect_uri=b",
+            "https://login.example.com/authorize?response_type=code&client_id=a", "https://idp.example.com/sso?SAMLRequest=x"] {
+            assert!(needs_its_opener(url), "{url}");
+        }
+        for url in ["https://example.com/", "https://example.com/login", "https://example.com/?client_id=a", "about:srcdoc", "mailto:a@b.c?client_id=1&redirect_uri=2"] {
+            assert!(!needs_its_opener(url), "{url}");
+        }
+    }
 
     #[test]
     fn accounts_in_addresses() {

@@ -35,7 +35,12 @@ pub enum Target {
     Little(WindowId, u32),
     Peek,
     Panel(u32),
+    /// A site's pop-up window ("Sign in with Google"), by the id `platform::popup` knows it by.
+    Popup(u64),
 }
+
+/// What a page says about its login boxes. A pop-up's are its own; anything else it says counts as its opener's.
+const PASSWORD_KINDS: &[&str] = &["page_ready", "login_form", "fill", "credential", "save_password", "never_password", "dismiss_password", "otp_field", "fill_code", "forget_password_choice"];
 
 #[derive(Debug, Clone, Copy)]
 pub enum Source {
@@ -67,6 +72,8 @@ pub enum UserEvent {
     NewWindow { target: Target, url: String },
     /// A pop-up the page opened without a click, blocked (links.block_popups).
     PopupBlocked { target: Target, url: String },
+    /// A pop-up window opened from `target`'s page; `id` is what `platform::popup` knows it by.
+    PopupOpened { target: Target, id: u64 },
     ExternalScheme(String),
     /// A tab or one of its frames asked for an address that names an account (`remember_account`), redirects included.
     SiteAccount { target: Target, url: String },
@@ -411,6 +418,8 @@ pub struct App {
     /// The last pop-up blocked in each page (links.block_popups): (address of the page then, pop-up's address, site,
     /// nonce the note must echo back). One note per page, however many pop-ups it tries.
     blocked_popups: HashMap<Target, (String, String, String, String)>,
+    /// Pop-up windows and the page each was opened from (closed ones too, to tell an agent where to carry on).
+    site_popups: std::collections::BTreeMap<u64, Target>,
     /// Chats whose agent is answering right now.
     chat_running: std::collections::HashSet<String>,
     /// When each running chat's agent started (for the Working section's timers).
@@ -1610,6 +1619,29 @@ fn watch_replacement(html: &str) -> String {
 }
 
 /// wry hands back the JS result JSON-encoded; our scripts return JSON strings, so unwrap up to twice.
+/// How long after an agent acts in a page the pop-ups it opens count as asked for (some open after a request).
+const AGENT_CLICK_COUNTS: std::time::Duration = std::time::Duration::from_secs(5);
+
+thread_local! {
+    /// When an agent last acted in each page.
+    static AGENT_ACTED: std::cell::RefCell<HashMap<Target, std::time::Instant>> = Default::default();
+}
+
+fn agent_acted(page: Target) -> bool {
+    AGENT_ACTED.with_borrow(|a| a.get(&page).is_some_and(|at| at.elapsed() < AGENT_CLICK_COUNTS))
+}
+
+/// An agent's script (a function body) wrapped to answer with JSON: ok, error, or pending for a promise.
+fn answering_script(script: &str) -> String {
+    format!(
+        "(function(){{try{{var __v=(function(){{\n{script}\n}})();\
+         if(__v&&typeof __v.then==='function'){{var __id='r'+Math.random().toString(36).slice(2);window.__vres=window.__vres||{{}};\
+         __v.then(function(x){{window.__vres[__id]={{ok:x===undefined?null:x}}}},function(e){{window.__vres[__id]={{error:String(e&&e.message||e)}}}});\
+         return JSON.stringify({{pending:__id}})}}\
+         return JSON.stringify({{ok:__v===undefined?null:__v}})}}catch(e){{return JSON.stringify({{error:String(e&&e.message||e)}})}}}})()"
+    )
+}
+
 fn decode_js(s: &str) -> Value {
     match serde_json::from_str::<Value>(s) {
         Ok(Value::String(inner)) => serde_json::from_str(&inner).unwrap_or(Value::String(inner)),
@@ -1847,6 +1879,7 @@ impl App {
             known_plugins: Default::default(),
             cookie_offer: None,
             blocked_popups: Default::default(),
+            site_popups: Default::default(),
             chat_running: Default::default(),
             chat_started: HashMap::new(),
             chat_asks: HashMap::new(),
@@ -2174,7 +2207,7 @@ impl App {
         match target {
             Target::Tab(id) => self.state.space_of(id),
             Target::Little(id, _) => self.littles.get(&id).map(|l| l.space),
-            Target::Peek | Target::Panel(_) => None,
+            Target::Peek | Target::Panel(_) | Target::Popup(_) => None,
         }
         .unwrap_or(self.state.active_space)
     }
@@ -2391,6 +2424,7 @@ impl App {
         let ipc_proxy = std::sync::Mutex::new(self.proxy.clone());
         let (page_key, page_theme) = (self.page_key.clone(), self.page_theme.clone());
         let popup_windows = self.config.links.popups == "window";
+        let sign_in_windows = self.config.links.sign_in_windows;
         let account_sites = self.account_sites().to_vec();
         let popup_floating = self.config.links.popup_look == "floating";
         let blocked_proxy = self.proxy.clone();
@@ -2423,7 +2457,12 @@ impl App {
             .with_accept_first_mouse(true)
             .with_initialization_script_for_main_only(if self.offer_passkeys() { String::new() } else { ui("hide-passkeys.js") }, false)
             .with_initialization_script(self.content_script(target))
-            .with_ipc_handler(move |r| send(&p1, UserEvent::Ipc { from: Source::Page(target), msg: r.into_body() }))
+            .with_ipc_handler(move |r| {
+                // A pop-up this page opened shares its handler.
+                #[cfg(target_os = "macos")]
+                let target = r.headers().get("valerie-view").and_then(|v| v.to_str().ok()?.parse().ok()).and_then(platform::popup_at).map_or(target, Target::Popup);
+                send(&p1, UserEvent::Ipc { from: Source::Page(target), msg: r.into_body() })
+            })
             .with_on_page_load_handler(move |ev, url| {
                 if let Ok(mut c) = current.lock() {
                     c.clone_from(&url);
@@ -2435,7 +2474,9 @@ impl App {
                 // Sign-in popups ("Sign in with Google") ask for a size and need to stay linked to the page that
                 // opened them, so they get a real small window; everything else opens as a tab.
                 let site = site_of_page(&current2, &sites);
-                if !features.user_initiated && site.block_popups.unwrap_or_else(|| BLOCK_POPUPS.load(std::sync::atomic::Ordering::Relaxed)) {
+                // What an agent does in a page counts as a click too, even when it's done by script.
+                let clicked = features.user_initiated || agent_acted(target);
+                if !clicked && site.block_popups.unwrap_or_else(|| BLOCK_POPUPS.load(std::sync::atomic::Ordering::Relaxed)) {
                     send(&blocked_proxy, UserEvent::PopupBlocked { target, url });
                     return NewWindowResponse::Deny;
                 }
@@ -2444,11 +2485,16 @@ impl App {
                     Some("window") => true,
                     _ => popup_windows,
                 };
-                if let Some(size) = features.size.filter(|_| windows) {
+                // Some sign-ins ask for no size, or open a blank window and fill it in later. In a tab they'd lose the page
+                // they report back to.
+                let size = features.size.or_else(|| (sign_in_windows && routing::needs_its_opener(&url)).then(|| wry::dpi::LogicalSize::new(500.0, 650.0)));
+                if let Some(size) = size.filter(|_| windows) {
                     let host = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
                     crate::log::line("page", format!("opened a pop-up window for {host}"));
                     #[cfg(target_os = "macos")]
                     if let Some(webview) = platform::popup_window(&*features.opener.webview, &*features.opener.target_configuration, (size.width, size.height), features.position.filter(|_| platform::test_windows().is_none()).map(|p| (p.x, p.y)), popup_floating) {
+                        let opener = platform::popup_at(objc2::rc::Retained::as_ptr(&features.opener.webview) as *const () as usize).map_or(target, Target::Popup);
+                        send(&blocked_proxy, UserEvent::PopupOpened { target: opener, id: platform::note_popup(&*webview) });
                         return NewWindowResponse::Create { webview };
                     }
                     #[cfg(target_os = "windows")]
@@ -4933,7 +4979,12 @@ impl App {
             let _ = reply.send(Err("asking the user is off (the mcp.ask_user setting)".into()));
             return;
         }
-        let Some(t) = self.target_tab(args["tab"].as_u64()).filter(|t| self.state.tabs.contains_key(t)) else {
+        // Asked about a pop-up: the note goes on the tab that opened it, and the pop-up comes to the front.
+        let asked = args["tab"].as_u64().map(|t| match self.opener(Target::Popup(t)) {
+            Target::Tab(opener) => opener,
+            _ => t,
+        });
+        let Some(t) = self.target_tab(asked).filter(|t| self.state.tabs.contains_key(t)) else {
             let _ = reply.send(Err("no tab (give the tab you need help with, or a url to open for the user)".into()));
             return;
         };
@@ -4974,6 +5025,9 @@ impl App {
         self.show_main();
         self.render();
         self.show_help_bar(t);
+        for p in self.site_popups.keys().filter(|id| self.opener(Target::Popup(**id)) == Target::Tab(t)).filter_map(|id| platform::popup(*id)) {
+            p.raise();
+        }
         if !self.window_focused {
             crate::log::event("mcp", format!("notified the user that {who} needs them"));
             self.notify_valerie(&format!("{who} needs you"), &note, None);
@@ -6277,6 +6331,7 @@ impl App {
             UserEvent::Title { target, title } => UserEvent::Title { target: t(target), title },
             UserEvent::NewWindow { target, url } => UserEvent::NewWindow { target: t(target), url },
             UserEvent::PopupBlocked { target, url } => UserEvent::PopupBlocked { target: t(target), url },
+            UserEvent::PopupOpened { target, id } => UserEvent::PopupOpened { target: t(target), id },
             UserEvent::SiteAccount { target, url } => UserEvent::SiteAccount { target: t(target), url },
             UserEvent::MarkdownChanged(target) => UserEvent::MarkdownChanged(t(target)),
             UserEvent::MarkdownSave { target, file, text } => UserEvent::MarkdownSave { target: t(target), file, text },
@@ -6928,7 +6983,7 @@ impl App {
                 }
                 self.render_little(id);
             }
-            Target::Peek | Target::Panel(_) => {}
+            Target::Peek | Target::Panel(_) | Target::Popup(_) => {}
         }
     }
 
@@ -7169,11 +7224,32 @@ impl App {
     }
 
     fn is_private(&self, target: Target) -> bool {
-        matches!(target, Target::Little(id, _) if self.littles.get(&id).is_some_and(|l| l.private))
+        matches!(self.opener(target), Target::Little(id, _) if self.littles.get(&id).is_some_and(|l| l.private))
+    }
+
+    /// The page a pop-up was opened from (through any pop-ups in between); any other page is its own.
+    fn opener(&self, target: Target) -> Target {
+        match target {
+            // A pop-up's opener is always older, so this ends.
+            Target::Popup(id) => self.site_popups.get(&id).map_or(target, |t| self.opener(self.adopted_target(*t))),
+            t => t,
+        }
+    }
+
+    /// Run a script in a page, a pop-up window's included.
+    fn run_in(&self, target: Target, js: &str) {
+        if let Target::Popup(id) = target {
+            if let Some(p) = platform::popup(id) {
+                p.eval(js, |_| {});
+            }
+        } else if let Some(v) = self.view_for(target) {
+            let _ = v.evaluate_script(js);
+        }
     }
 
     fn view_for(&self, target: Target) -> Option<&WebView> {
         match target {
+            Target::Popup(_) => None,
             Target::Tab(id) => self.views.get(&id),
             Target::Little(id, n) => self.littles.get(&id).and_then(|l| l.view_of(n)),
             Target::Peek => self.peek.as_ref().map(|p| &p.view),
@@ -7182,10 +7258,10 @@ impl App {
     }
 
     fn profile_for_target(&self, target: Target) -> String {
-        let space = match target {
+        let space = match self.opener(target) {
             Target::Tab(id) => self.state.space_of(id).unwrap_or(self.state.active_space),
             Target::Little(id, _) => self.littles.get(&id).map(|l| l.space).unwrap_or(self.state.active_space),
-            Target::Peek | Target::Panel(_) => self.state.active_space,
+            Target::Peek | Target::Panel(_) | Target::Popup(_) => self.state.active_space,
         };
         self.profile_for(space)
     }
@@ -7214,7 +7290,11 @@ impl App {
 
     /// The page's real origin, read from the webview rather than trusting the page.
     fn origin_of_target(&self, target: Target) -> Option<String> {
-        self.view_for(target).and_then(platform::page_url).and_then(|u| passwords::origin_of(&u))
+        let url = match target {
+            Target::Popup(id) => platform::popup(id).and_then(|p| p.url()),
+            t => self.view_for(t).and_then(platform::page_url),
+        };
+        url.and_then(|u| passwords::origin_of(&u))
     }
 
     fn offer_pending_save(&self) {
@@ -7226,9 +7306,7 @@ impl App {
         let vaults = self.vaults_for_target(p.target);
         let update = passwords::list(&vaults).iter().any(|e| e.origin == p.origin && e.username == p.username);
         let args = json!([host, p.username, p.nonce, vaults, update]);
-        if let Some(v) = self.view_for(p.target) {
-            let _ = v.evaluate_script(&format!("window.__valerie && __valerie.offerSave(...{args})"));
-        }
+        self.run_in(p.target, &format!("window.__valerie && __valerie.offerSave(...{args})"));
     }
 
     fn handle_password_ipc(&mut self, target: Target, kind: &str, m: &Value) {
@@ -7271,9 +7349,7 @@ impl App {
                     .enumerate()
                     .map(|(i, e)| json!({ "username": e.username, "vault": e.vault, "other": i >= mine }))
                     .collect::<Vec<_>>());
-                if let Some(v) = self.view_for(target) {
-                    let _ = v.evaluate_script(&format!("window.__valerie && __valerie.accounts({list}, {}, {}, {})", json!(nonce), json!(auto), self.config.passwords.remember_choice && !self.is_private(target)));
-                }
+                self.run_in(target, &format!("window.__valerie && __valerie.accounts({list}, {}, {}, {})", json!(nonce), json!(auto), self.config.passwords.remember_choice && !self.is_private(target)));
                 self.fill_offers.insert(target, (nonce, entries));
             }
             "forget_password_choice" => {
@@ -7325,9 +7401,7 @@ impl App {
                 }
                 let nonce = crate::mcp::random_hex();
                 let list = json!(entries.iter().map(|e| json!({ "username": e.username, "vault": e.vault })).collect::<Vec<_>>());
-                if let Some(v) = self.view_for(target) {
-                    let _ = v.evaluate_script(&format!("window.__valerie && __valerie.codes({list}, {})", json!(nonce)));
-                }
+                self.run_in(target, &format!("window.__valerie && __valerie.codes({list}, {})", json!(nonce)));
                 self.code_offers.insert(target, (nonce, entries));
             }
             "fill_code" if self.config.passwords.one_time_codes => {
@@ -7427,9 +7501,7 @@ impl App {
         }
         match read {
             Ok(Some(pw)) => {
-                if let Some(v) = self.view_for(target) {
-                    let _ = v.evaluate_script(&format!("window.__valerie && __valerie.fill({}, {})", json!(username), json!(pw)));
-                }
+                self.run_in(target, &format!("window.__valerie && __valerie.fill({}, {})", json!(username), json!(pw)));
             }
             Ok(None) => self.toast("That password is no longer saved"),
             Err(err) => self.toast(&format!("Couldn't use saved passwords: {err}")),
@@ -7442,9 +7514,7 @@ impl App {
         }
         match read {
             Ok(Some(code)) if code.len() <= 8 && code.bytes().all(|b| b.is_ascii_digit()) => {
-                if let Some(v) = self.view_for(target) {
-                    let _ = v.evaluate_script(&format!("window.__valerie && __valerie.fillCode({})", json!(code)));
-                }
+                self.run_in(target, &format!("window.__valerie && __valerie.fillCode({})", json!(code)));
             }
             Ok(_) => self.toast("That login's one-time code key is no longer saved"),
             Err(err) => self.toast(&format!("Couldn't use saved passwords: {err}")),
@@ -10257,6 +10327,11 @@ impl App {
         }
         let Ok(m) = serde_json::from_str::<Value>(&msg) else { return };
         let kind = m["t"].as_str().unwrap_or("");
+        let from = match from {
+            // "meta" (icon, title, address) describes the pop-up, so it must not rename the tab behind it.
+            Source::Page(t @ Target::Popup(_)) if kind != "meta" && !PASSWORD_KINDS.contains(&kind) => Source::Page(self.opener(t)),
+            f => f,
+        };
         if let Source::FloatBar = from {
             match kind {
                 "ready" => {
@@ -10486,7 +10561,7 @@ impl App {
                 match from {
                     Source::Page(_) if !cmd.page_safe() => return,
                     Source::Page(Target::Little(id, _)) | Source::LittleBar(id) => self.focused_little = Some(id),
-                    Source::Page(Target::Peek | Target::Panel(_)) => self.focused_little = None,
+                    Source::Page(Target::Peek | Target::Panel(_) | Target::Popup(_)) => self.focused_little = None,
                     Source::Page(Target::Tab(id)) => {
                         self.focused_little = None;
                         // A key pressed in a split pane acts on that pane.
@@ -10567,7 +10642,7 @@ impl App {
                     self.after_load(target, &u, true);
                 }
             }
-            (Source::Page(target), k @ ("page_ready" | "login_form" | "fill" | "credential" | "save_password" | "never_password" | "dismiss_password" | "otp_field" | "fill_code" | "forget_password_choice")) => {
+            (Source::Page(target), k) if PASSWORD_KINDS.contains(&k) => {
                 let k = k.to_string();
                 self.handle_password_ipc(target, &k, &m);
             }
@@ -11025,7 +11100,7 @@ impl App {
                 let space = match target {
                     Target::Tab(id) => self.state.space_of(id),
                     Target::Little(id, _) => self.littles.get(&id).map(|l| l.space),
-                    Target::Peek | Target::Panel(_) => None,
+                    Target::Peek | Target::Panel(_) | Target::Popup(_) => None,
                 }
                 .unwrap_or(self.state.active_space);
                 self.open_link_as(&url, mode, space, target, elwt);
@@ -11131,7 +11206,7 @@ impl App {
                     }
                     self.render_little(id);
                 }
-                Target::Panel(_) => {}
+                Target::Panel(_) | Target::Popup(_) => {}
                 Target::Peek => {
                     if let Some(p) = self.peek.as_mut() {
                         p.url = url.clone();
@@ -11156,7 +11231,7 @@ impl App {
                     }
                     self.render_little(id);
                 }
-                Target::Peek | Target::Panel(_) => {}
+                Target::Peek | Target::Panel(_) | Target::Popup(_) => {}
             },
             UserEvent::NewWindow { target: Target::Tab(from), url } if self.state.web_tabs.contains(&from) && !self.helping.contains_key(&from) => {
                 // A hidden tab's pop-ups stay hidden: the agent's opens beside it, a page being read has none.
@@ -11168,13 +11243,16 @@ impl App {
                 }
             }
             UserEvent::PopupBlocked { target, url } => self.popup_blocked(target, url),
+            UserEvent::PopupOpened { target, id } => {
+                self.site_popups.insert(id, target);
+            }
             UserEvent::NewWindow { target, url } if self.is_private(target) => self.dispatch(Command::NewPrivateWindow { url: Some(url) }, elwt),
             UserEvent::NewWindow { target, url } => {
                 let url = self.clean(&url);
                 let space = match target {
                     Target::Tab(id) => self.state.space_of(id),
                     Target::Little(id, _) => self.littles.get(&id).map(|l| l.space),
-                    Target::Peek | Target::Panel(_) => None,
+                    Target::Peek | Target::Panel(_) | Target::Popup(_) => None,
                 };
                 self.close_peek();
                 match (space, target) {
@@ -12028,6 +12106,72 @@ impl App {
         }
     }
 
+    /// The tab a pop-up window was opened from, or the pop-up if that's still open, by the id agents use.
+    fn popup_opener_tab(&self, id: u64) -> Option<TabId> {
+        match self.site_popups.get(&id) {
+            Some(Target::Popup(p)) if platform::popup(*p).is_some() => Some(*p),
+            _ => match self.opener(Target::Popup(id)) {
+                Target::Tab(t) => Some(t),
+                _ => None,
+            },
+        }
+    }
+
+    /// What an agent asked of a pop-up window: the same page tools as in a tab.
+    fn popup_op(&self, id: u64, op: &str, args: &Value, reply: std::sync::mpsc::Sender<Result<Value, String>>) {
+        if !self.config.mcp.popup_windows {
+            let _ = reply.send(Err("agents may not use pop-up windows (the mcp.popup_windows setting); ask_user hands it to the user".into()));
+            return;
+        }
+        let Some(p) = platform::popup(id) else {
+            let _ = reply.send(match (op, self.popup_opener_tab(id)) {
+                ("close_tab", _) => Ok(json!("already closed")),
+                (_, Some(t)) => Err(format!("that pop-up window has closed, as sign-in pop-ups do when they finish; carry on in tab {t}, which opened it")),
+                _ => Err("that pop-up window has closed, as sign-in pop-ups do when they finish; carry on in the page that opened it".into()),
+            });
+            return;
+        };
+        let r = match op {
+            "ensure_loaded" => Ok(json!({ "tab": id })),
+            "tab_url" => Ok(json!(p.url())),
+            "activate_tab" => {
+                p.raise();
+                Ok(json!("ok"))
+            }
+            "close_tab" => {
+                p.close();
+                Ok(json!("ok"))
+            }
+            "real_click" => p.real_click(args["x"].as_f64().unwrap_or(0.0), args["y"].as_f64().unwrap_or(0.0),
+                args["right"].as_bool() == Some(true), args["clicks"].as_i64().unwrap_or(1) as isize).map(|()| json!(true)),
+            "eval" => {
+                return p.eval(&answering_script(args["script"].as_str().unwrap_or("")), move |s| {
+                    // No answer drops `reply`, which tells the agent the page left.
+                    if let Some(s) = s {
+                        let _ = reply.send(Ok(decode_js(&s)));
+                    }
+                });
+            }
+            "screenshot" => {
+                let send_png = move |r: Result<Vec<u8>, String>| {
+                    let _ = reply.send(r.map(|png| json!({ "__image_png": crate::mcp::base64(&png) })));
+                };
+                return if args["full_page"].as_bool() == Some(true) {
+                    p.snapshot_full(send_png)
+                } else {
+                    p.snapshot(args["width"].as_f64().unwrap_or(1024.0).clamp(200.0, 2400.0), send_png)
+                };
+            }
+            "page_pdf" => {
+                return p.page_pdf(move |r| {
+                    let _ = reply.send(r.map(|pdf| json!({ "__pdf": crate::mcp::base64(&pdf) })));
+                });
+            }
+            _ => Err("that doesn't work in a pop-up window; the tools that read a page, click, type and take pictures do".into()),
+        };
+        let _ = reply.send(r);
+    }
+
     fn handle_mcp(&mut self, req: McpRequest, elwt: &EventLoopWindowTarget<UserEvent>) {
         let McpRequest { op, args, reply } = req;
         let tab_arg = args.get("tab").and_then(|t| t.as_u64());
@@ -12039,6 +12183,20 @@ impl App {
         }
         if op == "check_panel" {
             return self.check_panel(&args, reply);
+        }
+        if op == "agent_acts" {
+            if let Some(t) = self.target_tab(tab_arg) {
+                let page = if self.site_popups.contains_key(&t) { self.opener(Target::Popup(t)) } else { Target::Tab(t) };
+                AGENT_ACTED.with_borrow_mut(|a| {
+                    a.retain(|_, at| at.elapsed() < AGENT_CLICK_COUNTS);
+                    a.insert(page, std::time::Instant::now());
+                });
+            }
+            let _ = reply.send(Ok(json!("ok")));
+            return;
+        }
+        if let Some(id) = tab_arg.filter(|t| self.site_popups.contains_key(t)) {
+            return self.popup_op(id, &op, &args, reply);
         }
         if let Some(a) = tab_arg.and_then(|t| self.agent_tabs.get_mut(&t)) {
             a.used = std::time::Instant::now();
@@ -12087,6 +12245,12 @@ impl App {
                         if let (Some(t), false) = (self.state.tabs.get(id), self.helping.contains_key(id)) {
                             out.push(json!({ "tab": t.id, "title": t.display_title(), "url": t.url, "section": "hidden",
                                 "opened_from": a.from, "idle_minutes": a.used.elapsed().as_secs() / 60 }));
+                        }
+                    }
+                    for id in self.site_popups.keys().filter(|_| self.config.mcp.popup_windows) {
+                        if let Some(p) = platform::popup(*id) {
+                            out.push(json!({ "tab": id, "title": p.title(), "url": p.url().unwrap_or_default(), "section": "popup",
+                                "opened_from": self.popup_opener_tab(*id) }));
                         }
                     }
                 }
@@ -12282,13 +12446,7 @@ impl App {
                     return;
                 };
                 let script = args["script"].as_str().unwrap_or("");
-                let js = format!(
-                    "(function(){{try{{var __v=(function(){{\n{script}\n}})();\
-                     if(__v&&typeof __v.then==='function'){{var __id='r'+Math.random().toString(36).slice(2);window.__vres=window.__vres||{{}};\
-                     __v.then(function(x){{window.__vres[__id]={{ok:x===undefined?null:x}}}},function(e){{window.__vres[__id]={{error:String(e&&e.message||e)}}}});\
-                     return JSON.stringify({{pending:__id}})}}\
-                     return JSON.stringify({{ok:__v===undefined?null:__v}})}}catch(e){{return JSON.stringify({{error:String(e&&e.message||e)}})}}}})()"
-                );
+                let js = answering_script(script);
                 let r = reply.clone();
                 if let Err(e) = v.evaluate_script_with_callback(&js, move |s| {
                     let _ = r.send(Ok(decode_js(&s)));
@@ -16259,7 +16417,8 @@ impl App {
         let chat = args["chat"].as_str().and_then(|id| self.chats.iter().find(|c| c.id == id)).map(|c| c.title.clone()).unwrap_or_else(|| "An agent".into());
         let tool = args["tool"].as_str().unwrap_or("act");
         let a = &args["args"];
-        let tab_site = |a: &Value| a["tab"].as_u64().and_then(|t| self.state.tabs.get(&t)).and_then(|t| site_of(&t.url)).unwrap_or_else(|| "the page".into());
+        let tab_site = |a: &Value| a["tab"].as_u64().and_then(|t| self.state.tabs.get(&t).map(|t| t.url.clone()).or_else(|| platform::popup(t)?.url()))
+            .and_then(|u| site_of(&u)).unwrap_or_else(|| "the page".into());
         let s = |k: &str| a[k].as_str().unwrap_or("").chars().take(120).collect::<String>();
         let what = match tool {
             "open_tab" | "open_link" => format!("open {}", s("url")),

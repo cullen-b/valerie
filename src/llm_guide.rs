@@ -651,6 +651,8 @@ pages. `web_search` takes `queries` (several searches at once), `sites`, `exclud
 as you go), `links`, `images` and `offset` (carry on a long page from its `next_offset`); `screenshot` with a `url`
 pictures any address in one call. Over MCP these answers come as Markdown; `valerie call` prints JSON. Agents can work in hidden tabs of their own
 (`open_tab` with `hidden: true`; `mcp.hidden_tabs_close_after` minutes unused closes one, `mcp.hidden_tabs_max` caps them),
+use the small windows sites open, such as "Sign in with Google" (tabs with section `popup` in `list_tabs`; off with
+`mcp.popup_windows: false`),
 hand the user a page for anything only a person can do, such as making an account, signing in, paying, creating an API key
 or picking an option (`ask_user` with a `url` or `tab`, a note, and a Done button or `choices`; off with
 `mcp.ask_user: false`), and read

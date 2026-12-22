@@ -510,6 +510,9 @@ pub struct LinksConfig {
     pub show_url_on_hover: bool,
     pub popups: String,
     pub popup_look: String,
+    /// Sign-in and blank pop-ups that ask for no size open as linked windows too.
+    #[serde(default = "yes")]
+    pub sign_in_windows: bool,
     pub block_popups: bool,
     pub app_schemes: Vec<String>,
     pub open_below_current_tab: bool,
@@ -1372,6 +1375,9 @@ pub struct McpConfig {
     /// Minutes before an unused hidden agent tab closes (0 = never).
     pub hidden_tabs_close_after: u64,
     pub hidden_tabs_max: usize,
+    /// Agents can see and use the small windows sites open ("Sign in with Google").
+    #[serde(default = "yes")]
+    pub popup_windows: bool,
     pub ask_user: bool,
     /// "when_asked" | "always" | "never" (true and false from older settings files mean always and never).
     #[serde(deserialize_with = "network_log_mode")]

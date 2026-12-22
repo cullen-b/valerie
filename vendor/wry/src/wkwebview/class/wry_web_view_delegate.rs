@@ -57,7 +57,12 @@ define_class!(
             CStr::from_ptr(url_utf8).to_str(),
             CStr::from_ptr(js_utf8).to_str(),
           ) {
-            if let Ok(r) = Request::builder().uri(url).body(js.to_string()) {
+            // Valerie: a pop-up shares its opener's handler, so say which web view sent this.
+            let mut builder = Request::builder().uri(url);
+            if let Some(view) = msg.webView() {
+              builder = builder.header("valerie-view", Retained::as_ptr(&view) as usize);
+            }
+            if let Ok(r) = builder.body(js.to_string()) {
               ipc_handler(r);
             } else {
               #[cfg(feature = "tracing")]

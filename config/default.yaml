@@ -716,6 +716,8 @@ links:
   show_url_on_hover: true  # show where a link goes in the bottom corner while you hover it
   popups: window           # pop-up windows a site opens at a set size, like "Sign in with Google". one of:
                            # window (a small window that stays linked to the page, so sign-ins work) | tab
+  sign_in_windows: true    # with popups: window, a sign-in pop-up that asks for no size (or a blank one that the site fills
+                           # in) gets a small window too, so the page can finish signing you in. true | false (a tab)
   popup_look: floating     # how those pop-up windows look (Mac and Windows; Linux opens them as tabs). one of: floating
                            # (no title bar, the page on a pane; the window buttons slide in when the pointer is at its top
                            # edge, and dragging there moves it) | classic (a plain window)
@@ -1132,6 +1134,8 @@ mcp:
   hidden_tabs_close_after: 30 # agents can open tabs only they see (open_tab with hidden: true); close one unused this
                            # many minutes (0 = only when the agent closes it or Valerie quits)
   hidden_tabs_max: 10      # most hidden tabs agents keep at once; opening one more closes the one unused longest
+  popup_windows: true      # let agents see and use the small windows sites open ("Sign in with Google"), so they can
+                           # finish signing in with your accounts: true | false (only you can use them)
   ask_user: true           # let agents hand you a page for what only you can do (make an account, sign in, a CAPTCHA,
                            # pay, pick an option): it opens in your sidebar with their note and a Done button or their
                            # choices. true | false
