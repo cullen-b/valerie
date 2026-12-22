@@ -15,9 +15,23 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     public var sidebar: [String: Bool] = [:]
     /// How much of the width the first of two pages side by side gets.
     public var splitShare = 0.5
+    /// How many times you've opened the app.
+    public var opens = 0
+    /// Whether you were asked to make Valerie your default browser while setting up, and again later.
+    public var askedDefaultAtSetup = false
+    public var askedDefaultLater = false
 
-    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, lastSync, welcomed, sidebar, splitShare }
+    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater }
     public init() {}
+
+    /// The time you open the app on which you're asked once more.
+    public static let askDefaultAgainOn = 8
+
+    /// Counts one more time you opened the app.
+    public mutating func opened() { opens += 1 }
+
+    /// Whether now is the one later time to ask about the default browser.
+    public var asksDefaultLater: Bool { welcomed && !askedDefaultLater && opens >= Self.askDefaultAgainOn }
 }
 
 /// Reads at launch, writes on a background queue. Each file is replaced whole, so a crash never leaves half a file.

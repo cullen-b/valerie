@@ -55,6 +55,8 @@ struct SettingsView: View {
 
                 Section { NavigationLink("Downloads") { DownloadsView() } }.listRowBackground(look.tile)
 
+                if Browser.canBeDefault { DefaultBrowserRow().listRowBackground(look.tile) }
+
                 Section {
                     Button("Take the Tour") {
                         dismiss()

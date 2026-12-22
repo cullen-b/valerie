@@ -1494,6 +1494,8 @@ mobile:
     keyboard_on_open: false # have the keyboard up as soon as Valerie opens to the Mobile space's start page. true | false (false
                            # leaves room for its tiles; one tap on the field brings the keyboard)
   tour: true               # a short tour of the app after the first setup; Settings on the phone can always show it again. true | false
+  ask_default_browser: true # ask whether Valerie should be the phone's default browser: once while setting up, and again the 8th time
+                           # you open it. true | false (false never asks; Settings on the phone can always make it the default)
 
 # Your own themes, used by name in `spaces` (same shape as the inline theme above).
 themes: {}

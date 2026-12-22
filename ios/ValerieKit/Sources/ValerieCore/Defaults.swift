@@ -158,6 +158,7 @@ enum Defaults {
         buttons: true
         keyboard_on_open: false
       tour: true
+      ask_default_browser: true
     themes: {}
     keybindings:
       "CmdOrCtrl+D": open_command_bar

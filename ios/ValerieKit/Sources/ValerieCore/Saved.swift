@@ -141,5 +141,8 @@ extension DeviceSettings {
         welcomed = try c.get(.welcomed, welcomed)
         sidebar = try c.get(.sidebar, sidebar)
         splitShare = try c.get(.splitShare, splitShare)
+        opens = try c.get(.opens, opens)
+        askedDefaultAtSetup = try c.get(.askedDefaultAtSetup, askedDefaultAtSetup)
+        askedDefaultLater = try c.get(.askedDefaultLater, askedDefaultLater)
     }
 }

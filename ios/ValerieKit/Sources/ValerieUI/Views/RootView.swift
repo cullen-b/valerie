@@ -41,6 +41,7 @@ public struct RootView: View {
                 case .sync: SyncSetup()
                 case .scanner: CodeScanner()
                 case .voice: VoiceSearch()
+                case .defaultBrowser: DefaultBrowserSheet()
                 }
             }
             .environment(browser).environment(\.look, look).tint(look.accentText)
@@ -50,8 +51,14 @@ public struct RootView: View {
         .alert("Rename", isPresented: Binding(get: { browser.renaming != nil }, set: { if !$0 { browser.renaming = nil } }), presenting: browser.renaming) { id in
             RenameFields(browser: browser, id: id)
         }
-        .onChange(of: phase) { _, now in if now == .active { browser.becameActive() } }
-        .onAppear { LaunchClock.firstFrame() }
+        .onChange(of: phase) { _, now in
+            if now == .active { browser.becameActive() } else if now == .background { browser.away = true }
+        }
+        .onOpenURL { browser.openFromOutside($0) }
+        .onAppear {
+            LaunchClock.firstFrame()
+            browser.cameOnScreen()
+        }
     }
 }
 

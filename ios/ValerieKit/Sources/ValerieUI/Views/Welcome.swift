@@ -2,9 +2,9 @@
 import SwiftUI
 import ValerieCore
 
-/// First launch: choose a way to sync or none, and you're in. Then the tour.
+/// First launch: choose a way to sync or none, say whether Valerie is your default browser, and you're in. Then the tour.
 struct Welcome: View {
-    private enum Step: Equatable { case choose, sync(SyncRoute), ready }
+    private enum Step: Equatable { case choose, sync(SyncRoute), ready, defaultBrowser }
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @State private var step = Step.choose
@@ -20,6 +20,7 @@ struct Welcome: View {
                         case .choose: choose
                         case .sync(let route): sync(route)
                         case .ready: ready
+                        case .defaultBrowser: DefaultBrowserAsk { done() }
                         }
                     }
                     .frame(maxWidth: 460).padding(.horizontal, 26).padding(.top, 20).padding(.bottom, 18)
@@ -27,7 +28,7 @@ struct Welcome: View {
                 }
                 .scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
             }
-            .id(step == .choose ? 0 : step == .ready ? 2 : 1)
+            .id(step == .choose ? 0 : step == .ready ? 2 : step == .defaultBrowser ? 3 : 1)
             .transition(.opacity)
         }
         .foregroundStyle(look.text)
@@ -68,7 +69,13 @@ struct Welcome: View {
         WideButton("Start Browsing", prominent: true) { finish() }
     }
 
+    /// Asks about the default browser first, once, where it can be.
     private func finish() {
+        if browser.asksDefaultAtSetup { step = .defaultBrowser } else { done() }
+    }
+
+    private func done() {
+        if step == .defaultBrowser { browser.device.askedDefaultAtSetup = true }
         withAnimation(Motion.move) { browser.device.welcomed = true }
         if browser.config.mobile.tour { browser.startTour() }
     }

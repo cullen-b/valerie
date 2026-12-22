@@ -166,6 +166,8 @@ public struct MobileConfig: Sendable, Equatable {
     /// On an open iPhone Duo.
     public var clockInSidebar = true
     public var tour = true
+    /// Ask once while setting up, and once more later, whether Valerie should be the default browser.
+    public var askDefaultBrowser = true
 }
 
 /// Valerie's settings as the phone uses them: the shared defaults with the synced config.yaml on top.
@@ -314,6 +316,7 @@ public struct AppConfig: Sendable, Equatable {
         m.sidebarCornerRadius = min(60, max(0, pick(["mobile", "sidebar_corner_radius"], \.double) ?? m.sidebarCornerRadius))
         m.clockInSidebar = pick(["mobile", "clock_in_sidebar"], \.bool) ?? m.clockInSidebar
         m.tour = pick(["mobile", "tour"], \.bool) ?? m.tour
+        m.askDefaultBrowser = pick(["mobile", "ask_default_browser"], \.bool) ?? m.askDefaultBrowser
         mobile = m
     }
 

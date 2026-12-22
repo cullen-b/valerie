@@ -62,4 +62,21 @@ struct FirstRunTests {
         #expect(area.contains(rect(CGRect(x: 0, y: 100, width: 390, height: 744), area)))
         #expect(rect(nil, area).maxY == area.maxY)
     }
+
+    @Test func defaultBrowserIsAskedAgainOnTheEighthOpen() throws {
+        var d = DeviceSettings()
+        d.welcomed = true
+        for _ in 1..<DeviceSettings.askDefaultAgainOn { d.opened() }
+        #expect(!d.asksDefaultLater, "not before the 8th time")
+        d.opened()
+        #expect(d.asksDefaultLater)
+        d.askedDefaultLater = true
+        d.opened()
+        #expect(!d.asksDefaultLater, "only once")
+
+        let old = try JSONDecoder().decode(DeviceSettings.self, from: Data(#"{"welcomed": true}"#.utf8))
+        #expect(old.opens == 0 && !old.askedDefaultAtSetup && !old.askedDefaultLater, "a phone set up before this starts counting")
+        let back = try JSONDecoder().decode(DeviceSettings.self, from: JSONEncoder().encode(d))
+        #expect(back.opens == d.opens && back.askedDefaultLater)
+    }
 }

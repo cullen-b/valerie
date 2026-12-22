@@ -6,6 +6,20 @@
 	<false/>
 	<key>ValerieGitHubClientID</key>
 	<string>$(VALERIE_GITHUB_CLIENT_ID)</string>
+	<key>ValerieDefaultBrowser</key>
+	<string>$(VALERIE_DEFAULT_BROWSER)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Web address</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>http</string>
+				<string>https</string>
+			</array>
+		</dict>
+	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>dev.valerie.browser.sync</string>

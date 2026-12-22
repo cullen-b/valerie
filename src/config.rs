@@ -143,6 +143,7 @@ pub struct MobileConfig {
     pub search_suggestions: bool,
     pub search: MobileSearchConfig,
     pub tour: bool,
+    pub ask_default_browser: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

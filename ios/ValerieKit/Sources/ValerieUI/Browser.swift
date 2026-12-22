@@ -7,7 +7,7 @@ import WebKit
 /// The app's model: the tabs and spaces, the pages that are loaded, and what's open on top of them.
 @Observable public final class Browser {
     enum Sheet: Identifiable, Equatable {
-        case settings, sync, scanner, voice, downloads
+        case settings, sync, scanner, voice, downloads, defaultBrowser
         var id: Self { self }
     }
 
@@ -74,6 +74,8 @@ import WebKit
     var renaming: TabID?
     /// The step of the tour on screen; nil when it isn't running.
     var tour: TourStep.ID?
+    /// The app isn't on screen: the next time it is counts as opening it.
+    @ObservationIgnored var away = true
     private(set) var toast: Toast?
     /// Where the swipe between spaces is, as a fraction of the space list (1.5 = halfway from the second to the third).
     var between: Double?
@@ -880,6 +882,7 @@ import WebKit
     }
 
     public func becameActive() {
+        cameOnScreen()
         endLostDrag()
         var gone: [TabID] = []
         edit { s in
