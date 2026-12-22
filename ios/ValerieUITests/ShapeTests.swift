@@ -207,6 +207,35 @@ import XCTest
         print("BLANK " + spots.map(\.0).joined(separator: ", "))
     }
 
+    /// Every pinned tile is in view, and each row of them fills the list: the first one once took a whole row and hid the others.
+    func testPinnedTilesFillTheirRows() throws {
+        // An open iPhone Duo has its clock in the sidebar, or in the strip with the controls.
+        for clock in unfolded ? [true, false] : [true] { for count in [2, 4, 7] {
+            try launch("tiles-\(count)\(clock ? "" : "-strip")", open: [tabs[0]], atTheSide: unfolded, mobile: "clock_in_sidebar: \(clock)") { json in
+                var spaces = json["spaces"] as! [[String: Any]]
+                spaces[0]["tree"] = (1...count).map { ["type": "tab", "title": "Tile \($0)", "url": "https://tile-\($0).example.com/"] }
+                json["spaces"] = spaces
+            }
+            settle(1.5)
+            openTabs()
+            wait(app.collectionViews.buttons["Tile 1"])
+            settle(0.8)
+            shot("tiles-\(count)\(clock ? "" : "-strip")")
+            if !clock { check(strip, "the controls aren’t in the strip") }
+            let list = app.collectionViews.firstMatch.frame
+            let tiles = (1...count).map { app.collectionViews.buttons["Tile \($0)"] }
+            for t in tiles { check(t.exists && list.insetBy(dx: -1, dy: -1).contains(t.frame), "\(count) tiles: one isn’t in view: \(t), list \(list)") }
+            let frames = tiles.map(\.frame)
+            print("TILES \(count): \(frames) in \(list)")
+            for start in stride(from: 0, to: count, by: 4) {
+                let row = frames[start..<min(start + 4, count)], first = row.first!, last = row.last!
+                check(row.allSatisfy { abs($0.midY - first.midY) < 1 && abs($0.width - first.width) < 1.5 }, "\(count) tiles: a row isn’t even: \(row)")
+                check(zip(row.dropFirst(), row).allSatisfy { $0.minX > $1.maxX }, "\(count) tiles: they overlap: \(row)")
+                check(first.minX - list.minX < 40 && list.maxX - last.maxX < 40, "\(count) tiles: a row isn’t full: \(row) in \(list)")
+            }
+        } }
+    }
+
     /// Opening and closing a long folder at the top, scrolled or not, leaves every folder below it the same distance apart:
     /// they once kept gaps.
     func testFoldersStayEvenlySpaced() throws {

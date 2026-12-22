@@ -175,7 +175,7 @@ final class TabList: UICollectionView {
             if section == .favorites || section == .pinned {
                 let gap = tileGap, columns = Self.columns
                 func row(_ count: Int) -> NSCollectionLayoutGroup {
-                    let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .fractionalHeight(1)))
+                    let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(count)), heightDimension: .fractionalHeight(1)))
                     let row = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(54)), repeatingSubitem: item, count: count)
                     row.interItemSpacing = .fixed(gap)
                     return row

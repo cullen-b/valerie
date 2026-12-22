@@ -25,7 +25,7 @@ import XCTest
     /// The folder this test syncs with, when it isn't the demo folder that all tests share.
     private var ownSync: String?
 
-    func launch(_ profile: String, fresh: Bool = true, welcomed: Bool = true, synced: Bool = true, open: [String] = [], undoStays: Int? = nil, space: String? = "Personal", settings: String? = nil, atTheSide: Bool = false, arguments: [String] = [], demo: ((inout [String: Any]) -> Void)? = nil) throws {
+    func launch(_ profile: String, fresh: Bool = true, welcomed: Bool = true, synced: Bool = true, open: [String] = [], undoStays: Int? = nil, space: String? = "Personal", settings: String? = nil, atTheSide: Bool = false, arguments: [String] = [], mobile: String? = nil, demo: ((inout [String: Any]) -> Void)? = nil) throws {
         app = XCUIApplication()
         app.launchEnvironment["VALERIE_PROFILE"] = profile
         if fresh { app.launchEnvironment["VALERIE_FRESH"] = "1" }
@@ -50,15 +50,19 @@ import XCTest
                 settings = added(settings ?? "")
             }
         } else if fresh { ownSync = nil }
-        // Other saved tabs than the demo's, in a copy of its folder.
-        if let demo, synced, let base = ownSync ?? env["SYNC"] {
+        // Other saved tabs than the demo's, and `mobile` settings on top of its own, in a copy of its folder.
+        if demo != nil || mobile != nil, synced, let base = ownSync ?? env["SYNC"] {
             let copy = FileManager.default.temporaryDirectory.appending(path: "own-" + profile), file = copy.appending(path: "devices/0123456789ab.json")
             if base != copy.path {
                 try? FileManager.default.removeItem(at: copy)
                 try FileManager.default.copyItem(at: URL(filePath: base), to: copy)
             }
+            if let mobile {
+                let config = copy.appending(path: "config.yaml"), text = try String(contentsOf: config, encoding: .utf8)
+                try Data((text.contains("mobile: {") ? text.replacingOccurrences(of: "mobile: {", with: "mobile: {\(mobile), ") : text + "\nmobile: {\(mobile)}\n").utf8).write(to: config)
+            }
             var json = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
-            demo(&json)
+            demo?(&json)
             try JSONSerialization.data(withJSONObject: json).write(to: file)
             ownSync = copy.path
         }

@@ -96,10 +96,10 @@ import XCTest
         shot("pinned")
     }
 
-    /// The room beside the last tile pins too, next to it and at the end of the row. Work has two tiles.
+    /// With tiles that don't fill their row, the room beside the last one pins too, next to it and at the end of the row. Work has two tiles.
     func testPinInTheRoomBesideTheTiles() throws {
         for (profile, x) in [("beside", 1.6), ("rowend", 2.7)] {
-            try launch(profile, open: tabs, space: "Work")
+            try launch(profile, open: tabs, space: "Work", mobile: "fill_tile_rows: false")
             settle(1.5)
             openTabs()
             let last = app.buttons["crates.io"], bravo = row("bravo")
