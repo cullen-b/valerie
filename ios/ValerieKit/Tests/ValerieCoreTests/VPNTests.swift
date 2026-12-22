@@ -46,6 +46,24 @@ struct VPNTests {
         #expect(runs([(VPNShortcuts(on: "", off: "Off"), true), (nil, true)]).isEmpty)
     }
 
+    @Test func theListOfShortcuts() throws {
+        let url = try #require(VPNSwitch.address(running: VPNSwitch.helper, key: "abc", listing: true))
+        let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        func back(_ name: String, _ more: String = "", key: String = "abc") -> [String]? {
+            items.first { $0.name == name }?.value.flatMap { URL(string: $0 + more) }.flatMap { VPNSwitch.names($0, key: key) }
+        }
+        #expect(back("x-success", "&result=Work%20VPN%20on%0AMake%20tea%20%26%20toast%0A") == ["Work VPN on", "Make tea & toast"])
+        #expect(back("x-success") == [] && back("x-error", "&errorMessage=x") == [] && back("x-cancel") == [])
+        #expect(back("x-success", key: "other") == nil && VPNSwitch.names(URL(string: "valerie-app://vpn/done?key=abc&result=x")!, key: "abc") == nil)
+        #expect(VPNSwitch.list(["Tea", "work vpn on", "Alarm", "DLT VPN OFF", "Tea ", "", VPNSwitch.helper]) == ["DLT VPN OFF", "work vpn on", "Alarm", "Tea"])
+        // What was kept before there was a list still opens.
+        let old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(VPNDevice())) as! [String: Any]
+        #expect(old["names"] == nil)
+        #expect(AppConfig.standard.vpn().listsShortcuts && !AppConfig(yaml: "mobile: {vpn: {shortcut_list: false}}").vpn().listsShortcuts)
+        let mac = try JSONDecoder().decode(DeviceTabs.self, from: Data(#"{"device":"Mac","id":"a","updated":0,"spaces":[],"shortcuts":["Tea"]}"#.utf8))
+        #expect(mac.shortcuts == ["Tea"])
+    }
+
     @Test func theWayToAShortcutAndBack() throws {
         let url = try #require(VPNSwitch.address(running: "Work & play + 1", key: "abc"))
         let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)

@@ -98,7 +98,7 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 | `ValerieKit/Sources/ValerieUI` | The interface and the web views |
 | `Valerie`, `Config` | The app target: launch, background refresh, icon, Info.plist, build settings |
 | `fixtures` | Files that both the phone's tests and `src/ios_compat.rs` read, so neither side can change a format alone |
-| `scripts` | `install-on-phone.sh`, `testflight.sh`, `generate-defaults.py`, `build-blocklist.sh`, `make-icon.sh` |
+| `scripts` | `install-on-phone.sh`, `testflight.sh`, `generate-defaults.py`, `build-blocklist.sh`, `make-shortcut.sh`, `make-icon.sh` |
 | `screenshots` | What the app looks like on each device |
 
 - **Settings** come from the synced `config.yaml` on top of `config/default.yaml`. After changing a default that the
@@ -215,6 +215,9 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 - **VPNs** (`ValerieCore/VPN.swift`, `ValerieUI/VPN.swift`, `vpn/`): Tailscale is a Go library that `scripts/build-vpn.sh` builds. Run that once
   before you open the project in Xcode; the other scripts run it themselves. `scripts/build-vpn.sh --licenses` also rewrites the licenses
   that the app shows, so use it after a change to `vpn/go.mod`. `VPNTests` uses `vpn/testnet`, a tailnet without an account.
+  iOS doesn't tell an app the names of your shortcuts, so they come from two places: a Mac writes the output of `shortcuts list` as
+  `shortcuts` in its sync file once it sees a phone's file, and "Send Shortcuts to Valerie", a shortcut that `scripts/make-shortcut.sh`
+  makes and Apple signs, sends this device's own. The app hands that file to the Shortcuts app through the share sheet.
   The design is in `docs/superpowers/specs/2026-12-22-space-vpn-design.md`.
 - **Changes you ask a computer for** (`ValerieCore/Asks.swift`, `Views/Customize.swift`, on the computer `src/phone_requests.rs`)
   travel as `asks` in the phone's own sealed file, and a computer replies with `answers` in its own. It writes a claim first and

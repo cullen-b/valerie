@@ -81,13 +81,14 @@ private struct SpaceShortcuts: View {
     @Environment(\.look) private var look
     @Environment(\.openURL) private var openURL
     @State private var pair = VPNShortcuts()
+    @State private var picking: WritableKeyPath<VPNShortcuts, String>?
 
     var body: some View {
         Form {
             Section {
-                field("Turn on with", $pair.on, id: "vpn-on")
-                field("Turn off with", $pair.off, id: "vpn-off")
-            } footer: { Text("The names of two shortcuts, exactly as in the Shortcuts app. Leave both empty for no VPN here.") }
+                field("Turn on with", \.on, id: "vpn-on")
+                field("Turn off with", \.off, id: "vpn-off")
+            } footer: { browser.vpn.listsShortcuts ? Text("Two shortcuts from the Shortcuts app. Choose None in both for no VPN here.") : Text("The names of two shortcuts, exactly as in the Shortcuts app. Leave both empty for no VPN here.") }
             .listRowBackground(look.tile)
             Section {
                 Button("Try Turning On") { browser.vpn.run(clean.on) }.disabled(clean.on.isEmpty)
@@ -104,6 +105,10 @@ private struct SpaceShortcuts: View {
         }
         .scrollContentBackground(.hidden).background(Backdrop().ignoresSafeArea())
         .navigationTitle(Text(verbatim: space)).navigationBarTitleDisplayMode(.inline)
+        // A sheet and not another page: this page saves when it goes away.
+        .sheet(isPresented: Binding(get: { picking != nil }, set: { if !$0 { picking = nil } })) {
+            if let picking { ShortcutPicker(name: Binding(get: { pair[keyPath: picking] }, set: { pair[keyPath: picking] = $0 }), title: picking == \.on ? "Turn on with" : "Turn off with") }
+        }
         .onAppear { pair = browser.vpn.shortcuts(in: space) }
         .onDisappear {
             guard clean != browser.vpn.shortcuts(in: space) else { return }
@@ -114,10 +119,81 @@ private struct SpaceShortcuts: View {
 
     private var clean: VPNShortcuts { VPNShortcuts(on: pair.on.trimmingCharacters(in: .whitespaces), off: pair.off.trimmingCharacters(in: .whitespaces)) }
 
-    private func field(_ title: LocalizedStringKey, _ text: Binding<String>, id: String) -> some View {
-        LabeledContent(title) {
-            TextField("Shortcut’s name", text: text).multilineTextAlignment(.trailing).autocorrectionDisabled().textInputAutocapitalization(.never).accessibilityIdentifier(id)
+    @ViewBuilder private func field(_ title: LocalizedStringKey, _ which: WritableKeyPath<VPNShortcuts, String>, id: String) -> some View {
+        if browser.vpn.listsShortcuts {
+            Button { picking = which } label: {
+                HStack {
+                    LabeledContent(title) { pair[keyPath: which].isEmpty ? Text("None") : Text(verbatim: pair[keyPath: which]) }
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(look.dim).accessibilityHidden(true)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain).accessibilityIdentifier(id)
+        } else {
+            LabeledContent(title) {
+                TextField("Shortcut’s name", text: $pair[dynamicMember: which]).multilineTextAlignment(.trailing).autocorrectionDisabled().textInputAutocapitalization(.never).accessibilityIdentifier(id)
+            }
         }
+    }
+}
+
+/// The shortcuts that Valerie knows of, from your computers and from its own shortcut on this device. Any other name can be typed.
+private struct ShortcutPicker: View {
+    @Binding var name: String
+    var title: LocalizedStringKey
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    private var typed: String { search.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        let all = browser.vpn.shortcutNames, found = typed.isEmpty ? all : all.filter { $0.localizedStandardContains(typed) }
+        NavigationStack {
+            Form {
+                Section {
+                    if typed.isEmpty { row("", Text("None")) }
+                    // The one in use stays in the list when nothing sends its name any more.
+                    if typed.isEmpty, !name.isEmpty, !all.contains(name) { row(name, Text(verbatim: name)) }
+                    ForEach(found, id: \.self) { row($0, Text(verbatim: $0)) }
+                    if !typed.isEmpty, !found.contains(typed) { row(typed, Text("Use “\(typed)”")) }
+                }
+                .listRowBackground(look.tile)
+                if typed.isEmpty {
+                    Section {
+                        if let file = Self.helper { ShareLink("Add Valerie’s Shortcut", item: file) }
+                        Button("Refresh the List", systemImage: "arrow.clockwise") { browser.vpn.askForNames() }
+                    } header: { Text("Is one missing?") } footer: {
+                        browser.vpn.noNames ? Text("The list didn’t come. Add Valerie’s shortcut first, and keep its name: \(VPNSwitch.helper)") :
+                            Text("A Mac with Valerie sends its shortcuts here by itself. Without one, tap Add Valerie’s Shortcut and then Shortcuts, once. After that, refreshing gets the names of the shortcuts on this device; tap Always Allow when iOS asks. You can also type any name in the search.")
+                    }
+                    .listRowBackground(look.tile)
+                }
+            }
+            .scrollContentBackground(.hidden).background(Backdrop().ignoresSafeArea())
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search or type a name")
+            .autocorrectionDisabled().textInputAutocapitalization(.never)
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+    }
+
+    private static let helper = Bundle.module.url(forResource: VPNSwitch.helper, withExtension: "shortcut")
+
+    private func row(_ value: String, _ label: Text) -> some View {
+        Button {
+            name = value
+            dismiss()
+        } label: {
+            HStack {
+                label
+                Spacer()
+                if value == name { Image(systemName: "checkmark").foregroundStyle(look.accentText).accessibilityHidden(true) }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(value == name ? .isSelected : [])
     }
 }
 

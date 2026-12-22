@@ -74,10 +74,99 @@ import XCTest
         openVPN()
         shot("vpn-6-spaces")
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'vpn-space-'")).firstMatch.tap()
-        let on = app.textFields["vpn-on"]
+        let on = app.buttons["vpn-on"]
         wait(on)
         settle()
-        check(on.value as? String == "No Such Shortcut", "its name isn’t there: \(on.value ?? "")")
+        check(on.label.contains("No Such Shortcut"), "its name isn’t there: \(on.label)")
         shot("vpn-7-space")
+    }
+
+    /// "Allow … to share …?" is in no app's list of elements, so its blue button "Always Allow" on an iPhone 17e tells.
+    private var iOSAsks: Bool {
+        guard let whole = XCUIScreen.main.screenshot().image.cgImage,
+              let spot = whole.cropping(to: CGRect(x: Double(whole.width) * 0.15, y: Double(whole.height) * 0.704, width: 1, height: 1)) else { return false }
+        var c = [UInt8](repeating: 0, count: 4)
+        CGContext(data: &c, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?
+            .draw(spot, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return c[0] < 60 && c[1] > 90 && c[2] > 220
+    }
+
+    /// A Mac's shortcuts are there to pick from, a name can be typed, and the shortcut that comes with the app can be added and lists this device's own.
+    func testShortcutList() throws {
+        try launch("shortcut-list", settings: nil, mobile: "tour: false") { $0["shortcuts"] = ["Make tea", "DLT VPN ON", "DLT VPN OFF", "Zebra"] }
+        settle(3)
+        openVPN()
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'vpn-space-'")).firstMatch.tap()
+        let on = app.buttons["vpn-on"], off = app.buttons["vpn-off"]
+        wait(on)
+        settle()
+        on.tap()
+        wait(app.buttons["DLT VPN ON"])
+        settle()
+        shot("vpn-list-1")
+        check(app.buttons["DLT VPN OFF"].frame.minY < app.buttons["Make tea"].frame.minY, "names with VPN aren’t first")
+        app.buttons["DLT VPN ON"].tap()
+        until("the pick isn’t there", 5) { on.label.contains("DLT VPN ON") }
+        off.tap()
+        let search = app.searchFields.firstMatch
+        wait(search)
+        settle()
+        search.tap()
+        search.typeText("Typed one")
+        wait(app.buttons["Use “Typed one”"])
+        shot("vpn-list-2")
+        app.buttons["Use “Typed one”"].tap()
+        until("the typed name isn’t there", 5) { off.label.contains("Typed one") }
+
+        on.tap()
+        let add = app.buttons["Add Valerie’s Shortcut"]
+        wait(add)
+        settle()
+        let missing = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'The list didn’t come'")).firstMatch
+        // The list leaves out Valerie's own shortcut, but not another copy of it, which gets another name.
+        let copy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send Shortcuts to Valerie ")).firstMatch
+        /// Until the Shortcuts app has been and gone. An open question of iOS would lie over every later test.
+        func refresh() {
+            app.buttons["Refresh the List"].tap()
+            var here = 0
+            for _ in 0..<90 where here < 5 {
+                settle(1)
+                let asks = iOSAsks
+                if asks {
+                    shot("vpn-list-4-allow")
+                    XCUIApplication(bundleIdentifier: "com.apple.springboard").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.704)).tap()
+                }
+                here = app.state == .runningForeground && !asks ? here + 1 : 0
+            }
+            check(here == 5, "it didn’t come back from the Shortcuts app")
+        }
+        // The simulator keeps what an earlier run added.
+        refresh()
+        print("SHORTCUTS missing at first: \(missing.exists), a copy: \(copy.exists)")
+        shot("vpn-list-3")
+        for n in 1...2 where !copy.exists {
+            add.tap()
+            let to = app.cells["Shortcuts"].firstMatch
+            wait(to)
+            settle(2)
+            to.tap()
+            let other = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
+            let yes = other.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add Shortcut'")).firstMatch
+            wait(yes)
+            settle()
+            yes.tap()
+            settle(3)
+            shot("vpn-list-5-added-\(n)")
+            let both = other.buttons["Keep Both"].firstMatch
+            if both.exists { both.tap() }
+            settle(4)
+            app.activate()
+            settle(2)
+            refresh()
+            check(!missing.exists, "it’s still missing after it was added")
+        }
+        check(copy.exists, "this device’s own shortcuts didn’t come")
+        check(app.buttons["Make tea"].exists, "the Mac’s are gone")
+        shot("vpn-list-6")
     }
 }

@@ -284,6 +284,17 @@ import WebKit
 
     func setShortcuts(_ s: VPNShortcuts, in space: String) { device.shortcuts[space] = s }
 
+    var listsShortcuts: Bool { config.listsShortcuts }
+    /// From your computers and from this device itself.
+    var shortcutNames: [String] { VPNSwitch.list((browser?.devices ?? []).flatMap { $0.shortcuts ?? [] } + (device.names ?? [])) }
+    /// Valerie's own shortcut was asked for the names and didn't answer.
+    private(set) var noNames = false
+
+    func askForNames() {
+        noNames = false
+        run(VPNSwitch.helper, listing: true)
+    }
+
     private var wanted: (shortcuts: VPNShortcuts?, hasPage: Bool) {
         guard let browser, browser.space.kind != .private else { return (nil, false) }
         return (shortcuts(in: browser.space.name), browser.activeTab != nil)
@@ -310,8 +321,8 @@ import WebKit
     }
 
     /// iOS shows the Shortcuts app while it runs, and then comes back here.
-    func run(_ name: String) {
-        guard let url = VPNSwitch.address(running: name, key: key) else { return }
+    func run(_ name: String, listing: Bool = false) {
+        guard let url = VPNSwitch.address(running: name, key: key, listing: listing) else { return }
         Log.line("vpn", "running a shortcut")
         UIApplication.shared.open(url) { [weak self] ok in
             if !ok { self?.browser?.say(String(localized: "The Shortcuts app isn’t on this device")) }
@@ -321,6 +332,12 @@ import WebKit
     /// True when the address is a shortcut's way back.
     func takes(_ url: URL) -> Bool {
         guard url.scheme == "valerie-app" else { return false }
+        if let names = VPNSwitch.names(url, key: key) {
+            noNames = names.isEmpty
+            if !names.isEmpty { device.names = names }
+            Log.line("vpn", "the shortcut that lists shortcuts sent \(names.count)")
+            return true
+        }
         guard let went = VPNSwitch.result(url, key: key) else { return true }
         guard went else {
             Log.line("vpn", "a shortcut didn't finish")

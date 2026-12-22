@@ -7944,8 +7944,11 @@ impl App {
             self.dirty = true;
         }
         self.phone_sent = if self.config.sync.encrypt { self.phone_desk.published(now()) } else { Vec::new() };
-        let me = sync::DeviceTabs {
+        let lists_shortcuts = self.config.mobile.vpn.shortcut_list && self.remote.iter().any(|d| d.mobile.is_some());
+        let mut me = sync::DeviceTabs {
             asks: Vec::new(),
+            shortcuts: Vec::new(),
+            mobile: None,
             answers: self.phone_sent.clone(),
             device: self.config.device_name(),
             id: config::device_id(),
@@ -7996,6 +7999,9 @@ impl App {
         };
         let (repo_key, device) = (c.repo_key, me.device.clone());
         std::thread::spawn(move || {
+            if lists_shortcuts {
+                me.shortcuts = platform::shortcut_names();
+            }
             opt.key = crate::crypt::read_key_file(&dir).and_then(|kf| crate::crypt::stored_key(&kf));
             // GitHub repos: this machine's own key for the sync repo (made the first time, from a sign-in that's then
             // dropped); without one, the GitHub sign-in itself.

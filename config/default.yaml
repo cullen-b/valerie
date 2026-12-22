@@ -1410,6 +1410,8 @@ mobile:
                            # for a moment. You can also choose these on the phone, in Settings, VPN
     shortcut_off: ""       # the shortcut that turns it off again when you leave the space. "" = it stays on
     shortcut_off_after: 2  # seconds in another space before that one runs, 0 to 600, so that a quick look doesn't switch it off
+    shortcut_list: true    # pick shortcuts from a list on the phone, in Settings, VPN. Your Macs send the names of their shortcuts
+                           # (nothing else of them) with sync, once a phone syncs too. true | false (= type the names)
     tailscale:             # Tailscale inside Valerie, without its app. Sign in once on the phone, in Settings, VPN
       connect: links       # when it connects. one of: links (as you open a Tailscale address) | open (while Valerie is open) | off
                            # (only by hand, in Settings)

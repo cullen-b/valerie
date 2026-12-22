@@ -7,6 +7,8 @@ public struct VPNConfig: Sendable, Equatable {
     public var shortcuts = VPNShortcuts()
     /// Seconds in another space before the shortcut that turns the VPN off runs.
     public var offAfter = 2.0
+    /// Pick shortcuts from a list; false = type their names.
+    public var listsShortcuts = true
     public var connect = Connect.links
     /// More addresses that go through it, such as those behind a subnet router.
     public var sites: [String] = []
@@ -31,6 +33,7 @@ extension AppConfig {
         var v = VPNConfig()
         v.shortcuts = VPNShortcuts(on: y["shortcut_on"].string ?? "", off: y["shortcut_off"].string ?? "")
         v.offAfter = min(600, max(0, y["shortcut_off_after"].double ?? v.offAfter))
+        v.listsShortcuts = y["shortcut_list"].bool ?? v.listsShortcuts
         // YAML reads a bare `off` as false.
         v.connect = t["connect"].bool == false ? .off : t["connect"].string.flatMap(VPNConfig.Connect.init) ?? v.connect
         v.sites = (t["sites"].strings ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -63,16 +66,34 @@ public struct VPNSwitch: Codable, Sendable, Equatable {
     }
 
     /// The address that runs a shortcut and comes back to Valerie. `key` tells our own way back from a website's link.
-    public static func address(running name: String, key: String) -> URL? {
+    /// `listing` is for Valerie's own shortcut, which answers with the names of all the others.
+    public static func address(running name: String, key: String, listing: Bool = false) -> URL? {
         func back(_ how: String) -> String { "valerie-app://vpn/\(how)?key=\(key)" }
         var c = URLComponents()
         (c.scheme, c.host, c.path) = ("shortcuts", "x-callback-url", "/run-shortcut")
-        c.queryItems = [URLQueryItem(name: "name", value: name), URLQueryItem(name: "x-success", value: back("done")),
-                        URLQueryItem(name: "x-cancel", value: back("stopped")), URLQueryItem(name: "x-error", value: back("failed"))]
+        c.queryItems = [URLQueryItem(name: "name", value: name), URLQueryItem(name: "x-success", value: back(listing ? "names" : "done")),
+                        URLQueryItem(name: "x-cancel", value: back(listing ? "nonames" : "stopped")), URLQueryItem(name: "x-error", value: back(listing ? "nonames" : "failed"))]
         // A plus would arrive as a space.
         c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return c.url
     }
+
+    /// The names Valerie's own shortcut answers with, one a line; none when it didn't run. nil when the address isn't its way back.
+    public static func names(_ url: URL, key: String) -> [String]? {
+        guard result(url, key: key) != nil, ["/names", "/nonames"].contains(url.path()) else { return nil }
+        let text = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "result" }?.value
+        return url.path() == "/names" ? text?.split(whereSeparator: \.isNewline).map(String.init) ?? [] : []
+    }
+
+    /// Everything to pick from: names with "VPN" first, then by the alphabet.
+    public static func list(_ names: [String]) -> [String] {
+        func vpn(_ s: String) -> Bool { s.localizedCaseInsensitiveContains("vpn") }
+        let all = Set(names.map { $0.trimmingCharacters(in: .whitespaces) }).subtracting(["", helper])
+        return all.sorted { vpn($0) == vpn($1) ? $0.localizedStandardCompare($1) == .orderedAscending : vpn($0) }
+    }
+
+    /// Valerie's own shortcut (`scripts/make-shortcut.sh`): its file has this name, and so does it once it's added.
+    public static let helper = "Send Shortcuts to Valerie"
 
     /// How it went, from that way back; nil when the address isn't ours.
     public static func result(_ url: URL, key: String) -> Bool? {
@@ -159,6 +180,8 @@ public struct VPNDevice: Codable, Sendable, Equatable {
     public var shortcuts: [String: VPNShortcuts] = [:]
     public var places = TailnetPlaces()
     public var switched = VPNSwitch()
+    /// The names that Valerie's own shortcut last sent from this device.
+    public var names: [String]?
     public init() {}
 
     public func shortcuts(in space: String, _ config: AppConfig) -> VPNShortcuts { shortcuts[space] ?? config.vpn(in: space).shortcuts }

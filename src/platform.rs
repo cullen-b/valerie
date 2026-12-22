@@ -31,6 +31,48 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     c
 }
 
+/// The names of the shortcuts in this Mac's Shortcuts app, sorted. When it doesn't answer, what it said last.
+pub fn shortcut_names() -> Vec<String> {
+    static LAST: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if cfg!(target_os = "macos") {
+        match ask_for_shortcuts() {
+            Ok(names) => *last = names,
+            Err(e) => crate::log::line("sync", &format!("couldn't list this Mac's shortcuts: {e:#}")),
+        }
+    }
+    last.clone()
+}
+
+fn ask_for_shortcuts() -> anyhow::Result<Vec<String>> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut c = command("/usr/bin/shortcuts").arg("list").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut out = c.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = tx.send(out.read_to_end(&mut text).map(|_| text));
+    });
+    // Sync waits for this, so it can't take long.
+    let text = rx.recv_timeout(std::time::Duration::from_secs(5));
+    if text.is_err() {
+        let _ = c.kill();
+    }
+    let ended = c.wait()?;
+    let text = text.map_err(|_| anyhow::anyhow!("no answer after 5 seconds"))??;
+    anyhow::ensure!(ended.success(), "it ended with {ended}");
+    Ok(sorted_names(&String::from_utf8_lossy(&text)))
+}
+
+/// One name a line. The Shortcuts app's own order changes, and each change would be a sync.
+fn sorted_names(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// Tell the user Valerie can't start: a Windows app started from the Start menu has no terminal to print to.
 #[cfg(windows)]
 pub fn startup_error(text: &str) {

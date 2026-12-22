@@ -623,7 +623,7 @@ mod tests {
     }
 
     fn device(id: &str, asks: Vec<Ask>, answers: Vec<Answer>) -> DeviceTabs {
-        DeviceTabs { device: id.into(), id: id.into(), updated: 1, spaces: vec![], favorites: vec![], favorites_modified: 0, asks, answers }
+        DeviceTabs { device: id.into(), id: id.into(), updated: 1, spaces: vec![], favorites: vec![], favorites_modified: 0, asks, answers, shortcuts: vec![], mobile: None }
     }
 
     /// Runs `f` with its own config and data folders.

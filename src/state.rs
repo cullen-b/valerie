@@ -1302,7 +1302,7 @@ mod tests {
     }
 
     fn device(spaces: Vec<crate::sync::SyncedSpace>) -> DeviceTabs {
-        DeviceTabs { device: "other".into(), id: "other".into(), updated: 1, spaces, favorites: vec![], favorites_modified: 0, asks: vec![], answers: vec![] }
+        DeviceTabs { device: "other".into(), id: "other".into(), updated: 1, spaces, favorites: vec![], favorites_modified: 0, asks: vec![], answers: vec![], shortcuts: vec![], mobile: None }
     }
 
     fn synced(name: &str, urls: &[&str], modified: u64) -> crate::sync::SyncedSpace {

@@ -21,7 +21,7 @@ let package = Package(
         // Made by ios/scripts/build-vpn.sh. If it isn't there, run that once.
         .binaryTarget(name: "ValerieVPN", path: "Vendor/ValerieVPN.xcframework"),
         .target(name: "ValerieUI", dependencies: ["ValerieCore", .target(name: "ValerieVPN", condition: .when(platforms: [.iOS]))],
-                resources: [.copy("Resources/blocklist.json.zlib"), .copy("Resources/vpn-licenses.txt")],
+                resources: [.copy("Resources/blocklist.json.zlib"), .copy("Resources/vpn-licenses.txt"), .copy("Resources/Send Shortcuts to Valerie.shortcut")],
                 swiftSettings: [.defaultIsolation(MainActor.self)], linkerSettings: [.linkedLibrary("resolv")]),
         .testTarget(name: "ValerieCoreTests", dependencies: ["ValerieCore"]),
     ]

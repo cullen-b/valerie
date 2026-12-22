@@ -107,6 +107,7 @@ enum Defaults {
         shortcut_on: ""
         shortcut_off: ""
         shortcut_off_after: 2
+        shortcut_list: true
         tailscale:
           connect: links
           sites: []

@@ -60,6 +60,12 @@ pub struct DeviceTabs {
     /// What this computer says about such requests.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<crate::phone_requests::Answer>,
+    /// The names of this Mac's shortcuts, for a phone to pick from (`mobile.vpn.shortcut_list`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shortcuts: Vec<String>,
+    /// Only phones write it, so it tells a phone's file from a computer's.
+    #[serde(default, skip_serializing)]
+    pub mobile: Option<serde::de::IgnoredAny>,
 }
 
 /// How to reach the repo and what to sync.
@@ -659,6 +665,8 @@ mod tests {
             favorites_modified: 0,
             asks: vec![],
             answers: vec![],
+            shortcuts: vec![],
+            mobile: None,
         }
     }
 

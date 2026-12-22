@@ -255,6 +255,7 @@ pub struct MobileVpnConfig {
     pub shortcut_on: String,
     pub shortcut_off: String,
     pub shortcut_off_after: f64,
+    pub shortcut_list: bool,
     pub tailscale: MobileTailscaleConfig,
 }
 

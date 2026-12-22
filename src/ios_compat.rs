@@ -21,7 +21,7 @@ fn tab(title: &str, url: &str) -> SyncNode {
 }
 
 fn device(id: &str, spaces: Vec<SyncedSpace>) -> DeviceTabs {
-    DeviceTabs { device: id.into(), id: id.into(), updated: 1, spaces, favorites: vec![], favorites_modified: 0, asks: vec![], answers: vec![] }
+    DeviceTabs { device: id.into(), id: id.into(), updated: 1, spaces, favorites: vec![], favorites_modified: 0, asks: vec![], answers: vec![], shortcuts: vec![], mobile: None }
 }
 
 /// A state whose spaces hold `spaces` as they are.
@@ -65,6 +65,7 @@ fn opens_what_the_phone_sealed() {
     assert!(String::from_utf8_lossy(&plain).contains("\"mobile\""), "the phone's file carries its Mobile space");
     let phone: DeviceTabs = serde_json::from_slice(&plain).unwrap();
     assert_eq!((phone.device.as_str(), phone.id.as_str()), ("Test iPhone", "ba9876543210"));
+    assert!(phone.mobile.is_some(), "a computer sends its shortcuts' names only when it sees a phone");
 
     // The Mac takes the phone's pinned edit, lists its open tabs, and never makes a Mobile space.
     let mut s = state(&[SyncedSpace { name: "Personal".into(), pinned: vec![], tabs: vec![], tree: vec![tab("Old", "https://old.example.com/")], kept: vec![], modified: 5 }]);
