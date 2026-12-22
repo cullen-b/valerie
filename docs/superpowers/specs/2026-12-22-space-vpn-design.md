@@ -1,6 +1,8 @@
 # A VPN for each space (iPhone app)
 
-Status: design agreed 2026-12-22. The ZeroTier test passed between two Macs; it still has to pass on an iPhone with a real network.
+Status: ZeroTier inside Valerie was dropped on 2026-12-22 (owner). The test worked, but Valerie joins as a new device, and
+the owner doesn't want to add one to a work network. Tailscale is next if the owner confirms it; nothing is built.
+The ZeroTier notes below are kept only so that nobody repeats the test.
 
 ## Why
 
@@ -9,7 +11,7 @@ after. Swiping to the space should be enough.
 
 ## What people get
 
-- Each space has a **VPN** setting: off (the default), ZeroTier, Tailscale or WireGuard.
+- Each space has a **VPN** setting: off (the default), Tailscale or WireGuard.
 - Swiping in connects. Swiping out disconnects after about 30 seconds, so a quick swipe away and back doesn't reconnect.
 - A small dot shows when it's ready.
 - A page that needs the VPN shows an error when it can't connect. It never tries the normal internet instead.
@@ -23,8 +25,8 @@ Not included: company VPNs such as Cisco AnyConnect, OpenVPN, ExpressVPN (no set
 
 1. **The network inside Valerie, per profile (picked).** No app switching, no Apple VPN permission, nothing else on the
    phone changes. Only covers Valerie.
-2. Apple Shortcuts switching the real VPN. Quick to build, but iOS shows the Shortcuts app on every swipe. The fallback
-   for ZeroTier if the phone test fails. iOS lets an app control only VPNs that it created, so there is no direct way.
+2. Apple Shortcuts switching the real VPN. Quick to build, but iOS shows the Shortcuts app on every swipe. The only
+   one that uses the ZeroTier app's existing device. iOS lets an app control only VPNs that it created, so there is no direct way.
 3. Valerie as a full VPN app. Covers the whole phone, but is a second VPN client with Apple's extra permissions.
 
 ## How it works
@@ -33,14 +35,14 @@ The VPN library runs in the app and keeps its own network stack. A SOCKS5 proxy 
 each launch joins it to WebKit through `WKWebsiteDataStore.proxyConfigurations` (iOS 17), set on the profile's store in
 `Engine.store(profile:)` with `allowFailover = false`.
 
-- ZeroTier: `libzt` (C++, about 1 MB in the app). Its licenses turned into Apache 2.0 on 2025-01-01 and 2026-01-01.
+- ZeroTier (dropped): `libzt` (C++, about 1 MB in the app). Its licenses turned into Apache 2.0 on 2025-01-01 and 2026-01-01.
 - Tailscale: `libtailscale` / TailscaleKit (BSD-3), which already has such a proxy.
 - WireGuard: `wireguard-go` with its netstack (MIT), from an imported `.conf`. NordVPN, Proton VPN, Surfshark and Mullvad
   offer these files. Two Go libraries in one app must be built as one.
 
-Order: ZeroTier, the setting, Tailscale, WireGuard.
+Order: Tailscale with the setting, then WireGuard.
 
-## What the test showed (2026-12-22)
+## What the ZeroTier test showed (2026-12-22)
 
 One Mac served a page on an ad-hoc ZeroTier network and a WKWebView on another loaded it through the proxy.
 
@@ -48,7 +50,7 @@ One Mac served a page on an ad-hoc ZeroTier network and a WKWebView on another l
 - 20 MB took 7.6 s over the local network (about 22 Mbit/s). Peak memory was 78 MB with the web view.
 - The library builds with Xcode 27.2 for macOS and iOS 17 with no source changes, and links into an iOS binary.
 
-Three things the real version needs:
+Three things a ZeroTier version would need:
 
 - **Keep one UDP port for each device.** With a random port at each start, the other side answers the old one, and
   reconnecting took 18 to 47 seconds. With a saved port, 16 of 16 starts reached the server in about 2.5 seconds.
@@ -57,7 +59,7 @@ Three things the real version needs:
 
 ## Still open
 
-- Routes through a gateway: `VirtualTap.cpp` gives every interface 127.0.0.1 as its gateway, so `libzt` can't reach
+- ZeroTier only, routes through a gateway: `VirtualTap.cpp` gives every interface 127.0.0.1 as its gateway, so `libzt` can't reach
   networks behind another member. Needs a patch if the network has such routes.
 - Names: which DNS server answers for private names (the proxy gets names, not addresses, from WebKit).
 - Public sites in a space with a VPN: ZeroTier and Tailscale normally send only private addresses through the network.
