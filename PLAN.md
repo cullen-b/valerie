@@ -125,7 +125,8 @@ WebAuthn/passkeys only work in a WKWebView browser that holds Apple's
 - [x] Password manager: per-profile Keychain vaults, shared vaults (`passwords.shared`), save prompt after login,
       account picker on login fields (fills only after a real click; pages can't forge it), copy from the command
       bar (clipboard clears in 45s), `valerie import-passwords export.csv`. Agents can never read passwords.
-- [x] Ad/tracker blocking: hosts lists compiled into WebKit content rules (cached), cosmetic hiding, per-site toggle
+- [x] Ad/tracker blocking: hosts and Adblock/uBlock lists as WebKit content rules (cached), hiding by text, scriptlets of our own,
+      YouTube without ads, per-site toggle (`src/blocking.rs`, `src/filters.rs`)
 - [x] Boosts: `~/.config/valerie/boosts/<host>.css|.js`, CSS live-reloads
 - [x] Peek: shift-click a link to preview it over the page; esc closes, ⌘O opens as a tab
 - [x] Hover-to-reveal sidebar when hidden

@@ -29,7 +29,7 @@ fn regex_escape(d: &str) -> String {
 /// Valerie's own exceptions: what lists block but sign-in and checkout pages need (content_blocking.allow_fraud_checks).
 const FRAUD_CHECKS: &str = include_str!("../config/fraud-checks.txt");
 /// Written into the cached results, so a Valerie that turns filters into rules differently builds them again.
-const BUILD: &str = "2";
+const BUILD: &str = "3";
 /// Block rules per compiled list. WebKit takes 150,000 rules, and compiling gets slower faster than lists get longer.
 const PER_LIST: usize = 60_000;
 
@@ -210,12 +210,45 @@ pub fn webkit_rules(f: &Filters) -> Vec<String> {
     lists
 }
 
+/// The element and attribute of a selector like `a[href^="https://ads.example/"]`, and whether it's the start of a web address.
+fn one_attribute(s: &str) -> Option<(&str, &str, bool)> {
+    let (tag, rest) = s.strip_suffix(']')?.split_once('[')?;
+    let name = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or(rest.len());
+    let (attribute, test) = rest.split_at(name);
+    let value = test.trim_start_matches(['^', '$', '*', '~', '|']).strip_prefix('=');
+    let quoted = |v: &str| v.len() > 1 && v.starts_with(['"', '\'']) && v[1..].find(&v[..1]) == Some(v.len() - 2) && !v.contains('\\');
+    if attribute.is_empty() || !tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || !(test.is_empty() || value.is_some_and(quoted)) {
+        return None;
+    }
+    Some((tag, attribute, attribute == "href" && test.starts_with("^=") && test[3..].starts_with("http")))
+}
+
+/// Selectors that look at one attribute, put together per attribute: WebKit tries each selector without a class or id on
+/// every element, and lists have hundreds of them for links to ad sites.
+fn grouped(selectors: &[&str]) -> Vec<String> {
+    let (mut out, mut groups) = (Vec::new(), std::collections::BTreeMap::<_, Vec<&str>>::new());
+    for s in selectors {
+        match one_attribute(s) {
+            Some(k) => groups.entry(k).or_default().push(&s[k.0.len()..]),
+            None => out.push(s.to_string()),
+        }
+    }
+    for ((tag, attribute, web), tests) in groups {
+        match &tests[..] {
+            [one] => out.push(format!("{tag}{one}")),
+            all => out.push(format!("{tag}[{attribute}{}]:is({})", if web { "^=\"http\"" } else { "" }, all.join(","))),
+        }
+    }
+    out
+}
+
 /// Plain hiding rules, in one list of their own.
 fn hiding_rules(f: &Filters, whole_pages: &[String]) -> String {
     let exceptions = crate::filters::sites_excepted(f);
     let nowhere: std::collections::HashSet<&Extra> = f.cosmetics.iter().filter(|c| c.exception && c.sites.everywhere()).map(|c| &c.extra).collect();
     let mut out: Vec<String> = Vec::new();
-    let any = |sites| Trigger { sites, ..Trigger::any(".*") };
+    // Only pages have something to hide: asking about their scripts and pictures too would slow each page down.
+    let any = |sites| Trigger { sites, kinds: Some(vec!["document"]), ..Trigger::any(".*") };
     // Generic selectors go in batches; those that some sites are spared from go with those sites' names.
     let (mut generic, mut spared) = (Vec::<&str>::new(), std::collections::BTreeMap::<Vec<String>, Vec<&str>>::new());
     let mut by_site = std::collections::BTreeMap::<&Sites, Vec<&str>>::new();
@@ -235,7 +268,7 @@ fn hiding_rules(f: &Filters, whole_pages: &[String]) -> String {
             by_site.entry(&c.sites).or_default().push(s);
         }
     }
-    for part in generic.chunks(500) {
+    for part in grouped(&generic).chunks(500) {
         out.push(any(None).rule(&hide(&part.join(","))));
     }
     for (not, selectors) in &spared {
@@ -1015,6 +1048,15 @@ mod tests {
         let r = Request { url: "https://beacon.riskified.com/?shop=x", page: "https://kalshi.com/", from: "https://kalshi.com/", kind: Kind::Script };
         assert_eq!(e.decide(&r), Decision::Allow);
         assert!(FRAUD_CHECKS.lines().all(|l| l.starts_with("@@||") || l.starts_with(['!', '['])), "only exceptions");
+    }
+
+    #[test]
+    fn selectors_for_one_attribute_go_together() {
+        let all = [".ad", "a[href^=\"https://a.example/\"]", "a[href^='http://b.example/?x=[1]']", "a[href*=\"ads\"]", "a[href^=\"https://a.example/\"] > img", "div[id^=\"ad\"][class]", "[data-ad]", "[data-ad=\"1\"]"];
+        assert_eq!(
+            grouped(&all),
+            [".ad", "a[href^=\"https://a.example/\"] > img", "div[id^=\"ad\"][class]", "[data-ad]:is([data-ad],[data-ad=\"1\"])", "a[href*=\"ads\"]", "a[href^=\"http\"]:is([href^=\"https://a.example/\"],[href^='http://b.example/?x=[1]'])"]
+        );
     }
 
     #[test]

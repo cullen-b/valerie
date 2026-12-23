@@ -14,8 +14,8 @@ if (location.hostname !== "tv.youtube.com") (() => {
     if (isObject(m)) for (const k of Object.keys(m)) if (/enforcement/i.test(k)) delete m[k];
   }
 
-  // Two switches in the "params" of a request for a video (fields 12 and 15, both on): the answer then has no ad breaks.
-  const NO_ADS = "eAFgAQ";
+  // A switch in the "params" of a request for a video (field 15, on): the answer then has no ad breaks.
+  const NO_ADS = "eAE=";
   let asking = true, asked = 0;
   function ask(o) {
     try {
@@ -27,10 +27,9 @@ if (location.hostname !== "tv.youtube.com") (() => {
       asked = Date.now();
     } catch (_) {}
   }
-  // Asks for the video again. `start` in seconds; none for the player's own choice.
-  const again = (player, start) => {
+  const again = (player) => {
     const id = player.getVideoData && (player.getVideoData() || {}).video_id;
-    if (id) player.loadVideoById(start > 0 ? { videoId: id, startSeconds: start } : { videoId: id });
+    if (id) player.loadVideoById({ videoId: id });
     return !!id;
   };
   // If YouTube ever refuses such requests, go back to the usual ones and get the video that way.
@@ -42,9 +41,11 @@ if (location.hostname !== "tv.youtube.com") (() => {
     if (status !== "OK" && soon) { asking = false; setTimeout(() => { try { again(document.getElementById("movie_player")); } catch (_) {} }, 0); }
   }
   // The first video comes with the page, so nobody asked for it. When it has ad breaks, the player asks for it once more.
+  // Not one that starts further in: YouTube can leave a video that is asked for like that waiting forever.
   function askAgain(first) {
     if (location.pathname !== "/watch" || !(first.adPlacements || first.adSlots)) return;
     const c = isObject(first.playerConfig) && first.playerConfig.playbackStartConfig, start = isObject(c) ? Number(c.startSeconds) : 0;
+    if (start > 0) return;
     const id = isObject(first.videoDetails) && first.videoDetails.videoId;
     let until = performance.now() + 10000;
     const look = () => {
@@ -52,7 +53,7 @@ if (location.hostname !== "tv.youtube.com") (() => {
         const player = document.getElementById("movie_player");
         if (!document.hidden && player && player.loadVideoById && player.getVideoData) {
           const now = (player.getVideoData() || {}).video_id;
-          if (now && (now !== id || !asking || player.getCurrentTime() > start + 1 || again(player, start))) return;
+          if (now && (now !== id || !asking || player.getCurrentTime() > 1 || again(player))) return;
         }
       } catch (_) { return; }
       if (document.hidden) document.addEventListener("visibilitychange", () => { until = performance.now() + 10000; look(); }, { once: true });

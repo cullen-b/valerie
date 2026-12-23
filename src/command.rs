@@ -285,6 +285,23 @@ pub enum Command {
     StopAgent {
         name: String,
     },
+    /// What an outside program may do here: allow, read_only or refuse (programs.rs).
+    AnswerProgram {
+        name: String,
+        access: String,
+    },
+    /// End what an outside program is doing and keep it out until you let it carry on.
+    StopProgram {
+        name: String,
+    },
+    /// The same for every AI app and script, and every chat and task of Valerie's own.
+    StopAllAgents,
+    LetAgentsCarryOn {
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// The Agents page: what AI apps may do here, and what they did (valerie://page/agents).
+    ShowAgents,
     ToggleSiteBlocking,
     /// Keep this site's tabs loaded: never put to sleep to free memory (`sites: { <site>: { unload: false } }`).
     ToggleKeepAwake,
@@ -903,6 +920,11 @@ impl Command {
                 | Command::AllowFromOtherMachines
                 // Changes other apps' settings: the person's call.
                 | Command::ConnectAiApps
+                // Who may use Valerie is decided by the person, not by the programs that would like to.
+                | Command::AnswerProgram { .. }
+                | Command::StopProgram { .. }
+                | Command::StopAllAgents
+                | Command::LetAgentsCarryOn { .. }
                 // It signs a page in to T3 Code, which runs agents with the person's access.
                 | Command::OpenT3 { .. }
                 // It asks the person at the computer which tabs to remove.
@@ -967,7 +989,7 @@ pub fn on_this_system(name: &str) -> bool {
 pub fn forbidden_name(name: &str) -> bool {
     let bare = serde_json::json!({ "cmd": name });
     let filled = serde_json::json!({ "cmd": name, "request": "", "name": "", "url": "", "prompt": "", "chat": "", "text": "", "id": "",
-        "vault": "", "origin": "", "username": "", "path": "", "folder": "", "answer": "", "code": "", "key": "", "index": 0, "tab": 0 });
+        "access": "", "vault": "", "origin": "", "username": "", "path": "", "folder": "", "answer": "", "code": "", "key": "", "index": 0, "tab": 0 });
     [bare, filled].into_iter().any(|v| serde_json::from_value::<Command>(v).is_ok_and(|c| c.agent_forbidden()))
 }
 
@@ -1094,6 +1116,9 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("save_settings", "Save Settings As… (keep these settings under a name to switch back to)"),
     ("switch_settings", "Switch to the Next Saved Settings"),
     ("saved_settings", "Saved Settings (save, switch between and delete sets of settings)"),
+    ("show_agents", "Agents (what AI apps may do here, and what they did)"),
+    ("stop_all_agents", "Stop All Agents"),
+    ("let_agents_carry_on", "Let Agents Carry On (after Stop All Agents)"),
     ("task_manager", "Task Manager (what each tab uses: memory and CPU; end a runaway tab)"),
     ("play_blackjack", "Play Blackjack"),
     ("play_poker", "Play Poker"),
@@ -1176,6 +1201,9 @@ pub const WITH_ARGS: &[(&str, &str)] = &[
     ("run_task", "{ name }"),
     ("open_task", "{ name }"),
     ("stop_watching", "{ id }"),
+    ("stop_program", "{ name }  (end what an AI app is doing here and keep it out until let_agents_carry_on)"),
+    ("let_agents_carry_on", "{ name? }  (an AI app you stopped; without a name, all that stop_all_agents stopped)"),
+    ("answer_program", "{ name, access: allow | read_only | refuse }  (what an AI app or script may do here)"),
     ("set_up_agent", "{ agent: claude | codex | opencode | pi | cursor | hermes }  (install if needed, then sign in)"),
     ("toggle_media", "{ tab? }  (play / pause)"),
     ("switch_layout", "{ name? }  (show this layout; no name: the next one)"),

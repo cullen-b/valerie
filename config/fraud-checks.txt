@@ -33,6 +33,8 @@
 ! Arkose Labs
 @@||arkoselabs.com^
 @@||funcaptcha.com^
+! AWS WAF, which scores a visitor before a sign-in goes through
+@@||awswaf.com^
 ! Fingerprint
 @@||fpjs.io^
 @@||fpcdn.io^

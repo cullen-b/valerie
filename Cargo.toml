@@ -49,6 +49,7 @@ cairo-rs = { version = "0.18", features = ["png"] }
 lto = "thin"
 codegen-units = 4
 
-# wry with one change: window.ipc can be replaced by a page, so sites that name a global `ipc` (Google Docs/Sheets) still load.
+# wry with two changes: window.ipc can be replaced by a page, so sites that name a global `ipc` (Google Docs/Sheets) still load.
+# And src/blocking.rs hears about each page before it opens and about each request that a content rule blocks (PageHooks).
 [patch.crates-io]
 wry = { path = "vendor/wry" }
