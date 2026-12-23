@@ -386,7 +386,7 @@ pub(crate) mod wkwebview;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use wkwebview::*;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub use wkwebview::{PrintMargin, PrintOptions, WryWebView};
+pub use wkwebview::{set_page_hooks, PageHooks, PrintMargin, PrintOptions, WryWebView};
 
 #[cfg(target_os = "windows")]
 pub(crate) mod webview2;
@@ -1592,6 +1592,8 @@ pub(crate) struct PlatformSpecificWebViewAttributes {
   limit_navigations_to_app_bound_domains: bool,
   #[cfg(target_os = "macos")]
   webview_configuration: Option<Retained<objc2_web_kit::WKWebViewConfiguration>>,
+  #[cfg(target_os = "macos")]
+  view_class: Option<&'static objc2::runtime::AnyClass>,
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -1609,6 +1611,8 @@ impl Default for PlatformSpecificWebViewAttributes {
       limit_navigations_to_app_bound_domains: false,
       #[cfg(target_os = "macos")]
       webview_configuration: None,
+      #[cfg(target_os = "macos")]
+      view_class: None,
     }
   }
 }
@@ -1670,6 +1674,8 @@ pub trait WebViewBuilderExtMacos {
     self,
     configuration: Retained<objc2_web_kit::WKWebViewConfiguration>,
   ) -> Self;
+  /// Valerie: make the view from this class, a subclass of `WryWebView` that shows its page in another engine.
+  fn with_view_class(self, class: &'static objc2::runtime::AnyClass) -> Self;
 }
 
 #[cfg(target_os = "macos")]
@@ -1682,6 +1688,11 @@ impl WebViewBuilderExtMacos for WebViewBuilder<'_> {
       .platform_specific
       .webview_configuration
       .replace(configuration);
+    self
+  }
+
+  fn with_view_class(mut self, class: &'static objc2::runtime::AnyClass) -> Self {
+    self.platform_specific.view_class = Some(class);
     self
   }
 }

@@ -21,7 +21,7 @@ use crate::{
   wkwebview::{
     download::{navigation_download_action, navigation_download_response},
     navigation::{
-      did_commit_navigation, did_finish_navigation, navigation_policy, navigation_policy_response,
+      did_commit_navigation, did_finish_navigation, navigation_policy, navigation_policy_response, rule_performed,
       web_content_process_did_terminate,
     },
   },
@@ -101,6 +101,20 @@ define_class!(
     #[unsafe(method(webViewWebContentProcessDidTerminate:))]
     fn web_content_process_did_terminate(&self, webview: &WKWebView) {
       web_content_process_did_terminate(self, webview);
+    }
+  }
+
+  impl WryNavigationDelegate {
+    // WebKit's private delegate method for content rules (Safari's too); without it nothing says what was blocked.
+    #[unsafe(method(_webView:contentRuleListWithIdentifier:performedAction:forURL:))]
+    fn rule_performed(
+      &self,
+      webview: &WKWebView,
+      _list: &objc2_foundation::NSString,
+      action: &objc2::runtime::AnyObject,
+      url: &objc2_foundation::NSURL,
+    ) {
+      rule_performed(webview, action, url);
     }
   }
 );

@@ -4,6 +4,8 @@
 mod agents;
 mod app;
 mod blocking;
+mod filter_regex;
+mod filters;
 mod bulk;
 mod command;
 mod history;
@@ -33,6 +35,10 @@ mod popup_win;
 #[cfg(target_os = "macos")]
 mod quick_fullscreen;
 mod plugins;
+mod programs;
+mod cli;
+mod remote;
+mod skills;
 mod routing;
 mod saved_settings;
 mod state;
@@ -49,12 +55,21 @@ mod terminal;
 
 use config::Config;
 
-const HELP: &str = "valerie: a fast, configurable, agent-native browser
+pub const HELP: &str = "valerie: a fast, configurable, agent-native browser
 
 USAGE:
   valerie [URL...]        open the browser (URLs open like external links; forwarded if already running)
+  valerie open <url>      open a page in a hidden tab; prints its number and its controls
+  valerie read [url|tab]  print a page as Markdown (--focus <words>: only the parts about them)
+  valerie script [file]   run a script of `await tools.<name>({…})` steps (standard input without a file)
+  valerie call <tool> [json]  call a browser tool, e.g. valerie call list_tabs '{}'  (valerie call --help lists them)
+  valerie screenshot [--full] [--tab N] [file.png]  save a picture of a tab (the active one; --full for the whole
+                          page), to file.png or a Valerie Capture <time>.png here
+  valerie programs        which AI apps and scripts may use Valerie (also: stop [name], refuse <name>)
+  valerie remote          let agents on another computer use this browser, over SSH (add <ssh host>, remove <name>)
   valerie connect [app…] [--list] [--undo]
-                          add Valerie's MCP server to the AI apps here (Claude Code, Codex, Cursor, Gemini CLI, …)
+                          add Valerie to the AI apps here (Claude Code, Codex, Cursor, Gemini CLI, …)
+  valerie skills          the note that tells AI apps how to use Valerie (also: add, remove, print)
   valerie mcp-config      print the settings any other MCP app needs to use Valerie
   valerie mcp-stdio       stdio <-> HTTP bridge for MCP clients that only speak stdio
   valerie sync-setup      create a private GitHub repo for tab sync (needs the gh CLI)
@@ -67,14 +82,13 @@ USAGE:
   valerie extensions add <app | link | id>  add an app's Safari extension, or one from the Chrome Web Store
   valerie check-config    validate config.yaml and every plugin (prints exact errors)
   valerie strings         print Valerie's words, ready to translate into strings/<language>.yaml
-  valerie call <tool> [json]  call a browser tool, e.g. valerie call list_tabs '{}'  
-  valerie screenshot [--full] [--tab N] [file.png]  save a picture of a tab (the active one; --full for the whole
-                          page), to file.png or a Valerie Capture <time>.png here
   valerie paths           show config and data locations
   valerie changes         list every change to your settings and looks
   valerie changes back <id>   put them back exactly as they were at that change
   valerie saved-settings  list saved settings (also: save <name>, switch <name>, delete <name>)
-  valerie triage          something's wrong: your AI (Claude Code or Codex) helps find why, even if Valerie won't open";
+  valerie triage          something's wrong: your AI (Claude Code or Codex) helps find why, even if Valerie won't open
+
+  valerie <command> --help says more about one.";
 
 /// How long ago, in plain words, for `valerie changes`.
 fn ago(at: u64) -> String {
@@ -488,6 +502,11 @@ fn check_new_settings(c: &Config) -> Vec<String> {
     one_of(&mut p, "updates: channel".into(), &c.updates.channel, &["stable", "edge"]);
     one_of(&mut p, "agents: fallback_note".into(), &c.agents.fallback_note, &["once", "every_launch"]);
     one_of(&mut p, "mcp: network_log".into(), &c.mcp.network_log, &["when_asked", "always", "never"]);
+    one_of(&mut p, "mcp: new_programs".into(), &c.mcp.new_programs, &["ask", "allow", "read_only", "refuse"]);
+    let own = c.mcp.agent_space.trim();
+    if !own.is_empty() && own != programs::CLEAN && !c.spaces.iter().any(|s| s.name == own) {
+        p.push(format!("mcp: agent_space is {own:?}, but there's no space called that (use a space's name, clean, or \"\")"));
+    }
     one_of(&mut p, "mcp: ask_on_phone".into(), &c.mcp.ask_on_phone, &["away", "always", "never"]);
     one_of(&mut p, "vim: hint_labels".into(), &c.vim.hint_labels, &["stable", "reading_order"]);
     one_of(&mut p, "vim: hint_mode".into(), &c.vim.hint_mode, &["stay", "once"]);
@@ -538,6 +557,9 @@ fn check_new_settings(c: &Config) -> Vec<String> {
             p.push(format!("global_keybindings: {key:?} has an unknown command {b:?}"));
         }
     }
+    for l in c.content_blocking.lists.iter().filter(|l| !l.starts_with("https://") && !l.starts_with("http://")) {
+        p.push(format!("content_blocking.lists: {l:?} isn't an http(s) address"));
+    }
     for (i, r) in c.rules.iter().enumerate() {
         let kinds = [&r.block, &r.redirect, &r.hide, &r.header].iter().filter(|k| !k.trim().is_empty()).count();
         if kinds != 1 {
@@ -552,8 +574,8 @@ fn check_new_settings(c: &Config) -> Vec<String> {
         if !r.header.trim().is_empty() && routing::headers(std::slice::from_ref(r), "https://x/").is_empty() && r.site.is_empty() {
             p.push(format!("rules: rule {} header should look like \"Name: value\"", i + 1));
         }
-        if !r.block.trim().is_empty() && blocking::user_block_rules(std::slice::from_ref(r)).0.is_empty() && blocking::user_block_rules(std::slice::from_ref(r)).1.is_empty() {
-            p.push(format!("rules: rule {} block {:?} can't be used (it's a regular expression, matches everything, or uses an option Valerie can't do)", i + 1, r.block));
+        if !r.block.trim().is_empty() && !blocking::usable_rule(r) {
+            p.push(format!("rules: rule {} block {:?} can't be used (it matches everything, or uses an option Valerie can't do)", i + 1, r.block));
         }
     }
     const LINK_KEYS: &[&str] = &["middle_click", "cmd_click", "shift_click", "option_click", "cmd_shift_click", "option_shift_click"];
@@ -747,6 +769,10 @@ fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     let _ = unsafe { windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS) };
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(text) = cli::help(&args) {
+        println!("{text}");
+        return Ok(());
+    }
     app::trace("main");
     let loaded = Config::load_with_base();
     app::trace("config read");
@@ -772,6 +798,9 @@ fn main() -> anyhow::Result<()> {
     });
     #[cfg(target_os = "macos")]
     passwords::keychain::configure(config.passwords.mac_keychain != "classic", config.passwords.icloud_keychain);
+    if let Some(done) = cli::run(&args, &config) {
+        return done;
+    }
     match args.first().map(String::as_str) {
         Some("-h" | "--help" | "help") => {
             println!("{HELP}");
@@ -783,7 +812,7 @@ fn main() -> anyhow::Result<()> {
         }
         Some("mcp-stdio") => {
             let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
-            return mcp::stdio_bridge(&config.mcp, flag("--access"), flag("--chat"), flag("--tools"));
+            return mcp::stdio_bridge(&config.mcp, flag("--access"), flag("--chat"), flag("--tools"), flag("--key"));
         }
         Some("sync-setup") => return sync::setup(),
         Some("allow-from-sync") => {
@@ -808,7 +837,7 @@ fn main() -> anyhow::Result<()> {
             }
             return Ok(());
         }
-        Some("connect") => return connect::cli(&args[1..]),
+        Some("connect") => return connect::cli(&args[1..], config.mcp.install_skill),
         Some("mcp-config") => {
             let token = mcp::load_or_create_token();
             let exe = connect::exe()?;

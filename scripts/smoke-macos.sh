@@ -11,7 +11,7 @@ DIR="$(mktemp -d)"
 export VALERIE_CONFIG_DIR="$DIR/config" VALERIE_DATA_DIR="$DIR/data" VALERIE_TEST_WINDOWS=1
 mkdir -p "$VALERIE_CONFIG_DIR" "$VALERIE_DATA_DIR"
 cat > "$VALERIE_CONFIG_DIR/config.yaml" <<YAML
-mcp: { port: $PORT }
+mcp: { port: $PORT, new_programs: allow }
 profiles: [{ name: Smoke }]
 spaces: [{ name: Smoke, profile: Smoke }]
 updates: { check: false }

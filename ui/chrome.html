@@ -335,6 +335,30 @@ body.pointer #needs:hover { background: var(--active); }
 body.size-compact #needs { justify-content: center; padding: 0; }
 body.size-compact #needs .what, body.size-compact #needs .n { display: none; }
 @media (prefers-reduced-motion: reduce) { #needs i { animation: none; } }
+/* programs outside Valerie (programs.rs): a question about a new one, and who is at work with Stop (sidebar.agents_at_work).
+   Nothing here moves on its own */
+#programs { flex: none; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+#programs:empty { display: none; }
+.prog-ask { padding: 10px; border-radius: 12px; background: var(--tile); font-size: 12.5px; line-height: 1.35; }
+.prog-ask b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.prog-ask p { margin: 2px 0 9px; color: var(--fg-dim); font-size: 11.5px; text-wrap: pretty; }
+.prog-ask button, .prog-on button { font: inherit; color: inherit; border: 0; background: var(--hover); border-radius: 7px; cursor: default; transition: background .12s, transform .1s var(--ease); }
+.prog-ask button { display: block; width: 100%; height: 28px; margin-top: 4px; font-size: 12px; }
+.prog-ask button.yes { background: var(--accent); color: #fff; font-weight: 600; }
+body.pointer .prog-ask button:hover, body.pointer .prog-on button:hover { background: var(--active); }
+body.pointer .prog-ask button.yes:hover { background: color-mix(in srgb, var(--accent) 86%, #000); }
+.prog-ask button:active, .prog-on button:active { transform: scale(.96); }
+.prog-ask button:focus-visible, .prog-on button:focus-visible, .prog-dot:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.prog-on { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 2px 0 12px; font-size: 12px; color: var(--fg-dim); }
+.prog-on i, .prog-dot i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.prog-on span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.prog-on button { position: relative; flex: none; height: 22px; padding: 0 9px; background: none; font-size: 11.5px; }
+.prog-on button::after { content: ""; position: absolute; inset: -2px; }
+.prog-dot { height: 28px; border: 0; padding: 0; border-radius: 8px; background: none; display: grid; place-items: center; cursor: default; }
+.prog-dot.asks i { width: 9px; height: 9px; background: #f0b45a; }
+body.pointer .prog-dot:hover { background: var(--hover); }
+/* sidebar.agent_tab_mark */
+.with-agent > img.ico, .with-agent > .letter { box-shadow: 0 0 0 2px var(--bg1, transparent), 0 0 0 3.5px var(--accent); }
 /* sidebar.folder_style: card. An open folder is a rounded card; folded up, it's a plain row (sidebar.folder_preview adds icons and a count) */
 body.folders-card .folder.open, body.folders-card .folder.peek { background: var(--tile); }
 body.folders-card .folder { border-radius: calc(var(--tab-h) * .32); padding: 0 2px; margin: 0; }
@@ -477,6 +501,7 @@ html.anim-start-logo #empty svg circle { transform-box: fill-box; transform-orig
   <div id="widgets"></div>
   <div id="lists"><div id="pins"></div><div id="chat-tools" hidden></div><div id="scroll"></div></div>
   <div id="nowplaying"></div>
+  <div id="programs"></div>
   <div id="needs" role="button"></div>
   <div id="bottom"></div>
   <div id="resize"></div>
@@ -924,6 +949,7 @@ document.addEventListener("copy", (e) => { if (!e.defaultPrevented) copyPicked(e
 function tile(t, list, index) {
   const f = el("div", "tile" + (isActive(t) ? " active" : "") + (t.loaded ? "" : " unloaded") + (t.loading ? " loading" : ""));
   f.append(icon(t)); f.title = t.title || t.url;
+  markAgent(f, t);
   if (t.playing) f.append(audio(t));
   // A loaded pinned or favorite tile: − in its corner closes the page and keeps the tile.
   if (t.loaded && S.sidebar.minus_for_saved_tabs !== false) {
@@ -940,6 +966,55 @@ function tile(t, list, index) {
   return f;
 }
 const minusAt = new Map();
+// sidebar.agent_tab_mark: a ring on the icon of a tab that a program outside Valerie is using.
+function markAgent(n, t) {
+  if (!t.agent) return;
+  n.classList.add("with-agent");
+  n.title += "\n" + t.agent + " is using this tab";
+}
+// Programs outside Valerie: a question about each new one, then who is at work. In the icons-only sidebar they're dots
+// that open the Agents page.
+let programsKey = "";
+function renderPrograms() {
+  const box = $("#programs"), P = S.programs || {}, asks = P.asks || [], working = P.working || [];
+  box.style.order = $("#bottom").style.order;
+  const small = S.layout.sidebar_size === "compact", key = JSON.stringify([asks, working, small]);
+  // Left alone while nothing changed, so a click or the keyboard's place isn't lost to a redraw.
+  if (key === programsKey) return;
+  programsKey = key;
+  box.replaceChildren();
+  if (small) {
+    if (!asks.length && !working.length) return;
+    const d = el("button", "prog-dot" + (asks.length ? " asks" : ""));
+    d.append(el("i"));
+    d.title = asks.length ? asks[0].name + " wants to use Valerie" : working.join(", ") + " using Valerie";
+    d.setAttribute("aria-label", d.title);
+    d.onclick = () => cmd({ cmd: "show_agents" });
+    box.append(d);
+    return;
+  }
+  for (const a of asks) {
+    const c = el("div", "prog-ask"), since = performance.now();
+    c.setAttribute("role", "group"); c.setAttribute("aria-label", a.name + " wants to use Valerie");
+    c.append(el("b", null, a.name + " wants to use Valerie"),
+      el("p", null, a.elsewhere ? "It runs on another computer. It would read and use pages with your logins." : "It would read and use pages with your logins."));
+    for (const [text, access, cls] of [["Allow", "allow", "yes"], ["Only let it read", "read_only", ""], ["Don\u2019t allow", "refuse", ""]]) {
+      const b = el("button", cls, text);
+      // A click meant for what was here a moment ago doesn't count as an answer.
+      b.onclick = () => { if (performance.now() - since > 500) cmd({ cmd: "answer_program", name: a.name, access }); };
+      c.append(b);
+    }
+    box.append(c);
+  }
+  for (const name of working) {
+    const r = el("div", "prog-on"), stop = el("button", null, "Stop");
+    r.append(el("i"), el("span", null, name), stop);
+    r.title = name + " is using Valerie";
+    stop.setAttribute("aria-label", "Stop " + name);
+    stop.onclick = () => cmd({ cmd: "stop_program", name });
+    box.append(r);
+  }
+}
 function tabRow(t, list, index) {
   const r = el("div", "row");
   r.classList.toggle("active", isActive(t));
@@ -962,6 +1037,7 @@ function tabRow(t, list, index) {
   };
   if (remove || !(minus && !t.loaded)) r.append(x);
   r.title = t.url;
+  markAgent(r, t);
   r.onclick = click((e) => { if (!pickClick(e, "t" + t.id)) clickTab(e, t); });
   r.onauxclick = (e) => { if (e.button === 1) middleClick(t); };
   r.oncontextmenu = (e) => { e.preventDefault(); if (!pickMenu(e, "t" + t.id)) tabMenu(e, t); };
@@ -1917,6 +1993,7 @@ function render(state) {
     needs.title = asking.map((c) => "✦ " + (c.title || "New chat")).join("\n") + "\nClick to go there";
     needs.onclick = () => cmd({ cmd: "activate_chat", chat: asking[0].id });
   }
+  renderPrograms();
   const bottom = $("#bottom"); bottom.innerHTML = "";
   const hasAgents = !!(agentsN && !asking.length);
   bottom.classList.toggle("has-agents", hasAgents);

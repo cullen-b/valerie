@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agents</title>
+<style>
+:root { --bg: var(--v-bg, #16151c); --fg: var(--v-fg, #ecebf5); --dim: var(--v-dim, rgba(236,235,245,.62)); --line: var(--v-line, rgba(255,255,255,.12));
+  --card: var(--v-card, rgba(255,255,255,.045)); --accent: var(--v-accent, #9d8cff); --danger: color-mix(in srgb, #e5484d 78%, var(--fg)); }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); }
+body { font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+main { max-width: 760px; margin: 0 auto; padding: 44px 32px 80px; }
+h1 { font-size: 26px; font-weight: 650; letter-spacing: -.01em; margin: 0 0 6px; }
+h2 { font-size: 13px; font-weight: 600; color: var(--dim); margin: 34px 0 6px; }
+.lead { color: var(--dim); margin: 0; max-width: 62ch; text-wrap: pretty; }
+button, select { font: inherit; font-size: 13px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 4px 11px; min-height: 30px; cursor: default; touch-action: manipulation; }
+button { background: none; transition: transform .1s ease-out; }
+button:active { transform: scale(.96); }
+button:hover, select:hover { background: var(--card); }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.go { border-color: color-mix(in srgb, var(--accent) 65%, transparent); }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; padding: 11px 14px; background: var(--card); border-radius: 10px; }
+.bar p { flex: 1 1 280px; margin: 0; text-wrap: pretty; }
+.bar div { display: flex; flex-wrap: wrap; gap: 8px; }
+.bar b { font-weight: 600; }
+.bar small { display: block; color: var(--dim); font-size: 12.5px; }
+.prog { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
+.prog:first-child { border-top: 0; }
+.name { font-weight: 600; overflow-wrap: anywhere; }
+.name i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 8px; vertical-align: 1px; }
+.sub { color: var(--dim); font-size: 12.5px; }
+.does { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+td, th { text-align: left; padding: 5px 12px 5px 0; vertical-align: baseline; }
+th { font-weight: 500; color: var(--dim); font-size: 12.5px; }
+td:first-child { color: var(--dim); white-space: nowrap; }
+td { overflow-wrap: anywhere; }
+tr.day td { padding-top: 14px; }
+.failed { color: var(--danger); }
+.empty { color: var(--dim); margin: 6px 0; }
+.flash:empty { display: none; }
+.flash { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); max-width: min(560px, 90vw); padding: 8px 14px; border-radius: 10px; background: var(--danger); color: var(--bg); font-size: 13px; }
+@media (max-width: 600px) { main { padding: 28px 16px 60px; } .prog { grid-template-columns: 1fr; } .does { justify-content: flex-start; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Agents</h1>
+  <p class="lead">The AI apps and scripts that use Valerie: what each one may do, whose logins its own tabs use, and what it did. Names are what programs call themselves.</p>
+  <div id="notes"></div>
+  <h2>Programs</h2>
+  <div id="programs"></div>
+  <div id="machines"></div>
+  <h2>What they did</h2>
+  <div id="did"></div>
+</main>
+<div id="flash" class="flash" role="status" aria-live="polite"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+let info = null, calls = [], flashTimer = 0;
+
+function flash(text) {
+  $("flash").textContent = text;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { $("flash").textContent = ""; }, 6000);
+}
+async function act(what, args) {
+  try { info = await valerie.call("agents_do", { do: what, ...args }); render(); }
+  catch (e) { flash("That didn\u2019t work: " + e.message); load(); }
+}
+function button(text, focus, run, cls) {
+  const b = el("button", cls, text);
+  b.dataset.focus = focus;
+  b.addEventListener("click", run);
+  return b;
+}
+function choice(label, focus, options, value, run) {
+  const s = el("select");
+  s.dataset.focus = focus;
+  s.setAttribute("aria-label", label);
+  for (const [v, text] of options) { const o = el("option", "", text); o.value = v; s.append(o); }
+  s.value = value;
+  s.addEventListener("change", () => run(s.value));
+  return s;
+}
+function bar(title, small, ...buttons) {
+  const b = el("div", "bar"), p = el("p");
+  p.append(el("b", "", title));
+  if (small) p.append(el("small", "", small));
+  const does = el("div");
+  does.append(...buttons);
+  b.append(p, does);
+  return b;
+}
+const ago = (at) => {
+  const s = Date.now() / 1000 - at;
+  return !at ? "" : s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " minutes ago" : s < 129600 ? Math.round(s / 3600) + " hours ago" : Math.round(s / 86400) + " days ago";
+};
+const ACCESS = [["allow", "Allowed"], ["read_only", "Only reading"], ["refuse", "Not allowed"]];
+
+function program(p) {
+  const row = el("div", "prog"), left = el("div"), does = el("div", "does");
+  const name = el("div", "name");
+  if (p.working) name.append(el("i"));
+  name.append(p.name);
+  const facts = [p.stopped ? "You stopped it" : p.working ? "Using Valerie now" : p.last ? "Last used Valerie " + ago(p.last) : "", p.why === "You chose this" ? "" : p.why];
+  left.append(name, el("div", "sub", facts.filter(Boolean).join(". ")));
+  if (p.stopped) does.append(button("Let it carry on", "on:" + p.name, () => act("carry_on", { name: p.name }), "go"));
+  else {
+    if (p.working) does.append(button("Stop", "stop:" + p.name, () => act("stop", { name: p.name })));
+    const options = p.access ? ACCESS : [["", "Asks first"], ...ACCESS];
+    does.append(choice("What " + p.name + " may do", "access:" + p.name, options, p.access || "", (v) => v && act("access", { name: p.name, access: v })));
+  }
+  const usual = info.agent_space ? "Usual logins (" + (info.agent_space === "clean" ? "none" : info.agent_space) + ")" : "Logins of the space you\u2019re in";
+  const spaces = [["", usual], ...info.spaces.map((s) => [s, s + "\u2019s logins"]), ["clean", "No logins"]];
+  if (p.space && !spaces.some((s) => s[0] === p.space)) spaces.push([p.space, p.space + " (gone)"]);
+  does.append(choice("Whose logins " + p.name + "\u2019s own tabs use", "space:" + p.name, spaces, p.space, (v) => act("space", { name: p.name, space: v })),
+    button("Forget", "forget:" + p.name, () => act("forget", { name: p.name })));
+  row.append(left, does);
+  return row;
+}
+
+function render() {
+  const focused = document.activeElement?.dataset?.focus;
+  const notes = $("notes"), list = $("programs"), machines = $("machines");
+  notes.replaceChildren(); list.replaceChildren(); machines.replaceChildren();
+  if (info.paused) notes.append(bar("You stopped every agent", "AI apps and scripts are turned away until you let them carry on.", button("Let them carry on", "resume", () => act("carry_on", {}), "go")));
+  for (const a of info.asks) {
+    notes.append(bar(a.name + " wants to use Valerie", (a.machine ? "It runs on another computer. " : "") + "It would read and use pages with your logins. It first asked for " + a.tool + ".",
+      button("Allow", "yes:" + a.name, () => act("access", { name: a.name, access: "allow" }), "go"),
+      button("Only let it read", "read:" + a.name, () => act("access", { name: a.name, access: "read_only" })),
+      button("Don\u2019t allow", "no:" + a.name, () => act("access", { name: a.name, access: "refuse" }))));
+  }
+  if (info.unasked) notes.append(bar("New programs on this computer get in without a question", "You used Valerie with agents before it could ask, so it didn\u2019t interrupt them.", button("Ask from now on", "ask", () => act("ask_from_now_on", {}))));
+  if (!info.programs.length) list.append(el("p", "empty", "No AI app or script has used Valerie yet. Connect AI Apps in the command bar adds it to yours."));
+  info.programs.forEach((p) => list.append(program(p)));
+  if (info.machines.length) {
+    machines.append(el("h2", "", "Other computers"));
+    for (const m of info.machines) {
+      const row = el("div", "prog"), left = el("div"), does = el("div", "does");
+      left.append(el("div", "name", m.name), el("div", "sub", m.state === "" ? "Connected" : m.state === "connecting" ? "Connecting" : "Not connected: " + m.state));
+      does.append(button("Remove", "machine:" + m.name, () => act("remove_machine", { name: m.name })));
+      row.append(left, does);
+      machines.append(row);
+    }
+  }
+  if (focused) [...document.querySelectorAll("[data-focus]")].find((b) => b.dataset.focus === focused)?.focus();
+}
+
+// Calls in a row by one program with the same tool on the same site are one line with a count.
+function renderCalls() {
+  const did = $("did");
+  did.replaceChildren();
+  if (!calls.length) return did.append(el("p", "empty", "Nothing in the last seven days."));
+  const rows = [];
+  for (const c of calls) {
+    const last = rows[rows.length - 1];
+    if (last && last.program === c.program && last.tool === c.tool && last.site === c.site && last.failed === c.failed) last.n++;
+    else rows.push({ ...c, n: 1 });
+  }
+  const table = el("table"), head = el("tr");
+  for (const h of ["When", "Program", "Did", "Site"]) { const th = el("th", "", h); th.scope = "col"; head.append(th); }
+  table.append(head);
+  for (const c of rows) {
+    const tr = el("tr"), at = new Date(c.at), today = at.toDateString() === new Date().toDateString();
+    const when = at.toLocaleString(undefined, today ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
+    const what = el("td", "", c.tool.replaceAll("_", " ") + (c.n > 1 ? " \u00d7" + c.n : ""));
+    if (c.failed) what.append(" ", el("span", "failed", "failed"));
+    tr.append(el("td", "", when), el("td", "", c.program), what, el("td", "", c.site || ""));
+    table.append(tr);
+  }
+  did.append(table);
+}
+
+let loading = false, again = false;
+async function load() {
+  if (loading) { again = true; return; }
+  loading = true;
+  try {
+    info = await valerie.call("agents_info", {});
+    render();
+    calls = await valerie.call("agents_activity", {});
+    renderCalls();
+  } catch (e) {
+    flash("Couldn\u2019t read the list: " + e.message);
+  }
+  loading = false;
+  if (again) { again = false; load(); }
+}
+valerie.on("agents", load);
+load();
+</script>
+</body>
+</html>

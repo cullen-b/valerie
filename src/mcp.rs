@@ -2,6 +2,7 @@
 //! Binds to 127.0.0.1, requires a bearer token, and rejects browser origins and foreign Host headers.
 use crate::app::UserEvent;
 use crate::command::{CATALOG, WITH_ARGS};
+use crate::programs;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -14,6 +15,8 @@ pub struct McpRequest {
     pub op: String,
     pub args: Value,
     pub reply: Sender<Result<Value, String>>,
+    /// The agent whose call this is part of, if it's one's.
+    pub by: Option<std::sync::Arc<programs::By>>,
 }
 
 /// mcp.web_tools: whether agents are offered web_search and fetch_page (kept in step with the settings by the app).
@@ -134,6 +137,34 @@ pub(crate) fn cancelled() -> bool {
     CANCEL.with(|c| c.borrow().as_ref().is_some_and(|f| f.load(Ordering::Relaxed)))
 }
 
+/// What a thread that helps with a call (one page of several) needs from the thread that answers it: whose call it is and
+/// its cancel flag.
+#[derive(Clone)]
+pub(crate) struct Carry(Option<std::sync::Arc<programs::By>>, Option<std::sync::Arc<std::sync::atomic::AtomicBool>>);
+
+pub(crate) fn carry() -> Carry {
+    Carry(programs::acting(), CANCEL.with(|c| c.borrow().clone()))
+}
+
+impl Carry {
+    /// Call it first thing in the helping thread and keep what it gives.
+    pub(crate) fn on(&self) -> programs::Acting {
+        CANCEL.with(|c| c.borrow_mut().clone_from(&self.1));
+        programs::act_as(self.0.clone())
+    }
+
+    /// For work that outlasts its call (a crawl over the Firecrawl API): it shows in the sidebar, and Stop sets `flag`.
+    pub(crate) fn lasting(self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>, proxy: &EventLoopProxy<UserEvent>) -> (Self, Option<programs::Working>) {
+        let work = self.0.as_ref().filter(|b| !b.own).map(|b| {
+            let p = proxy.clone();
+            programs::Working::begin(&b.name, flag.clone(), move || {
+                let _ = p.send_event(UserEvent::AgentsChanged);
+            })
+        });
+        (Self(self.0, Some(flag)), work)
+    }
+}
+
 const CANCELLED: &str = "cancelled: the agent stopped waiting for this call";
 
 /// Cancel the call with this request id from this connection (`session`), if it's still running. Request ids repeat
@@ -225,13 +256,15 @@ fn respond(rq: tiny_http::Request, code: u16, body: String) {
 }
 
 fn handle_http(mut rq: tiny_http::Request, port: u16, token: &str, proxy: &EventLoopProxy<UserEvent>) {
-    let host_ok = header(&rq, "Host").is_some_and(|h| h == format!("127.0.0.1:{port}") || h == format!("localhost:{port}"));
+    // Any port: a machine added with `valerie remote add` reaches this one through a port of its own.
+    let host_ok = header(&rq, "Host").is_some_and(own_host);
     let origin_ok = header(&rq, "Origin").is_none_or(|o| o.starts_with("http://127.0.0.1") || o.starts_with("http://localhost"));
     if !host_ok || !origin_ok {
         return respond(rq, 403, r#"{"error":"forbidden"}"#.into());
     }
     let auth = header(&rq, "Authorization").and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("");
-    if !eq_const(auth.trim(), token) {
+    let machine = if eq_const(auth.trim(), token) { Some(String::new()) } else { crate::remote::machine_of(auth.trim()) };
+    let Some(machine) = machine else {
         // Says how to sign in, so an app can tell it needs the token (in the data folder's mcp-token file).
         let mut r = tiny_http::Response::from_string(r#"{"error":"missing or bad bearer token"}"#).with_status_code(401);
         for (k, v) in [("Content-Type", "application/json"), ("WWW-Authenticate", r#"Bearer realm="valerie""#)] {
@@ -241,7 +274,7 @@ fn handle_http(mut rq: tiny_http::Request, port: u16, token: &str, proxy: &Event
         }
         let _ = rq.respond(r);
         return;
-    }
+    };
     let path = rq.url().split('?').next().unwrap_or("").to_string();
     // The Firecrawl v2 API (mcp.firecrawl_api), so Firecrawl's SDKs and scripts work against Valerie.
     if (path.starts_with("/v2/") || path == "/health") && cached_config().mcp.firecrawl_api {
@@ -250,8 +283,23 @@ fn handle_http(mut rq: tiny_http::Request, port: u16, token: &str, proxy: &Event
         let args: Value = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
         let method = rq.method().as_str().to_string();
         let started = Instant::now();
-        let (code, v) = crate::bulk::api(&method, &path, &args, port, proxy);
-        crate::log::event("mcp", format!("firecrawl api: {method} {path} {code} {}ms", started.elapsed().as_millis()));
+        let who = Caller::of(&rq, machine, &json!({}));
+        let (code, v) = if path == "/health" {
+            crate::bulk::api(&method, &path, &args, port, proxy)
+        } else {
+            match let_in("crawl", &args, &who, proxy) {
+                Err(e) => (403, json!({ "success": false, "error": e })),
+                Ok(()) => {
+                    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let _at_work = at_work(&who, flag.clone(), proxy);
+                    let _by = Carry(who.by(), Some(flag)).on();
+                    let out = crate::bulk::api(&method, &path, &args, port, proxy);
+                    CANCEL.with(|c| *c.borrow_mut() = None);
+                    out
+                }
+            }
+        };
+        crate::log::event("mcp", format!("{}: crawl {method} {path} {code} {}ms", who.shown(), started.elapsed().as_millis()));
         return respond(rq, code, v.to_string());
     }
     if path != "/mcp" && path != "/" {
@@ -270,14 +318,28 @@ fn handle_http(mut rq: tiny_http::Request, port: u16, token: &str, proxy: &Event
         Ok(v) => v,
         Err(e) => return respond(rq, 400, json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":e.to_string()}}).to_string()),
     };
-    // A chat's agent says which access level its chat has; everyone else (your own MCP setup, `valerie call`) is full.
-    let query_tools = rq.url().split_once('?').and_then(|(_, q)| url::form_urlencoded::parse(q.as_bytes()).find(|(k, _)| k == "tools").map(|(_, v)| v.into_owned()));
-    let who = Caller {
-        access: header(&rq, "X-Valerie-Access").unwrap_or("full").to_string(),
-        chat: header(&rq, "X-Valerie-Chat").unwrap_or_default().to_string(),
-        tools: header(&rq, "X-Valerie-Tools").map(str::to_string).or(query_tools).unwrap_or_default(),
-        session: header(&rq, "X-Valerie-Session").or(header(&rq, "Mcp-Session-Id")).unwrap_or_default().to_string(),
-    };
+    let who = Caller::of(&rq, machine, if msg.is_array() { &msg[0] } else { &msg });
+    // `valerie call --help` on another machine, which has no copy of the list.
+    if msg["method"] == "valerie-tools" {
+        let here = who.machine.is_empty();
+        let offered = |t: &str| here || crate::remote::offered(t);
+        return respond(rq, 200, match msg["params"]["name"].as_str() {
+            Some(t) => crate::cli::tool_help(t, offered),
+            None => crate::cli::tool_list(offered),
+        });
+    }
+    // `valerie programs`, `valerie remote`: only from this computer.
+    if let Some(what) = msg["method"].as_str().and_then(|m| m.strip_prefix("valerie/")).filter(|_| who.machine.is_empty()) {
+        let answer = match call(proxy, "programs_cli", json!({ "do": what, "with": msg["params"], "by": who.shown() })) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(json!({ "code": -32000, "message": e })),
+        };
+        return respond(rq, 200, answer_to(msg["id"].clone(), answer).to_string());
+    }
+    // An app that connects gets a session id that says who it is, so its later calls carry its name.
+    let session = msg["params"]["clientInfo"]["name"].as_str()
+        .filter(|_| msg["method"] == "initialize" && header(&rq, "X-Valerie-Program").is_none())
+        .map(programs::session_for);
     // A client that asks for progress on a call (and isn't the stdio bridge, which sends no User-Agent and wants one plain
     // answer) gets the answer as an event stream, with "still working" every 10 seconds so its timeout doesn't run out.
     let progress = msg["params"]["_meta"]["progressToken"].clone();
@@ -293,9 +355,33 @@ fn handle_http(mut rq: tiny_http::Request, port: u16, token: &str, proxy: &Event
         m => rpc(m, proxy, &who),
     };
     match out {
-        Some(v) => respond(rq, 200, v.to_string()),
+        // Our own shell command on another machine takes a picture, or the words, as they are.
+        Some(v) if header(&rq, "Accept") == Some("image/png") && v["result"]["content"].as_array().is_some_and(|c| c.iter().any(|c| c["type"] == "image")) => {
+            let png = v["result"]["content"].as_array().and_then(|c| unbase64(c.iter().find(|c| c["type"] == "image")?["data"].as_str()?)).unwrap_or_default();
+            let _ = rq.respond(tiny_http::Response::from_data(png));
+        }
+        Some(v) if header(&rq, "Accept") == Some("image/png") => respond(rq, 422, text(&v["result"]["content"][0]["text"])),
+        Some(v) if header(&rq, "Accept") == Some("text/plain") => {
+            let text = v["result"]["content"].as_array().map(|c| c.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n"));
+            let failed = v["result"]["isError"] == true || v.get("error").is_some();
+            respond(rq, if failed { 422 } else { 200 }, text.or_else(|| v["error"]["message"].as_str().map(str::to_string)).unwrap_or_else(|| v["result"].to_string()))
+        }
+        Some(v) => {
+            let mut r = tiny_http::Response::from_string(v.to_string());
+            let headers = [Some(("Content-Type", "application/json")), session.as_deref().map(|s| ("Mcp-Session-Id", s))];
+            for h in headers.into_iter().flatten().filter_map(|(k, v)| tiny_http::Header::from_bytes(k, v).ok()) {
+                r = r.with_header(h);
+            }
+            let _ = rq.respond(r);
+        }
         None => respond(rq, 202, String::new()),
     }
+}
+
+/// This computer by its own names, which no website's address can be (a page that points its name here is turned away).
+fn own_host(host: &str) -> bool {
+    let (name, port) = host.split_once(':').unwrap_or((host, "80"));
+    (name == "127.0.0.1" || name == "localhost") && port.parse::<u16>().is_ok()
 }
 
 /// Answer one tool call as server-sent events: progress notes while it runs, then its answer. A client that goes away
@@ -388,15 +474,97 @@ fn listed(name: &str, sets: &[String]) -> bool {
 /// Tools that find controls by ref, so they share snapshot's way of naming them.
 const REF_TOOLS: &[&str] = &["snapshot", "click", "type", "hover", "drag", "scroll", "upload_file", "press_key", "screenshot"];
 
-/// Who's calling: the access level of the chat whose agent this is ("read" | "ask" | "full") and its id.
-#[derive(Clone)]
+/// Who's calling: a program outside Valerie, or an agent of Valerie's own (a chat, a task).
+#[derive(Clone, Default)]
 struct Caller {
+    /// "read" | "ask" | "full": the chat's access. An outside program can claim "read" to hold itself back, never to get more.
     access: String,
+    /// The chat whose agent this is ("" for a task, and for outside programs).
     chat: String,
+    /// One that Valerie started, shown by its key (programs::own).
+    own: bool,
+    /// What the program is called: its own word, so a label and not proof (see programs.rs).
+    program: String,
+    /// The other machine it calls from, by its token ("" = this one).
+    machine: String,
     /// Tool sets this connection asked for (`?tools=` on the address, `mcp-stdio --tools`): "all", or a list like "dev,browser".
     tools: String,
     /// Which app connection this is (the stdio bridge's own, or the client's Mcp-Session-Id), so cancels reach its calls only.
     session: String,
+}
+
+impl Caller {
+    fn of(rq: &tiny_http::Request, machine: String, msg: &Value) -> Self {
+        let query_tools = rq.url().split_once('?').and_then(|(_, q)| url::form_urlencoded::parse(q.as_bytes()).find(|(k, _)| k == "tools").map(|(_, v)| v.into_owned()));
+        let tools = header(rq, "X-Valerie-Tools").map(str::to_string).or(query_tools).unwrap_or_default();
+        let session = header(rq, "X-Valerie-Session").or(header(rq, "Mcp-Session-Id")).unwrap_or_default().to_string();
+        if let Some(o) = header(rq, "X-Valerie-Key").filter(|_| machine.is_empty()).and_then(programs::own) {
+            return Caller { access: o.access, chat: o.chat, own: true, program: String::new(), machine, tools, session };
+        }
+        let claimed = |v: &Value| v["clientInfo"]["name"].as_str().or(v["_meta"]["io.modelcontextprotocol/clientInfo"]["name"].as_str()).map(str::to_string);
+        let program = programs::name_of_request(header(rq, "X-Valerie-Program"), claimed(&msg["params"]).as_deref(), Some(&session), header(rq, "User-Agent"));
+        // Only a step down is taken on its word.
+        let access = header(rq, "X-Valerie-Access").filter(|a| *a == "read").unwrap_or("full").to_string();
+        Caller { access, chat: String::new(), own: false, program: programs::full_name(&program, &machine), machine, tools, session }
+    }
+
+    /// The name in the log and on the Agents page.
+    fn shown(&self) -> String {
+        match (self.own, self.chat.is_empty()) {
+            (true, false) => format!("chat {}", self.chat),
+            (true, true) => "Valerie agent".into(),
+            _ => self.program.clone(),
+        }
+    }
+
+    fn by(&self) -> Option<std::sync::Arc<programs::By>> {
+        let space = if self.own { String::new() } else { programs::space_of(&self.program) };
+        Some(std::sync::Arc::new(programs::By { name: self.shown(), own: self.own, elsewhere: !self.machine.is_empty(), space, site: Default::default() }))
+    }
+}
+
+/// Keeps the sidebar's sign that this program is at work, and lets Stop end the call.
+fn at_work(who: &Caller, flag: std::sync::Arc<std::sync::atomic::AtomicBool>, proxy: &EventLoopProxy<UserEvent>) -> Option<programs::Working> {
+    let p = proxy.clone();
+    (!who.own).then(|| programs::Working::begin(&who.program, flag, move || {
+        let _ = p.send_event(UserEvent::AgentsChanged);
+    }))
+}
+
+/// Whether an outside program may run this tool now: what you allowed it, or your answer when Valerie has to ask. Like
+/// ask_person, a question still open after ASK_WAIT_SECS ends the call with an error that says so, and stays up.
+fn let_in(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>) -> Result<(), String> {
+    if who.own {
+        return Ok(());
+    }
+    if !who.machine.is_empty() {
+        crate::remote::fit(name, args)?;
+    }
+    // What `open <address>` does for any program: nothing to ask about.
+    if name == "open_link" {
+        return Ok(());
+    }
+    let looking = LOOKING.contains(&name) || name == "run_script" || name == "crawl";
+    let until = Instant::now() + Duration::from_secs(if PATIENT.get() { 600 } else { ASK_WAIT_SECS });
+    loop {
+        match programs::standing(&who.program, &who.machine, looking) {
+            programs::Verdict::Go => return Ok(()),
+            programs::Verdict::No(why) => return Err(why),
+            programs::Verdict::Ask => {}
+        }
+        if programs::ask(&who.program, &who.machine, name)? {
+            let _ = proxy.send_event(UserEvent::ProgramAsks);
+        }
+        if cancelled() {
+            return Err(CANCELLED.into());
+        }
+        if Instant::now() >= until {
+            return Err(format!("Waiting for the user: Valerie is asking them whether {} may use it, and they haven't answered yet. The question \
+                stays up in Valerie's sidebar and on its Agents page. Call again to keep waiting (it won't ask twice), or tell the user \
+                that it's waiting for them.", who.program));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }
 
 /// Tools that only look; everything else changes something and needs the chat's permission.
@@ -596,7 +764,7 @@ fn ask_person(proxy: &EventLoopProxy<UserEvent>, ask: Value) -> Result<Value, St
         None => {
             let (tx, rx) = channel();
             proxy
-                .send_event(UserEvent::Mcp(McpRequest { op: "confirm".into(), args: ask, reply: tx }))
+                .send_event(UserEvent::Mcp(McpRequest { op: "confirm".into(), args: ask, reply: tx, by: programs::acting() }))
                 .map_err(|_| "browser is shutting down".to_string())?;
             rx
         }
@@ -698,6 +866,12 @@ fn routing_guess(u: &str) -> String {
     if u.contains("://") { u.to_string() } else { format!("https://{u}") }
 }
 
+/// Settings that say what agents may do.
+fn guards_agents(key: &str) -> bool {
+    let key = key.split('.').map(str::trim).filter(|k| !k.is_empty()).collect::<Vec<_>>().join(".");
+    ["mcp", "mcp.new_programs", "mcp.agent_space", "mcp.blocked_sites", "mcp.allowed_sites"].contains(&key.as_str())
+}
+
 /// Check a tool call against the chat's access level, asking the user for "ask" chats.
 fn allowed(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>) -> Result<(), String> {
     // run_script isn't asked about itself: each call it makes is checked on its own.
@@ -706,6 +880,10 @@ fn allowed(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEv
     }
     if who.access == "read" {
         return Err(format!("This chat is read-only, so `{name}` isn't allowed. Tell the user what you'd do instead; they can switch the chat to Ask first or Full access."));
+    }
+    // What agents may do isn't theirs to widen, whatever their access.
+    if name == "set_setting" && guards_agents(args["key"].as_str().unwrap_or("")) {
+        return ask_each_time(&format!("change the {} setting to {}", args["key"].as_str().unwrap_or("").trim(), args["value"]), name, args, &who.chat, proxy);
     }
     if let Some(what) = risky_action(name, args, proxy)? {
         return ask_each_time(&what, name, args, &who.chat, proxy);
@@ -788,7 +966,7 @@ fn catalog_answer(method: &str, params: &Value, who: &Caller) -> Option<Value> {
         // `approve` is only for Valerie's own chats (Claude Code's permission prompts); it'd only confuse other agents.
         "tools/list" => {
             let sets = offered_sets(who);
-            let mut list: Vec<Value> = tools().into_iter().filter(|t| (!who.chat.is_empty() || t["name"] != "approve") && listed(t["name"].as_str().unwrap_or(""), &sets)).collect();
+            let mut list: Vec<Value> = tools().into_iter().filter(|t| (!who.chat.is_empty() || t["name"] != "approve") && (who.machine.is_empty() || crate::remote::offered(t["name"].as_str().unwrap_or(""))) && listed(t["name"].as_str().unwrap_or(""), &sets)).collect();
             for t in list.iter_mut().filter(|t| tasks && TASK_TOOLS.contains(&t["name"].as_str().unwrap_or(""))) {
                 t["execution"] = json!({ "taskSupport": "optional" });
             }
@@ -925,8 +1103,20 @@ fn tool_answer(params: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>, 
                 None => Cancellable::begin(&who.session, id),
             };
             let json_out = params["_meta"]["valerie/json"] == true;
-            let mut result = dispatch(name, &args, who, proxy, json_out);
-            log_call(name, &args, who, started.elapsed(), &result);
+            // Let in first: a program that's refused, or still asked about, isn't at work.
+            let mut _at_work = None;
+            let _by = programs::act_as(who.by());
+            let mut result = let_in(name, &args, who, proxy).and_then(|()| {
+                _at_work = at_work(who, _cancel.0.clone(), proxy);
+                dispatch(name, &args, who, proxy, json_out)
+            });
+            // Stopped halfway: say that, not that the call was cancelled.
+            if let (Err(_), false) = (&result, who.own) {
+                if let programs::Verdict::No(why) = programs::standing(&who.program, &who.machine, true) {
+                    result = Err(why);
+                }
+            }
+            log_call(name, &args, who, programs::acting().as_deref(), started.elapsed(), &result);
             // mcp.redact_personal (or redact: true): personal details in page text are hidden before the agent sees them.
             let mut hidden = std::collections::BTreeMap::new();
             if (PAGE_TEXT_TOOLS.contains(&name) || QUOTING_TOOLS.contains(&name) || name == "run_script")
@@ -1055,6 +1245,7 @@ fn task_result(id: &str) -> Result<Value, Value> {
 /// One tool call from an agent (or from its run_script): checked against the chat's access, then run. `json_out` is for
 /// `valerie call` and scripts, which get JSON where agents get text.
 fn dispatch(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>, json_out: bool) -> Result<Value, String> {
+    let_in(name, args, who, proxy)?;
     sites_allowed(name, args, proxy)?;
     allowed(name, args, who, proxy)?;
     match name {
@@ -1114,6 +1305,9 @@ fn code_mode(a: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>) -> Resu
     }
     let script = a["script"].as_str().filter(|s| !s.trim().is_empty()).ok_or("give script: the body of an async function that calls tools.<name>({…}) and returns what you want back")?;
     let secs = a["timeout_seconds"].as_u64().unwrap_or(120).clamp(1, 600);
+    // The runner tab is Valerie's own; only the script's tool calls are the agent's.
+    let agent = programs::acting();
+    let _own = programs::act_as(None);
     // A fresh, unguessable blank page each time (the scripts run with the agent's access).
     let page = std::env::temp_dir().join(format!("valerie-script-{}.html", &random_hex()[..16]));
     std::fs::write(&page, "<!doctype html><meta charset=utf-8><title>Agent script</title>").map_err(|e| format!("couldn't make the script's page: {e}"))?;
@@ -1122,7 +1316,7 @@ fn code_mode(a: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>) -> Resu
         .and_then(|url| call(proxy, "open_tab", json!({ "url": url.as_str(), "hidden": true, "activate": false })));
     let runner = opened.and_then(|o| o["tab"].as_i64().ok_or_else(|| "couldn't open a tab to run the script in".to_string()));
     let out = runner.and_then(|tab| {
-        let out = drive_script(tab, script, Duration::from_secs(secs), who, proxy);
+        let out = drive_script(tab, script, Duration::from_secs(secs), who, agent, proxy);
         let _ = call(proxy, "close_tab", json!({ "tab": tab }));
         out
     });
@@ -1130,7 +1324,7 @@ fn code_mode(a: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>) -> Resu
     out
 }
 
-fn drive_script(runner: i64, script: &str, limit: Duration, who: &Caller, proxy: &EventLoopProxy<UserEvent>) -> Result<Value, String> {
+fn drive_script(runner: i64, script: &str, limit: Duration, who: &Caller, agent: Option<std::sync::Arc<programs::By>>, proxy: &EventLoopProxy<UserEvent>) -> Result<Value, String> {
     // A step waiting on the user's yes can't be called again on its own, so it waits (the script's limit still applies).
     struct Patient;
     impl Drop for Patient {
@@ -1166,9 +1360,12 @@ fn drive_script(runner: i64, script: &str, limit: Duration, who: &Caller, proxy:
             let r = match name {
                 "run_script" | "approve" => Err(format!("{name} can't be called from inside a script")),
                 _ if !tools().iter().any(|t| t["name"] == name) => Err(format!("there's no tool called {name}")),
-                _ => dispatch(name, &args, who, proxy, true),
+                _ => {
+                    let _by = programs::act_as(agent.clone());
+                    dispatch(name, &args, who, proxy, true)
+                }
             };
-            log_call(name, &args, who, started.elapsed(), &r);
+            log_call(name, &args, who, agent.as_deref(), started.elapsed(), &r);
             let (ok, payload) = match r {
                 Ok(v) => (true, v),
                 Err(e) => (false, json!(e)),
@@ -1192,12 +1389,17 @@ fn drive_script(runner: i64, script: &str, limit: Duration, who: &Caller, proxy:
 }
 
 /// One log line per tool call: who, which tool, how long it took and any error (never what was typed or the script).
-fn log_call(name: &str, args: &Value, who: &Caller, took: Duration, result: &Result<Value, String>) {
+fn log_call(name: &str, args: &Value, who: &Caller, agent: Option<&programs::By>, took: Duration, result: &Result<Value, String>) {
     if name == "read_logs" {
         return;
     }
-    let by = if who.chat.is_empty() { "outside agent".to_string() } else { format!("chat {}", who.chat) };
+    let by = who.shown();
     let tab = args.get("tab").and_then(Value::as_i64).map(|t| format!(" tab {t}")).unwrap_or_default();
+    // mcp.log_sites: only the site's name, never the address or anything on the page. The Agents page reads this line.
+    let site = agent.map(|a| std::mem::take(&mut *a.site.lock().unwrap_or_else(|e| e.into_inner()))).unwrap_or_default();
+    let given = || args["url"].as_str().and_then(|u| url::Url::parse(&routing_guess(u)).ok()).and_then(|u| u.host_str().map(str::to_string)).filter(|h| h.contains('.') || h == "localhost");
+    let site = if !cached_config().mcp.log_sites { String::new() } else if site.is_empty() { given().unwrap_or_default() } else { site };
+    let tab = if site.is_empty() { tab } else { format!("{tab} on {site}") };
     let what = match name {
         "run_command" => format!(" {}", args["command"]["cmd"].as_str().unwrap_or("?")),
         "set_setting" | "get_settings" => format!(" {}", args["key"].as_str().unwrap_or("")),
@@ -1315,14 +1517,14 @@ fn readable(name: &str, v: &Value) -> String {
 }
 
 fn tab_prop() -> Value {
-    json!({ "type": "integer", "description": "Tab id from list_tabs. Defaults to the active tab." })
+    json!({ "type": "integer", "description": "Default: the active tab" })
 }
 
 /// How an action answers the page's alert, confirm and prompt.
 fn with_dialog(mut props: Value) -> Value {
     props["dialog"] = json!({ "type": "string", "enum": ["accept", "dismiss"],
-        "description": "How to answer a confirm or prompt the page shows meanwhile (default dismiss: Cancel)" });
-    props["dialog_text"] = json!({ "type": "string", "description": "With dialog: accept, the answer to a prompt (default: the one it suggests)" });
+        "description": "How to answer a confirm or prompt it brings up (default dismiss)" });
+    props["dialog_text"] = json!({ "type": "string", "description": "With accept: what to answer a prompt" });
     props
 }
 
@@ -1350,8 +1552,14 @@ fn tool(name: &str, description: &str, props: Value, required: &[&str]) -> Value
     if LOCAL.contains(&name) {
         hints["openWorldHint"] = json!(false);
     }
-    let mut tool = json!({ "name": name, "description": description, "annotations": hints,
-            "inputSchema": { "type": "object", "properties": props, "required": required } });
+    // Empty parts are left out: every agent pays for this list by the token.
+    let mut tool = json!({ "name": name, "description": description, "inputSchema": { "type": "object", "properties": props } });
+    if !required.is_empty() {
+        tool["inputSchema"]["required"] = json!(required);
+    }
+    if hints.as_object().is_some_and(|h| !h.is_empty()) {
+        tool["annotations"] = hints;
+    }
     // Claude Code hides most MCP tools behind a search; agents only reach for the web tools they can see.
     if ["web_search", "fetch_page"].contains(&name) {
         tool["_meta"] = json!({ "anthropic/alwaysLoad": true });
@@ -1567,7 +1775,7 @@ pub fn tools() -> Vec<Value> {
                 "query": { "type": "string", "description": "Only tabs whose title or address holds all these words" },
                 "limit": { "type": "integer", "description": "Most tabs to return (default 30)" } }), &[]),
         output(tool("open_tab", "Open a URL (or search terms) in a new tab.", json!({
-            "url": { "type": "string" }, "space": { "type": "string", "description": "Space name; defaults to the active space" },
+            "url": { "type": "string" }, "space": { "type": "string", "description": "Whose logins: a space's name (default: the active one), or clean for none" },
             "activate": { "type": "boolean", "description": "Switch to the tab (default false: open in background)" },
             "hidden": { "type": "boolean", "description": "A tab only you see, with the user's logins; close_tab when done" } }), &["url"]),
             json!({ "type": "object", "properties": { "tab": { "type": "integer" }, "url": { "type": "string" }, "hidden": { "type": "boolean" } }, "required": ["tab", "url"] })),
@@ -1860,7 +2068,7 @@ pub fn call(proxy: &EventLoopProxy<UserEvent>, op: &str, args: Value) -> Result<
 fn call_wait(proxy: &EventLoopProxy<UserEvent>, op: &str, args: Value, secs: u64) -> Result<Value, String> {
     let (tx, rx) = channel();
     proxy
-        .send_event(UserEvent::Mcp(McpRequest { op: op.into(), args, reply: tx }))
+        .send_event(UserEvent::Mcp(McpRequest { op: op.into(), args, reply: tx, by: programs::acting() }))
         .map_err(|_| "browser is shutting down".to_string())?;
     let until = Instant::now() + Duration::from_secs(secs);
     loop {
@@ -4917,7 +5125,8 @@ fn web_searches(proxy: &EventLoopProxy<UserEvent>, a: &Value) -> Result<Value, S
     let read = a["read"].as_u64().unwrap_or(0).min(5);
     let per = a["max_chars"].as_u64().unwrap_or(6000).min((40_000 / (queries.len() as u64 * read.max(1))).max(1000));
     let searches: Vec<Value> = std::thread::scope(|s| {
-        let jobs: Vec<_> = queries.iter().map(|q| s.spawn(move || {
+        let jobs: Vec<_> = queries.iter().map(|q| (q, carry())).map(|(q, whose)| s.spawn(move || {
+            let _by = whose.on();
             let mut one = a.clone();
             one["query"] = json!(q);
             one["max_chars"] = json!(per);
@@ -5091,9 +5300,12 @@ pub(crate) fn web_search(proxy: &EventLoopProxy<UserEvent>, a: &Value) -> Result
         let config = cached_config();
         let pages: Vec<Value> = std::thread::scope(|s| {
             let (opts, config) = (&opts, &config);
-            let jobs: Vec<_> = urls.iter().map(|u| s.spawn(move || match site_refused(u, &config.mcp) {
-                Some(why) => Err(why),
-                None => fetch_one(proxy, u, opts),
+            let jobs: Vec<_> = urls.iter().map(|u| (u, carry())).map(|(u, whose)| s.spawn(move || {
+                let _by = whose.on();
+                match site_refused(u, &config.mcp) {
+                    Some(why) => Err(why),
+                    None => fetch_one(proxy, u, opts),
+                }
             })).collect();
             jobs.into_iter().map(|j| j.join().unwrap_or(Err("failed".into()))).collect::<Vec<_>>()
         })
@@ -5290,8 +5502,9 @@ fn map_site(proxy: &EventLoopProxy<UserEvent>, a: &Value) -> Result<Value, Strin
     // No sitemap for this part: follow the links one step further.
     if found.len() < 30 && !from.iter().any(|f| f == "sitemap") {
         let next: Vec<String> = found.iter().map(|(u, _)| u.clone()).filter(|u| u.trim_end_matches('/') != start.as_str().trim_end_matches('/')).take(8).collect();
+        let links = &links;
         let more: Vec<Value> = std::thread::scope(|s| {
-            let jobs: Vec<_> = next.iter().map(|u| s.spawn(|| links(u).unwrap_or(Value::Null))).collect();
+            let jobs: Vec<_> = next.iter().map(|u| (u, carry())).map(|(u, whose)| s.spawn(move || { let _by = whose.on(); links(u).unwrap_or(Value::Null) })).collect();
             jobs.into_iter().map(|j| j.join().unwrap_or(Value::Null)).collect()
         });
         for m in &more {
@@ -5326,7 +5539,7 @@ fn map_site(proxy: &EventLoopProxy<UserEvent>, a: &Value) -> Result<Value, Strin
         for chunk in urls.chunks(5) {
             pages.extend(std::thread::scope(|s| {
                 let opts = &opts;
-                let jobs: Vec<_> = chunk.iter().map(|u| s.spawn(move || fetch_one(proxy, u, opts).unwrap_or_else(|e| json!({ "url": u, "error": e })))).collect();
+                let jobs: Vec<_> = chunk.iter().map(|u| (u, carry())).map(|(u, whose)| s.spawn(move || { let _by = whose.on(); fetch_one(proxy, u, opts).unwrap_or_else(|e| json!({ "url": u, "error": e })) })).collect();
                 jobs.into_iter().map(|j| j.join().unwrap_or(Value::Null)).collect::<Vec<_>>()
             }));
         }
@@ -5537,7 +5750,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
                 a["max_chars"] = json!(per);
                 let out: Vec<Value> = std::thread::scope(|s| {
                     let a = &a;
-                    let jobs: Vec<_> = urls.iter().map(|u| s.spawn(move || fetch_one(proxy, u, a).unwrap_or_else(|e| json!({ "url": u, "error": e })))).collect();
+                    let jobs: Vec<_> = urls.iter().map(|u| (u, carry())).map(|(u, whose)| s.spawn(move || { let _by = whose.on(); fetch_one(proxy, u, a).unwrap_or_else(|e| json!({ "url": u, "error": e })) })).collect();
                     jobs.into_iter().map(|j| j.join().unwrap_or(Value::Null)).collect()
                 });
                 Ok(json!(out))
@@ -6053,9 +6266,9 @@ mod tests {
         assert!(super::listed("click", &sets) && super::listed("check_page", &sets));
         assert!(!super::listed("set_setting", &sets) && !super::listed("list_spaces", &sets));
         assert!(super::listed("set_setting", &["all".to_string()]));
-        let chat = super::Caller { access: "full".into(), chat: "c1".into(), tools: String::new(), session: String::new() };
+        let chat = super::Caller { access: "full".into(), chat: "c1".into(), own: true, ..Default::default() };
         assert_eq!(super::offered_sets(&chat), vec!["all".to_string()], "Valerie's own chats see everything");
-        let asked = super::Caller { access: "full".into(), chat: String::new(), tools: "valerie, dev".into(), session: String::new() };
+        let asked = super::Caller { access: "full".into(), chat: String::new(), tools: "valerie, dev".into(), ..Default::default() };
         assert_eq!(super::offered_sets(&asked), vec!["valerie".to_string(), "dev".to_string()]);
     }
 
@@ -6176,7 +6389,7 @@ mod tests {
     fn the_bridge_can_answer_what_apps_ask_first_without_the_browser() {
         use super::{catalog_answer, Caller};
         use serde_json::json;
-        let who = Caller { access: "full".into(), chat: String::new(), tools: String::new(), session: String::new() };
+        let who = Caller { access: "full".into(), ..Default::default() };
         assert!(catalog_answer("initialize", &json!({}), &who).unwrap()["instructions"].as_str().unwrap().contains("web_search"));
         let tools = catalog_answer("tools/list", &json!({}), &who).unwrap();
         let tools = tools["tools"].as_array().unwrap();
@@ -6291,8 +6504,9 @@ pub fn post_local(port: u16, token: &str, body: &str) -> std::io::Result<(u16, S
     // Long enough for the user to answer an approval question.
     s.set_read_timeout(Some(Duration::from_secs(660)))?;
     // A chat's agent carries its chat's access level (set by Valerie when it starts the agent).
-    let mut extra = String::new();
-    for (h, var) in [("X-Valerie-Access", "VALERIE_ACCESS"), ("X-Valerie-Chat", "VALERIE_CHAT"), ("X-Valerie-Tools", "VALERIE_TOOLS"), ("X-Valerie-Session", "VALERIE_SESSION")] {
+    // Its key shows that Valerie started it; anyone else says which program it is (programs.rs).
+    let mut extra = format!("X-Valerie-Program: {}\r\n", programs::header_safe(&programs::caller()));
+    for (h, var) in [("X-Valerie-Access", "VALERIE_ACCESS"), ("X-Valerie-Chat", "VALERIE_CHAT"), ("X-Valerie-Tools", "VALERIE_TOOLS"), ("X-Valerie-Session", "VALERIE_SESSION"), ("X-Valerie-Key", "VALERIE_KEY")] {
         if let Some(v) = std::env::var(var).ok().map(|v| v.replace(['\r', '\n'], "")).filter(|v| !v.is_empty()) {
             extra.push_str(&format!("{h}: {v}\r\n"));
         }
@@ -6311,6 +6525,27 @@ pub fn post_local(port: u16, token: &str, body: &str) -> std::io::Result<(u16, S
     let raw = &resp[split..];
     let body = if head.contains("transfer-encoding: chunked") { dechunk(raw) } else { raw.to_vec() };
     Ok((status, String::from_utf8_lossy(&body).into_owned()))
+}
+
+/// A request to the running Valerie on this computer, from the command line; Err says why in words.
+fn ask_local(port: u16, method: &str, params: Value) -> anyhow::Result<Value> {
+    let req = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let (status, body) = post_local(port, &load_or_create_token(), &req.to_string()).map_err(|_| anyhow::anyhow!("Valerie isn't running"))?;
+    let v: Value = serde_json::from_str(&body).map_err(|_| anyhow::anyhow!("HTTP {status}: {body}"))?;
+    match v["error"]["message"].as_str() {
+        Some(e) => anyhow::bail!("{e}"),
+        None => Ok(v["result"].clone()),
+    }
+}
+
+/// Run a tool from the command line: its result as an agent gets it over MCP.
+pub fn ask_tool(port: u16, tool: &str, args: Value) -> anyhow::Result<Value> {
+    ask_local(port, "tools/call", json!({ "name": tool, "arguments": args }))
+}
+
+/// `valerie programs`, `valerie remote`: App::programs_cli answers.
+pub fn ask_app(port: u16, what: &str, with: Value) -> anyhow::Result<Value> {
+    ask_local(port, &format!("valerie/{what}"), with)
 }
 
 /// Decode an HTTP chunked body (big responses, like screenshots, arrive this way).
@@ -6338,7 +6573,7 @@ pub fn forward_open(port: u16, urls: &[String]) -> bool {
 }
 
 /// `valerie mcp-stdio`: bridge for MCP clients that only speak stdio.
-pub fn stdio_bridge(mcp: &crate::config::McpConfig, access: Option<String>, chat: Option<String>, tool_sets: Option<String>) -> anyhow::Result<()> {
+pub fn stdio_bridge(mcp: &crate::config::McpConfig, access: Option<String>, chat: Option<String>, tool_sets: Option<String>, key: Option<String>) -> anyhow::Result<()> {
     // Some CLIs start MCP servers with a scrubbed environment, so the access level also arrives as arguments.
     if let Some(a) = access {
         std::env::set_var("VALERIE_ACCESS", a);
@@ -6349,11 +6584,14 @@ pub fn stdio_bridge(mcp: &crate::config::McpConfig, access: Option<String>, chat
     if let Some(c) = chat {
         std::env::set_var("VALERIE_CHAT", c);
     }
+    if let Some(k) = key {
+        std::env::set_var("VALERIE_KEY", k);
+    }
     set_web_tools(mcp.web_tools);
     set_ask_user(mcp.ask_user);
     // This bridge's own name for its calls, so its cancels reach them and not another app's with the same request id.
     std::env::set_var("VALERIE_SESSION", &random_hex()[..16]);
-    let who = Caller { access: "full".into(), chat: std::env::var("VALERIE_CHAT").unwrap_or_default(), tools: std::env::var("VALERIE_TOOLS").unwrap_or_default(), session: String::new() };
+    let who = Caller { access: "full".into(), chat: std::env::var("VALERIE_CHAT").unwrap_or_default(), tools: std::env::var("VALERIE_TOOLS").unwrap_or_default(), ..Default::default() };
     let token = std::sync::Arc::new(load_or_create_token());
     let (port, start) = (mcp.port, mcp.start_when_needed);
     let stdout = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
@@ -6371,6 +6609,9 @@ pub fn stdio_bridge(mcp: &crate::config::McpConfig, access: Option<String>, chat
             let (token, body) = (token.clone(), line.trim().to_string());
             std::thread::spawn(move || { let _ = post_local(port, &token, &body); });
             continue;
+        }
+        if let Some(app) = msg["params"]["clientInfo"]["name"].as_str().or(msg["params"]["_meta"]["io.modelcontextprotocol/clientInfo"]["name"].as_str()) {
+            programs::introduced(app);
         }
         let Some(id) = msg.get("id").cloned() else { continue }; // notifications need no answer
         let empty = json!({});

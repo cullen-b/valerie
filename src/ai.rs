@@ -409,6 +409,8 @@ pub fn build(def: &AgentDef, mode: Mode, prompt: &str, session: Option<&str>, st
     // Plan mode never acts, whatever the chat's access.
     let access = if o.plan || mode == Mode::PageOnly { "read" } else { o.access.as_str() };
     let effort = o.effort.as_str();
+    // Shows that a call comes from an agent Valerie started, with this access.
+    let key = crate::programs::own_key(&o.chat, access);
     if !def.command.is_empty() {
         if !crate::trust::program_allowed(&crate::trust::load(), &def.command) {
             anyhow::bail!("this AI's program came from another machine through sync and hasn't been allowed here: run \"Allow Plugins from Other Machines\" from the command bar");
@@ -416,7 +418,7 @@ pub fn build(def: &AgentDef, mode: Mode, prompt: &str, session: Option<&str>, st
         // Any program: `{prompt}` and `{model}` in its arguments are filled in; it prints the answer.
         let mut c = crate::platform::command(&def.command[0]);
         c.args(def.command[1..].iter().map(|a| a.replace("{prompt}", prompt).replace("{model}", model)));
-        c.env("PATH", &path).env("VALERIE_ACCESS", access).env("VALERIE_CHAT", &o.chat).current_dir(work);
+        c.env("PATH", &path).env("VALERIE_ACCESS", access).env("VALERIE_CHAT", &o.chat).env("VALERIE_KEY", &key).current_dir(work);
         return Ok((c, Format::Text));
     }
     let k = kind(&def.cli).with_context(|| format!("unknown agent CLI `{}` (use claude, codex, opencode, pi, cursor or hermes, or `command`)", def.cli))?;
@@ -429,7 +431,7 @@ pub fn build(def: &AgentDef, mode: Mode, prompt: &str, session: Option<&str>, st
     // Some CLIs take their folder from PWD (inherited from whoever started Valerie) rather than the real one.
     c.current_dir(work).env("PWD", work);
     // Valerie's MCP server, told this run's access level (some CLIs start MCP servers with a scrubbed environment).
-    let mcp_args = json!(["mcp-stdio", "--access", access, "--chat", o.chat, "--tools", "all"]);
+    let mcp_args = json!(["mcp-stdio", "--access", access, "--chat", o.chat, "--key", key, "--tools", "all"]);
     let mcp_json = || json!({ "mcpServers": { "valerie": { "command": exe, "args": mcp_args } } });
     let format = match k.id {
         "claude" => {
@@ -549,7 +551,7 @@ pub fn build(def: &AgentDef, mode: Mode, prompt: &str, session: Option<&str>, st
                 Mode::PageOnly => json!({ "mcp": {}, "permission": { "*": "ask" } }),
                 // Changing Valerie means editing its settings file; the only command it may run is the settings check.
                 Mode::Customize => json!({
-                    "mcp": { "valerie": { "type": "local", "command": [exe, "mcp-stdio", "--access", "full", "--tools", "all"], "enabled": true } },
+                    "mcp": { "valerie": { "type": "local", "command": [exe, "mcp-stdio", "--access", "full", "--key", crate::programs::own_key("", "full"), "--tools", "all"], "enabled": true } },
                     "permission": { "edit": "allow", "external_directory": "deny",
                                     "bash": { "*": "deny", format!("{exe} check-config*"): "allow", "valerie check-config*": "allow",
                                               // OpenCode matches arguments word by word: "x *" covers "x anything".
@@ -560,7 +562,7 @@ pub fn build(def: &AgentDef, mode: Mode, prompt: &str, session: Option<&str>, st
                     // `opencode run` can't stop to ask, so "ask" and "read" both mean its own edits and commands are off.
                     let own = if access == "full" { "allow" } else { "deny" };
                     json!({
-                        "mcp": { "valerie": { "type": "local", "command": [exe, "mcp-stdio", "--access", access, "--chat", o.chat, "--tools", "all"], "enabled": true } },
+                        "mcp": { "valerie": { "type": "local", "command": [exe, "mcp-stdio", "--access", access, "--chat", o.chat, "--key", key, "--tools", "all"], "enabled": true } },
                         "permission": { "edit": own, "bash": own },
                     })
                 }
@@ -666,7 +668,7 @@ pub fn build(def: &AgentDef, mode: Mode, prompt: &str, session: Option<&str>, st
         _ => unreachable!(),
     };
     // `valerie call` (Pi, Hermes, scripts) reads these to tell Valerie which chat and access level it's acting for.
-    c.env("PATH", &path).env("VALERIE_ACCESS", access).env("VALERIE_CHAT", &o.chat).current_dir(work);
+    c.env("PATH", &path).env("VALERIE_ACCESS", access).env("VALERIE_CHAT", &o.chat).env("VALERIE_KEY", &key).current_dir(work);
     Ok((c, format))
 }
 

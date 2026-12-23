@@ -14,11 +14,46 @@ use crate::PageLoadEvent;
 
 use super::class::wry_navigation_delegate::WryNavigationDelegate;
 
+/// What an app hears about every web view's pages, on the main thread, with the view itself (as a WKWebView object).
+pub struct PageHooks {
+  /// A page (`true`) or an iframe (`false`) is about to load this address. Scripts added now run in it.
+  pub navigating: fn(&objc2::runtime::AnyObject, &str, bool),
+  /// A new page replaced the one before.
+  pub opened: fn(&objc2::runtime::AnyObject),
+  /// A content rule stopped this address from loading.
+  pub blocked: fn(&objc2::runtime::AnyObject, &str),
+}
+
+static PAGE_HOOKS: std::sync::OnceLock<PageHooks> = std::sync::OnceLock::new();
+
+/// Can be set once, before the first web view.
+pub fn set_page_hooks(hooks: PageHooks) {
+  let _ = PAGE_HOOKS.set(hooks);
+}
+
+pub(crate) fn rule_performed(
+  webview: &WKWebView,
+  action: &objc2::runtime::AnyObject,
+  url: &objc2_foundation::NSURL,
+) {
+  let Some(hooks) = PAGE_HOOKS.get() else { return };
+  let stopped: bool = unsafe {
+    let can: bool = objc2::msg_send![action, respondsToSelector: objc2::sel!(blockedLoad)];
+    can && objc2::msg_send![action, blockedLoad]
+  };
+  if let (true, Some(url)) = (stopped, url.absoluteString()) {
+    (hooks.blocked)(webview, &url.to_string());
+  }
+}
+
 pub(crate) fn did_commit_navigation(
   this: &WryNavigationDelegate,
   webview: &WKWebView,
   _navigation: &WKNavigation,
 ) {
+  if let Some(hooks) = PAGE_HOOKS.get() {
+    (hooks.opened)(webview);
+  }
   unsafe {
     // Call on_load_handler
     if let Some(on_page_load) = &this.ivars().on_page_load_handler {
@@ -49,7 +84,7 @@ pub(crate) fn did_finish_navigation(
 // Navigation handler
 pub(crate) fn navigation_policy(
   this: &WryNavigationDelegate,
-  _webview: &WKWebView,
+  webview: &WKWebView,
   action: &WKNavigationAction,
   handler: &block2::Block<dyn Fn(WKNavigationActionPolicy)>,
 ) {
@@ -75,7 +110,12 @@ pub(crate) fn navigation_policy(
     } else {
       let function = &this.ivars().navigation_policy_function;
       match function(url.to_string()) {
-        true => (*handler).call((WKNavigationActionPolicy::Allow,)),
+        true => {
+          if let (Some(hooks), Some(frame)) = (PAGE_HOOKS.get(), action.targetFrame()) {
+            (hooks.navigating)(webview, &url.to_string(), frame.isMainFrame());
+          }
+          (*handler).call((WKNavigationActionPolicy::Allow,))
+        }
         false => (*handler).call((WKNavigationActionPolicy::Cancel,)),
       };
     }

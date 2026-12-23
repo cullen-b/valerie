@@ -64,7 +64,7 @@ class Copy:
         shutil.rmtree(os.path.dirname(self.cfg), ignore_errors=True)
         os.makedirs(self.cfg); os.makedirs(self.data)
         with open(os.path.join(self.cfg, "config.yaml"), "w") as f:
-            f.write(f"mcp: {{ port: {PORT}, mark_page_text: false }}\nprofiles: [{{ name: Test }}]\nspaces: [{{ name: Test, profile: Test }}]\n"
+            f.write(f"mcp: {{ port: {PORT}, new_programs: allow, mark_page_text: false }}\nprofiles: [{{ name: Test }}]\nspaces: [{{ name: Test, profile: Test }}]\n"
                     "updates: { check: false }\nwelcome: false\nwindow: { width: 1280, height: 800 }\n")
 
     def start(self, *args, wait=("active page drawn",)):

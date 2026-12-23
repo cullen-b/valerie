@@ -172,6 +172,9 @@ sidebar:
                            # you close them or move them (right-click → Move to). They're in the Chats space too. true | false
   needs_you: true          # a "1 needs you" pill at the bottom of the sidebar while an agent waits for your answer; click
                            # it to go to that chat. true | false
+  agents_at_work: true     # the name of an AI app or script while it uses Valerie, at the bottom of the sidebar with a Stop
+                           # button. true | false
+  agent_tab_mark: true     # a thin ring around the icon of the tab that it's using. true | false
   folder_style: card       # how folders look in the sidebar. one of: card (an open folder is a rounded card; a folded one
                            # is a plain row) | plain (a row with the tabs indented under it)
   folder_preview: false    # card folders: a folded folder shows its first three icons and how many tabs it holds. true | false
@@ -1097,15 +1100,29 @@ passwords:
 # Ad and tracker blocking (lists are downloaded, cached, and refreshed every `refresh_days`).
 content_blocking:
   enabled: true
+  # The lists to use: hosts files, or Adblock/uBlock filter lists. These are what uBlock Origin starts with. Setting `lists`
+  # yourself replaces them all. More to choose from: https://filterlists.com
   lists:
-    - https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
+    - https://easylist.to/easylist/easylist.txt      # ads
+    - https://easylist.to/easylist/easyprivacy.txt   # trackers
+    - https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext   # ad servers
+    - https://ublockorigin.github.io/uAssets/filters/filters.min.txt       # uBlock Origin's own: ads the others miss
+    - https://ublockorigin.github.io/uAssets/filters/badware.min.txt       # scams and malware
+    - https://ublockorigin.github.io/uAssets/filters/privacy.min.txt       # more trackers
+    - https://ublockorigin.github.io/uAssets/filters/quick-fixes.min.txt   # fixes for the last few days' changes at sites
+    - https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt       # sites that the lists above would break
+  youtube_ads: true        # take the ads out of YouTube: no video ads, no promoted tiles, no "ad blockers aren't allowed"
+                           # message (not on YouTube TV). false leaves YouTube's ads alone. true | false
+  allow_fraud_checks: true # let fraud and bot checks load (Riskified, Sift, DataDome and others). Lists call them trackers,
+                           # but sign-in and checkout buttons on many sites do nothing without them. true | false
   # Sites where blocking is off (or use "Toggle Ad Blocking for This Site"). Google's editors are listed because
   # blockers can make Docs/Sheets fail with a "Loading issue" dialog.
   allow: ["docs.google.com", "drive.google.com", "mail.google.com", "calendar.google.com", "meet.google.com"]
-  refresh_days: 7
+  refresh_days: 3          # days before the lists are downloaded again
 
 # Your own network rules, checked in order. Each is one of:
-#   - block: "||ads.example.com^"           # stop requests: Adblock syntax, or an address with * wildcards (macOS)
+#   - block: "||ads.example.com^"           # stop requests: Adblock syntax, or an address with * wildcards (macOS). Yours
+#                                           #   hold even where a list makes an exception; "@@||cdn.example.com^" lets through
 #   - redirect: "https://www.reddit.com/*"  # open another address instead (pages you open, before they load) …
 #     to: "https://old.reddit.com/*"        # … where each * is what the matching * in `redirect` matched
 #   - hide: "#comments, .promo"             # hide elements on pages (CSS selectors)
@@ -1131,6 +1148,18 @@ mcp:
   connect_ai_apps: ask     # add Valerie to the AI apps found on this computer so their agents can use it. One of:
                            # ask (the welcome guide asks once; "Connect AI Apps" in the command bar any time) |
                            # always (at every start, including apps installed later) | never
+  new_programs: ask        # what an AI app or script gets the first time it wants to use Valerie. One of: ask (a question in
+                           # the sidebar: allow it, let it only read, or don't allow it) | allow | read_only (tabs, pages and
+                           # web search, but no clicking, typing or opening) | refuse. Change your answers on the Agents page
+                           # ("Agents" in the command bar). Programs on another computer always ask. Where Valerie was in use
+                           # before it asked, programs carry on unasked until you write this line in your own settings
+  agent_space: ""          # whose logins the tabs that agents open for themselves use: "" (the space you're in) | a space's
+                           # name | clean (a profile kept for agents, signed in to nothing). One program can have its own
+                           # choice on the Agents page. Agents can still use the tabs you have open
+  log_sites: true          # write the site an agent worked on (example.com, never the full address) next to each of its
+                           # calls in the log, for the Agents page. true | false
+  install_skill: true      # `valerie connect` also gives AI apps a short note on when and how to use Valerie (a skill), kept
+                           # up to date. Yours if you edit it; stays gone if you delete it. true | false
   hidden_tabs_close_after: 30 # agents can open tabs only they see (open_tab with hidden: true); close one unused this
                            # many minutes (0 = only when the agent closes it or Valerie quits)
   hidden_tabs_max: 10      # most hidden tabs agents keep at once; opening one more closes the one unused longest

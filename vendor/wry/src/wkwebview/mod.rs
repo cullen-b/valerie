@@ -6,6 +6,7 @@ mod download;
 #[cfg(target_os = "macos")]
 mod drag_drop;
 mod navigation;
+pub use navigation::{set_page_hooks, PageHooks};
 #[cfg(feature = "mac-proxy")]
 mod proxy;
 #[cfg(target_os = "macos")]
@@ -301,7 +302,14 @@ impl InnerWebView {
 
       // WebView and manager
       let manager = config.userContentController();
-      let webview = WryWebView::alloc(mtm).set_ivars(WryWebViewIvars {
+      #[cfg(target_os = "macos")]
+      let allocated: objc2::rc::Allocated<WryWebView> = match pl_attrs.view_class {
+        Some(class) => objc2::msg_send![class, alloc],
+        None => WryWebView::alloc(mtm),
+      };
+      #[cfg(target_os = "ios")]
+      let allocated = WryWebView::alloc(mtm);
+      let webview = allocated.set_ivars(WryWebViewIvars {
         is_child,
         #[cfg(target_os = "macos")]
         drag_drop_handler: match attributes.drag_drop_handler {

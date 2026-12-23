@@ -385,7 +385,11 @@ pub fn run(proxy: &EventLoopProxy<UserEvent>, start: Option<&str>, urls: &[Strin
                 let jobs: Vec<_> = batch.chunks(share.max(1)).zip(&tabs).map(|(part, tab)| {
                     let list: Vec<&String> = part.iter().map(|(u, _)| u).collect();
                     let script = format!("return __vgBulk.read({}, {opts})", json!(list));
-                    s.spawn(move || mcp::eval_for(proxy, *tab, &script, 240))
+                    let whose = mcp::carry();
+                    s.spawn(move || {
+                        let _by = whose.on();
+                        mcp::eval_for(proxy, *tab, &script, 240)
+                    })
                 }).collect();
                 jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("failed".into()))).collect()
             });
@@ -409,7 +413,10 @@ pub fn run(proxy: &EventLoopProxy<UserEvent>, start: Option<&str>, urls: &[Strin
         // Pages that need a browser: a few tabs at once.
         for chunk in in_tab.chunks(3) {
             let got: Vec<Result<Value, String>> = std::thread::scope(|s| {
-                let jobs: Vec<_> = chunk.iter().map(|(u, _, _)| s.spawn(move || mcp::fetch_one(proxy, u, &json!({ "links": true, "main_only": o.main_only, "max_chars": 2_000_000, "format": "markdown" })))).collect();
+                let jobs: Vec<_> = chunk.iter().map(|(u, _, _)| (u, mcp::carry())).map(|(u, whose)| s.spawn(move || {
+                    let _by = whose.on();
+                    mcp::fetch_one(proxy, u, &json!({ "links": true, "main_only": o.main_only, "max_chars": 2_000_000, "format": "markdown" }))
+                })).collect();
                 jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("failed".into()))).collect()
             });
             for (r, (u, d, why)) in got.into_iter().zip(chunk) {
@@ -673,7 +680,10 @@ pub fn api(method: &str, path: &str, a: &Value, port: u16, proxy: &EventLoopProx
                     robots: vec![], error: String::new(), cancel: cancel.clone(), created: now });
             }
             let (a, proxy, job) = (a.clone(), proxy.clone(), id.clone());
+            let (whose, work) = mcp::carry().lasting(cancel.clone(), &proxy);
             std::thread::spawn(move || {
+                let _work = work;
+                let _by = whose.on();
                 let mut o = Opts::from(&a);
                 if !crawl {
                     o.limit = urls.len();

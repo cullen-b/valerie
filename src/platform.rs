@@ -3407,7 +3407,6 @@ pub fn page_configuration(
     extensions: Option<objc2::rc::Retained<objc2::runtime::AnyObject>>,
     mate: Option<&WebView>,
     slow_hidden: bool,
-    rules: Option<&objc2::rc::Retained<objc2::runtime::AnyObject>>,
 ) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
     let config = extensions.unwrap_or_else(|| mac::profile_configuration(id));
     if let Some(m) = mate {
@@ -3416,13 +3415,9 @@ pub fn page_configuration(
     if slow_hidden {
         mac::slow_hidden_timers(&config);
     }
-    if let Some(list) = rules {
-        unsafe {
-            let ucc: *mut objc2::runtime::AnyObject = objc2::msg_send![&*config, userContentController];
-            if !ucc.is_null() {
-                let _: () = objc2::msg_send![ucc, addContentRuleList: &**list];
-            }
-        }
+    let controller: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> = unsafe { objc2::msg_send![&*config, userContentController] };
+    if let Some(c) = controller {
+        crate::blocking::mac::prepare(&c);
     }
     Some(config)
 }

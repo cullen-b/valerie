@@ -71,7 +71,7 @@ pub enum Status {
 }
 
 /// The home folder (VALERIE_CONNECT_HOME stands in for it in tests, so they never touch the real apps).
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     std::env::var_os("VALERIE_CONNECT_HOME").map(PathBuf::from).unwrap_or_else(|| dirs::home_dir().unwrap_or_default())
 }
 
@@ -337,11 +337,14 @@ pub fn connect_all(exe: &str) -> (Vec<&'static str>, Vec<String>) {
             Err(e) => failed.push(format!("{}: {e:#}", a.title)),
         }
     }
+    if crate::config::Config::cached().map_or(true, |c| c.mcp.install_skill) {
+        crate::skills::connected(&[]);
+    }
     (done, failed)
 }
 
-/// `valerie connect [app…] [--list] [--undo]`.
-pub fn cli(args: &[String]) -> Result<()> {
+/// `valerie connect [app…] [--list] [--undo]`; `skill`: with the note on using Valerie (mcp.install_skill).
+pub fn cli(args: &[String], skill: bool) -> Result<()> {
     let exe = exe()?;
     let undo = args.iter().any(|a| a == "--undo" || a == "--remove");
     let picked: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
@@ -370,6 +373,12 @@ pub fn cli(args: &[String]) -> Result<()> {
             Ok(false) => println!("{}: already connected", a.title),
             Err(e) => println!("{}: {e:#}", a.title),
         }
+    }
+    let apps: Vec<String> = picked.iter().map(|p| p.to_string()).collect();
+    if undo {
+        crate::skills::disconnected(&apps).iter().for_each(|f| println!("Removed the note on using Valerie: {f}"));
+    } else if skill {
+        crate::skills::connected(&apps).iter().for_each(|f| println!("Wrote a note on using Valerie: {f}"));
     }
     if !undo {
         println!("Restart those apps (or start a new session) and their agents can use Valerie: tools like web_search, fetch_page, open_tab and screenshot.");

@@ -1,0 +1,68 @@
+[Adblock]
+! Fraud and bot checks that sign-in and checkout pages wait for. Tracker lists block many of them, and then the page's
+! own button does nothing. Valerie lets them load while content_blocking.allow_fraud_checks is true.
+! One exception per company, in Adblock syntax. Add a company only when blocking it stops people signing in or paying.
+!
+! Riskified
+@@||riskified.com^
+! Sift
+@@||cdn.sift.com^
+@@||cdn.siftscience.com^
+@@||hexagon-analytics.com^
+! Forter
+@@||forter.com^
+! Signifyd
+@@||signifyd.com^
+! Kount
+@@||kaptcha.com^
+@@||kount.net^
+@@||kount.com^
+! ThreatMetrix (LexisNexis), also behind Cybersource
+@@||online-metrix.net^
+! iovation (TransUnion)
+@@||iesnare.com^
+@@||iovation.com^
+! HUMAN (PerimeterX)
+@@||perimeterx.net^
+@@||px-cdn.net^
+@@||px-cloud.net^
+@@||px-client.net^
+! DataDome
+@@||datadome.co^
+@@||captcha-delivery.com^
+! Arkose Labs
+@@||arkoselabs.com^
+@@||funcaptcha.com^
+! Fingerprint
+@@||fpjs.io^
+@@||fpcdn.io^
+@@||fpnpmcdn.net^
+! SEON
+@@||seon.io^
+@@||deviceinf.com^
+! Socure
+@@||socure.com^
+@@||socure.io^
+! Ravelin
+@@||ravelin.com^
+@@||ravelin.net^
+@@||ravelin.click^
+! Accertify
+@@||accertify.net^
+! NeuroID
+@@||neuro-id.com^
+! Sardine
+@@||sardine.ai^
+! Castle
+@@||castle.io^
+! PayPal and Stripe
+@@||c.paypal.com^
+@@||c6.paypal.com^
+@@||m.stripe.com^
+@@||m.stripe.network^
+! hCaptcha, reCAPTCHA and Turnstile
+@@||hcaptcha.com^
+@@||google.com/recaptcha/
+@@||recaptcha.net/recaptcha/
+@@||gstatic.com/recaptcha/
+@@||challenges.cloudflare.com^

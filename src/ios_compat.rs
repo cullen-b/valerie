@@ -229,5 +229,5 @@ fn reads_addresses_like_the_phone() {
 fn write_ios_blocklist() {
     let (Ok(hosts), Ok(out)) = (std::env::var("BLOCKLIST_HOSTS"), std::env::var("BLOCKLIST_OUT")) else { return };
     let domains = crate::blocking::parse_hosts(&std::fs::read_to_string(hosts).unwrap());
-    std::fs::write(out, crate::blocking::rules_json(&domains, &[], &[], &[])).unwrap();
+    std::fs::write(out, crate::blocking::rules_json(&domains, &[])).unwrap();
 }

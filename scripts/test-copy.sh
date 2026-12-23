@@ -7,7 +7,8 @@
 #   scripts/test-copy.sh call <tool> '<json>'      call one of its MCP tools
 #   scripts/test-copy.sh folder                    print its data folder (logs are in logs/)
 #   scripts/test-copy.sh down                      stop it and delete its folders
-# PORT=7791 and BIN=/path/to/valerie change the port (one copy per port) and the program.
+# PORT=7791 and BIN=/path/to/valerie change the port (one copy per port) and the program. NEW_PROGRAMS=ask has it ask about
+# each program that calls, as for a new user.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,7 +28,7 @@ case "${1:-}" in
     rm -rf "$DIR"
     mkdir -p "$VALERIE_CONFIG_DIR" "$VALERIE_DATA_DIR"
     cat > "$VALERIE_CONFIG_DIR/config.yaml" <<YAML
-mcp: { port: $PORT }
+mcp: { port: $PORT, new_programs: ${NEW_PROGRAMS:-allow} }
 profiles: [{ name: Test }]
 spaces: [{ name: Test, profile: Test }]
 updates: { check: false }
@@ -58,5 +59,5 @@ YAML
     rm -rf "$DIR"
     echo down
     ;;
-  *) sed -n 2,11p "$0"; exit 2 ;;
+  *) sed -n 2,12p "$0"; exit 2 ;;
 esac

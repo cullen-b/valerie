@@ -186,7 +186,10 @@ changed in plain words. Some translations:
 | "Let this map use my location" / "no site may ask where I am" | `sites: {{ maps.example.com: {{ location: allow }} }}`, `permissions.location: deny` (the `toggle_site_location` command flips the site you're on) |
 | "Stop asking for my camera after every restart" / "ask every time" | `permissions.ask_once: true` remembers sites you allowed (default), `false` asks after each restart; the `forget_site_camera` command makes the site you're on ask again |
 | "Use old Reddit" | `rules: [{{ redirect: "https://www.reddit.com/*", to: "https://old.reddit.com/*" }}]` |
-| "Block this tracker" / "use EasyList" | `rules: [{{ block: "||tracker.example^" }}]`; add the list's address to `content_blocking.lists` |
+| "Block this tracker" / "add a list for my language" | `rules: [{{ block: "||tracker.example^" }}]`; `content_blocking.lists` replaces the default lists, so copy those there with the new one (hosts files, or EasyList/uBlock syntax) |
+| "This site is broken" / "a button does nothing" (and ad blocking may be why) | `site_state` for the site lists `blocked_addresses`; let one through with `rules: [{{ block: "@@||cdn.example.com^", site: example.com }}]`, or turn blocking off there with `sites: {{ example.com: {{ ad_blocking: false }} }}` |
+| "Leave YouTube's ads alone" / "I see ads on YouTube" | `content_blocking.youtube_ads: false` leaves them; `true` (default) takes them out, unless ad blocking is off for youtube.com |
+| "Block fraud and fingerprint checks too" | `content_blocking.allow_fraud_checks: false` (some sign-in and checkout buttons then do nothing) |
 | "Hide comments on this site" | `rules: [{{ hide: '#comments', site: example.com }}]` (or `boosts/<host>.css`) |
 | "Dark sites in my Work space only" / "different search engine at school" | that space's `settings:` under `spaces`, e.g. `settings: {{ pages: {{ dark_mode: always }} }}` |
 | "Ask me where to save downloads" / "PDFs into Documents" | `downloads.ask: true`, `downloads.rules: [{{ match: "*.pdf", folder: "~/Documents" }}]` |
@@ -210,6 +213,7 @@ changed in plain words. Some translations:
 | "A different key for a new little window" / "turn Ctrl+; off" | `global_keybindings: {{ "Ctrl+Semicolon": null, "Ctrl+Alt+L": new_little_window }}`; other apps (Karabiner, Raycast) can run `open -b dev.valerie.browser 'valerie://little'` |
 | "Quit when I close the window" / "stay running in the Dock" | `app.keep_running_when_closed: false` (quits) / `true` (stays; ⌘Q quits) on macOS; on Windows and Linux `app.keep_running_when_closed_without_dock` (`false` quits, the default; `true` stays, and opening Valerie again shows it) |
 | "Don't leave Valerie running after an agent opened it" / "keep it running" | `mcp.quit_when_unused_minutes: 10` (minutes with no agent calls) / `0` (stays) |
+| "Stop asking about AI apps" / "ask before an agent uses my browser" / "agents without my logins" | `mcp.new_programs: allow` / `ask` / `mcp.agent_space: clean` |
 | "Use less memory when the window is closed" | `app.unload_when_closed_minutes: 1` (sooner) / `0` (keep pages loaded); `app.reload_when_reopened: false` (pages load only when clicked after reopening) |
 | "Video stops playing after Valerie has been open a long time" | `app.refresh_graphics: true` (on by default), `app.graphics_buffers_budget` (lower reacts sooner) |
 | "Stop putting my tabs to sleep" / "tabs reload when I switch spaces" | `app.sleep_tabs_at_buffers: 0` (never; default 14000, near macOS's limit) |
@@ -645,7 +649,10 @@ at what the user has open (it talks to Valerie's built-in MCP server, which also
 
 Other AI apps (Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, OpenCode, VS Code, Copilot CLI, Windsurf, Cline,
 Kiro, LM Studio, Amp) get these tools once Valerie is added to them: `"{exe}" connect` (or `connect <app id>`,
-`--list`, `--undo`), the "Connect AI Apps" command, or `mcp.connect_ai_apps: always`. `"{exe}" mcp-config` prints the
+`--list`, `--undo`), the "Connect AI Apps" command, or `mcp.connect_ai_apps: always`. That also gives them a short note on
+using Valerie, a skill (`"{exe}" skills`; `mcp.install_skill: false` leaves it out). For a shell, `"{exe}" open <url>` (a hidden tab
+and its controls), `"{exe}" read <url or tab>` and `"{exe}" script` take fewer words than `call`; `--help` after any command explains
+it and runs nothing. `"{exe}" mcp-config` prints the
 settings for any other MCP app. `web_search`, `fetch_page` and `check_page` (off with `mcp.web_tools: false`) search and
 read the web, PDFs and YouTube videos (with their transcript) as Markdown (or only the parts about a `focus`) and check
 pages being built at phone and desktop sizes, in hidden tabs with the user's logins; `map_site` lists (and reads) a site's
@@ -703,6 +710,23 @@ are never kept). `save_pdf` saves a page as a PDF (macOS and Windows), and `mock
 made-up responses until it reloads. What agents read from pages comes between `<web-content …>` lines that say it's the
 site's words, not the user's (`mcp.mark_page_text: false` leaves them out). `mcp.blocked_sites` lists sites agents may not
 use at all, and `mcp.allowed_sites`, if set, the only ones they may (subdomains included).
+
+**Which programs may use Valerie.** The first time an AI app or script calls, Valerie asks the user in the sidebar: allow it, let it
+only read, or don't allow it (`mcp.new_programs: ask | allow | read_only | refuse`; where Valerie was in use before it asked, programs
+carry on unasked until this is set). The Agents page (`show_agents`, valerie://page/agents) lists each one with what it may do, whose
+logins its own tabs use, and what it did. `mcp.agent_space` picks those logins for all of them: a space's name, or `clean` for a
+profile signed in to nothing (`open_tab` takes `space: clean` too). While one is at work the sidebar shows its name with Stop
+(`sidebar.agents_at_work`) and a ring on the icon of the tab it uses (`sidebar.agent_tab_mark`). `stop_program` and `stop_all_agents`
+end what they do, close their hidden tabs and keep them out until `let_agents_carry_on`; only the user can run these.
+`"{exe}" programs` lists them in a terminal. Names are what programs call themselves, so this keeps honest programs to the
+user's answer; it's no wall against malware that runs as the user, which can read the token in the data folder.
+
+**Agents on other computers.** `"{exe}" remote add <ssh host>` gives that machine a token of its own, a `valerie` command and an SSH
+tunnel that Valerie keeps up while it runs; `"{exe}" remote` lists them and `"{exe}" remote remove <name>` cuts one off. Programs there
+always ask first, and can only read the web and use pages: no files, terminals or settings, and no servers on this computer.
+If such a machine is broken into, whoever did it can do all that the programs you allowed there may do, with your logins, until you
+remove it. Give it `clean` or a space of its own on the Agents page, and add only machines you'd trust with those logins.
+
 Outside AI apps see the core tools plus the sets in `mcp.tool_sets` (`dev`, `browser`, `valerie`, or `all`; default
 `[dev]`), so they load less; one app can ask for others with `?tools=valerie` on the address or `mcp-stdio
 --tools all`. Valerie's own chats always see every tool, and a tool that isn't listed can still be called by name from

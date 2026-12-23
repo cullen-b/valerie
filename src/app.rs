@@ -91,6 +91,10 @@ pub enum UserEvent {
     TabCardWatch,
     Menu(MenuId),
     Mcp(McpRequest),
+    /// An outside program started or finished using Valerie (programs.rs).
+    AgentsChanged,
+    /// One that you haven't decided about wants in.
+    ProgramAsks,
     Tick,
     /// ⌘ (Ctrl elsewhere) was let go while tab numbers showed, wherever focus was (`sidebar.tab_numbers`).
     TabNumbersOff,
@@ -216,10 +220,11 @@ pub enum UserEvent {
     SiteDataCleared { message: String, reload: bool },
     /// Clear every site's cache (and with `cookies`, cookies and storage) in the current tab's profile.
     ClearBrowsingData { cookies: bool },
-    /// Blocklist JSON ready to compile (None = unchanged since last compile, so reuse WebKit's cached copy).
-    BlocklistBuilt { json: Option<String>, hash: String, fallback: Option<String> },
+    /// Ad-blocking rules for WebKit to compile or look up, and which try this is (see `start_blocklist`).
     #[cfg(target_os = "macos")]
-    RulesReady(Result<blocking::mac::RuleList, String>, Option<String>, Option<String>),
+    BlocklistBuilt(Box<blocking::Built>, u8),
+    #[cfg(target_os = "macos")]
+    RulesReady(Result<(), String>, u8),
     /// A browser tool a plugin's page script called finished.
     PluginReply { target: Target, id: String, result: Result<Value, String> },
     /// The user answered "Let this plugin use …?".
@@ -441,6 +446,12 @@ pub struct App {
     /// The requests that are on your phone too, and the way there (made with the first one).
     phone_asks: HashMap<TabId, String>,
     phone_post: Option<crate::phone_asks::Post>,
+    /// Questions about a new program that are on your phone too, by its name.
+    program_phone_asks: HashMap<String, String>,
+    /// The tab each program at work used last (sidebar.agent_tab_mark).
+    used_by: HashMap<String, TabId>,
+    /// Tabs that a program opened with other logins than their space's (mcp.agent_space), and the profile they use.
+    tab_profiles: HashMap<TabId, String>,
     /// What's uncommitted in each coding chat's project folder, by folder.
     chat_changes: HashMap<String, Value>,
     /// Chats that were closed, for the Closed list in the Chats sidebar.
@@ -688,8 +699,8 @@ pub struct App {
     contexts: HashMap<String, wry::WebContext>,
     /// The profile's context a view is being built in already has the valerie:// protocol.
     protocol_taken: std::cell::Cell<bool>,
-    #[cfg(target_os = "macos")]
-    rules: Option<blocking::mac::RuleList>,
+    /// When the ad-blocking lists were last looked at.
+    blocklist_checked: u64,
     /// Each plugin's key for `valerie.call` / `valerie.run` from its page script (new every launch).
     plugin_keys: HashMap<String, String>,
     /// Plugins whose tool use the user turned down this session (not asked again until relaunch).
@@ -859,13 +870,15 @@ fn brief_page(uri: &wry::http::Uri, proxy: &std::sync::Mutex<EventLoopProxy<User
 }
 
 /// Built-in pages: what Valerie shows at valerie://page/<name> unless the config folder's pages/ has one by that name.
-const BUILT_IN_PAGES: &[&str] = &["downloads", "history", "changes", "saved-settings", "task-manager", "casino", "report-issue"];
+const BUILT_IN_PAGES: &[&str] = &["downloads", "history", "changes", "saved-settings", "task-manager", "casino", "report-issue", agents_ui::PAGE];
 
 /// Tools only built-in pages (and pages that list them) can use: they act on files Valerie downloaded.
 const PAGE_OPS: &[&str] = &["open_download", "reveal_download", "forget_download", "list_changes", "go_back_to_change", "list_saved_settings", "save_settings", "switch_settings", "delete_saved_settings", "list_tasks", "end_tab_process", "host_game", "stop_hosting", "game_frames", "hosting_status"];
 
 #[path = "task_manager.rs"]
 mod task_manager;
+#[path = "agents_ui.rs"]
+mod agents_ui;
 
 fn pages_dir() -> PathBuf {
     config::config_dir().join("pages")
@@ -1067,6 +1080,8 @@ struct Panel {
 struct AgentTab {
     used: std::time::Instant,
     from: Option<TabId>,
+    /// The outside program whose tab it is ("" for Valerie's own agents), so Stop can close it.
+    by: String,
 }
 
 /// A tab an agent handed the user (ask_user), shown with its note until they press Done.
@@ -1541,10 +1556,13 @@ pub fn ui(name: &str) -> String {
         "vendor/pdf-lib.js" => include_str!("../ui/vendor/pdf-lib.js"),
         "custom.js" => include_str!("../ui/custom.js"),
         "hide-passkeys.js" => include_str!("../ui/hide-passkeys.js"),
+        "filters.js" => include_str!("../ui/filters.js"),
+        "youtube-ads.js" => include_str!("../ui/youtube-ads.js"),
         "pages/downloads.html" => include_str!("../ui/pages/downloads.html"),
         "pages/history.html" => include_str!("../ui/pages/history.html"),
         "pages/changes.html" => include_str!("../ui/pages/changes.html"),
         "pages/saved-settings.html" => include_str!("../ui/pages/saved-settings.html"),
+        "pages/agents.html" => include_str!("../ui/pages/agents.html"),
         "pages/report-issue.html" => include_str!("../ui/pages/report-issue.html"),
         "pages/task-manager.html" => include_str!("../ui/pages/task-manager.html"),
         "pages/casino.html" => concat!(include_str!("../ui/pages/casino.html"), "<script>", include_str!("../ui/casino.js"), "</script>"),
@@ -1906,6 +1924,9 @@ impl App {
             help_answers: HashMap::new(),
             phone_asks: HashMap::new(),
             phone_post: None,
+            program_phone_asks: HashMap::new(),
+            used_by: HashMap::new(),
+            tab_profiles: HashMap::new(),
             chat_changes: HashMap::new(),
             closed_chats: crate::ai::load_closed(&chats_dir(&config)),
             other_chats: Vec::new(),
@@ -2055,8 +2076,7 @@ impl App {
             #[cfg(not(target_os = "macos"))]
             contexts: HashMap::new(),
             protocol_taken: std::cell::Cell::new(false),
-            #[cfg(target_os = "macos")]
-            rules: None,
+            blocklist_checked: now(),
             plugin_keys: HashMap::new(),
             plugin_denied: Default::default(),
             plugin_waiting: Vec::new(),
@@ -2389,7 +2409,7 @@ impl App {
             let mut base = WebViewBuilder::new().with_data_store_identifier(id);
             // With extensions loaded, pages get a configuration that has them (and the profile's storage).
             let mate = mate.and_then(|t| self.views.get(&t));
-            if let Some(c) = platform::page_configuration(id, crate::extensions::page_configuration(id), mate, slow, self.rules.as_ref().map(|r| &r.0)) {
+            if let Some(c) = platform::page_configuration(id, crate::extensions::page_configuration(id), mate, slow) {
                 base = base.with_webview_configuration(unsafe { objc2::rc::Retained::cast_unchecked(c) });
             }
             f(self, base)
@@ -2670,7 +2690,7 @@ impl App {
         let Some(t) = self.state.tabs.get(&tab) else { return };
         let space = self.state.space_of(tab).unwrap_or(self.state.active_space);
         let url = t.url.clone();
-        let profile = self.site_profile(&url).unwrap_or_else(|| self.profile_for(space));
+        let profile = self.tab_profiles.get(&tab).cloned().or_else(|| self.site_profile(&url)).unwrap_or_else(|| self.profile_for(space));
         self.view_profiles.insert(tab, profile.clone());
         self.view_agents.insert(tab, self.agent_for_url(&url));
         let slow = self.site_settings(&url).slow_in_background.unwrap_or(self.config.pages.slow_background_tabs);
@@ -2714,8 +2734,8 @@ impl App {
                     self.zoom_applied.insert(tab, z);
                 }
                 #[cfg(target_os = "macos")]
-                if used_ext_page && self.rules.is_some() {
-                    blocking::mac::apply(&v, self.rules.as_ref());
+                if used_ext_page {
+                    blocking::mac::apply(&v);
                 }
                 // Not at launch: the window itself waits for the first page to draw.
                 // Keep the view visible (`isHidden = false`) so WebKit paints at full foreground priority immediately,
@@ -4175,6 +4195,7 @@ impl App {
             "id": t.id, "url": t.url, "favicon": t.favicon,
             "title": t.custom_title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| t.title.clone()),
             "loaded": self.views.contains_key(&t.id), "loading": t.loading, "playing": t.playing, "muted": t.muted, "media": t.media,
+            "agent": self.agent_on(t.id),
             "pinned": pinned,
             "section": section,
         })
@@ -4457,6 +4478,7 @@ impl App {
             "url": active.and_then(|a| self.state.tabs.get(&a)).map(|t| t.url.clone()),
             "chat_tab": active.is_some_and(|a| self.chat_of_tab(a).is_some()),
             "agents": self.agents_running,
+            "programs": self.agents_vm(),
             "peek": self.sidebar_peek,
             "sidebar": self.config.sidebar,
             "extensions_button": self.config.sidebar.extensions_button && self.config.extensions.enabled && crate::extensions::supported(),
@@ -4658,10 +4680,18 @@ impl App {
     }
 
     fn open_tab(&mut self, url: &str, space: Option<usize>, activate: bool) -> TabId {
+        self.open_tab_as(url, space, activate, None)
+    }
+
+    /// `profile`: other logins than the space's, for as long as the tab is open.
+    fn open_tab_as(&mut self, url: &str, space: Option<usize>, activate: bool, profile: Option<String>) -> TabId {
         let url = &self.rewrite(url);
         let sp = space.unwrap_or(self.state.active_space);
         let at_top = self.config.tabs.new_tab_position != "bottom";
         let id = self.state.add_tab(sp, url, at_top);
+        if let Some(p) = profile {
+            self.tab_profiles.insert(id, p);
+        }
         self.queue_event("tab_opened", Some(id), None);
         if activate {
             self.activate(id);
@@ -4683,6 +4713,9 @@ impl App {
         };
         if let (Target::Tab(src), Some(t)) = (from, self.state.tabs.get_mut(&id)) {
             t.opener = Some(src);
+            if let Some(p) = self.tab_profiles.get(&src).cloned() {
+                self.tab_profiles.insert(id, p);
+            }
         }
         id
     }
@@ -4914,15 +4947,19 @@ impl App {
     }
 
     /// A tab no one sees (not in the sidebar or history) with the active space's logins; `agent`'s stay until closed.
-    fn open_web_tab(&mut self, url: &str, agent: bool, size: Option<(f64, f64)>) -> TabId {
+    /// `profile`: other logins than that (agents_ui::place_for).
+    fn open_web_tab(&mut self, url: &str, agent: bool, size: Option<(f64, f64)>, profile: Option<String>) -> TabId {
         if agent {
             self.make_room_for_agent_tab();
         }
         let id = self.state.add_tab(self.state.active_space, url, false);
         self.state.detach(id);
         self.state.web_tabs.insert(id);
+        if let Some(p) = profile {
+            self.tab_profiles.insert(id, p);
+        }
         if agent {
-            self.agent_tabs.insert(id, AgentTab { used: std::time::Instant::now(), from: None });
+            self.agent_tabs.insert(id, AgentTab { used: std::time::Instant::now(), from: None, by: String::new() });
         }
         self.ensure_view(id);
         if let (Some((w, h)), Some(v)) = (size, self.views.get(&id)) {
@@ -5062,13 +5099,7 @@ impl App {
     /// Send what agents are waiting for to your phone too, once you're away (mcp.ask_on_phone).
     fn ask_on_phone(&mut self) {
         let waiting: Vec<TabId> = self.helping.keys().filter(|t| !self.phone_asks.contains_key(t)).copied().collect();
-        let time = match self.config.mcp.ask_on_phone.as_str() {
-            _ if waiting.is_empty() || !self.config.sync.encrypt => false,
-            "always" => true,
-            "away" => platform::idle_seconds() >= crate::phone_asks::AWAY_SECONDS,
-            _ => false,
-        };
-        if !time {
+        if waiting.is_empty() || !self.asks_on_phone_now() {
             return;
         }
         for t in waiting {
@@ -5090,8 +5121,19 @@ impl App {
         }
     }
 
+    fn asks_on_phone_now(&self) -> bool {
+        self.config.sync.encrypt && match self.config.mcp.ask_on_phone.as_str() {
+            "always" => true,
+            "away" => platform::idle_seconds() >= crate::phone_asks::AWAY_SECONDS,
+            _ => false,
+        }
+    }
+
     /// Your answer from the phone. A sign-in's cookies go into the tab's profile first.
     fn ask_answered(&mut self, a: crate::phone_asks::Answer) {
+        if self.program_answered_on_phone(&a) {
+            return;
+        }
         let Some(t) = self.phone_asks.iter().find(|(_, id)| **id == a.id).map(|(t, _)| *t) else { return };
         let host = self.state.tabs.get(&t).and_then(|x| url::Url::parse(&x.url).ok()).and_then(|u| u.host_str().map(str::to_lowercase)).unwrap_or_default();
         let base = cookie_base(&host);
@@ -5364,6 +5406,7 @@ impl App {
             items.push(json!({ "kind": "command", "title": format!("Layout: {title}"), "sub": sub, "cmd": { "cmd": "switch_layout", "name": name } }));
         }
         let plugin_search = self.plugins.iter().any(|p| p.active_in(&space_name) && !p.manifest.search.is_empty());
+        self.agents_palette(&mut items);
         for name in &self.agents_running {
             items.push(json!({ "kind": "agent", "title": format!("Stop agent: {name}"), "rank": 0, "cmd": { "cmd": "stop_agent", "name": name } }));
         }
@@ -6306,9 +6349,7 @@ impl App {
     /// Content blocking for a little window's page (the blocklist can arrive after a ready one was made).
     fn apply_rules_to(&self, view: &WebView) {
         #[cfg(target_os = "macos")]
-        if self.rules.is_some() {
-            blocking::mac::apply(view, self.rules.as_ref());
-        }
+        blocking::mac::apply(view);
         #[cfg(not(target_os = "macos"))]
         let _ = view;
     }
@@ -6645,7 +6686,7 @@ impl App {
                 self.state.reconcile_spaces(&self.config);
                 self.build_menu();
                 if blocking_changed {
-                    self.start_blocklist();
+                    self.start_blocklist(0);
                 }
                 self.refresh_content_config();
                 self.layout();
@@ -7302,6 +7343,7 @@ impl App {
         BLOCK_POPUPS.store(self.config.links.block_popups, std::sync::atomic::Ordering::Relaxed);
         crate::mcp::set_web_tools(self.config.mcp.web_tools);
         crate::mcp::set_ask_user(self.config.mcp.ask_user);
+        crate::programs::configure(&self.config.mcp);
         let print = serde_json::to_string(&(&self.config.window, self.config.liquid_glass, &self.config.app.icon, &self.config.global_keybindings)).unwrap_or_default();
         if print == self.app_print {
             return;
@@ -7366,6 +7408,11 @@ impl App {
     }
 
     fn profile_for_target(&self, target: Target) -> String {
+        if let Target::Tab(id) = self.opener(target) {
+            if let Some(p) = self.tab_profiles.get(&id) {
+                return p.clone();
+            }
+        }
         let space = match self.opener(target) {
             Target::Tab(id) => self.state.space_of(id).unwrap_or(self.state.active_space),
             Target::Little(id, _) => self.littles.get(&id).map(|l| l.space).unwrap_or(self.state.active_space),
@@ -7716,9 +7763,7 @@ impl App {
         };
         platform::round_corners(&view, self.config.peek.corner_radius, platform::Corners::All);
         #[cfg(target_os = "macos")]
-        if self.rules.is_some() {
-            blocking::mac::apply(&view, self.rules.as_ref());
-        }
+        blocking::mac::apply(&view);
         for p in self.panes() {
             if let Some(v) = self.views.get(&p) {
                 platform::set_alpha(v, self.config.peek.dim.clamp(0.0, 1.0), self.anim_secs());
@@ -7967,58 +8012,52 @@ impl App {
         std::thread::spawn(move || send(&p, UserEvent::AgentDone(agents::run(run))));
     }
 
-    /// Fetch lists and build rules off the main thread; WebKit compiles them asynchronously afterwards.
-    fn start_blocklist(&mut self) {
-        let cb = self.config.content_blocking.clone();
-        let (mine, my_exceptions) = blocking::user_block_rules(&self.config.rules);
-        if !cb.enabled && mine.is_empty() {
-            #[cfg(target_os = "macos")]
-            {
-                self.rules = None;
-                self.apply_rules();
-            }
-            return;
-        }
+    /// Hands the blocking settings over; pages that open from now on follow them. True when the lists need another look.
+    fn set_blocking(&self) -> bool {
+        let cb = &self.config.content_blocking;
+        let mine = if self.config.rules.iter().any(|r| !r.block.trim().is_empty()) { blocking::user_rules(&self.config.rules) } else { String::new() };
         let mut allow = cb.allow.clone();
         allow.extend(self.state.blocking_allow.iter().cloned());
         // Sites whose `sites:` entry turns ad blocking off.
-        allow.extend(self.config.sites.iter().filter(|(_, s)| s.as_ref().and_then(|s| s.ad_blocking) == Some(false)).map(|(k, _)| k.trim_start_matches("*.").to_string()));
-        let lists = if cb.enabled { cb.lists.clone() } else { vec![] };
-        let p = self.proxy.clone();
-        std::thread::spawn(move || {
-            if let (Some(fp), Some(stored)) = (blocking::fresh_input_fingerprint(&lists, cb.refresh_days, &mine, &my_exceptions, &allow), blocking::stored_hash()) {
-                if blocking::stored_input_hash().as_deref() == Some(fp.as_str()) {
-                    send(&p, UserEvent::BlocklistBuilt { json: None, hash: stored, fallback: None });
-                    return;
+        allow.extend(self.config.sites.iter().filter(|(_, s)| s.as_ref().and_then(|s| s.ad_blocking) == Some(false)).map(|(k, _)| k.clone()));
+        let settings = blocking::Settings {
+            lists: if cb.enabled { cb.lists.clone() } else { vec![] },
+            refresh_days: cb.refresh_days,
+            allow_fraud_checks: cb.enabled && cb.allow_fraud_checks,
+            mine,
+        };
+        blocking::set(cb.enabled || !settings.mine.is_empty(), allow, cb.enabled && cb.youtube_ads, settings)
+    }
+
+    /// Puts the blocking settings to work: what was compiled before at once, then anything new, built off the main thread.
+    /// `again`: 0 the first time; more after WebKit refused what it was given.
+    fn start_blocklist(&mut self, again: u8) {
+        self.set_blocking();
+        self.blocklist_checked = now();
+        #[cfg(target_os = "macos")]
+        {
+            let Some(settings) = blocking::settings() else { return self.apply_rules() };
+            let p = self.proxy.clone();
+            std::thread::spawn(move || {
+                let ready = (again == 0).then(|| blocking::ready(&settings)).flatten();
+                let before = ready.as_ref().map(|b| b.compiled.clone());
+                if let Some(b) = ready {
+                    send(&p, UserEvent::BlocklistBuilt(Box::new(b), 0));
                 }
-            }
-            match blocking::fetch(&lists, cb.refresh_days) {
-                Ok(mut l) => {
-                    l.filters.extend(mine.clone());
-                    l.exceptions.extend(my_exceptions.clone());
-                    let json = blocking::rules_json(&l.domains, &l.filters, &l.exceptions, &allow);
-                    // If WebKit can't read some filter, fall back to the hosts lists alone.
-                    let fallback = (!l.filters.is_empty()).then(|| blocking::rules_json(&l.domains, &[], &[], &allow));
-                    let hash = blocking::hash(&json);
-                    if let Some(fp) = blocking::fresh_input_fingerprint(&lists, cb.refresh_days, &mine, &my_exceptions, &allow) {
-                        blocking::store_input_hash(&fp);
-                    }
-                    let unchanged = blocking::stored_hash().as_deref() == Some(hash.as_str());
-                    send(&p, UserEvent::BlocklistBuilt { json: (!unchanged).then_some(json), hash, fallback });
+                match blocking::refresh(&settings, before.as_ref(), again > 1) {
+                    Ok(Some(b)) => send(&p, UserEvent::BlocklistBuilt(Box::new(b), again.max(1))),
+                    Ok(None) => {}
+                    Err(e) => crate::log::line("blocking", format!("no new lists: {e:#}")),
                 }
-                Err(e) => crate::log::line("blocking", format!("content blocking disabled: {e:#}")),
-            }
-        });
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = again;
     }
 
     #[cfg(target_os = "macos")]
     fn apply_rules(&self) {
-        for v in self.views.values() {
-            blocking::mac::apply(v, self.rules.as_ref());
-        }
-        for l in self.littles.values() {
-            blocking::mac::apply(&l.view, self.rules.as_ref());
-        }
+        self.views.values().chain(self.littles.values().map(|l| &l.view)).for_each(blocking::mac::apply);
     }
 
     fn start_sync(&mut self) {
@@ -8563,6 +8602,12 @@ impl App {
         }
         self.close_idle_agent_tabs();
         self.ask_on_phone();
+        if crate::programs::drop_old_asks() {
+            self.agents_changed();
+        }
+        self.ask_programs_on_phone();
+        let tabs = &self.state.tabs;
+        self.tab_profiles.retain(|t, _| tabs.contains_key(t));
         let shown: Vec<(Target, PathBuf)> = self.md_watch.lock().map(|w| w.iter().map(|(t, f)| (*t, f.clone())).collect()).unwrap_or_default();
         let gone: Vec<Target> = shown.into_iter().filter(|(t, f)| self.markdown_file(*t).as_ref() != Some(f)).map(|(t, _)| t).collect();
         if let Ok(mut w) = self.md_watch.lock() {
@@ -8631,6 +8676,10 @@ impl App {
         let every = (self.config.updates.every_hours.max(1.0) * 3600.0) as u64;
         if t.saturating_sub(self.state.update_checked) >= every {
             self.check_updates(false);
+        }
+        // Lists change every day, and Valerie may stay open for weeks.
+        if t.saturating_sub(self.blocklist_checked) >= 6 * 3600 {
+            self.start_blocklist(0);
         }
         self.check_idle();
         self.check_watches();
@@ -10221,6 +10270,7 @@ impl App {
                 let short: String = request.chars().take(40).collect();
                 self.start_agent_with(format!("Customize: {short}"), request, None, None, true);
             }
+            Command::AnswerProgram { .. } | Command::StopProgram { .. } | Command::StopAllAgents | Command::LetAgentsCarryOn { .. } | Command::ShowAgents => self.agents_command(cmd),
             Command::StopAgent { name } => {
                 self.close_bar();
                 if agents::stop(&name) {
@@ -10427,8 +10477,13 @@ impl App {
                     true
                 };
                 self.dirty = true;
-                self.toast(&format!("Blocking {} for {host}: reload to apply", if allowed { "off" } else { "on" }));
-                self.start_blocklist();
+                #[cfg(target_os = "macos")]
+                let stopped = self.state.active_tab().and_then(|t| self.views.get(&t)).map_or(0, |v| blocking::mac::blocked_on(v).count);
+                #[cfg(not(target_os = "macos"))]
+                let stopped = 0;
+                let had = if allowed && stopped > 0 { format!(" ({stopped} blocked on this page)") } else { String::new() };
+                self.toast(&format!("Blocking {} for {host}{had}: reload to apply", if allowed { "off" } else { "on" }));
+                self.set_blocking();
             }
             Command::FindInPage { query } => {
                 if let Some(v) = self.state.active_tab().and_then(|t| self.views.get(&t)) {
@@ -10773,6 +10828,8 @@ impl App {
                 let Ok(cmd) = serde_json::from_value::<Command>(m["cmd"].clone()) else { return };
                 match from {
                     Source::Page(_) if !cmd.page_safe() => return,
+                    // A panel can be an agent's own work: it doesn't decide about agents.
+                    Source::Panel(_) if matches!(cmd, Command::AnswerProgram { .. } | Command::LetAgentsCarryOn { .. }) => return,
                     Source::Page(Target::Little(id, _)) | Source::LittleBar(id) => self.focused_little = Some(id),
                     Source::Page(Target::Peek | Target::Panel(_) | Target::Popup(_)) => self.focused_little = None,
                     Source::Page(Target::Tab(id)) => {
@@ -11338,7 +11395,7 @@ impl App {
             UserEvent::PageLoad { target, url, finished } => match target {
                 Target::Tab(id)
                     if !finished
-                        && (self.site_profile(&url).is_some_and(|p| self.view_profiles.get(&id) != Some(&p))
+                        && (self.site_profile(&url).is_some_and(|p| self.view_profiles.get(&id) != Some(&p) && !self.tab_profiles.contains_key(&id))
                             || self.view_agents.get(&id).is_some_and(|a| *a != self.agent_for_url(&url))) =>
                 {
                     // This site belongs to another profile: reopen the tab there so it sees that profile's sign-ins.
@@ -11449,9 +11506,11 @@ impl App {
             UserEvent::NewWindow { target: Target::Tab(from), url } if self.state.web_tabs.contains(&from) && !self.helping.contains_key(&from) => {
                 // A hidden tab's pop-ups stay hidden: the agent's opens beside it, a page being read has none.
                 if self.agent_tabs.contains_key(&from) {
-                    let id = self.open_web_tab(&self.clean(&url), true, None);
+                    let id = self.open_web_tab(&self.clean(&url), true, None, self.tab_profiles.get(&from).cloned());
+                    let by = self.agent_tabs.get(&from).map(|a| a.by.clone()).unwrap_or_default();
                     if let Some(a) = self.agent_tabs.get_mut(&id) {
                         a.from = Some(from);
+                        a.by = by;
                     }
                 }
             }
@@ -11656,6 +11715,8 @@ impl App {
             UserEvent::PhoneAnswer { ask, answer, again } => self.phone_answer(ask, answer, again),
             UserEvent::AskAnswered(a) => self.ask_answered(*a),
             UserEvent::AskSignedIn(t, a, n) => self.ask_done_on_phone(t, &a, n),
+            UserEvent::AgentsChanged => self.agents_changed(),
+            UserEvent::ProgramAsks => self.program_asks(),
             UserEvent::PhoneLook => {
                 self.phone_looking = false;
                 if self.config.agents.phone_requests && !self.config.sync.repo.is_empty() && !self.syncing {
@@ -11724,42 +11785,23 @@ impl App {
                 self.agent_runs.truncate(30);
                 self.render();
             }
-            UserEvent::BlocklistBuilt { json, hash, fallback } => {
-                #[cfg(target_os = "macos")]
-                {
-                    let p = self.proxy.clone();
-                    match json {
-                        Some(j) => blocking::mac::compile(&j, move |r| send(&p, UserEvent::RulesReady(r, Some(hash), fallback))),
-                        None => blocking::mac::lookup(move |r| send(&p, UserEvent::RulesReady(r, None, None))),
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                let _ = (json, hash, fallback);
+            #[cfg(target_os = "macos")]
+            UserEvent::BlocklistBuilt(built, again) => {
+                let p = self.proxy.clone();
+                blocking::mac::install(*built, move |r| send(&p, UserEvent::RulesReady(r, again)));
             }
             #[cfg(target_os = "macos")]
-            UserEvent::RulesReady(Err(e), Some(_), Some(plain)) => {
-                // An Adblock filter or one of `rules` was something WebKit couldn't use: block with the hosts lists alone.
-                self.toast(&format!("Some ad-blocking filters couldn't be used ({e}); blocking with the rest"));
-                let (p, hash) = (self.proxy.clone(), blocking::hash(&plain));
-                blocking::mac::compile(&plain, move |r| send(&p, UserEvent::RulesReady(r, Some(hash), None)));
-            }
+            UserEvent::RulesReady(Ok(()), _) => self.apply_rules(),
             #[cfg(target_os = "macos")]
-            UserEvent::RulesReady(r, hash, _) => match r {
-                Ok(list) => {
-                    if let Some(h) = hash {
-                        blocking::store_hash(&h);
-                    }
-                    self.rules = Some(list);
-                    self.apply_rules();
+            UserEvent::RulesReady(Err(e), again) => {
+                crate::log::line("blocking", format!("WebKit refused the lists (try {again}): {e}"));
+                // First its own copies were gone (build them again), then it couldn't read something (leave out what's unusual).
+                if again < 2 {
+                    self.start_blocklist(again + 1);
+                } else {
+                    self.toast(&format!("Content blocking failed: {e}"));
                 }
-                Err(_) if hash.is_none() => {
-                    // WebKit's cached copy is gone: forget the hash and compile from scratch.
-                    let _ = std::fs::remove_file(blocking::dir().join("compiled.hash"));
-                    let _ = std::fs::remove_file(blocking::dir().join("input.hash"));
-                    self.start_blocklist();
-                }
-                Err(e) => self.toast(&format!("Content blocking failed: {e}")),
-            },
+            }
             UserEvent::PluginDone { plugin, title, output, result } => self.plugin_output(&plugin, &title, &output, result),
             UserEvent::PluginReply { target, id, result } => self.plugin_reply(target, &id, result),
             UserEvent::PluginGrant { plugin, allowed } => self.plugin_grant(plugin, allowed),
@@ -12400,8 +12442,16 @@ impl App {
     }
 
     fn handle_mcp(&mut self, req: McpRequest, elwt: &EventLoopWindowTarget<UserEvent>) {
-        let McpRequest { op, args, reply } = req;
+        let McpRequest { op, args, reply, by } = req;
         let tab_arg = args.get("tab").and_then(|t| t.as_u64());
+        if let Err(why) = self.agent_uses(&op, tab_arg, by.as_ref()) {
+            let _ = reply.send(Err(why));
+            return;
+        }
+        if op == "programs_cli" {
+            let _ = reply.send(self.programs_cli(&args));
+            return;
+        }
         if op == "confirm" {
             return self.confirm_action(&args, reply);
         }
@@ -12485,19 +12535,28 @@ impl App {
             }
             "open_tab" if args["hidden"].as_bool() == Some(true) => {
                 let url = self.rewrite(&routing::resolve_input(args["url"].as_str().unwrap_or(""), &self.config.search_engine));
-                if matches!(scheme_of(&url).as_str(), "http" | "https" | "file") {
-                    let id = self.open_web_tab(&url, true, None);
-                    Ok(json!({ "tab": id, "url": url, "hidden": true }))
-                } else {
+                let place = self.place_for(by.as_deref(), &args);
+                if !matches!(scheme_of(&url).as_str(), "http" | "https" | "file") {
                     Err("hidden tabs open http(s) and file addresses".into())
+                } else if let Some(why) = agents_ui::page_refused(&url, by.as_deref()) {
+                    Err(why)
+                } else {
+                    place.map(|(_, profile)| {
+                        let id = self.open_web_tab(&url, true, None, profile);
+                        if let (Some(a), Some(b)) = (self.agent_tabs.get_mut(&id), by.as_ref().filter(|b| !b.own)) {
+                            a.by.clone_from(&b.name);
+                        }
+                        json!({ "tab": id, "url": url, "hidden": true })
+                    })
                 }
             }
             "open_tab" => {
                 let url = routing::resolve_input(args["url"].as_str().unwrap_or(""), &self.config.search_engine);
-                match args.get("space").and_then(|s| s.as_str()).map(|n| (n, self.state.space_index(n))) {
-                    Some((n, None)) => Err(format!("there's no space called {n:?}")),
-                    space => {
-                        let id = self.open_tab(&url, space.and_then(|s| s.1), args["activate"].as_bool().unwrap_or(false));
+                match agents_ui::page_refused(&url, by.as_deref()).map_or_else(|| self.place_for(by.as_deref(), &args), Err) {
+                    Err(e) => Err(e),
+                    Ok((space, profile)) => {
+                        let clean = profile.filter(|p| p == crate::programs::CLEAN_PROFILE);
+                        let id = self.open_tab_as(&url, space, args["activate"].as_bool().unwrap_or(false), clean);
                         Ok(json!({ "tab": id, "url": url }))
                     }
                 }
@@ -12512,11 +12571,15 @@ impl App {
                 };
                 if !matches!(scheme_of(&url).as_str(), "http" | "https" | "file") {
                     Err("only http(s) and file addresses".into())
+                } else if let Some(why) = agents_ui::page_refused(&url, by.as_deref()) {
+                    Err(why)
                 } else {
                     let url = self.rewrite(&url);
                     let size = args["width"].as_f64().zip(args["height"].as_f64());
-                    let id = self.open_web_tab(&url, false, size);
-                    Ok(json!({ "tab": id, "url": url }))
+                    self.place_for(by.as_deref(), &args).map(|(_, profile)| {
+                        let id = self.open_web_tab(&url, false, size, profile);
+                        json!({ "tab": id, "url": url })
+                    })
                 }
             }
             // check_page: the hidden tab at a phone, tablet or desktop size.
@@ -12539,7 +12602,8 @@ impl App {
             "web_keep" => match tab_arg.filter(|t| self.state.web_tabs.contains(t)) {
                 Some(t) => {
                     self.make_room_for_agent_tab();
-                    self.agent_tabs.insert(t, AgentTab { used: std::time::Instant::now(), from: None });
+                    let by = by.as_ref().filter(|b| !b.own).map(|b| b.name.clone()).unwrap_or_default();
+                    self.agent_tabs.insert(t, AgentTab { used: std::time::Instant::now(), from: None, by });
                     Ok(json!({ "tab": t }))
                 }
                 None => Err("no such web tab".into()),
@@ -12556,8 +12620,13 @@ impl App {
             "navigate" => match self.target_tab(tab_arg) {
                 Some(t) => {
                     let url = routing::resolve_input(args["url"].as_str().unwrap_or(""), &self.config.search_engine);
-                    self.navigate(t, &url);
-                    Ok(json!({ "tab": t, "url": url }))
+                    match agents_ui::page_refused(&url, by.as_deref()) {
+                        Some(why) => Err(why),
+                        None => {
+                            self.navigate(t, &url);
+                            Ok(json!({ "tab": t, "url": url }))
+                        }
+                    }
                 }
                 None => Err("no tab".into()),
             },
@@ -12849,8 +12918,21 @@ impl App {
         let boost = |ext: &str| boosts_dir().join(format!("{site}.{ext}"));
         let hidden = std::fs::read_to_string(boost("css")).unwrap_or_default().lines().filter(|l| l.ends_with(HIDDEN_MARK)).count();
         let url = format!("https://{site}/");
+        // What ad blocking stopped on the site's open pages since each loaded.
+        #[cfg(target_os = "macos")]
+        let blocked = {
+            let pages = self.views.values().filter(|v| v.url().ok().as_deref().and_then(site_of).as_deref() == Some(site)).map(blocking::mac::blocked_on);
+            pages.fold((0, Vec::new()), |(n, mut l), b| {
+                l.extend(b.latest);
+                (n + b.count, l)
+            })
+        };
+        #[cfg(not(target_os = "macos"))]
+        let blocked = (0, Vec::<String>::new());
         json!({
             "site": site,
+            "blocked": blocked.0,
+            "blocked_addresses": blocked.1,
             "zoom": self.state.site_zoom.get(site).map(|z| (z * 100.0).round()),
             "dark_mode": self.state.dark_sites.get(site),
             "notifications": self.notify_state(site),
@@ -13154,7 +13236,7 @@ impl App {
                 Err(e) => crate::log::verbose("app", format!("valerie command not linked: {e}")),
             });
         }
-        self.start_blocklist();
+        self.start_blocklist(0);
         std::thread::spawn(crate::llm_guide::install);
         if self.config.mcp.connect_ai_apps == "always" {
             std::thread::spawn(|| match crate::connect::exe() {
@@ -13401,7 +13483,7 @@ const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("Bookmarks", &["toggle_favorite", "review_saved_tabs"]),
     ("Tabs", &["duplicate_tab", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
     ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "delete_space", "rename_space"]),
-    ("Window", &["downloads", "show_downloads", "extensions", "task_manager"]),
+    ("Window", &["downloads", "show_downloads", "extensions", "task_manager", "show_agents"]),
     ("Help", &["welcome", "make_icon", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
 ];
 
@@ -13695,7 +13777,11 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
     crate::mcp::set_web_tools(config.mcp.web_tools);
     crate::mcp::set_ask_user(config.mcp.ask_user);
     std::thread::spawn(crate::game_host::clean_up_leftovers);
+    crate::programs::start();
+    std::thread::spawn(crate::skills::update);
+    crate::programs::configure(&config.mcp);
     if config.mcp.enabled {
+        crate::remote::keep_up(config.mcp.port);
         crate::mcp::spawn(config.mcp.port, crate::mcp::load_or_create_token(), config.mcp.answer_in_background, proxy.clone());
     }
     let p = proxy.clone();
@@ -13721,6 +13807,11 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
         && config.little_window.open_links_alone
         && !urls.iter().any(|u| u == "valerie://show");
     let mut app = App::new(&event_loop, config, base_config, chrome_deferred, proxy)?;
+    // Before the first page: the compiled lists come after launch, but YouTube and the sites' own scripts needn't wait.
+    app.set_blocking();
+    #[cfg(target_os = "macos")]
+    blocking::mac::listen();
+    std::thread::spawn(blocking::load_pages);
     // After App::new, which installs the bundled plugins: those aren't a change anyone made.
     record_changes_soon();
     trace("  app made");
@@ -13757,6 +13848,7 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
             Event::LoopDestroyed => {
                 app.save();
                 crate::game_host::stop();
+                crate::remote::stop_tunnels();
                 crate::log::note_quit();
             }
             _ => {}
@@ -13767,6 +13859,7 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
             app.remember_frame();
             app.save();
             crate::game_host::stop();
+            crate::remote::stop_tunnels();
             crate::log::note_quit();
             *control_flow = ControlFlow::Exit;
         }
@@ -17493,6 +17586,9 @@ impl App {
             return self.plugin_reply(target, &id, Err(format!("{tool} isn't in this page's <meta name=\"valerie-tools\" content=\"…\"> tag")));
         }
         // "Submit a Ticket / Issue": only Valerie's own form, which shows the user everything it sends.
+        if built_in && name == agents_ui::PAGE && matches!(tool.as_str(), "agents_info" | "agents_do" | "agents_activity") {
+            return self.agents_page_op(target, id, &tool, &args);
+        }
         if built_in && name == "report-issue" && matches!(tool.as_str(), "report_context" | "send_report" | "diagnose_report") {
             return self.report_op(target, id, &tool, &args);
         }

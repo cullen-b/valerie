@@ -216,8 +216,10 @@ the command bar to copy one (the clipboard clears after 45s). Import an export w
 
 ## Ad blocking and Boosts
 
-Ads and trackers are blocked with hosts-style lists compiled into WebKit content rules (`content_blocking`). Use
-"Toggle Ad Blocking for This Site" in the command bar when a site breaks. Drop `example.com.css` or `example.com.js`
+Ads and trackers are blocked with the lists uBlock Origin starts with (EasyList, EasyPrivacy and its own), downloaded by
+your copy and compiled into WebKit content rules, plus small scripts of Valerie's own for what those rules can't say:
+YouTube's video ads, anti-blocker walls, hiding by text (`content_blocking`). Fraud checks that sign-in pages wait for are
+let through. Use "Toggle Ad Blocking for This Site" in the command bar when a site breaks. Drop `example.com.css` or `example.com.js`
 into `~/.config/valerie/boosts/` to restyle or script a site (CSS updates live).
 
 ## Agents (MCP)
@@ -230,7 +232,12 @@ LM Studio and Amp. The welcome guide offers to add Valerie to the ones on your c
 ```sh
 valerie connect                  # add Valerie to every AI app found here (--list shows them, --undo takes it out)
 valerie mcp-config               # the settings for any other MCP app (stdio command, or URL + token)
+valerie open <url>               # for agents in a shell: a hidden tab and its controls (also: read, script, call)
+valerie remote add <ssh host>    # let agents on another computer use this browser, through an SSH tunnel
 ```
+
+The first time a program calls, Valerie asks whether it may use the browser, only read, or neither (`mcp.new_programs`).
+While it works, the sidebar shows its name with Stop, and **Agents** in the command bar lists what each one did.
 
 `mcp.connect_ai_apps: always` also connects apps you install later. Agents get web tools that do more than a scraping
 service, in a real browser with your logins and no rate limits, in hidden tabs that stay out of your sidebar and history

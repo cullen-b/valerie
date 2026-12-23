@@ -1,0 +1,128 @@
+//! What runs inside each page's process: Valerie's page scripts at document start, and `window.ipc`, the same
+//! channel WebKit pages have.
+use cef::*;
+use serde_json::Value;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+/// (source, main frame only) for each script, in order.
+type Scripts = std::rc::Rc<Vec<(String, bool)>>;
+
+thread_local!(static SCRIPTS: RefCell<HashMap<i32, Scripts>> = RefCell::new(HashMap::new()));
+
+wrap_app! {
+    pub struct PageApp;
+
+    impl App {
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            Some(Page::new())
+        }
+    }
+}
+
+wrap_render_process_handler! {
+    struct Page;
+
+    impl RenderProcessHandler {
+        fn on_browser_created(&self, browser: Option<&mut Browser>, extra_info: Option<&mut DictionaryValue>) {
+            let (Some(browser), Some(extra)) = (browser, extra_info) else { return };
+            let json = CefString::from(&extra.string(Some(&"scripts".into()))).to_string();
+            let Ok(Value::Array(list)) = serde_json::from_str::<Value>(&json) else { return };
+            let scripts = list.iter().map(|s| (s[0].as_str().unwrap_or_default().to_string(), s[1].as_bool().unwrap_or(false))).collect();
+            SCRIPTS.with(|m| m.borrow_mut().insert(browser.identifier(), std::rc::Rc::new(scripts)));
+        }
+
+        fn on_browser_destroyed(&self, browser: Option<&mut Browser>) {
+            if let Some(b) = browser {
+                SCRIPTS.with(|m| m.borrow_mut().remove(&b.identifier()));
+            }
+        }
+
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(PageLoad::new())
+        }
+
+        fn on_context_created(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, context: Option<&mut V8Context>) {
+            let (Some(browser), Some(frame), Some(context)) = (browser, frame, context) else { return };
+            let Some(scripts) = SCRIPTS.with(|m| m.borrow().get(&browser.identifier()).cloned()) else { return };
+            let mut run = RunScripts::new(frame.clone(), scripts);
+            let mut post = Post::new(frame.clone());
+            let (Some(mut run), Some(mut post)) = (v8_value_create_function(Some(&"run".into()), Some(&mut run)), v8_value_create_function(Some(&"postMessage".into()), Some(&mut post))) else { return };
+            let (mut start, mut error) = (None, None);
+            // Like WebKit's document start: after <html> exists and before anything of the page's own runs.
+            let code = "(function (post, run) {\
+                Object.defineProperty(window, 'ipc', { configurable: true, writable: true, value: Object.freeze({ postMessage: post }) });\
+                if (document.documentElement) return run();\
+                const o = new MutationObserver(() => { if (document.documentElement) { o.disconnect(); run(); } });\
+                o.observe(document, { childList: true });\
+            })";
+            if context.eval(Some(&code.into()), None, 0, Some(&mut start), Some(&mut error)) != 0 {
+                if let Some(start) = start {
+                    start.execute_function(None, Some(&[Some(post.clone()), Some(run.clone())]));
+                }
+            }
+            let _ = (&mut run, &mut post);
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct PageLoad;
+
+    impl LoadHandler {
+        fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+            // A page without scripts gets no context by itself, and then Valerie's keys and hints would be missing there.
+            if let Some(f) = frame {
+                let _ = f.v8_context();
+            }
+        }
+    }
+}
+
+wrap_v8_handler! {
+    struct RunScripts {
+        frame: Frame,
+        scripts: Scripts,
+    }
+
+    impl V8Handler {
+        fn execute(&self, _name: Option<&CefString>, _object: Option<&mut V8Value>, _arguments: Option<&[Option<V8Value>]>, _retval: Option<&mut Option<V8Value>>, _exception: Option<&mut CefString>) -> i32 {
+            let Some(context) = v8_context_get_current_context() else { return 1 };
+            let main = self.frame.is_main() != 0;
+            for (source, _) in self.scripts.iter().filter(|(_, main_only)| main || !main_only) {
+                let (mut value, mut error) = (None, None);
+                // Each runs in the page's global scope, as WebKit runs them, so one that fails doesn't stop the rest.
+                if context.eval(Some(&source.as_str().into()), None, 0, Some(&mut value), Some(&mut error)) == 0 {
+                    if let Some(e) = error {
+                        let text = CefString::from(&e.message()).to_string();
+                        send(&self.frame, "script-error", &format!("{text} (line {})", e.line_number()));
+                    }
+                }
+            }
+            1
+        }
+    }
+}
+
+wrap_v8_handler! {
+    struct Post {
+        frame: Frame,
+    }
+
+    impl V8Handler {
+        fn execute(&self, _name: Option<&CefString>, _object: Option<&mut V8Value>, arguments: Option<&[Option<V8Value>]>, _retval: Option<&mut Option<V8Value>>, _exception: Option<&mut CefString>) -> i32 {
+            if let Some(Some(v)) = arguments.and_then(|a| a.first()).filter(|v| v.as_ref().is_some_and(|v| v.is_string() != 0)) {
+                send(&self.frame, "ipc", &CefString::from(&v.string_value()).to_string());
+            }
+            1
+        }
+    }
+}
+
+fn send(frame: &Frame, name: &str, text: &str) {
+    let Some(mut m) = process_message_create(Some(&name.into())) else { return };
+    if let Some(args) = m.argument_list() {
+        args.set_string(0, Some(&text.into()));
+    }
+    frame.send_process_message(ProcessId::BROWSER, Some(&mut m));
+}

@@ -566,6 +566,10 @@ pub struct SidebarConfig {
     pub new_tab_button: bool,
     pub space_chats: bool,
     pub needs_you: bool,
+    #[serde(default = "yes")]
+    pub agents_at_work: bool,
+    #[serde(default = "yes")]
+    pub agent_tab_mark: bool,
     pub folder_style: String,
     pub folder_preview: bool,
     pub folder_arrow: bool,
@@ -1497,6 +1501,16 @@ pub struct McpConfig {
     #[serde(default = "yes")]
     pub popup_windows: bool,
     pub ask_user: bool,
+    /// "ask" | "allow" | "read_only" | "refuse": what a program that hasn't used Valerie before gets (programs.rs).
+    #[serde(default = "ask_word")]
+    pub new_programs: String,
+    /// The space whose logins agents' own tabs use: "" (the one you're in), a space's name, or "clean".
+    #[serde(default)]
+    pub agent_space: String,
+    #[serde(default = "yes")]
+    pub log_sites: bool,
+    #[serde(default = "yes")]
+    pub install_skill: bool,
     /// "away" | "always" | "never"
     pub ask_on_phone: String,
     /// "when_asked" | "always" | "never" (true and false from older settings files mean always and never).
@@ -1733,6 +1747,10 @@ pub struct BlockingConfig {
     pub enabled: bool,
     pub lists: Vec<String>,
     pub allow: Vec<String>,
+    /// Let fraud-check scripts load that sign-in and checkout pages wait for (`config/fraud-checks.txt`).
+    pub allow_fraud_checks: bool,
+    /// Take the ads out of YouTube's player and pages (`ui/youtube-ads.js`).
+    pub youtube_ads: bool,
     pub refresh_days: f64,
 }
 
@@ -1808,6 +1826,9 @@ fn cmd_n() -> String {
     "CmdOrCtrl+N".into()
 }
 
+fn ask_word() -> String {
+    "ask".into()
+}
 fn outline() -> String {
     "outline".into()
 }
