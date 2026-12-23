@@ -19,6 +19,10 @@ on:
         description: "Runner that signs and packages the app (macos-15-intel when arm64 Macs are scarce)"
         type: string
         default: macos-latest
+      prebuilt:
+        description: "Use the binaries that scripts/release-on-mbp2.sh tested, built and uploaded for this commit"
+        type: boolean
+        default: false
 
 # A newer push replaces a release still being built.
 concurrency:
@@ -48,6 +52,7 @@ jobs:
 
   # Tests run beside the builds; publish waits for both.
   test:
+    if: ${{ !inputs.prebuilt }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,6 +62,7 @@ jobs:
 
   # Apple silicon and Intel compile at the same time on two machines; the macos job joins them into one app.
   build:
+    if: ${{ !inputs.prebuilt }}
     needs: version
     strategy:
       matrix:
@@ -76,6 +82,7 @@ jobs:
 
   macos:
     needs: [version, build]
+    if: ${{ !cancelled() && needs.version.result == 'success' && (inputs.prebuilt || needs.build.result == 'success') }}
     runs-on: ${{ inputs.packaging_runner || 'macos-latest' }}
     env:
       VALERIE_VERSION: ${{ needs.version.outputs.version }}
@@ -88,7 +95,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        if: ${{ !inputs.prebuilt }}
         with: { pattern: "bin-*", path: bins }
+      - name: Binaries built on mbp2
+        if: ${{ inputs.prebuilt }}
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download "bins-$GITHUB_SHA" -p bins.tar.gz
+          mkdir bins && tar -xzf bins.tar.gz -C bins && file bins/*/valerie
       - name: Signing key
         env:
           P12: ${{ env.MACOS_SIGNER == 'developer-id' && secrets.MACOS_DEVELOPER_ID_P12 || secrets.MACOS_SIGNING_P12 }}
@@ -157,6 +171,7 @@ jobs:
   # the release if it doesn't stay up with tabs open. 0.1.486 crashed at launch on macOS 26 only.
   smoke:
     needs: macos
+    if: ${{ !cancelled() && needs.macos.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -171,6 +186,7 @@ jobs:
 
   publish:
     needs: [version, test, macos, smoke]
+    if: ${{ !cancelled() && needs.macos.result == 'success' && needs.smoke.result == 'success' && (inputs.prebuilt || needs.test.result == 'success') }}
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -211,3 +227,6 @@ jobs:
             --title "Valerie edge (testing builds)" \
             --notes "Always describes the newest testing build. Valerie with \`updates.channel: edge\` updates from here; everyone else gets stable releases."
           gh release upload edge dist/latest.json --clobber
+      - name: Clear away mbp2's binaries
+        if: ${{ inputs.prebuilt }}
+        run: gh release delete "bins-$GITHUB_SHA" --yes
