@@ -9052,14 +9052,8 @@ impl App {
         }
         let archive_secs = (self.config.tabs.archive_after_hours * 3600.0) as u64;
         if archive_secs > 0 {
-            let stale: Vec<TabId> = self
-                .state
-                .spaces
-                .iter()
-                .flat_map(|s| s.today.iter().copied().filter(|id| !s.active.is_some_and(|a| a == *id || s.splits.iter().any(|g| g.contains(&a) && g.contains(id)))))
-                .filter(|id| self.state.tabs.get(id).is_some_and(|tab| !tab.playing && t.saturating_sub(tab.last_active) > archive_secs) && !self.unfinished(id))
-                .collect();
-            for id in stale {
+            let old: Vec<TabId> = self.state.old_tabs(archive_secs, t).into_iter().filter(|id| !self.unfinished(id)).collect();
+            for id in old {
                 self.state.archive_tab(id);
                 self.drop_view(id);
                 self.dirty = true;
