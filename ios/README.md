@@ -369,7 +369,9 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
   same place. Each device remembers the choice, apart for each shape (an open and a closed iPhone Duo are
   two shapes); `mobile.sidebar` says how it starts.
 - **Drags** are the system's, so a second finger can scroll, change space or open a folder. Hold a tab over a closed folder
-  or a space's icon for a moment and it opens. A tab dropped on one side of the page opens beside it; the divider shares
+  or a space's icon for a moment and it opens. Hold it at the left or right side of the list and the space next to this one
+  comes, one after the other while you stay there (`mobile.tab_drag_changes_space`). A tab that you picked up near the side and carry up or
+  down stays in its space, and the sheet doesn't get shorter until you let go. A tab dropped on one side of the page opens beside it; the divider shares
   the width, and pushing it all the way over ends the split. Links and text from other apps can be dropped in.
   While you drag, the free place after the last tile is outlined. In a space with nothing pinned, the line with its name turns into
   "Drop to pin", and with nothing saved the line above Today turns into "Drop to keep". They take the room that's there, so no row moves.

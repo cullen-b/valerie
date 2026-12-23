@@ -388,6 +388,31 @@ import XCTest
         until("a swipe on the moved tab does nothing") { self.app.buttons["swipe-close"].firstMatch.exists }
     }
 
+    /// Held at the side of the list, a tab goes on to the next space, and you put it down in the list there.
+    func testCarryingToTheSideChangesSpace() throws {
+        try start("side")
+        try needsTouchPaths()
+        let list = app.collectionViews.firstMatch.frame.intersection(screen), a = middle(row("alpha")), side = CGPoint(x: list.maxX - 8, y: a.y)
+        carryUntil({ self.currentSpace != "Personal" }, [(a, 0), (a, 0.75), (side, 1.5), (side, 2.4), (CGPoint(x: list.midX, y: a.y), 2.8), (CGPoint(x: list.midX, y: a.y), 3.4)])
+        shot("side")
+        check(currentSpace == "Work", "it went to \(currentSpace)")
+        until("alpha isn’t in Work") { self.row("alpha").exists && self.app.windows.firstMatch.frame.contains(self.row("alpha").frame) }
+        // The drag is over: a tab takes swipes again.
+        settle(0.8)
+        drag(row("alpha").at(0.6, 0.5), row("alpha").at(0.4, 0.5), speed: 300)
+        until("a swipe on the moved tab does nothing") { self.app.buttons["swipe-close"].firstMatch.exists }
+    }
+
+    /// Carried up or down by its icon, near the side, a tab stays in its space.
+    func testCarryingAlongTheSideStaysInTheSpace() throws {
+        try start("along")
+        try needsTouchPaths()
+        let list = app.collectionViews.firstMatch.frame.intersection(screen), x = list.minX + 26, a = row("alpha").frame.midY, c = row("charlie").frame
+        carryUntil({ self.row("alpha").frame.minY > self.row("bravo").frame.minY }, [(CGPoint(x: x, y: a), 0), (CGPoint(x: x, y: a), 0.75), (CGPoint(x: x, y: c.midY + 8), 1.6), (CGPoint(x: x, y: c.midY + 8), 3.4)])
+        check(currentSpace == "Personal", "it went to \(currentSpace)")
+        check(row("alpha").frame.minY > row("bravo").frame.minY, "alpha didn’t move down")
+    }
+
     func testReorderSpaces() throws {
         try start("spaces")
         let personal = app.buttons["Personal"].firstMatch, work = app.buttons["Work"].firstMatch

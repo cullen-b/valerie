@@ -66,6 +66,8 @@ public struct MobileConfig: Sendable, Equatable {
     public var pullDownCloses = true
     public var spaceSwipe = SpaceSwipe.blank
     public var swipesOnFolders = true
+    /// A tab carried to the side of the list and held there goes on to the next space.
+    public var dragChangesSpace = true
     public var tabCloseButtons = true
     /// The words on the line above today's tabs.
     public var todayLabels = false
@@ -306,6 +308,7 @@ public struct AppConfig: Sendable, Equatable {
         m.pullDownCloses = pick(["mobile", "pull_down_list"]) { $0.string.flatMap { ["close": true, "sync": false][$0] } } ?? m.pullDownCloses
         m.spaceSwipe = pick(["mobile", "space_swipe"]) { $0.string.flatMap(MobileConfig.SpaceSwipe.init) } ?? m.spaceSwipe
         m.swipesOnFolders = pick(["mobile", "space_swipe_on_folders"], \.bool) ?? m.swipesOnFolders
+        m.dragChangesSpace = pick(["mobile", "tab_drag_changes_space"], \.bool) ?? m.dragChangesSpace
         m.tabCloseButtons = pick(["mobile", "tab_close_buttons"], \.bool) ?? m.tabCloseButtons
         m.swipeCloses = pick(["mobile", "swipe_closes"], \.bool) ?? m.swipeCloses
         m.swipeKeeps = pick(["mobile", "swipe_keeps"], \.bool) ?? m.swipeKeeps

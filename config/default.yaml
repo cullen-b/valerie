@@ -1443,6 +1443,8 @@ mobile:
                            # blank space in the tab list) | controls (only the bar, or the strip on an iPhone Duo, and the row
                            # of spaces under the tab list) | anywhere (all of these, the New Tab row and start pages)
   space_swipe_on_folders: true # a sideways swipe on a folder's name changes space too, as on blank space (not with controls). true | false
+  tab_drag_changes_space: true # in the tab list, carry a tab to the left or right side and hold it there a moment to go to the next
+                           # space with it. true | false (dropping it on a space's icon always works)
   tab_close_buttons: true  # an x at the end of each open tab in the tab list, to close it. true | false
   today_labels: false      # the words "Today" and "Clear" on the line above the open tabs. true | false (without them, hold the line
                            # or New Tab to close all of today's tabs)

@@ -126,6 +126,7 @@ enum Defaults {
       pull_down_list: close
       space_swipe: blank_space
       space_swipe_on_folders: true
+      tab_drag_changes_space: true
       tab_close_buttons: true
       today_labels: false
       space_icons: 3

@@ -101,6 +101,7 @@ pub struct MobileConfig {
     pub pull_down_list: String,
     pub space_swipe: String,
     pub space_swipe_on_folders: bool,
+    pub tab_drag_changes_space: bool,
     pub tab_close_buttons: bool,
     pub today_labels: bool,
     pub space_icons: u32,

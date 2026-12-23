@@ -59,6 +59,9 @@ final class TabList: UICollectionView {
         return t
     }()
     var heightChanged: () -> Void = {}
+    /// A tab was picked up here, and something is carried over the list (nil: no longer).
+    var lifted: (any UIDragSession) -> Void = { _ in }
+    var carried: ((any UIDropSession)?) -> Void = { _ in }
 
     init(browser: Browser, sheet: Bool) {
         (self.browser, self.sheet) = (browser, sheet)
@@ -327,6 +330,7 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     }
 
     func collectionView(_ view: UICollectionView, dragSessionWillBegin session: UIDragSession) {
+        lifted(session)
         if let id = session.items.first?.localObject as? TabID { browser.dragBegan(id, session, from: self, fromPage: false) }
     }
 
@@ -353,6 +357,7 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
 
     func collectionView(_ view: UICollectionView, dropSessionDidUpdate session: UIDropSession, withDestinationIndexPath path: IndexPath?) -> UICollectionViewDropProposal {
         heard = session.location(in: self)
+        carried(session)
         let id = dragged(in: session), room = room(at: heard), path = room ?? path
         let p = proposal(session, path, of: id, inRoom: room != nil)
         let section = path.flatMap { source.sectionIdentifier(for: $0.section) }
@@ -468,8 +473,13 @@ extension TabList: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
         hovered = (path, into)
     }
 
-    func collectionView(_ view: UICollectionView, dropSessionDidExit session: UIDropSession) { (hovered, overTiles) = (nil, nil) }
-    func collectionView(_ view: UICollectionView, dropSessionDidEnd session: UIDropSession) { (hovered, overTiles) = (nil, nil) }
+    func collectionView(_ view: UICollectionView, dropSessionDidExit session: UIDropSession) { leftBehind() }
+    func collectionView(_ view: UICollectionView, dropSessionDidEnd session: UIDropSession) { leftBehind() }
+
+    private func leftBehind() {
+        (hovered, overTiles) = (nil, nil)
+        carried(nil)
+    }
 
     private func path(of id: TabID) -> IndexPath? {
         source.indexPath(for: .tile(id)) ?? source.snapshot().itemIdentifiers.first { if case .row(let r) = $0 { r.id == id } else { false } }.flatMap { source.indexPath(for: $0) }
@@ -675,7 +685,7 @@ struct SpacePager: UIViewRepresentable {
         pager.heightChanged = { [weak pager] in
             // Looked up when it's used: a list that shrinks and grows again in one go has only its last height to tell.
             Task {
-                guard let binding, let h = pager?.listHeight, abs(binding.wrappedValue - h) > 0.5, h > binding.wrappedValue || !browser.closingTabs else { return }
+                guard let binding, let h = pager?.listHeight, abs(binding.wrappedValue - h) > 0.5, h > binding.wrappedValue || !browser.closingTabs && browser.dragging == nil else { return }
                 withAnimation(Motion.move) { binding.wrappedValue = h } completion: { browser.listsStopped += 1 }
             }
         }
@@ -683,6 +693,7 @@ struct SpacePager: UIViewRepresentable {
         pager.stopped(browser.listsStopped)
         // First, so that a list at its end stays where it is when its rows go.
         pager.hold(browser.closingTabs)
+        pager.carries(browser.dragging != nil)
         pager.show(browser.state, active: browser.state.activeSpace)
     }
 
@@ -700,6 +711,14 @@ struct SpacePager: UIViewRepresentable {
         private lazy var leaving = BeginsIf { [unowned self] in lists.indices.contains(active) && leaves(lists[active]) }
         private var landed: CGFloat = 0
         private var way: CGFloat = 1
+        private var carrying = false
+        /// Something carried to a side of the lists and held there goes on to the next space.
+        private let turn = HoverTimer()
+        private weak var overhead: (any UIDropSession)?
+        /// The side it waits at: 1 towards the next space, -1 towards the one before, 0 neither.
+        private var waitsAt = 0
+        /// How far along the list it was picked up; nil once it went to another space.
+        private var liftedAt: CGFloat?
         var heightChanged: () -> Void = {}
         var listHeight: CGFloat? { lists.indices.contains(active) ? lists[active].contentSize.height : nil }
 
@@ -734,6 +753,8 @@ struct SpacePager: UIViewRepresentable {
                 let l = TabList(browser: browser, sheet: sheet)
                 lists.append(l)
                 l.panGestureRecognizer.require(toFail: away)
+                l.lifted = { [weak self] in if let self { liftedAt = $0.location(in: self).x - bounds.minX } }
+                l.carried = { [weak self] in self?.over($0) }
                 addSubview(l)
             }
             while lists.count > count { lists.removeLast().removeFromSuperview() }
@@ -766,6 +787,45 @@ struct SpacePager: UIViewRepresentable {
             guard holds != held else { return }
             held = holds
             if !holds { heightChanged() }
+        }
+
+        /// The sheet keeps its height under a tab you carry, or a shorter list would leave your finger over the page.
+        func carries(_ now: Bool) {
+            guard now != carrying else { return }
+            carrying = now
+            guard !now else { return }
+            liftedAt = nil
+            heightChanged()
+        }
+
+        private func over(_ session: (any UIDropSession)?) {
+            overhead = session
+            let side = session.map { self.side($0) } ?? 0
+            guard side != waitsAt else { return }
+            wait(at: side, for: 0.6)
+        }
+
+        private func wait(at side: Int, for seconds: Double) {
+            waitsAt = side
+            guard side != 0 else { return turn.stop() }
+            turn.start(seconds) { [weak self] in self?.turnOver(side) }
+        }
+
+        private func turnOver(_ side: Int) {
+            let next = active + side, spaces = browser.state.spaces
+            guard let overhead, self.side(overhead) == side, spaces.indices.contains(next), spaces[next].kind != .private else { return }
+            liftedAt = nil
+            browser.go(toSpace: next)
+            // Held on there, it goes on, but not before you've seen where you are.
+            wait(at: side, for: 1.1)
+        }
+
+        /// A tab picked up near the side, by its icon say, and carried up or down isn't on its way to another space.
+        private func side(_ session: any UIDropSession) -> Int {
+            guard browser.config.mobile.dragChangesSpace else { return 0 }
+            let x = session.location(in: self).x - bounds.minX, from = liftedAt ?? bounds.width / 2, near: CGFloat = 30, clear: CGFloat = 16
+            let side = x < near && x < from - clear ? -1 : x > bounds.width - near && x > from + clear ? 1 : 0
+            return mirrored ? -side : side
         }
 
         func stopped(_ n: Int) {
@@ -830,7 +890,7 @@ struct SpacePager: UIViewRepresentable {
                 browser.between = position
                 browser.feelSpaces(position - Double(active), point: 0.5)
             } else if laidOut == bounds.size {
-                // The system scrolls sideways by itself when a tab is carried near the side; only a finger changes space.
+                // The system scrolls sideways by itself when a tab is carried near the side; `turnOver` decides about that.
                 rest()
             }
         }
