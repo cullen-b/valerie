@@ -312,7 +312,8 @@ wrap_dev_tools_message_observer! {
     impl DevToolsMessageObserver {
         fn on_dev_tools_method_result(&self, _browser: Option<&mut Browser>, message_id: i32, success: i32, result: Option<&[u8]>) {
             let result = result.and_then(|r| serde_json::from_slice::<Value>(r).ok()).unwrap_or_default();
-            emit(self.id, json!({ "on": "cdp", "req": message_id, "ok": success == 1, "result": result }));
+            // Later: what Valerie does with it can be another call, and Chromium is still in the middle of this one.
+            post_task(ThreadId::UI, Some(&mut EmitLater::new(self.id, json!({ "on": "cdp", "req": message_id, "ok": success == 1, "result": result }))));
         }
 
         fn on_dev_tools_event(&self, _browser: Option<&mut Browser>, method: Option<&CefString>, params: Option<&[u8]>) {
@@ -498,10 +499,10 @@ wrap_request_handler! {
             Some(Resources::new(self.id, self.shared.clone()))
         }
 
-        fn auth_credentials(&self, _browser: Option<&mut Browser>, _origin_url: Option<&CefString>, _is_proxy: i32, host: Option<&CefString>, _port: i32, realm: Option<&CefString>, _scheme: Option<&CefString>, callback: Option<&mut AuthCallback>) -> i32 {
+        fn auth_credentials(&self, _browser: Option<&mut Browser>, _origin_url: Option<&CefString>, _is_proxy: i32, host: Option<&CefString>, port: i32, realm: Option<&CefString>, scheme: Option<&CefString>, callback: Option<&mut AuthCallback>) -> i32 {
             let Some(cb) = callback else { return 0 };
             // This is called off the main thread.
-            post_task(ThreadId::UI, Some(&mut AskSignIn::new(self.id, cb.clone(), s(host), s(realm))));
+            post_task(ThreadId::UI, Some(&mut AskSignIn::new(self.id, cb.clone(), s(host), port, s(realm), s(scheme))));
             1
         }
 
@@ -512,16 +513,31 @@ wrap_request_handler! {
 }
 
 wrap_task! {
-    struct AskSignIn {
+    struct EmitLater {
         id: u64,
-        callback: AuthCallback,
-        host: String,
-        realm: String,
+        event: Value,
     }
 
     impl Task {
         fn execute(&self) {
-            ask(self.id, Question::SignIn(self.callback.clone()), json!({ "on": "sign_in", "host": self.host, "realm": self.realm }));
+            emit(self.id, self.event.clone());
+        }
+    }
+}
+
+wrap_task! {
+    struct AskSignIn {
+        id: u64,
+        callback: AuthCallback,
+        host: String,
+        port: i32,
+        realm: String,
+        scheme: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            ask(self.id, Question::SignIn(self.callback.clone()), json!({ "on": "sign_in", "host": self.host, "port": self.port, "realm": self.realm, "scheme": self.scheme }));
         }
     }
 }

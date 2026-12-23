@@ -1,0 +1,63 @@
+name: Chromium component
+# The optional Chromium engine (chromium/), released apart from Valerie. A push never builds it.
+#   every day: is the pinned Chromium behind on security fixes? A failed run is the warning (GitHub mails it).
+#   gh workflow run chromium.yml -f publish=true     build, sign, notarize and upload the version in chromium/version.json;
+#                                                    then commit the chromium/release.json that the run prints
+on:
+  schedule:
+    - cron: "17 15 * * *"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Upload it as a release (false = only build, sign and notarize)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  behind:
+    if: ${{ github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/check-chromium.py
+
+  build:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VALERIE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      VALERIE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+      VALERIE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+      VALERIE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+      VALERIE_NOTARY_TEAM: 69JL3L3WVB
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install ninja
+      - name: Signing key
+        env:
+          P12: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_PASSWORD }}
+          NOTARY_P8: ${{ secrets.APPLE_NOTARY_KEY }}
+        run: |
+          KC="$RUNNER_TEMP/signing.keychain-db"; KP=$(openssl rand -hex 16)
+          security create-keychain -p "$KP" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KP" "$KC"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/release.p12"
+          security import "$RUNNER_TEMP/release.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KP" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/release.p12"
+          echo "VALERIE_SIGN_IDENTITY=Developer ID Application: Andrew Baker (69JL3L3WVB)" >> "$GITHUB_ENV"
+          if [ -n "$NOTARY_P8" ]; then
+            umask 077; printf '%s\n' "$NOTARY_P8" > "$RUNNER_TEMP/notary.p8"
+            echo "VALERIE_NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+          fi
+      - run: scripts/release-chromium.sh ${{ inputs.publish && '--publish' || '' }}
+      - uses: actions/upload-artifact@v4
+        with: { name: chromium, path: "target/chromium/*.tar.xz\nchromium/release.json" }

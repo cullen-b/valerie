@@ -71,7 +71,7 @@ wrap_app! {
         fn on_before_command_line_processing(&self, _process_type: Option<&CefString>, command_line: Option<&mut CommandLine>) {
             let Some(c) = command_line else { return };
             // Valerie has its own; these would only cost memory or ask Google for things.
-            for s in ["disable-component-update", "disable-background-networking", "disable-domain-reliability", "no-default-browser-check", "disable-sync", "no-first-run"] {
+            for s in ["disable-component-update", "disable-background-networking", "disable-domain-reliability", "no-default-browser-check", "disable-sync", "no-first-run", "disable-chrome-login-prompt"] {
                 c.append_switch(Some(&s.into()));
             }
             c.append_switch_with_value(Some(&"disable-features".into()), Some(&"MediaRouter,OptimizationHints,Translate,DialMediaRouteProvider,AcceptCHFrame".into()));
@@ -166,13 +166,34 @@ pub unsafe extern "C" fn valerie_chromium_start(config: *const c_char, host: *co
     }
     let args = MainArgs::default();
     let mut engine = Engine::new(std::sync::Arc::new(config));
-    let ok = mac_app::keeping_menu_and_delegate(|| initialize(Some(&args), Some(&settings), Some(&mut engine), std::ptr::null_mut()));
+    let ok = mac_app::keeping_menu_and_delegate(|| keeping_signals(|| initialize(Some(&args), Some(&settings), Some(&mut engine), std::ptr::null_mut())));
     if ok != 1 {
         pump::stop();
         return 100 + get_exit_code();
     }
     pump::schedule(0);
     0
+}
+
+/// Chromium puts every signal back to what the system does with it, which loses Valerie's own "save and quit" on SIGTERM.
+fn keeping_signals<T>(f: impl FnOnce() -> T) -> T {
+    // macOS's struct sigaction: a function, a mask and flags.
+    type Action = [u64; 2];
+    extern "C" {
+        fn sigaction(signal: c_int, new: *const Action, old: *mut Action) -> c_int;
+    }
+    let mut before = [None; 32];
+    for (signal, was) in before.iter_mut().enumerate().skip(1) {
+        let mut a: Action = [0; 2];
+        *was = (unsafe { sigaction(signal as c_int, std::ptr::null(), &mut a) } == 0).then_some(a);
+    }
+    let result = f();
+    for (signal, was) in before.iter().enumerate() {
+        if let Some(a) = was {
+            unsafe { sigaction(signal as c_int, a, std::ptr::null_mut()) };
+        }
+    }
+    result
 }
 
 /// Makes a page inside `parent` (an NSView), filling it. `json`: url, headers, width, height, profile (a folder name

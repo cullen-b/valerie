@@ -384,6 +384,7 @@ mod mac {
                     windowNumber: number, context: std::ptr::null_mut::<AnyObject>(), eventNumber: 0isize, clickCount: count, pressure: 1.0f32]
             };
             let moved = event(5, 0);
+            let v = crate::chromium_view::event_view(v);
             let _: () = msg_send![v, mouseMoved: moved];
             // clicks 0: only the move (a hover).
             for n in 1..=clicks {
@@ -1777,6 +1778,13 @@ mod mac {
             let block = block2::RcBlock::new(move |code: isize| finish(code));
             let _: () = msg_send![alert, beginSheetModalForWindow: window, completionHandler: &*block];
         }
+    }
+
+    /// `sheet_titled` for a page that Chromium shows. `reply` gets the button's place, from 0, and any typed text.
+    pub fn page_sheet(view: *mut AnyObject, title: &str, body: &str, buttons: &[&str], input: Option<&str>, reply: impl FnOnce(usize, Option<String>) + 'static) {
+        let msg = objc2_foundation::NSString::from_str(body);
+        let m = objc2::rc::Retained::as_ptr(&msg) as *mut objc2_foundation::NSString;
+        unsafe { sheet_titled(view, m, std::ptr::null_mut(), Some(title), buttons, input, move |r, text| reply((r - 1000).max(0) as usize, text)) }
     }
 
     pub fn print(wv: &WebView) {
@@ -4062,6 +4070,11 @@ pub fn page_pdf(wv: &WebView, done: impl FnOnce(Result<Vec<u8>, String>) + 'stat
 /// Remove one site's cookies, caches and storage from the webview's profile; `done` gets the number of records removed.
 pub fn clear_site_data(wv: &WebView, host: &str, done: impl FnOnce(usize) + 'static) {
     #[cfg(target_os = "macos")]
+    if crate::chromium_view::shows(wv) {
+        mac::clear_site_data(wv, host, |_| ()); // what WebKit kept from before
+        return crate::chromium_view::clear_site(wv, host, move |ok| done(ok as usize));
+    }
+    #[cfg(target_os = "macos")]
     mac::clear_site_data(wv, host, done);
     #[cfg(not(target_os = "macos"))]
     {
@@ -4313,7 +4326,7 @@ pub fn local_timestamp() -> String {
 
 /// Make `alert()`, `confirm()` and `prompt()` in web pages show real dialogs (pass any webview Valerie made).
 #[cfg(target_os = "macos")]
-pub use mac::{note_popup, popup, popup_at, popup_window};
+pub use mac::{note_popup, page_sheet, popup, popup_at, popup_window};
 
 /// Pop-up windows count from here, far above any tab's id, so agents can use either as `tab`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -4913,6 +4926,25 @@ pub struct Cookie {
     pub http_only: bool,
 }
 
+#[cfg(target_os = "macos")]
+impl Cookie {
+    /// As Chromium's `Network.setCookie` takes it. One for a single host has no domain: with one, its subdomains get it too.
+    pub fn for_chromium(&self) -> serde_json::Value {
+        let host = self.domain.trim_start_matches('.');
+        let mut c = serde_json::json!({
+            "name": self.name, "value": self.value, "path": self.path, "secure": self.secure, "httpOnly": self.http_only,
+            "url": format!("{}://{host}/", if self.secure { "https" } else { "http" }),
+        });
+        if self.domain.starts_with('.') {
+            c["domain"] = self.domain.clone().into();
+        }
+        if self.expires > 0.0 {
+            c["expires"] = self.expires.into();
+        }
+        c
+    }
+}
+
 /// Read WebKit's Cookies.binarycookies: "cook", page count and sizes (big-endian), then pages of cookie records
 /// (little-endian) with null-terminated strings and dates counted from 2001.
 pub fn read_binary_cookies(data: &[u8]) -> Vec<Cookie> {
@@ -4990,6 +5022,10 @@ pub fn safari_cookies() -> Result<(Vec<Cookie>, Option<std::time::SystemTime>, u
 
 /// Put cookies into a web view's profile; `done` gets how many were set.
 pub fn set_cookies(wv: &WebView, cookies: Vec<Cookie>, done: impl FnOnce(usize) + 'static) {
+    #[cfg(target_os = "macos")]
+    if crate::chromium_view::shows(wv) {
+        return crate::chromium_view::set_cookies(wv, cookies.iter().map(Cookie::for_chromium).collect(), done);
+    }
     #[cfg(target_os = "macos")]
     mac::set_cookies(wv, cookies, done);
     #[cfg(not(target_os = "macos"))]

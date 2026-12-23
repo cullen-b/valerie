@@ -463,6 +463,8 @@ pub struct SiteSettings {
     pub pdf_viewer: Option<bool>,
     pub strict_sites: Option<String>,
     pub slow_in_background: Option<bool>,
+    /// chromium | webkit
+    pub engine: Option<String>,
 }
 
 impl SiteSettings {
@@ -471,7 +473,7 @@ impl SiteSettings {
         macro_rules! take {
             ($($f:ident),*) => { $( if more.$f.is_some() { self.$f = more.$f.clone(); } )* };
         }
-        take!(camera, microphone, location, notifications, user_agent, zoom, autoplay, dark_mode, vim, links, unload, ad_blocking, popups, block_popups, cookie_banners, hints, pdf_viewer, strict_sites, slow_in_background);
+        take!(camera, microphone, location, notifications, user_agent, zoom, autoplay, dark_mode, vim, links, unload, ad_blocking, popups, block_popups, cookie_banners, hints, pdf_viewer, strict_sites, slow_in_background, engine);
     }
 }
 
@@ -1287,6 +1289,8 @@ pub struct PagesConfig {
     /// adapt | off: Valerie's page styles on sites whose CSP blocks them (content.js setPageStyle).
     #[serde(default = "adapt")]
     pub strict_sites: String,
+    pub engine: String,
+    pub bring_logins_to_chromium: bool,
     pub markdown: bool,
     pub markdown_theme: String,
     pub markdown_outline: bool,

@@ -162,6 +162,7 @@ changed in plain words. Some translations:
 | "This site stops updating when I'm on another tab" (dashboards, trading, chat, a live stream) | `sites: {{ example.com: {{ slow_in_background: false }} }}`, then reopen its tab; everywhere `pages.slow_background_tabs: false` |
 | "I can't fill in this site's PDF form" | `sites: {{ example.com: {{ pdf_viewer: false }} }}` opens its PDFs in the system's own view; everywhere `pages.pdf_viewer: false` |
 | "This site breaks or says something went wrong only in Valerie" | try `sites: {{ example.com: {{ strict_sites: off }} }}` (Valerie's own styles stay out of it), then `ad_blocking: false`, `cookie_banners: off` and `user_agent: chrome` for that site, one at a time |
+| "Use Chrome's engine" / "open this site in Chromium" / "this site needs Chrome" | `sites: {{ example.com: {{ engine: chromium }} }}` for one site, `pages.engine: chromium` for all of them; `webkit` goes back. The `open_site_in_chromium` and `open_site_in_webkit` commands switch the current tab and remember its site. Read "Chromium for some sites" first: it's a download, and it can't do everything |
 | "Let me past certificate errors" / "never let me past them" | `pages.visit_anyway: true` / `false` (Mac: "Visit anyway" under Advanced on the error page, confirmed in a dialog, trusted until Valerie quits) |
 | "Fill my two-factor / authenticator codes" / "turn off one-time codes" | `passwords.one_time_codes: true`, then the user runs "Add One-Time Code…" in the command bar and pastes the site's key there themselves (never ask for the key: you can't take it); `false` turns it all off |
 | "My Mac keeps asking to allow saved passwords" | keep `passwords.fewer_keychain_prompts: true` and turn on sync with passwords (`sync.encrypt`, `sync.passwords`): Valerie then uses its own encrypted copy instead of asking |
@@ -754,6 +755,24 @@ Examples:
 "{exe}" call check_page '{{"url": "http://localhost:3000", "sizes": ["phone", "desktop"], "save_to": "/tmp/shots"}}'
 "{exe}" call run_command '{{"command": {{"cmd": "switch_space", "name": "Work"}}}}'
 ```
+
+## Chromium for some sites
+
+Pages show in WebKit, the engine that's part of macOS. On a Mac with Apple silicon, sites can open in Chromium instead (`engine` in
+`sites:`, or `pages.engine`). It's a separate download that Valerie asks about first (`download_chromium`; `remove_chromium` deletes
+it with what its sites kept), and newer versions with security fixes come by themselves while `updates.check` is on. Until it's
+installed, those sites open in WebKit. Vim keys, link hints, find, plugins, boosts, ad blocking, saved passwords, profiles and your
+browser tools work in both. Say this before you switch someone, because it can't do everything:
+- **Video**: it has no H.264, AAC or HEVC, so video on x.com, Twitch, Reddit and many news sites doesn't play. YouTube does. It has
+  no Widevine either, so Netflix, Spotify and the like stay in WebKit unless the site has `engine: chromium` of its own.
+- **Logins** are kept apart from WebKit's. The command copies the site's cookies over (`pages.bring_logins_to_chromium`); most sites
+  stay signed in, and some ask again. With `pages.engine: chromium` nothing is copied, and the user signs in again.
+- **Extensions** and passkeys don't work there.
+- Little windows, private windows, Peek and Valerie's own pages always use WebKit. A tab that goes from one engine to the other loses
+  its Back history, and a form it was sending arrives as a plain visit.
+- A site's own pop-up window (a sign-in) is Chromium's: your tools can't see it, and passwords aren't filled in it.
+- Ads inside another site's frame are blocked, but not hidden. Swiping to go back doesn't work, and the task manager doesn't show how
+  much memory its pages use.
 
 ## Browser extensions
 

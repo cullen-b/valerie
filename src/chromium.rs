@@ -165,9 +165,11 @@ fn verify(app: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Takes it off the disk, with everything its pages kept. Some of it stays until Valerie quits if it's running now.
+/// Takes it off the disk, with everything its pages kept. While it's running it can still write some, which goes at the
+/// next start.
 pub fn remove() -> Result<()> {
-    std::fs::remove_dir_all(folder())?;
+    std::fs::remove_dir_all(folder().join("app"))?;
+    let _ = std::fs::remove_dir_all(profiles());
     look_again();
     Ok(())
 }
@@ -179,20 +181,36 @@ pub fn tidy() {
         for old in std::fs::read_dir(&apps).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy() != version) {
             let _ = std::fs::remove_dir_all(old.path());
         }
-    }
-    if folder().join(FORGET).exists() {
+    } else {
         let _ = std::fs::remove_dir_all(profiles());
-        let _ = std::fs::remove_file(folder().join(FORGET));
+    }
+    for name in std::fs::read_to_string(folder().join(FORGET)).unwrap_or_default().lines().filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_hexdigit())) {
+        let _ = std::fs::remove_dir_all(profiles().join(name));
+    }
+    let _ = std::fs::remove_file(folder().join(FORGET));
+}
+
+/// Profiles whose data goes at the next start, a folder name on each line.
+const FORGET: &str = "forget";
+
+/// Remembers to delete what a profile's pages kept: Chromium holds the files open while it runs.
+pub fn forget_at_next_start(profile: &str) {
+    use std::io::Write;
+    let name = profile_folder(profile);
+    if profiles().join(&name).exists() {
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(folder().join(FORGET));
+        if let Err(e) = file.and_then(|mut f| writeln!(f, "{name}")) {
+            crate::log::line("chromium", format!("couldn't note which data to delete: {e}"));
+        }
     }
 }
 
-const FORGET: &str = "forget-everything";
-
-/// Remembers to delete every page's data at the next start: Chromium holds the files open while it runs.
-pub fn forget_at_next_start() {
-    if profiles().exists() {
-        let _ = std::fs::write(folder().join(FORGET), "");
-    }
+/// Whether Valerie already offered the download for a setting that needs it; true from then on.
+pub fn offered_before() -> bool {
+    let mark = folder().join("offered");
+    let before = mark.exists();
+    let _ = std::fs::create_dir_all(folder()).and_then(|_| std::fs::write(&mark, ""));
+    before
 }
 
 /// A newer version than the one installed: security fixes, so it's fetched without asking.
@@ -233,6 +251,26 @@ mod tests {
         std::fs::create_dir_all(dir.join("157.0.1")).unwrap(); // half installed
         assert_eq!(newest(&dir).unwrap().0, "156.0.35");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// VALERIE_DATA_DIR=<empty folder> VALERIE_CHROMIUM_RELEASE=<json> cargo test -- --ignored a_package
+    #[test]
+    #[ignore = "needs a package from scripts/build-chromium.sh"]
+    fn a_package_is_checked_installed_and_removed() {
+        let real = release().expect("VALERIE_CHROMIUM_RELEASE names a release");
+        assert!(folder().starts_with(std::env::var("VALERIE_DATA_DIR").unwrap()));
+        let damaged = Release { sha256: "0".repeat(64), ..real.clone() };
+        assert!(install(&damaged, |_| ()).unwrap_err().to_string().contains("damaged"));
+        assert!(installed().is_none());
+        install(&real, |percent| assert!(percent < 100)).unwrap();
+        let (version, app) = installed().unwrap();
+        assert_eq!(version, real.version);
+        assert!(verify(&app).is_ok());
+        // A file changed after signing is refused.
+        std::fs::write(app.join("Contents/Resources/extra"), "x").unwrap();
+        assert!(verify(&app).is_err());
+        remove().unwrap();
+        assert!(installed().is_none());
     }
 
     #[test]

@@ -18,7 +18,7 @@ fully controllable by AI agents over MCP. It keeps Arc's best ideas and drops th
 | Option | Perf | Extensions | Rust fit | Cross-platform | Verdict |
 |---|---|---|---|---|---|
 | **System webview (wry/tao)**: WKWebView / WebView2 / WebKitGTK | Best on macOS (it *is* Safari's engine), low memory | No Chrome extensions | Excellent (Tauri's crates) | Yes | **Phase 1 engine** |
-| Chromium via CEF (`cef` crate) | Good, heavier (≈200 MB runtime) | Partial (CEF has limited MV3 support) | OK (C API bindings) | Yes | Phase 3 optional backend |
+| Chromium via CEF (`cef` crate) | Good, heavier (≈200 MB runtime) | Partial (CEF has limited MV3 support) | OK (C API bindings) | Yes | Optional download on Macs since Dec 2026 (`chromium/`), for chosen sites |
 | Servo (`servo` crate, v0.1 in Apr 2026) | Promising, not daily-driver ready | None | Native Rust | Partial | Watch it; add as a backend when mature |
 
 We start on **wry**, which gives "Safari-like performance" on macOS on day one. The engine sits behind a small
@@ -212,7 +212,8 @@ Chats good enough to replace a separate coding-agent app (T3 Code, Conductor…)
 Mac first (owner, 2026-12-06): Windows and Linux builds are paused until the final Mac release; then agents port
 everything to them and bring back their jobs in `release.yml` and `ci.yml`.
 - Windows/Linux polish (WebView2 profiles, WebKitGTK data dirs), CI release builds for all three
-- Optional CEF backend for Chrome extensions
+- Chromium for chosen sites (`chromium/`, `src/chromium*.rs`) works on Apple silicon Macs. Still open: H.264/AAC (needs a CEF built with
+  them, and a patent licence), Widevine, extensions, little and private windows, Chromium's pop-ups for agents, other systems
 - Mobile: PWA that reads the sync repo through the GitHub API (tabs, pinned, send-to-device)
 - Agent features: per-agent sandboxed spaces, action approval prompts, recorded action log
 

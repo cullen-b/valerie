@@ -3,6 +3,9 @@
 
 mod agents;
 mod app;
+mod chromium;
+#[cfg(target_os = "macos")]
+mod chromium_view;
 mod blocking;
 mod filter_regex;
 mod filters;
@@ -329,6 +332,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["open", "all"].contains(&c.tabs.next_tab.as_str()) {
                 problems.push(format!("tabs: next_tab is {:?}; use open or all", c.tabs.next_tab));
             }
+            if !["webkit", "chromium"].contains(&c.pages.engine.as_str()) {
+                problems.push(format!("pages: engine is {:?}; use webkit or chromium", c.pages.engine));
+            }
             if !["here", "editor"].contains(&c.pages.markdown_edit.as_str()) {
                 problems.push(format!("pages: markdown_edit is {:?}; use here or editor", c.pages.markdown_edit));
             }
@@ -594,6 +600,9 @@ fn check_new_settings(c: &Config) -> Vec<String> {
         }
         if let Some(v) = &s.cookie_banners {
             one_of(&mut p, format!("sites.{site}: cookie_banners"), v, &["reject", "hide", "off"]);
+        }
+        if let Some(v) = &s.engine {
+            one_of(&mut p, format!("sites.{site}: engine"), v, &["webkit", "chromium"]);
         }
         if let Some(v) = &s.strict_sites {
             one_of(&mut p, format!("sites.{site}: strict_sites"), v, &["adapt", "off"]);

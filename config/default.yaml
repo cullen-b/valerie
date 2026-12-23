@@ -657,6 +657,14 @@ pages:
                            # runs out the move is made for them, the way a bot would. In seconds; 0 = no time limit
   game_skip_button: true   # with friends playing, you (the host) get SKIP while someone else is taking their turn: it makes
                            # their move for them, the way a bot would. false = no SKIP. true | false
+  engine: webkit           # Mac with Apple silicon: the engine that shows sites. one of: webkit (built into macOS, light on battery,
+                           # runs extensions) | chromium (Chrome's engine, a separate download that Valerie asks about first).
+                           # One site at a time: `engine` in `sites:`, or "Open This Site in Chromium" in the command bar.
+                           # Chromium here can't play H.264/AAC video (x.com, Twitch) or copy-protected films (those sites stay
+                           # in WebKit), runs no extensions, and has its own logins. Little windows, private windows and Peek
+                           # always use WebKit
+  bring_logins_to_chromium: true # "Open This Site in Chromium" copies the site's cookies over, so you stay signed in (most
+                           # sites). false = you sign in again there. true | false
   http_sign_in: true       # Mac: the name and password box for sites that ask the old way (HTTP sign-in: routers, staging
                            # sites, intranets). false = such sites only show their "401" page. true | false
   visit_anyway: true       # Mac: the error page for a site whose security certificate can't be checked has "Visit anyway"
@@ -793,7 +801,8 @@ little_window:
 # they say, numbers ignored: { Merge: m, Approve: ap }; 1-4 letters or digits, and none may start another) · pdf_viewer (false
 # = this site's PDFs open in the system's own view, e.g. forms that Valerie's viewer can't fill in) · strict_sites (adapt | off,
 # like pages.strict_sites, when a site breaks with Valerie's styles) · slow_in_background (false = its tabs keep full speed
-# while out of sight, for live dashboards, trading, chat or a stream; applies to tabs opened on it)
+# while out of sight, for live dashboards, trading, chat or a stream; applies to tabs opened on it) · engine (webkit | chromium,
+# like pages.engine: which engine shows the site; Chromium is a download that Valerie asks about first)
 sites: {}
 
 # Profiles keep cookies, logins and site data separate. Each space uses one profile.

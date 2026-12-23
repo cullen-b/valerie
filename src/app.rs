@@ -220,6 +220,7 @@ pub enum UserEvent {
     SiteDataCleared { message: String, reload: bool },
     /// Clear every site's cache (and with `cookies`, cookies and storage) in the current tab's profile.
     ClearBrowsingData { cookies: bool },
+    Chromium(chromium_ui::Event),
     /// Ad-blocking rules for WebKit to compile or look up, and which try this is (see `start_blocklist`).
     #[cfg(target_os = "macos")]
     BlocklistBuilt(Box<blocking::Built>, u8),
@@ -751,6 +752,7 @@ pub struct App {
     media_shared: MediaSites,
     /// The user agent each tab's page was made with (a site can have its own).
     view_agents: HashMap<TabId, String>,
+    chromium: chromium_ui::State,
     /// Extensions the user turned down this session, and whether "Load this extension?" is showing.
     ext_denied: std::collections::HashSet<String>,
     ext_asking: bool,
@@ -879,6 +881,8 @@ const PAGE_OPS: &[&str] = &["open_download", "reveal_download", "forget_download
 mod task_manager;
 #[path = "agents_ui.rs"]
 mod agents_ui;
+#[path = "chromium_ui.rs"]
+pub(crate) mod chromium_ui;
 
 fn pages_dir() -> PathBuf {
     config::config_dir().join("pages")
@@ -2104,6 +2108,7 @@ impl App {
             sites_shared: Default::default(),
             media_shared,
             view_agents: HashMap::new(),
+            chromium: Default::default(),
             ext_denied: Default::default(),
             ext_asking: false,
             ext_loading: 0,
@@ -2492,6 +2497,33 @@ impl App {
         // flash that small first render there when the page appears.
         let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
         let (cx, cy, cw, ch) = self.content_area(size.width, size.height);
+        // What a new window becomes: its size for a window, or None once it's a tab or was blocked.
+        let new_window = std::rc::Rc::new(move |url: &str, size: Option<(f64, f64)>, by_click: bool| {
+            // Sign-in popups ("Sign in with Google") ask for a size and need to stay linked to the page that
+            // opened them, so they get a real small window; everything else opens as a tab.
+            let site = site_of_page(&current2, &sites);
+            // What an agent does in a page counts as a click too, even when it's done by script.
+            let clicked = by_click || agent_acted(target);
+            if !clicked && site.block_popups.unwrap_or_else(|| BLOCK_POPUPS.load(std::sync::atomic::Ordering::Relaxed)) {
+                send(&p4, UserEvent::PopupBlocked { target, url: url.to_string() });
+                return None;
+            }
+            let windows = match site.popups.as_deref() {
+                Some("tab") => false,
+                Some("window") => true,
+                _ => popup_windows,
+            };
+            // Some sign-ins ask for no size, or open a blank window and fill it in later. In a tab they'd lose the page
+            // they report back to.
+            let size = size.or_else(|| (sign_in_windows && routing::needs_its_opener(url)).then_some((500.0, 650.0))).filter(|_| windows);
+            if size.is_some() {
+                crate::log::line("page", format!("opened a pop-up window for {}", url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default()));
+            } else {
+                send(&p4, UserEvent::NewWindow { target, url: url.to_string() });
+            }
+            size
+        });
+        let new_window2 = new_window.clone();
         let built = base
             .with_visible(false)
             .with_bounds(rect(cx, cy, cw, ch))
@@ -2515,43 +2547,23 @@ impl App {
             })
             .with_document_title_changed_handler(move |title| send(&p3, UserEvent::Title { target, title }))
             .with_new_window_req_handler(move |url, features| {
-                // Sign-in popups ("Sign in with Google") ask for a size and need to stay linked to the page that
-                // opened them, so they get a real small window; everything else opens as a tab.
-                let site = site_of_page(&current2, &sites);
-                // What an agent does in a page counts as a click too, even when it's done by script.
-                let clicked = features.user_initiated || agent_acted(target);
-                if !clicked && site.block_popups.unwrap_or_else(|| BLOCK_POPUPS.load(std::sync::atomic::Ordering::Relaxed)) {
-                    send(&blocked_proxy, UserEvent::PopupBlocked { target, url });
-                    return NewWindowResponse::Deny;
-                }
-                let windows = match site.popups.as_deref() {
-                    Some("tab") => false,
-                    Some("window") => true,
-                    _ => popup_windows,
-                };
-                // Some sign-ins ask for no size, or open a blank window and fill it in later. In a tab they'd lose the page
-                // they report back to.
-                let size = features.size.or_else(|| (sign_in_windows && routing::needs_its_opener(&url)).then(|| wry::dpi::LogicalSize::new(500.0, 650.0)));
-                if let Some(size) = size.filter(|_| windows) {
-                    let host = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
-                    crate::log::line("page", format!("opened a pop-up window for {host}"));
+                if let Some((w, h)) = new_window2(&url, features.size.map(|s| (s.width, s.height)), features.user_initiated) {
                     #[cfg(target_os = "macos")]
-                    if let Some(webview) = platform::popup_window(&*features.opener.webview, &*features.opener.target_configuration, (size.width, size.height), features.position.filter(|_| platform::test_windows().is_none()).map(|p| (p.x, p.y)), popup_floating) {
+                    if let Some(webview) = platform::popup_window(&*features.opener.webview, &*features.opener.target_configuration, (w, h), features.position.filter(|_| platform::test_windows().is_none()).map(|p| (p.x, p.y)), popup_floating) {
                         let opener = platform::popup_at(objc2::rc::Retained::as_ptr(&features.opener.webview) as *const () as usize).map_or(target, Target::Popup);
                         send(&blocked_proxy, UserEvent::PopupOpened { target: opener, id: platform::note_popup(&*webview) });
                         return NewWindowResponse::Create { webview };
                     }
                     #[cfg(target_os = "windows")]
                     if popup_floating {
-                        if let Some(webview) = crate::popup_win::popup_window(&features.opener.webview, &features.opener.environment, (size.width, size.height), features.position.map(|p| (p.x, p.y))) {
+                        if let Some(webview) = crate::popup_win::popup_window(&features.opener.webview, &features.opener.environment, (w, h), features.position.map(|p| (p.x, p.y))) {
                             return NewWindowResponse::Create { webview };
                         }
                     }
                     #[cfg(not(target_os = "macos"))]
-                    let _ = size;
+                    let _ = (w, h);
                     return NewWindowResponse::Allow;
                 }
-                send(&p4, UserEvent::NewWindow { target, url });
                 NewWindowResponse::Deny
             })
             ;
@@ -2573,8 +2585,7 @@ impl App {
                 }
                 _ => brief_page(req.uri(), &briefs_proxy),
             }) };
-        let built = built
-            .with_permission_handler(move |kind| {
+        let permission = std::sync::Arc::new(move |kind| {
                 let site = site_of_page(&current3, &sites2);
                 // A site you allowed before is allowed again, unless the config now says otherwise.
                 let allowed_before = |camera: bool| {
@@ -2599,8 +2610,8 @@ impl App {
                     "deny" => wry::PermissionResponse::Deny,
                     _ => wry::PermissionResponse::Default,
                 }
-            })
-            .with_navigation_handler(move |url| {
+            });
+        let navigate = std::rc::Rc::new(move |url: String| {
                 let scheme = scheme_of(&url);
                 if routing::account_in(&account_sites, &url).is_some() {
                     send(&p5, UserEvent::SiteAccount { target, url: url.clone() });
@@ -2611,9 +2622,10 @@ impl App {
                 send(&p5, UserEvent::ExternalScheme(url));
                 false
             });
+        let (permission2, navigate2) = (permission.clone(), navigate.clone());
+        let built = built.with_permission_handler(move |kind| permission2(kind)).with_navigation_handler(move |url| navigate2(url));
         // On Linux these live on the profile's context too, so another view adding them would run each download twice.
-        let built = if shared_protocol { built } else { built
-            .with_download_started_handler(move |url, path| {
+        let download = std::rc::Rc::new(move |url: String, path: &mut PathBuf| {
                 let name = path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
@@ -2640,8 +2652,8 @@ impl App {
                 send(&p6, UserEvent::DownloadStarted { target, name, path: dest.clone(), url });
                 *path = dest;
                 true
-            })
-            .with_download_completed_handler(move |url, path, ok| {
+            });
+        let downloaded = std::rc::Rc::new(move |url: String, path: Option<PathBuf>, ok: bool| {
                 // The one at this path (Windows and Linux say), else the oldest (macOS doesn't).
                 let mine = {
                     let mut all = saved.lock().unwrap();
@@ -2658,7 +2670,33 @@ impl App {
                     None => (path, false),
                 };
                 send(&p, UserEvent::Downloaded { ok, path, url, open })
-            }) };
+            });
+        #[cfg(target_os = "macos")]
+        let built = match target {
+            Target::Tab(id) => match self.chromium_logins(id) {
+                Some(cookies) => {
+                    use wry::WebViewBuilderExtMacos;
+                    let (p, agent) = (self.proxy.clone(), self.page_agent(url, true));
+                    built.with_view_class(crate::chromium_view::next_view(crate::chromium_view::Handlers {
+                        target,
+                        profile: self.view_profiles.get(&id).cloned().unwrap_or_default(),
+                        user_agent: (!agent.is_empty()).then_some(agent),
+                        send: Box::new(move |ev| send(&p, ev)),
+                        navigate,
+                        popup: new_window,
+                        permission,
+                        download: download.clone(),
+                        downloaded: downloaded.clone(),
+                        cookies,
+                    }))
+                }
+                None => built,
+            },
+            _ => built,
+        };
+        let built = if shared_protocol { built } else {
+            built.with_download_started_handler(move |url, path| download(url, path)).with_download_completed_handler(move |url, path, ok| downloaded(url, path, ok))
+        };
         plugin_scripts.into_iter().fold(built, |b, (script, main_only)| b.with_initialization_script_for_main_only(script, main_only))
     }
 
@@ -2692,12 +2730,13 @@ impl App {
         let url = t.url.clone();
         let profile = self.tab_profiles.get(&tab).cloned().or_else(|| self.site_profile(&url)).unwrap_or_else(|| self.profile_for(space));
         self.view_profiles.insert(tab, profile.clone());
-        self.view_agents.insert(tab, self.agent_for_url(&url));
+        let in_chromium = self.choose_engine(tab, &url);
+        self.view_agents.insert(tab, self.page_agent(&url, in_chromium));
         let slow = self.site_settings(&url).slow_in_background.unwrap_or(self.config.pages.slow_background_tabs);
-        let site = site_of(&url).filter(|_| self.config.pages.share_process_by_site);
+        let site = site_of(&url).filter(|_| self.config.pages.share_process_by_site && !in_chromium);
         let mate = site.and_then(|site| {
             self.views.keys().copied().find(|t| {
-                self.view_profiles.get(t) == Some(&profile) && self.state.tabs.get(t).and_then(|o| site_of(&o.url)).as_ref() == Some(&site)
+                self.view_profiles.get(t) == Some(&profile) && !self.in_chromium(*t) && self.state.tabs.get(t).and_then(|o| site_of(&o.url)).as_ref() == Some(&site)
             })
         });
         #[cfg(target_os = "macos")]
@@ -4727,7 +4766,9 @@ impl App {
             t.url = url.to_string();
         }
         // Extension pages and web pages can't share a page: going between them builds a new one.
-        let swap = self.views.get(&tab).is_some_and(|v| v.url().ok().map(|u| crate::extensions::extension_host(&u)) != Some(crate::extensions::extension_host(url)));
+        let swap = self.views.get(&tab).is_some_and(|v| v.url().ok().map(|u| crate::extensions::extension_host(&u)) != Some(crate::extensions::extension_host(url)))
+            // Neither can a page in Chromium and one in WebKit.
+            || self.views.contains_key(&tab) && self.in_chromium(tab) != self.wants_chromium(url);
         if swap {
             self.unload(tab);
             self.view_profiles.remove(&tab);
@@ -6441,6 +6482,7 @@ impl App {
     /// (`little_window.open_without_reloading`). Gives the window back when the page can't move.
     fn adopt_little(&mut self, id: WindowId, l: Little, space: usize) -> Result<(), Little> {
         let same_page = self.config.little_window.open_without_reloading
+            && !self.wants_chromium(&l.url)
             && l.profile == self.profile_for(space)
             && (space == l.space || self.plugin_init_scripts(space) == self.plugin_init_scripts(l.space));
         if !same_page || l.url.is_empty() || l.url == LITTLE_BLANK || !platform::move_view_to(&l.view, &self.window) {
@@ -8601,6 +8643,8 @@ impl App {
             self.replacement_failed(&page, "it never said it was ready");
         }
         self.close_idle_agent_tabs();
+        self.update_chromium();
+        self.offer_chromium_for_settings();
         self.ask_on_phone();
         if crate::programs::drop_old_asks() {
             self.agents_changed();
@@ -10270,6 +10314,7 @@ impl App {
                 let short: String = request.chars().take(40).collect();
                 self.start_agent_with(format!("Customize: {short}"), request, None, None, true);
             }
+            Command::OpenSiteInChromium | Command::OpenSiteInWebkit | Command::DownloadChromium | Command::RemoveChromium => self.chromium_command(cmd),
             Command::AnswerProgram { .. } | Command::StopProgram { .. } | Command::StopAllAgents | Command::LetAgentsCarryOn { .. } | Command::ShowAgents => self.agents_command(cmd),
             Command::StopAgent { name } => {
                 self.close_bar();
@@ -11396,7 +11441,8 @@ impl App {
                 Target::Tab(id)
                     if !finished
                         && (self.site_profile(&url).is_some_and(|p| self.view_profiles.get(&id) != Some(&p) && !self.tab_profiles.contains_key(&id))
-                            || self.view_agents.get(&id).is_some_and(|a| *a != self.agent_for_url(&url))) =>
+                            || self.view_agents.get(&id).is_some_and(|a| *a != self.page_agent(&url, self.in_chromium(id)))
+                            || self.wrong_engine(id, &url)) =>
                 {
                     // This site belongs to another profile: reopen the tab there so it sees that profile's sign-ins.
                     self.drop_view(id);
@@ -11570,6 +11616,7 @@ impl App {
             }
             UserEvent::Mcp(req) => self.handle_mcp(req, elwt),
             UserEvent::Tick => self.tick(),
+            UserEvent::Chromium(ev) => self.chromium_event(ev),
             UserEvent::TabNumbersOff => self.show_tab_numbers(false),
             // Pages keep drawing while covered (pages.pause_when_covered: false), so they never hear they're hidden: tell
             // the tabs on show, so a playing video still pops out (tabs.picture_in_picture_on_leave).
@@ -12953,6 +13000,11 @@ impl App {
     fn clear_browsing_data(&mut self, cookies: bool) {
         let view = self.state.active_tab().and_then(|t| self.views.get(&t)).or_else(|| self.views.values().next());
         let Some(view) = view else { return self.toast("Open a tab first") };
+        #[cfg(target_os = "macos")]
+        {
+            let profile = self.state.active_tab().and_then(|t| self.view_profiles.get(&t).cloned()).unwrap_or_else(|| self.profile_for(self.state.active_space));
+            crate::chromium_view::clear_profile(&profile, cookies);
+        }
         let p = self.proxy.clone();
         platform::clear_browsing_data(view, cookies, move |ok| {
             let message = match (ok, cookies) {
@@ -13478,7 +13530,7 @@ const PAGE_HTML_JS: &str = r#"(() => { const d = document.documentElement.cloneN
 const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("File", &["new_tab", "new_window", "new_private_window", "share_page", "new_little_window", "open_command_bar", "open_file", "close_tab", "close_window", "move_to_little_window", "move_to_main_window", "save_page", "email_link", "print", "capture_page", "capture_full_page"]),
     ("Edit", &["copy_url", "copy_markdown_link", "copy_link_to_highlight", "paste_and_go", "search_selection", "find_in_page", "find_next", "find_previous"]),
-    ("View", &["toggle_sidebar", "toggle_tab_bar_position", "cycle_sidebar_size", "reload", "hard_reload", "stop", "zoom_in", "zoom_out", "zoom_reset", "reader_view", "toggle_dark_page", "translate_page", "split_view", "unsplit", "focus_next_pane", "focus_pane", "toggle_terminal", "new_terminal", "layout_gallery", "next_layout", "reset_layout", "duplicate_layout", "switch_layout", "dev_tools", "view_source", "hide_element", "show_hidden_elements", "forget_cookie_choice"]),
+    ("View", &["toggle_sidebar", "toggle_tab_bar_position", "cycle_sidebar_size", "reload", "hard_reload", "stop", "zoom_in", "zoom_out", "zoom_reset", "reader_view", "toggle_dark_page", "translate_page", "split_view", "unsplit", "focus_next_pane", "focus_pane", "toggle_terminal", "new_terminal", "layout_gallery", "next_layout", "reset_layout", "duplicate_layout", "switch_layout", "dev_tools", "view_source", "hide_element", "show_hidden_elements", "forget_cookie_choice", "open_site_in_chromium", "open_site_in_webkit"]),
     ("History", &["back", "forward", "reopen_closed_tab", "history", "clear_site_data", "clear_cache", "clear_cache_and_cookies"]),
     ("Bookmarks", &["toggle_favorite", "review_saved_tabs"]),
     ("Tabs", &["duplicate_tab", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
@@ -13806,6 +13858,7 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
         && config.little_window.enabled
         && config.little_window.open_links_alone
         && !urls.iter().any(|u| u == "valerie://show");
+    crate::chromium::tidy();
     let mut app = App::new(&event_loop, config, base_config, chrome_deferred, proxy)?;
     // Before the first page: the compiled lists come after launch, but YouTube and the sites' own scripts needn't wait.
     app.set_blocking();
@@ -13850,6 +13903,8 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
                 crate::game_host::stop();
                 crate::remote::stop_tunnels();
                 crate::log::note_quit();
+                #[cfg(target_os = "macos")]
+                crate::chromium_view::stop();
             }
             _ => {}
         }
@@ -13861,6 +13916,8 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
             crate::game_host::stop();
             crate::remote::stop_tunnels();
             crate::log::note_quit();
+            #[cfg(target_os = "macos")]
+            crate::chromium_view::stop();
             *control_flow = ControlFlow::Exit;
         }
     });

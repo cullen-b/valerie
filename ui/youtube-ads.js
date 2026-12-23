@@ -2,6 +2,8 @@
 // first page and on every video opened after it. Runs in YouTube's own world before its scripts (src/blocking.rs wraps it).
 // Every step gives back what it was given when it doesn't understand it, so a change at YouTube brings ads back, not a
 // broken player. It never touches the speed or the picture-in-picture window.
+// Taking out the breaks alone isn't enough: YouTube then holds the video back for as long as the ad would have run. So the
+// player also asks for its videos as ones without ads, and nothing is held back.
 if (location.hostname !== "tv.youtube.com") (() => {
   const isObject = (v) => v !== null && typeof v === "object";
   function cleanPlayer(p) {
@@ -11,6 +13,54 @@ if (location.hostname !== "tv.youtube.com") (() => {
     const m = isObject(p.auxiliaryUi) && p.auxiliaryUi.messageRenderers;
     if (isObject(m)) for (const k of Object.keys(m)) if (/enforcement/i.test(k)) delete m[k];
   }
+
+  // Two switches in the "params" of a request for a video (fields 12 and 15, both on): the answer then has no ad breaks.
+  const NO_ADS = "eAFgAQ";
+  let asking = true, asked = 0;
+  function ask(o) {
+    try {
+      const q = isObject(o) && isObject(o.context) && (isObject(o.playerRequest) ? o.playerRequest : o), context = q && isObject(q.playbackContext) && q.playbackContext.contentPlaybackContext;
+      if (!asking || !isObject(context) || context.isInlinePlaybackMuted) return;
+      if (!/^\/(watch|embed)\b/.test(context.currentUrl || location.pathname)) return;
+      if (document.querySelector('#masthead[logo-type="YOUTUBE_PREMIUM_LOGO"]')) return;
+      q.params = NO_ADS;
+      asked = Date.now();
+    } catch (_) {}
+  }
+  // Asks for the video again. `start` in seconds; none for the player's own choice.
+  const again = (player, start) => {
+    const id = player.getVideoData && (player.getVideoData() || {}).video_id;
+    if (id) player.loadVideoById(start > 0 ? { videoId: id, startSeconds: start } : { videoId: id });
+    return !!id;
+  };
+  // If YouTube ever refuses such requests, go back to the usual ones and get the video that way.
+  function refused(p) {
+    const status = isObject(p) && isObject(p.playabilityStatus) && p.playabilityStatus.status;
+    if (!status || !asked) return;
+    const soon = Date.now() - asked < 20000;
+    asked = 0;
+    if (status !== "OK" && soon) { asking = false; setTimeout(() => { try { again(document.getElementById("movie_player")); } catch (_) {} }, 0); }
+  }
+  // The first video comes with the page, so nobody asked for it. When it has ad breaks, the player asks for it once more.
+  function askAgain(first) {
+    if (location.pathname !== "/watch" || !(first.adPlacements || first.adSlots)) return;
+    const c = isObject(first.playerConfig) && first.playerConfig.playbackStartConfig, start = isObject(c) ? Number(c.startSeconds) : 0;
+    const id = isObject(first.videoDetails) && first.videoDetails.videoId;
+    let until = performance.now() + 10000;
+    const look = () => {
+      try {
+        const player = document.getElementById("movie_player");
+        if (!document.hidden && player && player.loadVideoById && player.getVideoData) {
+          const now = (player.getVideoData() || {}).video_id;
+          if (now && (now !== id || !asking || player.getCurrentTime() > start + 1 || again(player, start))) return;
+        }
+      } catch (_) { return; }
+      if (document.hidden) document.addEventListener("visibilitychange", () => { until = performance.now() + 10000; look(); }, { once: true });
+      else if (performance.now() < until) setTimeout(look, 30);
+    };
+    look();
+  }
+
   const adShort = (e) => { const r = e && e.command && e.command.reelWatchEndpoint; return !!(r && r.adClientParams && r.adClientParams.isAd); };
   function clean(o) {
     try {
@@ -18,6 +68,7 @@ if (location.hostname !== "tv.youtube.com") (() => {
       // One answer may hold several: [{playerResponse}, {response}].
       for (const part of Array.isArray(o) ? o.slice(0, 8) : [o]) {
         if (!isObject(part)) continue;
+        refused(part.playerResponse || part);
         cleanPlayer(part);
         cleanPlayer(part.playerResponse);
         for (const list of [part, part.reelWatchSequenceResponse]) {
@@ -29,11 +80,12 @@ if (location.hostname !== "tv.youtube.com") (() => {
   }
   const wrap = (owner, name, f) => { const original = owner[name]; owner[name] = new Proxy(original, { apply: (target, self, args) => f(Reflect.apply(target, self, args)) }); };
   try { wrap(JSON, "parse", clean); } catch (_) {}
+  try { const say = JSON.stringify; JSON.stringify = new Proxy(say, { apply: (target, self, args) => { ask(args[0]); return Reflect.apply(target, self, args); } }); } catch (_) {}
   try { wrap(Response.prototype, "json", (answer) => answer.then(clean)); } catch (_) {}
   // The first video is written into the page itself.
   try {
     let first = window.ytInitialPlayerResponse;
-    Object.defineProperty(window, "ytInitialPlayerResponse", { configurable: true, enumerable: true, get: () => first, set(v) { first = clean(v); } });
+    Object.defineProperty(window, "ytInitialPlayerResponse", { configurable: true, enumerable: true, get: () => first, set(v) { try { if (isObject(v)) askAgain(v); } catch (_) {} first = clean(v); } });
   } catch (_) {}
 
   // Promoted tiles, and the box that says ad blockers aren't allowed.

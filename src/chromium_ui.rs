@@ -1,0 +1,282 @@
+//! The app's side of Chromium for chosen sites: which engine a tab gets, the commands that switch it, and the download.
+//! A child of app.rs (declared there) so it can use the App. chromium.rs installs it; chromium_view.rs shows its pages.
+
+use super::{platform, routing, send, site_of, App, UserEvent};
+use crate::chromium;
+use crate::command::{Command, TabId};
+use crate::config;
+use serde_json::Value;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub(super) struct State {
+    /// The tabs whose page Chromium shows, each with cookies to bring along until its page is made.
+    tabs: HashMap<TabId, RefCell<Vec<Value>>>,
+    /// WebKit's cookies for a tab that's about to change engines.
+    logins: HashMap<TabId, Vec<Value>>,
+    /// The tab that opens in Chromium once it's downloaded.
+    wanted_by: Option<TabId>,
+    downloading: bool,
+    looked_for_update: bool,
+}
+
+pub enum Event {
+    /// The cookies that WebKit keeps for a tab's site.
+    Logins(TabId, Vec<Value>),
+    /// Make a tab's page again, in a new view.
+    Rebuild(TabId),
+    Download,
+    /// How much has arrived, 0 to 100.
+    Progress(u64),
+    /// `asked`: somebody is waiting for it (a newer version comes by itself).
+    Downloaded { result: Result<String, String>, asked: bool },
+    Remove,
+}
+
+impl App {
+    /// Whether an address opens in Chromium: chosen, installed and working.
+    pub(super) fn wants_chromium(&self, url: &str) -> bool {
+        #[cfg(target_os = "macos")]
+        return chromium::wants(&self.config.pages.engine, self.site_settings(url).engine.as_deref(), url) && chromium::installed().is_some() && crate::chromium_view::usable();
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = url;
+            false
+        }
+    }
+
+    pub(super) fn in_chromium(&self, tab: TabId) -> bool {
+        self.chromium.tabs.contains_key(&tab)
+    }
+
+    /// Whether a tab's page went to a site that opens in the other engine. A sign-in stays where it started, because it
+    /// reports back to the page that asked for it.
+    pub(super) fn wrong_engine(&self, tab: TabId, url: &str) -> bool {
+        url.starts_with("http") && !routing::needs_its_opener(url) && self.views.contains_key(&tab) && self.wants_chromium(url) != self.in_chromium(tab)
+    }
+
+    /// Settles which engine shows the tab's next page. True for Chromium, which starts now if it hasn't yet.
+    pub(super) fn choose_engine(&mut self, tab: TabId, url: &str) -> bool {
+        let cookies = self.chromium.logins.remove(&tab).unwrap_or_default();
+        self.chromium.tabs.remove(&tab);
+        #[cfg(target_os = "macos")]
+        if self.wants_chromium(url) && crate::chromium_view::start() {
+            self.chromium.tabs.insert(tab, RefCell::new(cookies));
+            return true;
+        }
+        let _ = (cookies, url);
+        false
+    }
+
+    /// The cookies to bring along, once.
+    pub(super) fn chromium_logins(&self, tab: TabId) -> Option<Vec<Value>> {
+        self.chromium.tabs.get(&tab).map(RefCell::take)
+    }
+
+    /// The user agent a page is made with. Chromium says what it is unless you chose one yourself.
+    pub(super) fn page_agent(&self, url: &str, in_chromium: bool) -> String {
+        if !in_chromium {
+            return self.agent_for_url(url);
+        }
+        match self.site_settings(url).user_agent.as_deref().map(str::trim) {
+            Some("chrome") => String::new(),
+            Some("safari") => platform::safari_user_agent(),
+            Some(a) if !a.is_empty() => a.to_string(),
+            _ => self.config.user_agent.clone(),
+        }
+    }
+
+    pub(super) fn chromium_command(&mut self, cmd: Command) {
+        self.close_bar();
+        match cmd {
+            Command::OpenSiteInChromium => self.open_site_in("chromium"),
+            Command::OpenSiteInWebkit => self.open_site_in("webkit"),
+            Command::DownloadChromium => match chromium::installed() {
+                Some((version, _)) if chromium::update_waiting().is_none() => self.toast(&format!("Chromium {version} is installed. \"Open This Site in Chromium\" uses it")),
+                _ => self.offer_chromium(),
+            },
+            Command::RemoveChromium => {
+                if chromium::installed().is_none() {
+                    return self.toast("Chromium isn't installed");
+                }
+                let p = self.proxy.clone();
+                platform::ask(&self.chrome, "Remove Chromium?", "Your sites open in WebKit again. What they kept in Chromium, such as logins, is deleted.", "Remove", "Keep", move |yes| {
+                    if yes {
+                        send(&p, UserEvent::Chromium(Event::Remove));
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Opens the current site in an engine from now on, starting with this tab.
+    fn open_site_in(&mut self, engine: &str) {
+        let Some(tab) = self.state.active_tab() else { return };
+        let url = self.state.tabs.get(&tab).map(|t| t.url.clone()).unwrap_or_default();
+        let Some(site) = site_of(&url).filter(|_| url.starts_with("http")) else { return self.toast("This page always opens in WebKit") };
+        let chromium = engine == "chromium";
+        if chromium && chromium::installed().is_none() {
+            self.chromium.wanted_by = Some(tab);
+            return self.offer_chromium();
+        }
+        if let Err(e) = config::set_setting(&["sites", &site, "engine"], engine) {
+            return self.toast(&format!("Couldn't save that: {e}"));
+        }
+        self.reload_config();
+        if self.site_settings(&url).engine.as_deref() != Some(engine) {
+            return self.toast(&format!("Another sites: entry in your config decides this for {site}"));
+        }
+        if self.wants_chromium(&url) != chromium {
+            return self.toast("Chromium couldn't start (the log says why). Restart Valerie to try again");
+        }
+        if self.in_chromium(tab) == chromium && self.views.contains_key(&tab) {
+            return self.toast(&format!("{site} already opens in {}", name(chromium)));
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(v) = self.views.get(&tab).filter(|_| chromium && self.config.pages.bring_logins_to_chromium) {
+            let p = self.proxy.clone();
+            return crate::chromium_view::webkit_cookies(v, &url, move |cookies| send(&p, UserEvent::Chromium(Event::Logins(tab, cookies))));
+        }
+        self.change_engine(tab);
+    }
+
+    /// Builds the tab's page again, in the engine its address now has.
+    fn rebuild_page(&mut self, tab: TabId) {
+        self.drop_view(tab);
+        self.ready_views.remove(&tab);
+        self.committed_url.remove(&tab);
+        self.ensure_view(tab);
+        self.layout();
+        if self.state.active_tab() == Some(tab) {
+            self.focus_active();
+        }
+        self.render();
+    }
+
+    fn change_engine(&mut self, tab: TabId) {
+        let Some(url) = self.state.tabs.get(&tab).map(|t| t.url.clone()) else { return };
+        self.rebuild_page(tab);
+        let (site, chromium) = (site_of(&url).unwrap_or_default(), self.in_chromium(tab));
+        let login = if chromium && self.config.pages.bring_logins_to_chromium { "" } else { ". It keeps its own logins, so you may need to sign in" };
+        self.toast(&format!("{site} opens in {} from now on{login}", name(chromium)));
+    }
+
+    /// Asks before it downloads anything.
+    fn offer_chromium(&mut self) {
+        if !chromium::supported() {
+            return self.toast("Chromium needs a Mac with Apple silicon");
+        }
+        if self.chromium.downloading {
+            return self.toast("Chromium is still downloading");
+        }
+        let Some(release) = chromium::release() else { return self.toast("This version of Valerie has no Chromium to download yet") };
+        let body = format!(
+            "Valerie shows pages with WebKit, the engine that's part of macOS. Chromium is the engine in Chrome, and some sites work better in it. Only the sites you choose use it.\n\nIt's a {} MB download and takes about 300 MB on disk. It can't play some video (H.264, and films with copy protection), and extensions don't work in it.",
+            release.megabytes()
+        );
+        let p = self.proxy.clone();
+        platform::ask(&self.chrome, "Download Chromium?", &body, "Download", "Not Now", move |yes| {
+            if yes {
+                send(&p, UserEvent::Chromium(Event::Download));
+            }
+        });
+    }
+
+    /// Offers the download once when a setting asks for Chromium and it isn't there (a new config, or one synced from
+    /// another computer).
+    pub(super) fn offer_chromium_for_settings(&mut self) {
+        let chosen = self.config.pages.engine == "chromium" || self.config.sites.values().flatten().any(|s| s.engine.as_deref() == Some("chromium"));
+        if chosen && !self.main_hidden && chromium::supported() && chromium::installed().is_none() && chromium::release().is_some() && !chromium::offered_before() {
+            self.offer_chromium();
+        }
+    }
+
+    /// Once a run: a newer Chromium means security fixes, so it's fetched without asking and used from the next start.
+    pub(super) fn update_chromium(&mut self) {
+        if !self.chromium.looked_for_update && self.config.updates.check {
+            self.chromium.looked_for_update = true;
+            if chromium::update_waiting().is_some() {
+                self.download_chromium(false);
+            }
+        }
+    }
+
+    fn download_chromium(&mut self, asked: bool) {
+        let Some(release) = chromium::release().filter(|_| !self.chromium.downloading) else { return };
+        self.chromium.downloading = true;
+        crate::log::line("chromium", format!("downloading {} ({} MB)", release.version, release.megabytes()));
+        let p = self.proxy.clone();
+        std::thread::spawn(move || {
+            let told = std::cell::Cell::new(0);
+            let result = chromium::install(&release, |percent| {
+                if asked && percent / 25 > told.get() {
+                    told.set(percent / 25);
+                    send(&p, UserEvent::Chromium(Event::Progress(told.get() * 25)));
+                }
+            });
+            send(&p, UserEvent::Chromium(Event::Downloaded { result: result.map(|_| release.version).map_err(|e| format!("{e:#}")), asked }));
+        });
+    }
+
+    pub(super) fn chromium_event(&mut self, ev: Event) {
+        match ev {
+            Event::Logins(tab, cookies) => {
+                self.chromium.logins.insert(tab, cookies);
+                self.change_engine(tab);
+            }
+            Event::Rebuild(tab) => self.rebuild_page(tab),
+            Event::Download => {
+                self.download_chromium(true);
+                self.toast("Downloading Chromium…");
+            }
+            Event::Progress(percent) => self.toast(&format!("Downloading Chromium: {percent}%")),
+            Event::Downloaded { result, asked } => {
+                self.chromium.downloading = false;
+                let waiting = self.chromium.wanted_by.take();
+                match result {
+                    Err(e) => {
+                        crate::log::line("chromium", format!("couldn't install: {e}"));
+                        if asked {
+                            self.toast(&format!("Couldn't install Chromium: {e}"));
+                        }
+                    }
+                    Ok(version) => {
+                        crate::log::line("chromium", format!("installed {version}"));
+                        if asked {
+                            self.toast("Chromium is installed. \"Open This Site in Chromium\" uses it");
+                        }
+                        if asked && waiting.is_some() && waiting == self.state.active_tab() {
+                            self.open_site_in("chromium");
+                        }
+                    }
+                }
+            }
+            Event::Remove => {
+                if let Err(e) = chromium::remove() {
+                    crate::log::line("chromium", format!("couldn't remove it: {e}"));
+                    return self.toast(&format!("Couldn't remove Chromium: {e}"));
+                }
+                crate::log::line("chromium", "removed");
+                let open: Vec<TabId> = self.chromium.tabs.keys().copied().collect();
+                let panes = self.panes();
+                for tab in open {
+                    self.unload(tab);
+                    self.chromium.tabs.remove(&tab);
+                    if panes.contains(&tab) {
+                        self.ensure_view(tab);
+                    }
+                }
+                self.layout();
+                self.focus_active();
+                self.render();
+                self.toast("Chromium is removed. Your sites open in WebKit");
+            }
+        }
+    }
+}
+
+fn name(chromium: bool) -> &'static str {
+    if chromium { "Chromium" } else { "WebKit" }
+}

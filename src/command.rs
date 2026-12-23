@@ -288,6 +288,12 @@ pub enum Command {
     ToggleSiteBlocking,
     /// Keep this site's tabs loaded: never put to sleep to free memory (`sites: { <site>: { unload: false } }`).
     ToggleKeepAwake,
+    /// Open this site in Chromium, or in WebKit, from now on (`sites: { <site>: { engine: chromium } }`).
+    OpenSiteInChromium,
+    OpenSiteInWebkit,
+    /// Get Chromium, or take it off this computer with what its sites kept.
+    DownloadChromium,
+    RemoveChromium,
     /// Make a pinned / kept / favorite tab's home the page it's on now.
     SetPinnedUrl {
         #[serde(default)]
@@ -954,7 +960,7 @@ impl Command {
 
 /// Whether a command works on this computer: some use parts only macOS has (Safari, its share sheet, its location service).
 pub fn on_this_system(name: &str) -> bool {
-    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "forget_site_camera" | "share_page" | "copy_image")
+    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "forget_site_camera" | "share_page" | "copy_image" | "open_site_in_chromium" | "open_site_in_webkit" | "download_chromium" | "remove_chromium")
 }
 
 /// Whether agents are refused the command called `name` (`Command::agent_forbidden`), tried with and without options.
@@ -1061,6 +1067,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("show_downloads", "Show Downloads Folder"),
     ("toggle_site_blocking", "Toggle Ad Blocking for This Site"),
     ("toggle_keep_awake", "Keep This Site Awake (its tabs never sleep to free memory)"),
+    ("open_site_in_chromium", "Open This Site in Chromium"),
+    ("open_site_in_webkit", "Open This Site in WebKit"),
+    ("download_chromium", "Download Chromium… (for sites that work better in it)"),
+    ("remove_chromium", "Remove Chromium… (and what its sites kept)"),
     ("clear_site_data", "Clear Site Data for This Site (signs you out of it)"),
     ("clear_cache", "Clear Cache (keeps you signed in)"),
     ("clear_cache_and_cookies", "Clear Cache and Cookies… (signs you out of every site)"),
