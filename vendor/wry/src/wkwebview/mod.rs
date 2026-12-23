@@ -865,7 +865,10 @@ impl InnerWebView {
   fn navigate_to_url(&self, url: &str, headers: Option<http::HeaderMap>) -> crate::Result<()> {
     // Safety: objc runtime calls are unsafe
     unsafe {
-      let url = NSURL::URLWithString(&NSString::from_str(url)).unwrap();
+      // Valerie: an address that macOS can't read is an error, not a crash.
+      let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) else {
+        return Err(Error::Io(std::io::Error::other("that isn't an address")));
+      };
       let request = NSMutableURLRequest::requestWithURL(&url);
       if let Some(headers) = headers {
         for (name, value) in headers.iter() {
@@ -1052,7 +1055,7 @@ impl InnerWebView {
   pub fn set_bounds(&self, #[allow(unused)] bounds: Rect) -> crate::Result<()> {
     #[cfg(target_os = "macos")]
     if self.is_child {
-      let window = self.webview.window().unwrap();
+      let Some(window) = self.webview.window() else { return Ok(()) };
       let scale_factor = window.backingScaleFactor();
       let (x, y) = bounds.position.to_logical::<f64>(scale_factor).into();
       let (width, height) = bounds.size.to_logical::<i32>(scale_factor).into();
@@ -1077,8 +1080,7 @@ impl InnerWebView {
 
   pub fn focus(&self) -> Result<()> {
     #[cfg(target_os = "macos")]
-    {
-      let window = self.webview.window().unwrap();
+    if let Some(window) = self.webview.window() {
       window.makeFirstResponder(Some(&self.webview));
     }
     Ok(())
@@ -1388,8 +1390,10 @@ impl InnerWebView {
 }
 
 pub fn url_from_webview(webview: &WKWebView) -> Result<String> {
-  let url_obj = unsafe { webview.URL().unwrap() };
-  let absolute_url = url_obj.absoluteString().unwrap();
+  // Valerie: a page that turned into a download never got an address.
+  let Some(absolute_url) = (unsafe { webview.URL() }).and_then(|u| u.absoluteString()) else {
+    return Err(Error::Io(std::io::Error::other("the page has no address")));
+  };
 
   let bytes = {
     let bytes: *const c_char = absolute_url.UTF8String();

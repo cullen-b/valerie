@@ -46,6 +46,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>NSCameraUsageDescription</key><string>Websites you allow can use the camera, for example for video calls.</string>
   <key>NSMicrophoneUsageDescription</key><string>Websites you allow can use the microphone, for example for video calls.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Websites you allow can write down what you say, for example for dictation.</string>
   <key>NSLocationUsageDescription</key><string>Websites you allow can use your location, for example for maps.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>Websites you allow can use your location, for example for maps.</string>
   <key>NSBluetoothAlwaysUsageDescription</key><string>Valerie checks that the phone with your passkey is next to this Mac.</string>

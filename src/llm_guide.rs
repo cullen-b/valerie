@@ -87,10 +87,11 @@ Go down this list until it matches what they pictured:
 **"Make it look and work like my old browser"** ("I just switched from Edge", "make it like Chrome"):
 - `switch_layout` to `like-chrome`, `like-edge`, `like-firefox` or `like-safari` (set `layout.arrangement` to keep it):
   that browser's tab strip, toolbar, address bar and bookmarks bar, light or dark with the computer. Brave, Opera, Vivaldi
-  and Chromium users get `like-chrome`; Arc users already have Valerie's own sidebar (`classic`).
+  and Chromium users get `like-chrome`; Helium users too, unless they had vertical tabs; Arc and Ardia users already have
+  Valerie's own sidebar (`classic`) and want `shortcuts_like: arc`.
 - `shortcuts_like: <browser>` in config.yaml gives that browser's shortcuts (⌘T, ⌘D bookmarks, ⌘J downloads, ⌘Y
   history...); Valerie's own move to ⌥ (⌥⌘J chats, ⌥⌘K command bar, ⌥⌘S sidebar). Tell the user where they went.
-- Bring their things: `run_command` `import` with `source: <browser>` (bookmarks; favorites show in the bookmarks bar),
+- Bring their things: `run_command` `import` with `source: <browser>` (every profile's bookmarks, and its history: `history.import`; from Arc and Ardia the spaces, pinned tabs and folders),
   their search engine (Edge uses Bing: `search_engine: "https://www.bing.com/search?q=%s"`), `start_page`, `pages.dark_mode`.
 - Then make it closer. Look at the real browser first: `web_search` for a current screenshot or description of it, and
   compare. To change the toolbar, `duplicate_layout` the like-* layout and copy `plugins/window-panels/browser-bar.html`
@@ -196,7 +197,7 @@ changed in plain words. Some translations:
 | "Hide comments on this site" | `rules: [{{ hide: '#comments', site: example.com }}]` (or `boosts/<host>.css`) |
 | "Dark sites in my Work space only" / "different search engine at school" | that space's `settings:` under `spaces`, e.g. `settings: {{ pages: {{ dark_mode: always }} }}` |
 | "Ask me where to save downloads" / "PDFs into Documents" | `downloads.ask: true`, `downloads.rules: [{{ match: "*.pdf", folder: "~/Documents" }}]` |
-| "Mouse back button" / "middle-click shouldn't close tabs" | `mouse.back_button: back`, `mouse.middle_click_tab: null` |
+| "Mouse back button" / "middle-click shouldn't close tabs" / "side buttons over the sidebar should change space" | `mouse.back_button: back`, `mouse.middle_click_tab: null`, `mouse.sidebar_back_button: prev_space` with `mouse.sidebar_forward_button: next_space` |
 | "Swiping between spaces takes too much effort" | `sidebar.swipe_distance: 40` (default 55; smaller = a shorter swipe switches) |
 | "Swiping skips two spaces" / "swipes feel too touchy" | `sidebar.swipe_distance: 140`; on Windows and Linux also `sidebar.swipe_settle_ms: 900` (longer wait before a hard swipe can switch again) |
 | "Let me switch spaces with the mouse" / "dragging the sidebar shouldn't switch spaces" | `sidebar.drag_between_spaces: true` (on by default: drag sideways on empty space below the tabs) or `false` |
@@ -253,6 +254,9 @@ If a wish needs something no setting covers, a boost (CSS for one site) or a plu
   `site_profiles: {{ youtube.com: YouTube }}`. Simpler, with both accounts signed in to one profile: Valerie already
   opens each Google site on the account last used there (`remember_account`, on by default). Another site that picks
   the account from its address can be added under `remember_account.sites` (copy the Google and YouTube entries too).
+- **A space per project**: `open_project` with `folder` (`valerie project ~/code/app` in a terminal) makes a space for it,
+  or goes back to it, with its running localhost sites and pull request as tabs; localhost pages there keep cookies of their
+  own (`projects.own_localhost`), so two projects on one port don't sign each other out. `projects.open` picks the tabs.
 - **Send a site to a space**: an entry in `routes` (this list replaces the default list, so copy the existing routes).
 - **Restyle a site**: a CSS file in `boosts/<host>.css`.
 - **Anything with logic** (several steps, page scripts, local programs): a plugin in `plugins/<name>/`.
@@ -710,7 +714,10 @@ Valerie also answers the Firecrawl v2 API on its MCP port (`mcp.firecrawl_api`):
 `/v2/batch/scrape`, `/v2/map` and `/v2/search`, so `Firecrawl(api_url="http://127.0.0.1:<mcp.port>", api_key=<the mcp-token
 file>)` scripts run against it. `record_steps` records the user's own clicks and
 typing in a tab while they show an agent how to do something, and hands back a `run_script` that repeats them (passwords
-are never kept). `save_pdf` saves a page as a PDF (macOS and Windows), and `mock_network` answers a page's API calls with
+are never kept). `record_video` films a tab while an agent works in it (start, the usual tools, `caption` for its own words,
+stop), hidden tabs included, as an .mp4 that shows the address, each step and the pointer; `valerie record <url> --script steps.js
+-o proof.mp4` does it in one go. `mcp.record_video: false` turns it off, `mcp.video_captions: false` films only the page, and
+`mcp.video_minutes` (5) is the longest one. macOS only. `save_pdf` saves a page as a PDF (macOS and Windows), and `mock_network` answers a page's API calls with
 made-up responses until it reloads. What agents read from pages comes between `<web-content …>` lines that say it's the
 site's words, not the user's (`mcp.mark_page_text: false` leaves them out). `mcp.blocked_sites` lists sites agents may not
 use at all, and `mcp.allowed_sites`, if set, the only ones they may (subdomains included).
@@ -793,8 +800,9 @@ Valerie asks the user once before loading each one. `"{exe}" extensions` lists t
 
 **What works:** page scripts and styles, the background script, `tabs` and `windows` (which tab you're on, opening,
 switching and closing tabs), `scripting`, `storage` (kept across restarts), `alarms`, `cookies`, `webRequest`,
-`webNavigation`, `declarativeNetRequest` (content blocking), `clipboardWrite`, native messaging for Safari extensions
-from an app, popups and options pages (type the extension's name in the command bar, or "Extensions" there; `extensions.in_command_bar`),
+`webNavigation`, `declarativeNetRequest` (content blocking), `clipboardWrite`, native messaging (a Safari extension with
+the app it came in; a Chrome Web Store extension with the desktop app that names it, as 1Password's and KeePassXC's do:
+`extensions.native_apps`; some apps also check which browser asks, so in 1Password add Valerie under Settings > Browser), popups and options pages (type the extension's name in the command bar, or "Extensions" there; `extensions.in_command_bar`),
 extensions' right-click menu items (at the end of a page's right-click menu), their keyboard shortcuts (Valerie's own
 shortcuts win a clash), and permissions they ask for later (Valerie asks the user). Chrome Web Store extensions also get
 Chrome's `idle`, `notifications` (shown as Valerie notices), `offscreen`, `sidePanel` (a panel at the right of the page),
@@ -820,7 +828,7 @@ platform and can use Valerie's commands and settings. Both can be shared in the 
   (`add_one_time_code`, `copy_one_time_code` and `remove_one_time_code` are the person's commands only).
 - Page-side `script.js` only reaches the browser through `valerie.call`, with the tools in its plugin's `permissions`
   (which the user approves); pages themselves can't use a plugin's key.
-- Clearing a site's data (`clear_site_data`) or every site's cookies (`clear_cache_and_cookies`) always asks the user,
+- Clearing a site's data (`clear_site_data`) or every site's cookies (`clear_cache_and_cookies`; in every profile, with the history: `clear_everything`) always asks the user,
   and so do `delete_space` and `close_other_tabs` when an agent runs them (`restart` and `quit` too with
   `mcp.ask_before_quitting: true`). `clear_cache` (keeps
   logins) and `hard_reload` (reload skipping the cache) don't. Agents can't start other agents (`run_agent`, `customize`).

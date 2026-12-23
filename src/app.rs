@@ -67,6 +67,9 @@ pub enum UserEvent {
     /// The system ended a page's process (often to free memory while it was hidden); it's blank until reloaded.
     /// `rebuild`: the whole engine went with it (WebView2's browser process), so the view must be built again.
     PageCrashed { target: Target, rebuild: bool },
+    /// The next picture is due of a tab that's being filmed (record_video).
+    #[cfg(target_os = "macos")]
+    VideoFrame(TabId),
     GraphicsBuffers { pid: i32, count: u64 },
     Title { target: Target, title: String },
     NewWindow { target: Target, url: String },
@@ -141,6 +144,8 @@ pub enum UserEvent {
     RestartNow,
     /// Test builds on (true) or back to stable releases.
     SetTestBuilds(bool),
+    /// A page that was asked may close (pages.ask_before_leaving).
+    MayClose(TabId, bool),
     /// The sync passphrase was set or entered (or wasn't the right one).
     PassphraseSet(Result<bool, String>),
     /// The sync passphrase was changed (or started over) here.
@@ -168,6 +173,8 @@ pub enum UserEvent {
     /// Another app's chat, read so it can carry on here.
     OtherChatLoaded { source: String, id: String, result: Result<(crate::other_chats::Found, Vec<crate::ai::Msg>), String> },
     /// T3 Code's address to open (a sign-in link the first time), growing out of `from`.
+    /// What's running for a project whose space was opened (projects.rs).
+    ProjectFound { space: String, found: crate::projects::Found, show: bool },
     T3Ready { result: Result<String, String>, from: Option<Vec<f64>>, thread: Option<String> },
     /// What's uncommitted in a project folder (git), for coding chats' changes card.
     ChatChanges { folder: String, info: Value },
@@ -224,6 +231,7 @@ pub enum UserEvent {
     SiteDataCleared { message: String, reload: bool },
     /// Clear every site's cache (and with `cookies`, cookies and storage) in the current tab's profile.
     ClearBrowsingData { cookies: bool },
+    ClearEverything,
     Chromium(chromium_ui::Event),
     /// Ad-blocking rules for WebKit to compile or look up, and which try this is (see `start_blocklist`).
     #[cfg(target_os = "macos")]
@@ -388,6 +396,11 @@ pub struct App {
     hint_stay: HashMap<Target, (bool, u64)>,
     /// Tabs whose user's steps are being recorded for an agent (record_steps), with the steps so far.
     recording: HashMap<TabId, Vec<Value>>,
+    /// Tabs and little windows that were opened for a file and never had a page, by where the file goes.
+    file_tabs: HashMap<String, Target>,
+    /// Tabs being filmed for an agent (record_video).
+    #[cfg(target_os = "macos")]
+    videos: HashMap<TabId, crate::video::Recorder>,
     /// Most recently used tabs first (last_tab).
     recent_tabs: Vec<TabId>,
     /// The last URL each tab finished loading, restored if a navigation turns out to be a download.
@@ -729,6 +742,10 @@ pub struct App {
     md_watch: std::sync::Arc<std::sync::Mutex<HashMap<Target, PathBuf>>>,
     /// Plugin start scripts the open pages were built with; pages are rebuilt when these change.
     init_print: String,
+    /// The tab being loaded comes back with its own history, so it isn't sent to its address as well.
+    bringing_back: Option<TabId>,
+    /// The address each tab's history was last kept at (page_history.rs).
+    history_at: HashMap<TabId, String>,
     /// Browser events waiting for plugins' `events` hooks.
     event_queue: Vec<HookEvent>,
     /// Running a hook's actions right now (events they cause aren't passed on, so hooks can't loop).
@@ -1694,7 +1711,7 @@ fn agent_acted(page: Target) -> bool {
 fn answering_script(script: &str) -> String {
     format!(
         "(function(){{try{{var __v=(function(){{\n{script}\n}})();\
-         if(__v&&typeof __v.then==='function'){{var __id='r'+Math.random().toString(36).slice(2);window.__vres=window.__vres||{{}};\
+         if(__v&&typeof __v.then==='function'){{var __id='r'+Math.random().toString(36).slice(2);window.__vres=window.__vres||{{}};window.__vres[__id]=null;\
          __v.then(function(x){{window.__vres[__id]={{ok:x===undefined?null:x}}}},function(e){{window.__vres[__id]={{error:String(e&&e.message||e)}}}});\
          return JSON.stringify({{pending:__id}})}}\
          return JSON.stringify({{ok:__v===undefined?null:__v}})}}catch(e){{return JSON.stringify({{error:String(e&&e.message||e)}})}}}})()"
@@ -1879,8 +1896,14 @@ impl App {
             platform::on_page_fullscreen(&chrome, move || send(&p, UserEvent::PageFullscreen));
         }
         trace("  state loaded");
-        state.limits = crate::state::Limits { history: config.history.max_pages, archive: config.history.max_archived_tabs, closed: config.history.max_closed_tabs };
+        state.limits = crate::state::Limits { history: config.history.max_pages, archive: config.history.max_archived_tabs, closed: config.history.max_closed_tabs, hide_codes: config.history.hide_sign_in_codes, no_imported_history: !config.history.import };
         state.reconcile_spaces(&config);
+        if config.tabs.keep_back_history {
+            let tabs = state.tabs.keys().copied().chain(state.closed.iter().map(|c| c.tab.id)).collect();
+            std::thread::spawn(move || crate::page_history::only(&tabs));
+        } else {
+            crate::page_history::forget_all();
+        }
         if !config.sidebar.favorites && state.favorites_into_pinned() > 0 {
             crate::log::event("tabs", "favorites moved into Pinned (sidebar.favorites is off)");
         }
@@ -1895,6 +1918,8 @@ impl App {
             overlay_ready: false,
             overlay_pending: None,
             apps_opened: Vec::new(),
+            bringing_back: None,
+            history_at: HashMap::new(),
             views: HashMap::new(),
             background_opened: HashSet::new(),
             bordered_panes: Default::default(),
@@ -1907,6 +1932,9 @@ impl App {
             zoom_applied: HashMap::new(),
             hint_stay: HashMap::new(),
             recording: HashMap::new(),
+            file_tabs: HashMap::new(),
+            #[cfg(target_os = "macos")]
+            videos: HashMap::new(),
             recent_tabs: Vec::new(),
             committed_url: HashMap::new(),
             page_request: None,
@@ -2173,9 +2201,24 @@ impl App {
             .map(|(_, p)| p.clone())
     }
 
+    /// The project folder a space is for, if it's for one.
+    fn project_of(&self, space: usize) -> Option<String> {
+        self.space_cfg(space).and_then(|s| s.folder.as_deref()).map(|f| crate::projects::folder(f).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| f.to_string()))
+            .or_else(|| self.state.spaces.get(space)?.folder.clone())
+    }
+
+    /// The profile an address always uses: its site's own, or a project's for localhost (projects.own_localhost).
+    fn own_profile(&self, url: &str, space: usize) -> Option<String> {
+        self.site_profile(url).or_else(|| {
+            let local = self.config.projects.own_localhost && crate::projects::is_local(url);
+            local.then(|| self.project_of(space)).flatten().map(|f| crate::projects::local_profile(&f))
+        })
+    }
+
     fn profile_for(&self, i: usize) -> String {
         self.space_cfg(i)
             .and_then(|s| s.profile.clone())
+            .or_else(|| self.state.spaces.get(i)?.profile.clone().filter(|p| self.config.profiles.iter().any(|q| &q.name == p)))
             .or_else(|| self.config.profiles.first().map(|p| p.name.clone()))
             .unwrap_or_else(|| "Default".into())
     }
@@ -2342,7 +2385,11 @@ impl App {
     /// Rebuild open pages (so new plugin start scripts are in them): pages on screen reload, others load when shown.
     fn rebuild_views(&mut self) {
         let panes = self.panes();
-        let ids: Vec<TabId> = self.views.keys().copied().collect();
+        // What you typed, a call or music there stays: such a page gets the new scripts when it next loads.
+        let (kept, ids): (Vec<TabId>, Vec<TabId>) = self.views.keys().copied().partition(|id| self.unfinished(id));
+        if !kept.is_empty() {
+            crate::log::line("page", format!("left {} page(s) in use as they were; changed plugins and extensions reach them when they reload", kept.len()));
+        }
         for id in ids {
             if panes.contains(&id) {
                 self.drop_view(id);
@@ -2514,7 +2561,7 @@ impl App {
         let plugin_scripts = self.plugin_init_scripts(self.space_of_target(target));
         let start = if url.is_empty() { "about:blank" } else { url };
         let headers = self.header_map(start);
-        let base = if headers.is_empty() { base.with_url(start) } else { base.with_url_and_headers(start, headers) };
+        let base = if matches!(target, Target::Tab(t) if self.bringing_back == Some(t)) { base } else if headers.is_empty() { base.with_url(start) } else { base.with_url_and_headers(start, headers) };
         // Born at the size it will show at: wry's default is 200×200 in the window's top-left corner, and WebKit can
         // flash that small first render there when the page appears.
         let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
@@ -2754,7 +2801,7 @@ impl App {
         let Some(t) = self.state.tabs.get(&tab) else { return };
         let space = self.state.space_of(tab).unwrap_or(self.state.active_space);
         let url = t.url.clone();
-        let profile = self.tab_profiles.get(&tab).cloned().or_else(|| self.site_profile(&url)).unwrap_or_else(|| self.profile_for(space));
+        let profile = self.tab_profiles.get(&tab).cloned().or_else(|| self.own_profile(&url, space)).unwrap_or_else(|| self.profile_for(space));
         self.view_profiles.insert(tab, profile.clone());
         let in_chromium = self.choose_engine(tab, &url);
         self.view_agents.insert(tab, self.page_agent(&url, in_chromium));
@@ -2770,6 +2817,10 @@ impl App {
         #[cfg(not(target_os = "macos"))]
         let ext_page: Option<()> = None;
         let used_ext_page = ext_page.is_some();
+        let history = (self.config.tabs.keep_back_history && !in_chromium && !used_ext_page && url.starts_with("http") && self.header_map(&url).is_empty())
+            .then(|| crate::page_history::kept(tab, &url))
+            .flatten();
+        self.bringing_back = history.is_some().then_some(tab);
         let mut built = match ext_page {
             // An extension's own page (its options, say) is built the way WebKit requires for it.
             #[cfg(target_os = "macos")]
@@ -2785,8 +2836,13 @@ impl App {
             crate::log::line("page", format!("couldn't share a web process with the site's other tab ({e}); using its own"));
             built = self.with_profile(&profile, None, slow, |app, base| app.page_builder(base, Target::Tab(tab), &url).child_of(&app.window));
         }
+        self.bringing_back = None;
         match built {
             Ok(v) => {
+                if history.is_some_and(|h| !platform::restore_page_history(&v, &h)) {
+                    crate::log::line("page", format!("couldn't bring back tab {tab}'s back history; opened its address"));
+                    let _ = v.load_url(&url);
+                }
                 platform::allow_magnification(&v, self.config.gestures.pinch_to_zoom);
                 platform::prefer_dark(&v, self.config.pages.dark_mode == "always");
                 if let Some(bg) = self.theme_for(space).background.first() {
@@ -2836,10 +2892,35 @@ impl App {
         }
     }
 
+    /// Writes down where a tab has been, for when it's loaded again (tabs.keep_back_history).
+    fn keep_history(&mut self, tab: TabId) {
+        let Some(v) = self.views.get(&tab).filter(|_| self.config.tabs.keep_back_history && !self.in_chromium(tab)) else { return };
+        // A tab that was just closed waits in the closed list.
+        let known = self.state.tabs.get(&tab).or_else(|| self.state.closed.iter().rev().map(|c| &c.tab).find(|t| t.id == tab));
+        let Some(url) = known.map(|t| t.url.clone()).filter(|u| u.starts_with("http")) else { return };
+        // On its way somewhere else, or showing an error: what's there now isn't this address's history.
+        if v.url().ok().as_ref() != Some(&url) {
+            return;
+        }
+        if let Some(h) = platform::page_history(v) {
+            crate::page_history::keep(tab, &url, &h);
+            self.history_at.insert(tab, url);
+        }
+    }
+
+    fn keep_all_history(&mut self) {
+        for tab in self.views.keys().copied().collect::<Vec<_>>() {
+            self.keep_history(tab);
+        }
+    }
+
     /// Every page goes away through here so its sound stops with it, not a moment later.
     fn drop_view(&mut self, tab: TabId) {
+        self.keep_history(tab);
+        self.history_at.remove(&tab);
         let profile = self.view_profiles.get(&tab).cloned();
         if let Some(v) = self.views.remove(&tab) {
+            platform::forget_page_history(&v);
             platform::silence(&v);
             drop(v);
             // If other tabs share this profile's process pool, ask WebKit to collect freed JS objects/process cache.
@@ -4489,8 +4570,22 @@ impl App {
         }
     }
 
+    fn downloading(&self) -> usize {
+        self.state.downloads.iter().filter(|d| d.state == "downloading").count()
+    }
+
+    /// The window is called what its page is, for the Window menu, screen readers and window switchers (window.page_title).
+    fn name_window(&self) {
+        let page = self.state.active_tab().filter(|_| self.config.window.page_title && !self.chats_open).and_then(|t| self.state.tabs.get(&t)).map(|t| t.title.trim()).filter(|t| !t.is_empty());
+        let name = page.unwrap_or("Valerie");
+        if self.window.title() != name {
+            self.window.set_title(name);
+        }
+    }
+
     fn render(&self) {
         self.sync_extension_tabs();
+        self.name_window();
         let theme = self.theme_for(self.state.active_space);
         let light = theme.mode == "light";
         platform::set_backing_light(light);
@@ -4654,6 +4749,9 @@ impl App {
 
     fn render_little(&self, id: WindowId) {
         if let Some(l) = self.littles.get(&id) {
+            if self.config.window.page_title && !l.private && !l.title.trim().is_empty() && l.window.title() != l.title.trim() {
+                l.window.set_title(l.title.trim());
+            }
             let vm = json!({
                 "url": l.url, "title": l.title, "theme": self.theme_for(l.space),
                 "space": self.state.spaces.get(l.space).map(|s| s.name.clone()),
@@ -4797,7 +4895,11 @@ impl App {
         // Extension pages and web pages can't share a page: going between them builds a new one.
         let swap = self.views.get(&tab).is_some_and(|v| v.url().ok().map(|u| crate::extensions::extension_host(&u)) != Some(crate::extensions::extension_host(url)))
             // Neither can a page in Chromium and one in WebKit.
-            || self.views.contains_key(&tab) && self.in_chromium(tab) != self.wants_chromium(url);
+            || self.views.contains_key(&tab) && self.in_chromium(tab) != self.wants_chromium(url)
+            // From a project's localhost to the web: back to the space's own logins.
+            || !crate::projects::is_local(url) && self.view_profiles.get(&tab).is_some_and(|p| {
+                self.state.space_of(tab).and_then(|s| self.project_of(s)).is_some_and(|f| *p == crate::projects::local_profile(&f))
+            });
         if swap {
             self.unload(tab);
             self.view_profiles.remove(&tab);
@@ -4830,6 +4932,7 @@ impl App {
     fn close(&mut self, tab: TabId) {
         self.parked_peeks.retain(|p| p.tab != Some(tab));
         self.recording.remove(&tab);
+        self.end_video(tab);
         if let Some(h) = self.helping.remove(&tab) {
             self.answer_help(tab, h.reply, Err("The user closed the tab instead of finishing. Ask them what they'd like, or try another way.".into()));
         }
@@ -5039,11 +5142,68 @@ impl App {
         id
     }
 
+    /// Start or stop filming a tab (the record_video tool).
+    #[cfg(target_os = "macos")]
+    fn record_video(&mut self, tab: Option<TabId>, args: &Value, reply: std::sync::mpsc::Sender<Result<Value, String>>) {
+        let send_back = move |r| { let _ = reply.send(r); };
+        if args["action"] == "stop" {
+            // A tab that has closed left its video behind.
+            let t = tab.or_else(|| self.target_tab(None)).filter(|t| self.videos.contains_key(t)).or_else(|| self.videos.keys().next().copied().filter(|_| tab.is_none() && self.videos.len() == 1));
+            let Some((t, v)) = t.and_then(|t| Some((t, self.videos.remove(&t)?))) else {
+                return send_back(Err("nothing is being recorded there: start first (action: start)".into()));
+            };
+            let url = self.state.tabs.get(&t).map(|x| x.url.clone()).unwrap_or_default();
+            return v.stop(self.views.get(&t), &url, send_back);
+        }
+        let Some(t) = self.target_tab(tab).filter(|t| self.state.tabs.contains_key(t)) else {
+            return send_back(Err("no tab".into()));
+        };
+        if self.videos.contains_key(&t) {
+            return send_back(Err(format!("tab {t} is being recorded already: stop that first (action: stop)")));
+        }
+        self.load_view(t);
+        let Some(v) = self.views.get(&t) else { return send_back(Err("tab has no page".into())) };
+        let limit = std::time::Duration::from_secs(self.config.mcp.video_minutes.clamp(1, 60) * 60);
+        let by = crate::programs::acting().filter(|b| !b.own).map(|b| b.name.clone());
+        let p = self.proxy.clone();
+        let made = crate::video::Recorder::start(t, v, args["width"].as_f64().unwrap_or(1280.0), args["captions"].as_bool().unwrap_or(self.config.mcp.video_captions), limit, by,
+            move || send(&p, UserEvent::VideoFrame(t)));
+        send_back(made.map(|r| {
+            self.videos.insert(t, r);
+            json!({ "tab": t })
+        }));
+    }
+
+    #[cfg(target_os = "macos")]
+    fn video_frame(&mut self, t: TabId) {
+        let Some(r) = self.videos.get_mut(&t) else { return };
+        let url = self.state.tabs.get(&t).map(|x| x.url.clone()).unwrap_or_default();
+        if r.by.as_deref().is_some_and(crate::programs::stopped) {
+            return r.end_early(None::<&WebView>, &url);
+        }
+        // A page that agents may not see isn't filmed either: the video stays on the last one.
+        if agents_ui::page_refused(&url, None).is_some() || crate::mcp::site_refused(&url, &self.config.mcp).is_some() {
+            return;
+        }
+        if let Some(v) = self.views.get(&t) {
+            r.frame(v, &url);
+        }
+    }
+
+    /// The tab is going: its video ends here and waits for the agent to collect it.
+    fn end_video(&mut self, _t: TabId) {
+        #[cfg(target_os = "macos")]
+        if let Some(r) = self.videos.get_mut(&_t) {
+            r.end_early(None::<&WebView>, "");
+        }
+    }
+
     fn close_web_tab(&mut self, t: TabId) {
         if !self.state.web_tabs.contains(&t) {
             return;
         }
         self.recording.remove(&t);
+        self.end_video(t);
         if let Some(h) = self.helping.remove(&t) {
             self.answer_help(t, h.reply, Err("The tab was closed before the user finished.".into()));
             if self.state.active_tab() == Some(t) {
@@ -5063,11 +5223,14 @@ impl App {
         self.render();
     }
 
-    /// Keep agents' hidden tabs under mcp.hidden_tabs_max by closing the ones unused longest.
+    /// Keep agents' hidden tabs under mcp.hidden_tabs_max by closing the ones unused longest. One used within the last
+    /// minute is being worked on (an agent may open many at once), so it only goes at four times that many.
     fn make_room_for_agent_tab(&mut self) {
         let max = self.config.mcp.hidden_tabs_max.max(1);
         while self.agent_tabs.len() >= max {
-            let Some(oldest) = self.agent_tabs.iter().filter(|(t, _)| !self.helping.contains_key(t)).min_by_key(|(_, a)| a.used).map(|(t, _)| *t) else { break };
+            let full = self.agent_tabs.len() >= max * 4;
+            let goes = |a: &AgentTab| full || a.used.elapsed().as_secs() >= 60;
+            let Some(oldest) = self.agent_tabs.iter().filter(|(t, a)| !self.helping.contains_key(t) && goes(a)).min_by_key(|(_, a)| a.used).map(|(t, _)| *t) else { break };
             crate::log::line("mcp", format!("closed hidden tab {oldest}: agents have mcp.hidden_tabs_max open"));
             self.close_web_tab(oldest);
         }
@@ -5300,6 +5463,13 @@ impl App {
         if let Some(Ok(v)) = unsent {
             self.help_answers.insert(t, v);
         }
+    }
+
+    /// Whether a tab may close now. One with unsaved work asks first, and `MayClose` brings the answer.
+    fn may_close(&self, tab: TabId) -> bool {
+        let page = self.views.get(&tab).filter(|_| self.config.pages.ask_before_leaving && !self.main_hidden && !self.in_chromium(tab));
+        let p = self.proxy.clone();
+        page.is_none_or(|v| platform::may_close(v, move |yes| send(&p, UserEvent::MayClose(tab, yes))))
     }
 
     fn target_tab(&self, tab: Option<TabId>) -> Option<TabId> {
@@ -6253,6 +6423,37 @@ impl App {
         trace("little window built");
     }
 
+    /// The little windows on screen, to open again next time. Never a private one.
+    fn little_windows(&self) -> Vec<crate::state::LittleWindow> {
+        self.littles.values().filter(|l| !l.private && l.url.starts_with("http")).filter_map(|l| {
+            let k = l.window.scale_factor();
+            let (p, s) = (l.window.outer_position().ok()?.to_logical::<f64>(k), l.window.inner_size().to_logical::<f64>(k));
+            let space = self.state.spaces.get(l.space).map(|s| s.name.clone()).unwrap_or_default();
+            Some(crate::state::LittleWindow { url: l.url.clone(), space, frame: (p.x, p.y, s.width, s.height) })
+        }).collect()
+    }
+
+    /// The little windows that were open when Valerie last quit, where they were.
+    fn reopen_little_windows(&mut self, elwt: &EventLoopWindowTarget<UserEvent>) {
+        let last = std::mem::take(&mut self.state.little_windows);
+        if !self.config.little_window.enabled || !self.config.little_window.reopen {
+            return;
+        }
+        for l in last.into_iter().take(12) {
+            let space = self.state.space_index(&l.space).unwrap_or(self.state.active_space);
+            let (x, y, w, h) = l.frame;
+            self.open_window(&l.url, space, Some((w.max(360.0), h.max(240.0))), false, elwt);
+            let on_screen = elwt.available_monitors().any(|m| {
+                let (p, s) = (m.position().to_logical::<f64>(m.scale_factor()), m.size().to_logical::<f64>(m.scale_factor()));
+                x + 60.0 > p.x && x + 60.0 < p.x + s.width && y >= p.y && y + 60.0 < p.y + s.height
+            });
+            if let Some(l) = self.focused_little.and_then(|id| self.littles.get(&id)).filter(|_| on_screen) {
+                l.window.set_outer_position(tao::dpi::LogicalPosition::new(x, y));
+            }
+        }
+        self.focused_little = None;
+    }
+
     /// The window and its two views; the page's view first, so the page starts loading as early as it can.
     fn build_little(&mut self, url: &str, space: usize, size: Option<(f64, f64)>, visible: bool, private: bool, elwt: &EventLoopWindowTarget<UserEvent>) -> Option<Little> {
         let (w, h) = size.unwrap_or_else(|| self.little_size());
@@ -6273,7 +6474,7 @@ impl App {
         };
         realize_hidden(&window);
         let id = window.id();
-        let profile = self.site_profile(url).unwrap_or_else(|| self.profile_for(space));
+        let profile = self.own_profile(url, space).unwrap_or_else(|| self.profile_for(space));
         let place = |b: WebViewBuilder<'_>| {
             let built = b.with_visible(visible).with_bounds(rect(0.0, LITTLE_BAR, w, h - LITTLE_BAR)).child_of(&window);
             if !visible {
@@ -6431,7 +6632,7 @@ impl App {
     /// as it's made, and the usual size.
     fn take_ready_little(&mut self, url: &str, space: usize, size: Option<(f64, f64)>) -> Option<Little> {
         let r = self.ready_little.as_ref()?;
-        let profile = self.site_profile(url).unwrap_or_else(|| self.profile_for(space));
+        let profile = self.own_profile(url, space).unwrap_or_else(|| self.profile_for(space));
         let fits = size.is_none() && r.space == space && profile == self.profile_for(r.space) && self.header_map(url).is_empty() && self.agent_for_url(url) == self.agent_for_url("about:blank");
         if fits {
             self.ready_little.take()
@@ -6733,7 +6934,7 @@ impl App {
         });
         match loaded.map(|c| self.with_space_settings(c)) {
             Ok(c) => {
-                self.state.limits = crate::state::Limits { history: c.history.max_pages, archive: c.history.max_archived_tabs, closed: c.history.max_closed_tabs };
+                self.state.limits = crate::state::Limits { history: c.history.max_pages, archive: c.history.max_archived_tabs, closed: c.history.max_closed_tabs, hide_codes: c.history.hide_sign_in_codes, no_imported_history: !c.history.import };
                 if !c.sidebar.favorites && self.state.favorites_into_pinned() > 0 {
                     self.dirty = true;
                 }
@@ -7003,6 +7204,8 @@ impl App {
             for src in found {
                 let label = match src {
                     "arc" => "Arc",
+                    "ardia" => "Ardia",
+                    "helium" => "Helium",
                     "chrome" => "Chrome",
                     "brave" => "Brave",
                     "edge" => "Edge",
@@ -7142,6 +7345,12 @@ impl App {
         if index >= self.state.closed.len() {
             return;
         }
+        let id = self.put_back(index);
+        self.activate(id);
+    }
+
+    /// One of the closed tabs, back in the sidebar where it was.
+    fn put_back(&mut self, index: usize) -> TabId {
         let c = self.state.closed.remove(index);
         let space = c.space.min(self.state.spaces.len() - 1);
         let id = c.tab.id;
@@ -7153,7 +7362,7 @@ impl App {
             None if self.config.tabs.new_tab_position == "bottom" => today.push(id),
             None => today.insert(0, id),
         }
-        self.activate(id);
+        id
     }
 
     /// A space name that matches no space says so (true), so the command does nothing instead of using the space you're in.
@@ -7414,7 +7623,10 @@ impl App {
             pick.clone_from(&self.config.pages.offline_game_pick);
         }
         platform::GAME_HELP.store(self.config.pages.game_help, std::sync::atomic::Ordering::Relaxed);
+        crate::extensions::NATIVE_APPS.store(self.config.extensions.native_apps, std::sync::atomic::Ordering::Relaxed);
         platform::SITE_PRINT.store(self.config.pages.site_print, std::sync::atomic::Ordering::Relaxed);
+        platform::STOP_REPEATED_DIALOGS.store(self.config.pages.stop_repeated_dialogs, std::sync::atomic::Ordering::Relaxed);
+        platform::ASK_BEFORE_LEAVING.store(self.config.pages.ask_before_leaving, std::sync::atomic::Ordering::Relaxed);
         platform::VISIT_ANYWAY.store(self.config.pages.visit_anyway, std::sync::atomic::Ordering::Relaxed);
         BLOCK_POPUPS.store(self.config.links.block_popups, std::sync::atomic::Ordering::Relaxed);
         crate::mcp::set_web_tools(self.config.mcp.web_tools);
@@ -7828,7 +8040,7 @@ impl App {
         let url = &self.rewrite(url);
         self.close_peek();
         let (x, y, w, h) = self.peek_rect();
-        let profile = self.site_profile(url).unwrap_or_else(|| self.profile_for(self.state.active_space));
+        let profile = self.own_profile(url, self.state.active_space).unwrap_or_else(|| self.profile_for(self.state.active_space));
         let slow = self.config.pages.slow_background_tabs;
         let built = self.with_profile(&profile, None, slow, |app, base| {
             app.page_builder(base, Target::Peek, url).with_visible(true).with_bounds(rect(x, y, w, h)).child_of(&app.window)
@@ -8491,6 +8703,12 @@ impl App {
     }
 
     fn save(&mut self) {
+        // Where tabs have gone since the last time, in case Valerie doesn't get to quit in peace.
+        let moved: Vec<TabId> = self.views.keys().copied().filter(|t| self.state.tabs.get(t).is_some_and(|x| self.history_at.get(t) != Some(&x.url))).collect();
+        for tab in moved {
+            self.keep_history(tab);
+        }
+        self.state.little_windows = if self.config.little_window.reopen { self.little_windows() } else { Vec::new() };
         if let Err(e) = self.state.save(&state_path()) {
             crate::log::line("state", format!("could not save state: {e}"));
         }
@@ -8987,6 +9205,9 @@ impl App {
             },
             Command::CloseTab { tab } => {
                 if let Some(t) = self.target_tab(tab) {
+                    if !self.may_close(t) {
+                        return;
+                    }
                     self.close(t);
                 } else if tab.is_none() && self.config.tabs.close_window_when_empty {
                     self.dispatch(Command::CloseWindow, elwt);
@@ -9018,7 +9239,17 @@ impl App {
                 self.ask_about_saved(stale);
             }
             Command::ReopenClosedTab => {
-                if let Some(last) = self.state.closed.len().checked_sub(1) {
+                let n = if self.config.history.reopen_together { self.state.last_closing() } else { 1 };
+                if n > 1 {
+                    // Last closed first, so each finds its place; they load when you open them.
+                    for _ in 0..n {
+                        self.put_back(self.state.closed.len() - 1);
+                    }
+                    self.dirty = true;
+                    self.layout();
+                    self.render();
+                    self.toast(&format!("Reopened {n} tabs"));
+                } else if let Some(last) = self.state.closed.len().checked_sub(1) {
                     self.reopen_closed(last);
                 }
             }
@@ -9184,6 +9415,7 @@ impl App {
                     }
                     self.state.delete_folder(f);
                 }
+                self.state.close_together();
                 for t in tabs {
                     if !self.state.tabs.contains_key(&t) {
                         continue;
@@ -9193,6 +9425,7 @@ impl App {
                     self.state.close_tab(t, |v| views.contains_key(&v));
                     self.drop_view(t);
                 }
+                self.state.done_closing_together();
                 self.dirty = true;
                 if let Some(n) = self.state.space().active {
                     return self.activate(n);
@@ -9317,6 +9550,17 @@ impl App {
                 }
                 let i = self.state.spaces.len() - 1;
                 self.switch_space(i);
+            }
+            Command::OpenProject { folder, show, t3 } => {
+                let folder = match folder {
+                    Some(f) => Some(f),
+                    None => platform::pick_folder("Pick the project's folder").map(|f| f.to_string_lossy().into_owned()),
+                };
+                if let Some(f) = folder {
+                    if let Err(e) = self.open_project(&f, show, t3) {
+                        self.toast(&e);
+                    }
+                }
             }
             Command::RenameSpace { name, space } => {
                 let name = name.trim().to_string();
@@ -10249,9 +10493,11 @@ impl App {
                 let from = if below { sp.today.iter().position(|t| *t == keep).map_or(usize::MAX, |i| i + 1) } else { 0 };
                 let close: Vec<TabId> = sp.today.iter().skip(from).copied().filter(|t| *t != keep && !together.contains(t)).collect();
                 let n = close.len();
+                self.state.close_together();
                 for id in close {
                     self.dispatch(Command::CloseTab { tab: Some(id) }, elwt);
                 }
+                self.state.done_closing_together();
                 self.toast(&match n {
                     0 => "No other tabs to close".to_string(),
                     1 => "Closed 1 tab".to_string(),
@@ -10275,9 +10521,11 @@ impl App {
                     }
                 }
                 let n = dupes.len();
+                self.state.close_together();
                 for id in dupes {
-                    self.dispatch(Command::CloseTab { tab: Some(id) }, elwt);
+                    self.close(id);
                 }
+                self.state.done_closing_together();
                 self.toast(&match n {
                     0 => "No duplicate tabs".to_string(),
                     1 => "Closed 1 duplicate tab".to_string(),
@@ -10501,6 +10749,7 @@ impl App {
                 let (Some(host), Some(v)) = (host, self.views.get(&t)) else { return };
                 let p = self.proxy.clone();
                 let h = host.clone();
+                crate::page_history::forget_site(&host);
                 platform::clear_site_data(v, &host, move |n| {
                     let msg = if n == 0 { format!("No saved data for {h}") } else { format!("Cleared data for {h}: reloading") };
                     send(&p, UserEvent::SiteDataCleared { message: msg, reload: n > 0 });
@@ -10516,6 +10765,15 @@ impl App {
                 platform::ask(&self.chrome, "Clear cache and cookies?", "Every site's cache, cookies and storage in this profile will be removed. You'll be signed out of every site.", "Clear", "Don't Clear", move |ok| {
                     if ok {
                         send(&p, UserEvent::ClearBrowsingData { cookies: true });
+                    }
+                });
+            }
+            Command::ClearEverything => {
+                self.close_bar();
+                let p = self.proxy.clone();
+                platform::ask(&self.chrome, "Clear everything in every profile?", "Your history, the list of closed tabs, and every site's cookies, storage and cache go, in every profile, with what removed profiles left behind. You'll be signed out of every site. Your tabs, bookmarks and saved passwords stay.", "Clear Everything", "Cancel", move |ok| {
+                    if ok {
+                        send(&p, UserEvent::ClearEverything);
                     }
                 });
             }
@@ -10673,10 +10931,15 @@ impl App {
                 self.close_bar();
                 self.toggle_plugin(&name, on, extension);
             }
-            Command::Quit if self.config.menu.confirm_quit && !self.quit_asked => {
+            Command::Quit if (self.config.menu.confirm_quit || self.config.downloads.ask_before_quit && self.downloading() > 0) && !self.quit_asked => {
                 self.quit_asked = true;
                 let p = self.proxy.clone();
-                platform::ask(&self.chrome, &self.translate("Quit Valerie?"), "", &self.translate("Quit"), &self.translate("Cancel"), move |ok| send(&p, UserEvent::QuitAnswered(ok)));
+                let files = match self.downloading() {
+                    0 => String::new(),
+                    1 => "A file is still downloading. Quitting stops it.".to_string(),
+                    n => format!("{n} files are still downloading. Quitting stops them."),
+                };
+                platform::ask(&self.chrome, &self.translate("Quit Valerie?"), &files, &self.translate("Quit"), &self.translate("Cancel"), move |ok| send(&p, UserEvent::QuitAnswered(ok)));
             }
             Command::Quit => self.quit = true,
         }
@@ -11496,7 +11759,7 @@ impl App {
             UserEvent::PageLoad { target, url, finished } => match target {
                 Target::Tab(id)
                     if !finished
-                        && (self.site_profile(&url).is_some_and(|p| self.view_profiles.get(&id) != Some(&p) && !self.tab_profiles.contains_key(&id))
+                        && (self.state.space_of(id).map_or_else(|| self.site_profile(&url), |s| self.own_profile(&url, s)).is_some_and(|p| self.view_profiles.get(&id) != Some(&p) && !self.tab_profiles.contains_key(&id))
                             || self.view_agents.get(&id).is_some_and(|a| *a != self.page_agent(&url, self.in_chromium(id)))
                             || self.wrong_engine(id, &url)) =>
                 {
@@ -12011,6 +12274,7 @@ impl App {
                 match tab.and_then(|t| self.views.get(&t)) {
                     Some(v) => {
                         let (p, s2) = (self.proxy.clone(), site.clone());
+                        crate::page_history::forget_site(&site);
                         platform::clear_site_data(v, &site, move |n| {
                             send(&p, UserEvent::SiteDataCleared { message: format!("Cleared data for {s2}"), reload: n > 0 });
                             let _ = reply.send(Ok(json!({ "cleared": n })));
@@ -12044,6 +12308,19 @@ impl App {
             }
             UserEvent::RestartNow => self.dispatch(Command::Restart, elwt),
             UserEvent::SetTestBuilds(on) => self.set_test_builds(on),
+            #[cfg(target_os = "macos")]
+            UserEvent::VideoFrame(tab) => self.video_frame(tab),
+            UserEvent::MayClose(tab, yes) => {
+                if yes && self.state.tabs.contains_key(&tab) {
+                    self.close(tab);
+                } else if !yes && self.views.contains_key(&tab) && !self.panes().contains(&tab) {
+                    // It has unsaved work, but its question can only show on a page you see.
+                    self.activate(tab);
+                    if self.panes().contains(&tab) && self.may_close(tab) {
+                        self.close(tab);
+                    }
+                }
+            }
             UserEvent::SavedAnswer(tabs, choice) => match choice {
                 Some(2) => self.ask_saved_one(tabs),
                 choice => {
@@ -12214,6 +12491,7 @@ impl App {
                 }
             }
             UserEvent::ClearBrowsingData { cookies } => self.clear_browsing_data(cookies),
+            UserEvent::ClearEverything => self.clear_everything(),
             UserEvent::SiteDataCleared { message, reload } => {
                 self.toast(&message);
                 if reload {
@@ -12221,6 +12499,22 @@ impl App {
                         let _ = v.reload();
                     }
                 }
+            }
+            UserEvent::Downloaded { ok, path, url, open } if path.as_ref().is_some_and(|p| self.file_tabs.contains_key(&*p.to_string_lossy())) => {
+                // Its tab or little window never had a page, so nothing is left to see there.
+                let at = path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                match self.file_tabs.remove(&at) {
+                    Some(Target::Tab(id)) if !self.committed_url.contains_key(&id) && self.state.tabs.contains_key(&id) => {
+                        self.close(id);
+                        self.state.closed.retain(|c| c.tab.id != id);
+                    }
+                    Some(Target::Little(id, _)) if self.littles.get(&id).is_some_and(|l| l.loading && l.order.len() == 1) => {
+                        self.littles.remove(&id);
+                        self.focused_little = self.focused_little.filter(|f| *f != id);
+                    }
+                    _ => {}
+                }
+                self.handle(UserEvent::Downloaded { ok, path, url, open }, elwt);
             }
             UserEvent::Downloaded { ok, path, url, open } => match path.clone().filter(|_| ok) {
                 Some(path) => {
@@ -12368,6 +12662,7 @@ impl App {
             }
             UserEvent::ChatHits { query, hits, done } => self.chat_hits_found(query, hits, done),
             UserEvent::OtherChatLoaded { source, id, result } => self.other_chat_loaded(source, id, result, elwt),
+            UserEvent::ProjectFound { space, found, show } => self.project_found(&space, found, show),
             UserEvent::T3Ready { result, from, thread } => self.t3_ready(result, from, thread),
             UserEvent::WatchRead { id, read } => self.watch_read(id, read),
             UserEvent::ChatDone { chat } => {
@@ -12475,6 +12770,7 @@ impl App {
             },
             UserEvent::DownloadStarted { target, name, path, url } => {
                 let path = path.to_string_lossy().into_owned();
+                let (file_name, file_path) = (name.clone(), path.clone());
                 self.state.downloads.retain(|d| d.path != path);
                 self.state.downloads.insert(0, crate::state::Download { name, path, url, at: now(), state: "downloading".into() });
                 self.dirty = true;
@@ -12486,7 +12782,20 @@ impl App {
                         t.loading = false;
                         self.dirty = true;
                         self.render();
+                    } else if let Some(t) = self.state.tabs.get_mut(&id) {
+                        // Opened for the file alone: it says so, and goes once the file is here.
+                        t.loading = false;
+                        t.title = format!("Downloading {file_name}");
+                        self.render();
                     }
+                }
+                let empty = match target {
+                    Target::Tab(id) => !self.committed_url.contains_key(&id) && !self.state.web_tabs.contains(&id),
+                    Target::Little(id, _) => self.littles.get(&id).is_some_and(|l| l.loading && l.order.len() == 1),
+                    _ => false,
+                };
+                if empty && self.config.downloads.close_empty_tabs {
+                    self.file_tabs.insert(file_path, target);
                 }
             }
         }
@@ -12746,6 +13055,9 @@ impl App {
                     match agents_ui::page_refused(&url, by.as_deref()) {
                         Some(why) => Err(why),
                         None => {
+                            if let Some(v) = self.views.get(&t) {
+                                platform::leave_freely(v);
+                            }
                             self.navigate(t, &url);
                             Ok(json!({ "tab": t, "url": url }))
                         }
@@ -12777,6 +13089,11 @@ impl App {
             },
             "run" => match serde_json::from_value::<Command>(args) {
                 Ok(cmd) if cmd.agent_forbidden() => Err("that command is not available to agents".into()),
+                Ok(Command::OpenProject { folder, show, .. }) => match folder {
+                    // Never T3 Code (it runs agents with the person's access), nor a window that waits for an answer.
+                    Some(f) => self.open_project(&f, show, false).map(|name| json!(format!("opened the space “{name}”; its tabs come in a moment"))),
+                    None => Err("give folder: the project's folder".into()),
+                },
                 Ok(cmd) => {
                     self.dispatch(cmd, elwt);
                     Ok(json!("ok"))
@@ -12793,6 +13110,8 @@ impl App {
             },
             "tab_url" => Ok(json!(self.target_tab(tab_arg).and_then(|t| self.state.tabs.get(&t)).map(|t| t.url.clone()))),
             "watch" => self.watch_op(&args),
+            #[cfg(target_os = "macos")]
+            "record_video" => return self.record_video(tab_arg, &args, reply),
             "record_steps" => match self.target_tab(tab_arg).filter(|t| self.state.tabs.contains_key(t)) {
                 Some(t) => {
                     let on = args["action"].as_str() != Some("stop");
@@ -13094,6 +13413,9 @@ impl App {
             let profile = self.state.active_tab().and_then(|t| self.view_profiles.get(&t).cloned()).unwrap_or_else(|| self.profile_for(self.state.active_space));
             crate::chromium_view::clear_profile(&profile, cookies);
         }
+        if cookies {
+            crate::page_history::forget_all();
+        }
         let p = self.proxy.clone();
         platform::clear_browsing_data(view, cookies, move |ok| {
             let message = match (ok, cookies) {
@@ -13103,6 +13425,28 @@ impl App {
             };
             send(&p, UserEvent::SiteDataCleared { message: message.into(), reload: ok && cookies });
         });
+    }
+
+    /// History, closed tabs, and what sites kept in every profile, removed ones too.
+    fn clear_everything(&mut self) {
+        self.state.history.clear();
+        self.state.closed.clear();
+        self.dirty = true;
+        crate::page_history::forget_all();
+        #[cfg(target_os = "macos")]
+        {
+            let profiles: Vec<String> = self.config.profiles.iter().map(|p| p.name.clone()).collect();
+            for p in &profiles {
+                crate::chromium_view::clear_profile(p, true);
+            }
+            let p = self.proxy.clone();
+            platform::clear_all_profiles(profiles.iter().map(|p| platform::profile_id(p)).collect(), move || {
+                send(&p, UserEvent::SiteDataCleared { message: "Cleared everything: reloading".into(), reload: true });
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        self.clear_browsing_data(true);
+        self.render();
     }
 
     /// Clear a site's data after asking the user (agents and plugins can't do it quietly).
@@ -13224,6 +13568,7 @@ impl App {
         } else {
             if !self.started_for_agent {
                 self.switch_space(a);
+                self.reopen_little_windows(elwt);
             }
             if !urls.is_empty() {
                 self.open_external(urls, elwt);
@@ -13620,10 +13965,10 @@ const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("File", &["new_tab", "new_window", "new_private_window", "share_page", "new_little_window", "open_command_bar", "open_file", "close_tab", "close_window", "move_to_little_window", "move_to_main_window", "save_page", "email_link", "print", "capture_page", "capture_full_page"]),
     ("Edit", &["copy_url", "copy_markdown_link", "copy_link_to_highlight", "paste_and_go", "search_selection", "find_in_page", "find_next", "find_previous"]),
     ("View", &["toggle_sidebar", "toggle_tab_bar_position", "cycle_sidebar_size", "reload", "hard_reload", "stop", "zoom_in", "zoom_out", "zoom_reset", "reader_view", "toggle_dark_page", "translate_page", "split_view", "unsplit", "focus_next_pane", "focus_pane", "toggle_terminal", "new_terminal", "layout_gallery", "next_layout", "reset_layout", "duplicate_layout", "switch_layout", "dev_tools", "view_source", "hide_element", "show_hidden_elements", "forget_cookie_choice", "open_site_in_chromium", "open_site_in_webkit"]),
-    ("History", &["back", "forward", "reopen_closed_tab", "history", "clear_site_data", "clear_cache", "clear_cache_and_cookies"]),
+    ("History", &["back", "forward", "reopen_closed_tab", "history", "clear_site_data", "clear_cache", "clear_cache_and_cookies", "clear_everything"]),
     ("Bookmarks", &["toggle_favorite", "review_saved_tabs"]),
     ("Tabs", &["duplicate_tab", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
-    ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "delete_space", "rename_space"]),
+    ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "delete_space", "rename_space"]),
     ("Window", &["downloads", "show_downloads", "extensions", "task_manager", "show_agents"]),
     ("Help", &["welcome", "make_icon", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
 ];
@@ -13953,6 +14298,8 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
     // Before the first page: the compiled lists come after launch, but YouTube and the sites' own scripts needn't wait.
     app.set_blocking();
     #[cfg(target_os = "macos")]
+    blocking::mac::look_up_early();
+    #[cfg(target_os = "macos")]
     blocking::mac::listen();
     std::thread::spawn(blocking::load_pages);
     // After App::new, which installs the bundled plugins: those aren't a change anyone made.
@@ -13989,6 +14336,7 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
                 app.open_external(urls.into_iter().map(|u| u.to_string()).collect(), elwt);
             }
             Event::LoopDestroyed => {
+                app.keep_all_history();
                 app.save();
                 crate::game_host::stop();
                 crate::remote::stop_tunnels();
@@ -14002,6 +14350,7 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
             app.queue_event("valerie_quitting", None, None);
             app.drain_events(elwt);
             app.remember_frame();
+            app.keep_all_history();
             app.save();
             crate::game_host::stop();
             crate::remote::stop_tunnels();
@@ -16052,12 +16401,8 @@ impl App {
     }
 
     /// What the guide needs to draw itself: agents on this computer, sync, browsers to import from, shortcuts.
-    fn welcome_data(&self) -> Value {
-        let path = crate::ai::search_path();
-        let agents: Vec<Value> = crate::ai::KINDS
-            .iter()
-            .map(|k| json!({ "id": k.id, "title": k.title, "installed": crate::ai::find_bin(k, &path).is_some() }))
-            .collect();
+    /// One shortcut for each command that has any.
+    fn keys_by_command(&self) -> Value {
         let mut keys = serde_json::Map::new();
         for (key, b) in &self.config.keybindings {
             let cmd = b.as_ref().and_then(|b| serde_json::to_value(b).ok()).and_then(|v| v.as_str().map(str::to_string).or_else(|| v["cmd"].as_str().map(str::to_string)));
@@ -16065,11 +16410,21 @@ impl App {
                 keys.entry(c).or_insert(json!(key));
             }
         }
+        Value::Object(keys)
+    }
+
+    fn welcome_data(&self) -> Value {
+        let path = crate::ai::search_path();
+        let agents: Vec<Value> = crate::ai::KINDS
+            .iter()
+            .map(|k| json!({ "id": k.id, "title": k.title, "installed": crate::ai::find_bin(k, &path).is_some() }))
+            .collect();
         json!({
+            "key_sets": config::SHORTCUTS_LIKE, "keys_like": self.config.shortcuts_like,
             "layouts": window_layout::gallery(), "on_screen": self.win_layout_name,
             "version": crate::update::current(), "agents": agents, "default_agent": self.config.agents.default,
             "models": self.agent_models(), "free_models": crate::ai::FREE_MODELS, "effort": self.config.chats.effort,
-            "sync": self.config.sync.repo, "imports": crate::import::found(), "keys": keys,
+            "sync": self.config.sync.repo, "imports": crate::import::found(), "keys": self.keys_by_command(),
             "accent": self.theme_for(self.state.active_space).accent, "font": self.config.layout.font,
             "done": self.state.welcome_done,
             "only": self.welcome_only,
@@ -16130,6 +16485,14 @@ impl App {
                     self.set_layout(&name);
                     self.welcome_send(&json!({ "type": "layout", "name": name }));
                 }
+            }
+            "shortcuts_like" => {
+                let Some(name) = m["name"].as_str().filter(|n| config::SHORTCUTS_LIKE.contains(n)) else { return };
+                match config::set_setting(&["shortcuts_like"], name) {
+                    Ok(()) => self.reload_config(),
+                    Err(e) => self.toast(&format!("Couldn't save that: {e:#}")),
+                }
+                self.welcome_send(&json!({ "type": "keys", "keys": self.keys_by_command(), "like": self.config.shortcuts_like }));
             }
             "ready" => {
                 let data = self.welcome_data();
@@ -18518,7 +18881,7 @@ mod custom_tests {
     #[test]
     fn download_rules_pick_by_name_and_site() {
         let d = config::DownloadsConfig {
-            folder: String::new(), keep_in_list: 10, ask: false, open_when_done: false,
+            folder: String::new(), keep_in_list: 10, ask: false, open_when_done: false, close_empty_tabs: true, ask_before_quit: true,
             rules: vec![
                 config::DownloadRule { pattern: "*.{jpg,png}".into(), folder: "~/Pictures".into(), ..Default::default() },
                 config::DownloadRule { site: "github.com".into(), folder: "~/Code".into(), ..Default::default() },
@@ -19123,6 +19486,68 @@ impl App {
             }
             send(&p, UserEvent::ChatDone { chat: id });
         });
+    }
+
+    /// The space for a project's folder, made if there's none yet. Its tabs come once they're found. Returns its name.
+    fn open_project(&mut self, folder: &str, show: bool, t3: bool) -> Result<String, String> {
+        let path = crate::projects::folder(folder)?;
+        let at = path.to_string_lossy().into_owned();
+        let i = match (0..self.state.spaces.len()).find(|i| self.project_of(*i).as_deref() == Some(at.as_str())) {
+            Some(i) => i,
+            None => {
+                let base = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Project".into());
+                let name = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base} {n}") }).find(|n| self.state.space_index(n).is_none()).unwrap_or(base);
+                let profile = Some(self.profile_for(self.state.active_space));
+                self.state.spaces.push(crate::state::Space { name, folder: Some(at), profile, ..Default::default() });
+                self.dirty = true;
+                self.state.spaces.len() - 1
+            }
+        };
+        let space = self.state.spaces[i].name.clone();
+        if show {
+            self.switch_space(i);
+        } else {
+            self.render();
+        }
+        let (p, open, name) = (self.proxy.clone(), self.config.projects.open.clone(), space.clone());
+        std::thread::spawn(move || {
+            let found = crate::projects::find(&path, &open, t3);
+            send(&p, UserEvent::ProjectFound { space, found, show });
+        });
+        Ok(name)
+    }
+
+    fn project_found(&mut self, space: &str, found: crate::projects::Found, show: bool) {
+        // Removed meanwhile.
+        let Some(i) = self.state.space_index(space) else { return };
+        let there: Vec<String> = self.state.order(i, false).iter().filter_map(|t| self.state.tabs.get(t)).map(|t| t.url.clone()).collect();
+        let empty = there.is_empty();
+        let server = |u: &str| url::Url::parse(u).ok().filter(|_| crate::projects::is_local(u)).and_then(|u| u.port_or_known_default());
+        let mut first = None;
+        for url in found.servers.iter().chain(&found.github) {
+            // A tab of that server, or on that pull request or repository, is there already.
+            let open = match server(url) {
+                Some(port) => there.iter().any(|t| server(t) == Some(port)),
+                None => there.iter().any(|t| t.starts_with(url.as_str())),
+            };
+            if !open {
+                let id = self.open_tab(url, Some(i), false);
+                first.get_or_insert(id);
+            }
+        }
+        crate::log::line("projects", format!("{space}: {} local server(s), github: {}, T3 Code thread: {}", found.servers.len(), found.github.is_some(), found.thread.is_some()));
+        if !show || self.state.active_space != i {
+            return;
+        }
+        if let Some(t) = first.filter(|_| empty) {
+            self.activate(t);
+        }
+        if found.servers.is_empty() && self.config.projects.open.iter().any(|o| o == "localhost") {
+            self.toast(&format!("No local site is running for {space} yet. Open the project again once it is."));
+        }
+        if let Some(thread) = found.thread {
+            self.open_t3(None, Some(thread));
+        }
     }
 
     /// T3 Code's own app in a tab, signed in; started first if it isn't running.

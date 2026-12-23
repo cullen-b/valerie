@@ -256,8 +256,8 @@ function stopAccessHelper() { S.helper = false; clearInterval(accessTimer); send
 
 function importStep(root) {
   root.append(el("div", "kicker", "Step 1 · Bring your stuff"), el("h1", null, "Start with what you already have"),
-    el("p", "lead", "Valerie can bring over your bookmarks, and from Arc your spaces, pinned tabs and folders too. Your old browser isn't changed."));
-  const names = { arc: ["Arc", "Spaces, pinned tabs and folders"], chrome: ["Chrome", "Bookmarks"], brave: ["Brave", "Bookmarks"], edge: ["Edge", "Bookmarks"],
+    el("p", "lead", "Valerie can bring over your bookmarks, and from Arc and Ardia your spaces, pinned tabs and folders too. Your old browser isn't changed."));
+  const names = { arc: ["Arc", "Spaces, pinned tabs and folders"], ardia: ["Ardia", "Profiles, pinned tabs and folders"], helium: ["Helium", "Bookmarks"], chrome: ["Chrome", "Bookmarks"], brave: ["Brave", "Bookmarks"], edge: ["Edge", "Bookmarks"],
     vivaldi: ["Vivaldi", "Bookmarks"], chromium: ["Chromium", "Bookmarks"], safari: ["Safari", "Bookmarks"], firefox: ["Firefox", "Bookmarks"], dia: ["Dia", "Bookmarks"], zen: ["Zen", "Bookmarks"] };
   const g = el("div", "grid");
   for (const src of W.imports) {
@@ -623,6 +623,17 @@ function windowStep(root) {
     grid.append(b);
   });
   root.append(grid);
+  const keys = W.key_sets || [];
+  if (!keys.length) return;
+  const names = { valerie: "Valerie", arc: "Arc", helium: "Helium", chrome: "Chrome", edge: "Edge", firefox: "Firefox", safari: "Safari" };
+  const chips = el("div", "chips");
+  chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Shortcuts like");
+  keys.forEach((k) => {
+    const on = k === W.keys_like, b = btn(names[k] || k, "pick" + (on ? " on" : ""), () => { W.keys_like = k; send({ t: "shortcuts_like", name: k }); draw(); });
+    b.setAttribute("aria-pressed", String(on));
+    chips.append(b);
+  });
+  root.append(el("h2", "section", "Shortcuts you already know"), el("p", "note plain", "Use the keys of the browser you're coming from. Valerie's own stay where they don't clash."), chips);
 }
 
 function tourStep(root) {
@@ -755,6 +766,7 @@ window.welcome = {
     else if (ev.type === "access") { if (S.access.granted === ev.granted) return; S.access.granted = ev.granted; if (ev.granted) { S.helper = false; clearInterval(accessTimer); } }
     else if (ev.type === "agent_setup") { if (!S.agentSetup) return; S.agentSetup.state = ev.state; if (ev.state === "running") S.agentSetup.at = Date.now(); }
     else if (ev.type === "imported") S.imported[ev.source] = ev;
+    else if (ev.type === "keys") { W.keys = ev.keys; W.keys_like = ev.like; }
     else if (ev.type === "models") { W.models = ev.models; if (document.activeElement && document.activeElement.tagName === "SELECT") return; }
     else if (ev.type === "sync") { S.sync = ev; if (ev.step === "done") W.sync = ev.repo; }
     else if (ev.type === "sync_key") {

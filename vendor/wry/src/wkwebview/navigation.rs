@@ -20,6 +20,8 @@ pub struct PageHooks {
   pub navigating: fn(&objc2::runtime::AnyObject, &str, bool),
   /// A new page replaced the one before.
   pub opened: fn(&objc2::runtime::AnyObject),
+  /// A page is about to send a form again to come back to its answer; `true` stops that.
+  pub resubmitting: fn(&objc2::runtime::AnyObject, &str, bool) -> bool,
   /// A content rule stopped this address from loading.
   pub blocked: fn(&objc2::runtime::AnyObject, &str),
 }
@@ -98,7 +100,7 @@ pub(crate) fn navigation_policy(
       false
     };
     let request = action.request();
-    let url = request.URL().unwrap().absoluteString().unwrap();
+    let url = request.URL().and_then(|u| u.absoluteString()).unwrap_or_default();
 
     if should_download {
       let has_download_handler = this.ivars().has_download_handler;
@@ -108,6 +110,13 @@ pub(crate) fn navigation_policy(
         (*handler).call((WKNavigationActionPolicy::Cancel,));
       }
     } else {
+      // WKNavigationTypeFormResubmitted
+      let kind: isize = objc2::msg_send![action, navigationType];
+      if let (4, Some(hooks), Some(frame)) = (kind, PAGE_HOOKS.get(), action.targetFrame()) {
+        if (hooks.resubmitting)(webview, &url.to_string(), frame.isMainFrame()) {
+          return (*handler).call((WKNavigationActionPolicy::Cancel,));
+        }
+      }
       let function = &this.ivars().navigation_policy_function;
       match function(url.to_string()) {
         true => {

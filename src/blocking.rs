@@ -515,6 +515,12 @@ pub fn ready(s: &Settings) -> Option<Built> {
     Some(Built { lists: compiled.ids.iter().map(|i| (i.clone(), None)).collect(), pages, compiled })
 }
 
+/// The rule lists that the last launch compiled for these settings.
+fn last_ids() -> Option<Vec<String>> {
+    let c: Compiled = serde_json::from_slice(&std::fs::read(compiled_path()).ok()?).ok()?;
+    settings().filter(|s| c.key == s.key()).map(|_| c.ids)
+}
+
 /// Reads the last launch's page filters ahead of its rules. Quick, but not for the main thread.
 pub fn load_pages() {
     let Some(b) = settings().and_then(|s| ready(&s)) else { return };
@@ -783,6 +789,19 @@ pub mod mac {
         }))));
     }
 
+    /// At launch, before the first page: the lists that the last launch compiled, so pages that open with the window are
+    /// covered too. WebKit answers in milliseconds, while the first page's connection is being made; nothing waits for it.
+    pub fn look_up_early() {
+        let Some(ids) = super::last_ids() else { return };
+        compile(ids.into_iter().map(|i| (i, None)).collect(), Vec::new(), Box::new(|r| {
+            let (Ok(lists), true) = (r, LISTS.with_borrow(Vec::is_empty)) else { return };
+            LISTS.set(lists);
+            let open: Vec<Retained<AnyObject>> = GIVEN.with_borrow(|all| all.values().filter(|g| g.lists).filter_map(|g| g.controller.load()).collect());
+            crate::log::verbose("blocking", format!("the last launch's lists are in place for {} pages", open.len()));
+            open.iter().for_each(|c| give_lists(c, true));
+        }));
+    }
+
     fn set_pages(pages: &std::sync::Arc<super::Pages>) {
         if let Ok(mut n) = super::NOW.write() {
             let n = n.get_or_insert_with(super::Now::default);
@@ -930,7 +949,7 @@ pub mod mac {
 
     /// A closed view's count (another view may get its address in memory).
     pub fn listen() {
-        wry::set_page_hooks(wry::PageHooks { navigating: |v, url, main| navigating(v, url, main), opened: |v| opened(v), blocked: |v, url| blocked(v, url) });
+        wry::set_page_hooks(wry::PageHooks { navigating: |v, url, main| navigating(v, url, main), opened: |v| opened(v), resubmitting: crate::platform::resubmitting, blocked: |v, url| blocked(v, url) });
     }
 }
 

@@ -491,15 +491,15 @@ html.anim-start-logo #empty svg circle { transform-box: fill-box; transform-orig
 <body class="left">
 <div id="sidebar">
   <div class="drag" id="drag">
-    <div class="navbtn" id="back" title="Back">‹</div>
-    <div class="navbtn" id="fwd" title="Forward">›</div>
+    <div class="navbtn" id="back" title="Back" role="button" aria-label="Back">‹</div>
+    <div class="navbtn" id="fwd" title="Forward" role="button" aria-label="Forward">›</div>
     <div class="navbtn" id="exts" title="Extensions" role="button" aria-label="Extensions"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 2.5a1.5 1.5 0 0 1 3 0V4h3v3h-1.5a1.5 1.5 0 0 0 0 3H12.5v3.5h-9V10H5a1.5 1.5 0 0 0 0-3H3.5V4h3z"/></svg></div>
-    <div class="navbtn" id="reload" title="Reload">↻</div>
+    <div class="navbtn" id="reload" title="Reload" role="button" aria-label="Reload">↻</div>
   </div>
   <div id="url"></div>
   <div id="favorites" class="grid"></div>
   <div id="widgets"></div>
-  <div id="lists"><div id="pins"></div><div id="chat-tools" hidden></div><div id="scroll"></div></div>
+  <div id="lists" role="navigation" aria-label="Tabs"><div id="pins"></div><div id="chat-tools" hidden></div><div id="scroll"></div></div>
   <div id="nowplaying"></div>
   <div id="programs"></div>
   <div id="needs" role="button"></div>
@@ -510,7 +510,7 @@ html.anim-start-logo #empty svg circle { transform-box: fill-box; transform-orig
 <div id="empty"></div>
 <div id="menu"></div>
 <div id="pinfly"></div>
-<div id="toast"></div>
+<div id="toast" role="status"></div>
 <script>
 const $ = (s) => document.querySelector(s);
 const send = (o) => window.ipc.postMessage(JSON.stringify(o));
@@ -520,6 +520,12 @@ const anim = (k) => !!(window.__valerieUi && __valerieUi.anim && __valerieUi.ani
 const EASE = "cubic-bezier(.2,.8,.2,1)";
 let S = null, prevSpace = null, prevTheme = null, pendingDir = 0, suppressClick = false;
 
+// What a screen reader says for a row or button made of plain boxes. A row is a link, so the buttons inside it are read too.
+function says(n, role, label, more) {
+  n.setAttribute("role", role); n.setAttribute("aria-label", label);
+  for (const k in more || {}) if (more[k] != null) n.setAttribute("aria-" + k, more[k]);
+  return n;
+}
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function host(u) { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u || ""; } }
 // Each tab's icon element is kept and moved into the new sidebar on every render, so it never reloads or flickers.
@@ -549,6 +555,11 @@ function middleClick(t) {
   if (a == null) return;
   cmd({ ...(typeof a === "string" ? { cmd: a } : a), tab: t.id });
 }
+// mouse.sidebar_back_button and sidebar_forward_button: the mouse's side buttons over the sidebar.
+document.addEventListener("mouseup", (e) => {
+  const a = S && S.mouse && (e.button === 3 ? S.mouse.sidebar_back_button : e.button === 4 ? S.mouse.sidebar_forward_button : null);
+  if (a) { e.preventDefault(); cmd(typeof a === "string" ? { cmd: a } : a); }
+});
 const isActive = (t) => t.id === S.active || (S.split.includes(t.id) && S.split.includes(S.active));
 const click = (fn) => (e) => { if (!suppressClick) fn(e); };
 // Clicking a tab shows it; with sidebar.alt_click_to_split, Option-click (Alt) shows it in split view beside the tab you're on.
@@ -949,13 +960,14 @@ document.addEventListener("copy", (e) => { if (!e.defaultPrevented) copyPicked(e
 function tile(t, list, index) {
   const f = el("div", "tile" + (isActive(t) ? " active" : "") + (t.loaded ? "" : " unloaded") + (t.loading ? " loading" : ""));
   f.append(icon(t)); f.title = t.title || t.url;
+  says(f, "link", tabTitle(t), { current: isActive(t) ? "page" : null });
   markAgent(f, t);
   if (t.playing) f.append(audio(t));
   // A loaded pinned or favorite tile: − in its corner closes the page and keeps the tile.
   if (t.loaded && S.sidebar.minus_for_saved_tabs !== false) {
     const x = el("div", "x minus", "−"); x.title = "Close (keeps it in the sidebar)";
     x.onclick = (e) => { e.stopPropagation(); closeHere([t.id]); };
-    f.append(x);
+    f.append(says(x, "button", x.title + ": " + tabTitle(t)));
   }
   f.onclick = click((e) => { if (!pickClick(e, "t" + t.id)) clickTab(e, t); });
   f.onauxclick = (e) => { if (e.button === 1) middleClick(t); };
@@ -1035,8 +1047,9 @@ function tabRow(t, list, index) {
     if (t.pinned) minusAt.set(t.id, performance.now());
     closeHere([t.id]);
   };
-  if (remove || !(minus && !t.loaded)) r.append(x);
+  if (remove || !(minus && !t.loaded)) r.append(says(x, "button", x.title + ": " + tabTitle(t)));
   r.title = t.url;
+  says(r, "link", tabTitle(t), { current: isActive(t) ? "page" : null });
   markAgent(r, t);
   r.onclick = click((e) => { if (!pickClick(e, "t" + t.id)) clickTab(e, t); });
   r.onauxclick = (e) => { if (e.button === 1) middleClick(t); };
@@ -1215,9 +1228,10 @@ function folderEl(n, section = "pinned", list = section, index = 0, around = { s
     const x = el("div", "x minus", "−"); x.title = "Close its open tabs (keeps them in the folder)";
     x.onclick = (e) => { e.stopPropagation(); closeHere(open.map((t) => t.id)); };
     x.onmousedown = (e) => e.stopPropagation();
-    r.append(x);
+    r.append(says(x, "button", x.title + ": " + n.name));
   }
   r.title = n.name;
+  says(r, "link", "Folder: " + n.name, { expanded: !!n.open });
   r.onclick = click((e) => { if (!pickClick(e, "f" + n.id)) cmd({ cmd: "toggle_folder", folder: n.id }); });
   r.oncontextmenu = (e) => { e.preventDefault(); if (!pickMenu(e, "f" + n.id)) folderMenu(e, n); };
   pickable(r, "f" + n.id);
@@ -2003,12 +2017,13 @@ function render(state) {
   }
   const sps = el("div", "sps"); bottom.append(sps);
   if (O.space_switcher && S.chats && S.chats.enabled) {
-    const d = el("div", "sp chats-sp" + (chatsOpen ? " active" : ""), "✦"); d.title = "Chats";
+    const d = el("div", "sp chats-sp" + (chatsOpen ? " active" : ""), "✦"); d.title = "Chats"; says(d, "button", "Chats");
     d.onclick = () => cmd({ cmd: "open_chats" });
     sps.append(d);
   }
   if (O.space_switcher) S.spaces.forEach((s, i) => {
     const d = el("div", "sp" + (i === S.active_space && !chatsOpen ? " active" : ""), s.icon || s.name[0]);
+    says(d, "button", "Space: " + s.name, { current: i === S.active_space && !chatsOpen ? "true" : null });
     d.title = s.name; d.onclick = click(() => cmd({ cmd: "switch_space", index: i }));
     d.oncontextmenu = (e) => { e.preventDefault(); send({ t: "space_menu", space: i, x: e.clientX, y: e.clientY }); };
     zone(d, { kind: "into", payload: { space: s.name } });
@@ -2017,7 +2032,7 @@ function render(state) {
   });
   keepSpaceDrag(sps);
   if (O.space_switcher) {
-    const add = el("div", "sp", "+"); add.title = "New Space";
+    const add = says(el("div", "sp", "+"), "button", "New Space"); add.title = "New Space";
     add.onclick = () => prompt_("New space name", "", { cmd: "new_space" }, "name");
     sps.append(add);
   }

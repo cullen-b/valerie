@@ -404,6 +404,130 @@ mod mac {
         Ok(())
     }
 
+    thread_local! {
+        /// Pages that came back with an earlier page's history: they never send that history's forms again.
+        static BROUGHT_BACK: std::cell::RefCell<std::collections::HashSet<usize>> = std::cell::RefCell::default();
+    }
+
+    /// The page's back list, scroll positions and typed text, as WebKit writes them down. None: it has been nowhere.
+    pub fn page_history(wv: &WebView) -> Option<Vec<u8>> {
+        use objc2::{class, sel};
+        let v = ptr(wv);
+        unsafe {
+            let can: bool = msg_send![v, respondsToSelector: sel!(interactionState)];
+            let list: *mut AnyObject = msg_send![v, backForwardList];
+            let here: *mut AnyObject = msg_send![list, currentItem];
+            if !can || here.is_null() {
+                return None;
+            }
+            let state: *mut AnyObject = msg_send![v, interactionState];
+            let is_data: bool = !state.is_null() && msg_send![state, isKindOfClass: class!(NSData)];
+            is_data.then(|| (*state.cast::<objc2_foundation::NSData>()).to_vec())
+        }
+    }
+
+    /// Opens a page where `page_history` left it. False: WebKit couldn't read it, and nothing loads.
+    pub fn restore_page_history(wv: &WebView, history: &[u8]) -> bool {
+        use objc2::sel;
+        let v = ptr(wv);
+        unsafe {
+            let can: bool = msg_send![v, respondsToSelector: sel!(setInteractionState:)];
+            if !can {
+                return false;
+            }
+            BROUGHT_BACK.with_borrow_mut(|b| b.insert(v as usize));
+            let _: () = msg_send![v, setInteractionState: &*objc2_foundation::NSData::with_bytes(history)];
+            let list: *mut AnyObject = msg_send![v, backForwardList];
+            let here: *mut AnyObject = msg_send![list, currentItem];
+            !here.is_null()
+        }
+    }
+
+    pub fn forget_page_history(wv: &WebView) {
+        let v = ptr(wv) as usize;
+        BROUGHT_BACK.with_borrow_mut(|b| b.remove(&v));
+        CLOSING.with_borrow_mut(|c| c.remove(&v));
+        LEAVES_FREELY.with_borrow_mut(|l| l.remove(&v));
+    }
+
+    thread_local! {
+        /// Pages being asked whether they may close, and what to do once they may.
+        static CLOSING: std::cell::RefCell<std::collections::HashMap<usize, (u64, Box<dyn FnOnce(bool)>)>> = std::cell::RefCell::default();
+        /// Pages that an agent just sent elsewhere: nobody is there to answer for them.
+        static LEAVES_FREELY: std::cell::RefCell<std::collections::HashMap<usize, std::time::Instant>> = std::cell::RefCell::default();
+    }
+
+    /// The number of the last question to a page whether it may close.
+    static CLOSINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    /// What to do once this page may close, if it's still waited for (and, with a number, if it's that question).
+    fn closing(page: usize, number: Option<u64>) -> Option<Box<dyn FnOnce(bool)>> {
+        CLOSING.with_borrow_mut(|c| c.get(&page).is_some_and(|(n, _)| number.is_none_or(|m| m == *n)).then(|| c.remove(&page)).flatten().map(|(_, f)| f))
+    }
+
+    /// WebKit gives a page 50 ms to object, too few on a busy Mac. So once it's over, the page gets something else to do,
+    /// which it only gets to after its objection. One that hangs closes after a second.
+    fn close_when_heard(page: *mut AnyObject) {
+        let id = page as usize;
+        let Some(number) = CLOSING.with_borrow(|c| c.get(&id).map(|(n, _)| *n)) else { return };
+        let go = move || {
+            if let Some(close) = closing(id, Some(number)) {
+                close(true);
+            }
+        };
+        let heard = block2::RcBlock::new(move |_: *mut AnyObject, _: *mut AnyObject| go());
+        unsafe {
+            let _: () = msg_send![page, evaluateJavaScript: &*objc2_foundation::NSString::from_str("1"), completionHandler: &*heard];
+        }
+        in_a_second(go);
+    }
+
+    /// True: the page may close now. False: it's being asked, and `then` hears true if it may, or false if it's a page out
+    /// of sight that has a question to ask. Asking again before it has answered closes it.
+    pub fn may_close(wv: &WebView, then: impl FnOnce(bool) + 'static) -> bool {
+        use objc2::sel;
+        let v = ptr(wv);
+        let again = closing(v as usize, None).is_some();
+        unsafe {
+            let can: bool = msg_send![v, respondsToSelector: sel!(_tryClose)];
+            if again || !can {
+                return true;
+            }
+            let number = CLOSINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            CLOSING.with_borrow_mut(|c| c.insert(v as usize, (number, Box::new(then))));
+            let now: bool = msg_send![v, _tryClose];
+            if now {
+                CLOSING.with_borrow_mut(|c| c.remove(&(v as usize)));
+            }
+            now
+        }
+    }
+
+    /// An agent sends this page elsewhere, so it isn't asked about what it hasn't saved.
+    pub fn leave_freely(wv: &WebView) {
+        LEAVES_FREELY.with_borrow_mut(|l| l.insert(ptr(wv) as usize, std::time::Instant::now()));
+    }
+
+    /// Whether to stop a page from sending a form again: an order or a payment must not go out twice because a tab woke
+    /// up. The page itself is asked for afresh instead.
+    pub fn resubmitting(v: &AnyObject, url: &str, main: bool) -> bool {
+        use objc2::{class, sel};
+        use objc2_foundation::NSString;
+        if !BROUGHT_BACK.with_borrow(|b| b.contains(&(v as *const AnyObject as usize))) {
+            return false;
+        }
+        if main {
+            unsafe {
+                let u: *mut AnyObject = msg_send![class!(NSURL), URLWithString: &*NSString::from_str(url)];
+                if !u.is_null() {
+                    let request: *mut AnyObject = msg_send![class!(NSURLRequest), requestWithURL: u];
+                    let _: () = msg_send![v, performSelector: sel!(loadRequest:), withObject: request, afterDelay: 0.0f64];
+                }
+            }
+        }
+        true
+    }
+
     /// Mute a page whatever it plays with (frames and Web Audio too), also after it goes somewhere else. False: WebKit can't.
     pub fn mute(wv: &WebView, on: bool) -> bool {
         use objc2::sel;
@@ -587,7 +711,7 @@ mod mac {
 
     fn hex_rgb(hex: &str) -> Option<(f64, f64, f64)> {
         let h = hex.trim().trim_start_matches('#');
-        if h.len() == 6 {
+        if h.len() == 6 && h.is_ascii() {
             let r = u8::from_str_radix(&h[0..2], 16).ok()? as f64 / 255.0;
             let g = u8::from_str_radix(&h[2..4], 16).ok()? as f64 / 255.0;
             let b = u8::from_str_radix(&h[4..6], 16).ok()? as f64 / 255.0;
@@ -975,14 +1099,14 @@ mod mac {
                     return done.call(());
                 }
                 let done = done.copy();
-                sheet(wv, msg, frame, &["OK"], None, move |_, _| done.call(()));
+                page_dialog(wv, msg, frame, &["OK"], None, move |_, _| done.call(()));
             }
             unsafe extern "C-unwind" fn confirm(_: *mut AnyObject, _: Sel, wv: *mut AnyObject, msg: *mut objc2_foundation::NSString, frame: *mut AnyObject, done: &DoneBool) {
                 if out_of_sight(wv, msg) {
                     return done.call((Bool::new(false),));
                 }
                 let done = done.copy();
-                sheet(wv, msg, frame, &["OK", "Cancel"], None, move |r, _| done.call((Bool::new(r == 1000),)));
+                page_dialog(wv, msg, frame, &["OK", "Cancel"], None, move |r, _| done.call((Bool::new(r == 1000),)));
             }
             unsafe extern "C-unwind" fn prompt(
                 _: *mut AnyObject,
@@ -998,7 +1122,7 @@ mod mac {
                 }
                 let d = if default.is_null() { String::new() } else { (*default).to_string() };
                 let done = done.copy();
-                sheet(wv, msg, frame, &["OK", "Cancel"], Some(&d), move |r, text| match text.filter(|_| r == 1000) {
+                page_dialog(wv, msg, frame, &["OK", "Cancel"], Some(&d), move |r, text| match text.filter(|_| r == 1000) {
                     Some(t) => done.call((objc2::rc::Retained::autorelease_ptr(objc2_foundation::NSString::from_str(&t)),)),
                     None => done.call((std::ptr::null_mut(),)),
                 });
@@ -1013,7 +1137,33 @@ mod mac {
                 std::mem::transmute::<*const (), Imp>(prompt as *const ()),
                 c"v@:@@@@@?",
             );
+            unsafe extern "C-unwind" fn before_unload(_: *mut AnyObject, _: Sel, wv: *mut AnyObject, _msg: *mut objc2_foundation::NSString, frame: *mut AnyObject, done: &DoneBool) {
+                let id = wv as usize;
+                let hidden: bool = msg_send![wv, isHiddenOrHasHiddenAncestor];
+                let freely = LEAVES_FREELY.with_borrow_mut(|l| l.remove(&id)).is_some_and(|t| t.elapsed().as_secs() < 3);
+                if let Some(close) = (hidden && !freely).then(|| closing(id, None)).flatten() {
+                    done.call((Bool::new(false),));
+                    return close(false);
+                }
+                if hidden || freely || !super::ASK_BEFORE_LEAVING.load(std::sync::atomic::Ordering::Relaxed) {
+                    return done.call((Bool::new(true),));
+                }
+                let done = done.copy();
+                let close = closing(id, None);
+                let text = objc2_foundation::NSString::from_str("What you changed on it may not be saved.");
+                sheet_titled(wv, objc2::rc::Retained::as_ptr(&text).cast_mut(), frame, Some("Leave this page?"), &["Leave", "Stay"], None, move |r, _| {
+                    let leaves = r == 1000;
+                    done.call((Bool::new(leaves),));
+                    if let Some(close) = close.filter(|_| leaves) {
+                        close(true);
+                    }
+                });
+            }
+            add(sel!(_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:), std::mem::transmute::<*const (), Imp>(before_unload as *const ()), c"v@:@@@@?");
             unsafe extern "C-unwind" fn did_close(_: *mut AnyObject, _: Sel, wv: *mut AnyObject) {
+                if CLOSING.with_borrow(|c| c.contains_key(&(wv as usize))) {
+                    return close_when_heard(wv);
+                }
                 let window: *mut AnyObject = msg_send![wv, window];
                 if window.is_null() {
                     return;
@@ -1774,6 +1924,88 @@ mod mac {
 
     /// Nobody can answer a dialog from a tab they can't see (an agent's hidden tab, a page being read, a background
     /// tab), and the page freezes until someone does: it gets "Cancel".
+    /// A page's dialogs in a row (pages.stop_repeated_dialogs).
+    #[derive(Clone, Copy)]
+    struct Asking {
+        last: std::time::Instant,
+        count: u32,
+        /// You had enough of them.
+        silent: bool,
+    }
+
+    thread_local! {
+        static ASKING: std::cell::RefCell<std::collections::HashMap<usize, Asking>> = std::cell::RefCell::default();
+    }
+
+    /// Notes another dialog of a page: (whether to offer the way out, whether you already took it).
+    pub(super) fn asks_again(page: usize) -> (bool, bool) {
+        if !super::STOP_REPEATED_DIALOGS.load(std::sync::atomic::Ordering::Relaxed) {
+            return (false, false);
+        }
+        ASKING.with_borrow_mut(|all| {
+            all.retain(|_, a| a.last.elapsed().as_secs() < 10);
+            let a = all.entry(page).and_modify(|a| a.count += 1).or_insert(Asking { last: std::time::Instant::now(), count: 1, silent: false });
+            a.last = std::time::Instant::now();
+            (a.count > 2, a.silent)
+        })
+    }
+
+    pub(super) fn silence_dialogs(page: usize) {
+        ASKING.with_borrow_mut(|all| {
+            if let Some(a) = all.get_mut(&page) {
+                a.silent = true;
+            }
+        });
+    }
+
+    /// Runs `f` on the main thread in a second. A page that asks in a loop waits that long for each answer, so it can't
+    /// keep Valerie busy.
+    fn in_a_second(f: impl FnOnce() + 'static) {
+        extern "C" {
+            static _dispatch_main_q: std::ffi::c_void;
+            fn dispatch_time(when: u64, delta: i64) -> u64;
+            fn dispatch_after_f(when: u64, queue: *const std::ffi::c_void, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
+        }
+        extern "C" fn run(ctx: *mut std::ffi::c_void) {
+            let f = unsafe { Box::from_raw(ctx as *mut Box<dyn FnOnce()>) };
+            f();
+        }
+        let f: Box<Box<dyn FnOnce()>> = Box::new(Box::new(f));
+        unsafe { dispatch_after_f(dispatch_time(0, 1_000_000_000), &raw const _dispatch_main_q, Box::into_raw(f) as *mut std::ffi::c_void, run) }
+    }
+
+    /// A page's own dialog. From the third in a row on it has a button that ends them until the page has been quiet for
+    /// ten seconds; the rest get the last of `buttons` (Cancel, or an alert's OK).
+    unsafe fn page_dialog(
+        webview: *mut AnyObject,
+        msg: *mut objc2_foundation::NSString,
+        frame: *mut AnyObject,
+        buttons: &[&str],
+        input: Option<&str>,
+        reply: impl FnOnce(isize, Option<String>) + 'static,
+    ) {
+        let page = webview as usize;
+        let (offer, silent) = asks_again(page);
+        let no = 999 + buttons.len() as isize;
+        if silent {
+            return in_a_second(move || reply(no, None));
+        }
+        let mut all = buttons.to_vec();
+        if offer {
+            all.push("Stop These Messages");
+        }
+        sheet(webview, msg, frame, &all, input, move |r, text| {
+            if r > no {
+                crate::log::line("page", "you stopped a page's messages");
+                silence_dialogs(page);
+                return reply(no, None);
+            }
+            // The time you took to read it doesn't count as quiet.
+            ASKING.with_borrow_mut(|all| if let Some(a) = all.get_mut(&page) { a.last = std::time::Instant::now() });
+            reply(r, text)
+        });
+    }
+
     unsafe fn out_of_sight(webview: *mut AnyObject, msg: *mut objc2_foundation::NSString) -> bool {
         let hidden: bool = msg_send![webview, isHiddenOrHasHiddenAncestor];
         if hidden {
@@ -1814,8 +2046,11 @@ mod mac {
         })();
         // A test copy that nobody sees (scripts/test-copy.sh) doesn't put a question on the screen of whoever uses this Mac.
         if super::test_windows().as_deref() == Some("unseen") {
-            crate::log::line("page", format!("a question in an unseen test copy got “{}”: {}", buttons.last().unwrap_or(&""), heading.unwrap_or("a page's dialog")));
-            return reply(999 + buttons.len().max(1) as isize, None);
+            // VALERIE_TEST_YES: the question a test says yes to.
+            let yes = heading.is_some_and(|h| std::env::var("VALERIE_TEST_YES").is_ok_and(|y| !y.is_empty() && h.starts_with(&y)));
+            let answer = if yes { 0 } else { buttons.len().max(1) - 1 };
+            crate::log::line("page", format!("a question in an unseen test copy got “{}”: {}", buttons.get(answer).unwrap_or(&""), heading.unwrap_or("a page's dialog")));
+            return reply(1000 + answer as isize, None);
         }
         let alert: *mut AnyObject = msg_send![class!(NSAlert), new];
         let title = heading.map(str::to_string).unwrap_or_else(|| host.map_or("This page says".to_string(), |h| format!("{} says", h.trim_start_matches("www."))));
@@ -2720,6 +2955,61 @@ mod mac {
     }
 
     /// Remove every site's cache (and with `cookies`, cookies and storage too) from this webview's profile.
+    /// Clear what sites kept in every profile there ever was, and delete the stores of those not in `profiles`.
+    pub fn clear_all_profiles(profiles: Vec<[u8; 16]>, done: impl FnOnce() + 'static) {
+        use objc2::class;
+        /// Counts the stores being cleared; the last one done says so.
+        type Left = std::rc::Rc<(std::cell::Cell<usize>, std::cell::RefCell<Option<Box<dyn FnOnce()>>>)>;
+        fn one_less(left: &Left) {
+            left.0.set(left.0.get() - 1);
+            if left.0.get() == 0 {
+                if let Some(done) = left.1.borrow_mut().take() {
+                    done();
+                }
+            }
+        }
+        unsafe fn clear(id: &AnyObject, left: Left) {
+            let store: *mut AnyObject = msg_send![class!(WKWebsiteDataStore), dataStoreForIdentifier: id];
+            let Some(store) = objc2::rc::Retained::retain(store) else { return one_less(&left) };
+            let types: *mut AnyObject = msg_send![class!(WKWebsiteDataStore), allWebsiteDataTypes];
+            let since: *mut AnyObject = msg_send![class!(NSDate), distantPast];
+            let keep = store.clone();
+            let finished = block2::RcBlock::new(move || {
+                let _ = &keep;
+                one_less(&left);
+            });
+            let _: () = msg_send![&*store, removeDataOfTypes: types, modifiedSince: since, completionHandler: &*finished];
+        }
+        let done: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(Some(Box::new(done)));
+        let found = block2::RcBlock::new(move |ids: *mut AnyObject| unsafe {
+            let n: usize = if ids.is_null() { 0 } else { msg_send![ids, count] };
+            // One more than there are, so it isn't over before they have all begun.
+            let left: Left = std::rc::Rc::new((std::cell::Cell::new(n + 1), std::cell::RefCell::new(done.borrow_mut().take())));
+            for i in 0..n {
+                let id: *mut AnyObject = msg_send![ids, objectAtIndex: i];
+                let Some(id) = objc2::rc::Retained::retain(id) else {
+                    one_less(&left);
+                    continue;
+                };
+                let mut bytes = [0u8; 16];
+                let _: () = msg_send![&*id, getUUIDBytes: bytes.as_mut_ptr()];
+                if profiles.contains(&bytes) {
+                    clear(&id, left.clone());
+                    continue;
+                }
+                let (left, kept) = (left.clone(), id.clone());
+                let removed = block2::RcBlock::new(move |error: *mut AnyObject| {
+                    // Still in use by a page: emptied then.
+                    if error.is_null() { one_less(&left) } else { clear(&kept, left.clone()) }
+                });
+                let _: () = msg_send![class!(WKWebsiteDataStore), removeDataStoreForIdentifier: &*id, completionHandler: &*removed];
+            }
+            crate::log::line("page", format!("clearing {n} profiles' site data"));
+            one_less(&left);
+        });
+        let _: () = unsafe { msg_send![class!(WKWebsiteDataStore), fetchAllDataStoreIdentifiers: &*found] };
+    }
+
     pub fn clear_browsing_data(wv: &WebView, cookies: bool, done: impl FnOnce(bool) + 'static) {
         use objc2::class;
         use objc2_foundation::NSString;
@@ -4328,6 +4618,9 @@ pub fn stop_loading(wv: &WebView) {
 
 /// Clear every site's cache from the webview's profile, and with `cookies` its cookies and storage as well (signs
 /// you out everywhere). `done` gets whether it worked.
+#[cfg(target_os = "macos")]
+pub use mac::clear_all_profiles;
+
 pub fn clear_browsing_data(wv: &WebView, cookies: bool, done: impl FnOnce(bool) + Send + 'static) {
     #[cfg(target_os = "macos")]
     mac::clear_browsing_data(wv, cookies, done);
@@ -4526,7 +4819,29 @@ pub fn local_timestamp() -> String {
 
 /// Make `alert()`, `confirm()` and `prompt()` in web pages show real dialogs (pass any webview Valerie made).
 #[cfg(target_os = "macos")]
-pub use mac::{give_keys, hold_keys, mute, note_popup, page_sheet, passkey_panel, popup, popup_at, popup_window, PasskeyPanel};
+pub use mac::{forget_page_history, give_keys, hold_keys, leave_freely, may_close, mute, note_popup, page_history, page_sheet, passkey_panel, popup, popup_at, popup_window, restore_page_history, resubmitting, PasskeyPanel};
+#[cfg(not(target_os = "macos"))]
+pub fn page_history(_wv: &wry::WebView) -> Option<Vec<u8>> {
+    None
+}
+#[cfg(not(target_os = "macos"))]
+pub fn restore_page_history(_wv: &wry::WebView, _history: &[u8]) -> bool {
+    false
+}
+#[cfg(target_os = "macos")]
+pub use mac::PageView;
+#[cfg(not(target_os = "macos"))]
+pub fn forget_page_history(_wv: &wry::WebView) {}
+#[cfg(not(target_os = "macos"))]
+pub fn may_close(_wv: &wry::WebView, _then: impl FnOnce(bool) + 'static) -> bool {
+    true
+}
+#[cfg(not(target_os = "macos"))]
+pub fn leave_freely(_wv: &wry::WebView) {}
+/// pages.stop_repeated_dialogs
+pub static STOP_REPEATED_DIALOGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// pages.ask_before_leaving
+pub static ASK_BEFORE_LEAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 #[cfg(not(target_os = "macos"))]
 pub fn mute(_wv: &wry::WebView, _on: bool) -> bool {
     false
@@ -4535,6 +4850,22 @@ pub fn mute(_wv: &wry::WebView, _on: bool) -> bool {
 pub fn hold_keys() {}
 #[cfg(not(target_os = "macos"))]
 pub fn give_keys(_drop_them: bool) {}
+
+/// Show the windows of another running copy of Valerie.
+pub fn bring_forward(pid: u32) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc2::{class, msg_send, runtime::AnyObject};
+        let app: *mut AnyObject = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid as i32];
+        if !app.is_null() && test_windows().is_none() {
+            // NSApplicationActivateAllWindows
+            let _: bool = msg_send![app, activateWithOptions: 1usize];
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = pid;
+}
+
 #[cfg(not(target_os = "macos"))]
 pub struct PasskeyPanel;
 

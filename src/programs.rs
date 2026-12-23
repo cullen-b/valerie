@@ -107,20 +107,31 @@ fn save(s: &Store) {
 
 /// Whether Valerie was in use here before it asked about programs: it kept a session and gave out its token, and has
 /// never written its list of programs.
-fn was_in_use(list_exists: bool, session_exists: bool, token_exists: bool) -> bool {
-    !list_exists && session_exists && token_exists
+fn was_in_use(asked_before: bool, session_exists: bool, token_exists: bool) -> bool {
+    !asked_before && session_exists && token_exists
 }
 
 /// At launch, before anything answers agents and before this run saves its session.
 pub fn start() {
     let data = crate::config::data_dir();
     let there = |f: &str| data.join(f).exists();
-    if there("programs.json") {
+    // Without this, a list that got lost would look like a Valerie from before there was one, and let everybody in.
+    const ASKS: &str = "asks-about-programs";
+    let (listed, asks) = (there("programs.json"), there(ASKS));
+    let _ = std::fs::create_dir_all(&data);
+    if !asks {
+        if let Err(e) = std::fs::write(data.join(ASKS), "Valerie asks about programs here, also if programs.json is gone.\n") {
+            crate::log::line("programs", format!("couldn't write {ASKS}: {e}"));
+        }
+    }
+    if listed {
         return;
     }
-    let existing = was_in_use(false, there("state.json"), there("mcp-token"));
+    let existing = was_in_use(asks, there("state.json"), there("mcp-token"));
+    if asks {
+        crate::log::line("programs", "the list of programs was gone, so each one is asked about again");
+    }
     let new = Store { existing, ..Store::default() };
-    let _ = std::fs::create_dir_all(&data);
     save(&new);
     *STORE.lock().unwrap_or_else(|e| e.into_inner()) = Some(new);
     if existing {
@@ -297,6 +308,11 @@ pub fn allow_again(name: Option<&str>) {
         }
     }
     crate::log::line("programs", format!("you let {} carry on", name.unwrap_or("agents")));
+}
+
+/// Whether the user stopped this program, or all of them.
+pub fn stopped(name: &str) -> bool {
+    store().as_ref().is_some_and(|s| s.paused || s.programs.get(name).is_some_and(|e| e.stopped))
 }
 
 pub fn paused() -> bool {

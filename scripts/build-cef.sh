@@ -29,9 +29,11 @@ case "${1:-}" in
       cp "$FROM/chromium/version.json" "$RECIPE/chromium/"
       cp -R "$FROM/chromium/patches" "$RECIPE/chromium/"
     fi
-    nohup bash "$RECIPE/scripts/build-cef.sh" run >>"$LOG" 2>&1 </dev/null &
-    echo $! > "$PIDFILE"
-    echo "started, pid $!, log $LOG"
+    # A session of its own: a remote shell that ends takes everything in its session along.
+    PIDFILE="$PIDFILE" /usr/bin/perl -MPOSIX -e 'fork and exit; POSIX::setsid(); $SIG{HUP} = "IGNORE"; open(F, ">", $ENV{PIDFILE}); print F $$; close F; exec @ARGV' \
+      /bin/bash "$RECIPE/scripts/build-cef.sh" run >>"$LOG" 2>&1 </dev/null
+    sleep 1
+    echo "started, pid $(cat "$PIDFILE"), log $LOG"
     exit 0 ;;
   status)
     running && echo "running, pid $(cat "$PIDFILE")" || echo "not running"
@@ -97,7 +99,7 @@ again() {
   done
   say "gave up: $*"; return 1
 }
-copy_of() { [ -d "$2/.git" ] || { rm -rf "$2.part" && git clone -q "$1" "$2.part" && mv "$2.part" "$2"; }; }
+copy_of() { git -C "$2" rev-parse -q --verify HEAD >/dev/null 2>&1 || { rm -rf "$2" "$2.part" && git clone -q "$1" "$2.part" && mv "$2.part" "$2"; }; }
 
 # ---- Tools, at the versions that this CEF names ----
 if ! finished tools; then

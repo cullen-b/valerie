@@ -88,6 +88,8 @@ ui:
   custom_css: true         # use those files. true | false
 window:
   remember: true           # reopen at the size and place you left it
+  page_title: true         # windows are named after their page in the Window menu, window switchers and screen readers; private
+                           # ones never are (true | false = always "Valerie")
   width: 0                 # size of the window the first time it opens, pixels; 0 = fill most of the screen
   height: 0
   screen_fraction: 0.92    # with width/height at 0: how much of the screen the window covers (0.5 – 1)
@@ -372,6 +374,9 @@ tabs:
                            # until you close the window (true | false)
   keep_unfinished: true    # tabs with text you typed and haven't sent, sound playing, or the camera or microphone on are
                            # never closed, archived or freed by themselves (true | false)
+  keep_back_history: true  # a tab that slept, was closed and reopened, or waited for Valerie to start again still goes back,
+                           # at the same place on the page and with the text you typed; kept in Valerie's data folder on this
+                           # computer only (true | false)
   new_tab_position: bottom # where new tabs (and reopened ones) appear in the list. one of: top | bottom
   autoplay_in_background: false   # let tabs opened in the background start playing video/audio before you look at them
   play_when_shown: true           # a video a background tab held back starts playing when you open that tab, even if the site gave up on it (true | false)
@@ -403,7 +408,10 @@ peek:
 history:
   max_pages: 5000          # pages kept in history (the command bar searches them)
   max_archived_tabs: 1000  # auto-archived tabs kept (searchable in the command bar)
-  max_closed_tabs: 50      # closed tabs ⌘⇧T can bring back
+  max_closed_tabs: 50      # closed tabs ⌘⇧T can bring back; many closed at once (Close Other Tabs) count as one
+  reopen_together: true    # Reopen Closed Tab brings back all the tabs that one command closed; false = one at a time (true | false)
+  hide_sign_in_codes: true # leave tokens and one-time sign-in codes out of the addresses kept in history (true | false)
+  import: true             # "Import" also brings the last pages visited in the other browser (not from Safari). true | false
   page:                    # the History page ("History" in the command bar). Your own pages/history.html in the
                            # config folder replaces it entirely
     group_by: day          # one of: day | site | none
@@ -416,6 +424,8 @@ downloads:
   keep_in_list: 100        # finished downloads listed in the command bar
   ask: false               # ask where to save each download. true | false
   open_when_done: false    # open each file when it has finished downloading. true | false
+  close_empty_tabs: true   # a tab or little window that opened only for a file closes once the file is here. true | false
+  ask_before_quit: true    # quitting while files are still downloading asks first. true | false
   rules: []                # where files go by kind or by site; the first match wins, e.g.
   #  - { match: "*.pdf", folder: "~/Documents/PDFs", open: true }
   #  - { site: github.com, folder: "~/Code/downloads" }
@@ -620,6 +630,9 @@ pages:
   dark_fallback: none      # sites with no dark look of their own, when dark_mode is on. one of: none (left as they are)
                            # | invert (flip their colours: rough on busy pages). toggle_dark_page inverts one site
   loading_bar: true        # a thin line across the top of a page while it loads
+  ask_before_leaving: true # a page that says it has unsaved work asks "Leave this page?" before you close its tab, reload it or
+                           # follow a link (true | false)
+  stop_repeated_dialogs: true # from a page's third message box in a row on, a "Stop These Messages" button (true | false)
   strict_sites: adapt      # sites whose security policy only lets their own styles in (Slack's checkout, banks) block
                            # what Valerie adds to pages: dark mode, hidden cookie banners, find highlights, site CSS.
                            # Valerie notices and keeps the site from seeing it as an error either way. one of: adapt
@@ -745,6 +758,7 @@ links:
 
 little_window:
   enabled: true            # links opened from other apps appear in a small window (like Little Arc)
+  reopen: true             # the little windows open when Valerie quits, restarts or updates come back with it. true | false
   top_bar: fade            # the bar with "Open in …". one of: fade (hidden, nothing above the page; bring the mouse to
                            # the window's top and the window's top moves up at once as the bar fades in quickly above
                            # the page) | hover (the same, but the bar slides out more slowly) | always
@@ -818,6 +832,7 @@ profiles:
 #   theme: a preset (midnight | rose | forest | ocean | grape | ember | sand | paper) or your own:
 #          { mode: dark, background: ["#1b1e2b", "#2a2140"], accent: "#ff7ab6", foreground: "#e8e6f0" }
 #   icon:  any emoji or symbol
+#   folder: the project it's for, e.g. ~/code/app (see `projects` below)
 #   settings: any settings from this file that apply while you're in this space, e.g.
 #             settings: { pages: { dark_mode: always }, vim: { enabled: false }, search_engine: "https://kagi.com/search?q=%s" }
 spaces:
@@ -841,6 +856,15 @@ spaces:
 #     youtube.com: YouTube
 # Leaving the site from that tab keeps its profile (so sign-in pages work); other sites in new tabs use the space's.
 site_profiles: {}
+
+# A space for each project: "Open Project in a Space" (or `valerie project <folder>` in a terminal) makes a space named
+# after the folder, or goes back to it, and opens what's running for it. A space listed under `spaces` can have
+# `folder: ~/code/app` too.
+projects:
+  own_localhost: true      # localhost pages in a project's space keep cookies and site data of their own, so signing in to
+                           # one project never signs you out of another on the same port. true | false
+  open: [localhost, github, t3]  # tabs it opens. any of: localhost (its local servers that are running) | github (its
+                           # branch's pull request, else its repository) | t3 (its newest T3 Code thread)
 
 # Signed in to several accounts on one site at once? Each site below opens on the account you last used there, e.g.
 # YouTube on one Google account and Gmail on another. Most sites remember your account by themselves and need no entry;
@@ -882,7 +906,9 @@ routes:
 # A key sequence is keys separated by spaces: "CmdOrCtrl+K CmdOrCtrl+S" means ⌘K, then ⌘S.
 # Shortcuts as in the browser someone used before: ⌘T new tab, ⌘D bookmark, ⌘J / ⌘Y downloads and history, ⌘N new
 # window, Ctrl+Tab next tab... Valerie's own moved to ⌥: ⌥⌘J chats, ⌥⌘K command bar, ⌥⌘S sidebar. The keybindings
-# below still win over it. `valerie effective-config` shows the result. one of: valerie | chrome | edge | firefox | safari
+# below still win over it. `valerie effective-config` shows the result. arc keeps Valerie's sidebar keys and adds Arc's
+# ⌘T, ⌘D (pin), ⇧⌘K (clear tabs) and ⌥⌘N (little window). All but valerie also leave ⌘D alone in other apps.
+# one of: valerie | arc | helium | chrome | edge | firefox | safari
 shortcuts_like: valerie
 keybindings:
   "CmdOrCtrl+D": open_command_bar
@@ -989,6 +1015,8 @@ context_menu:
 mouse:
   back_button: back        # the mouse's back button (the 4th button) on a page; on pages only commands that can't
   forward_button: forward  # touch other tabs work (back, forward, next_tab, zoom_in …)
+  sidebar_back_button: back       # the same two buttons over the sidebar. prev_space and next_space change space there
+  sidebar_forward_button: forward
   middle_click_tab: close_tab   # middle-clicking a tab in the sidebar (the command acts on that tab)
 
 # Trackpad gestures.
@@ -1180,6 +1208,7 @@ mcp:
   hidden_tabs_close_after: 30 # agents can open tabs only they see (open_tab with hidden: true); close one unused this
                            # many minutes (0 = only when the agent closes it or Valerie quits)
   hidden_tabs_max: 10      # most hidden tabs agents keep at once; opening one more closes the one unused longest
+                           # (one used in the last minute stays, up to four times as many)
   popup_windows: true      # let agents see and use the small windows sites open ("Sign in with Google"), so they can
                            # finish signing in with your accounts: true | false (only you can use them)
   ask_user: true           # let agents hand you a page for what only you can do (make an account, sign in, a CAPTCHA,
@@ -1224,6 +1253,12 @@ mcp:
   quick_actions: true      # agents go on as soon as the page has reacted to a click, typing or a key press (its requests
                            # answered, nothing moving), and look again for a moment for a control that isn't there yet.
                            # false = always wait for a third of a second without a change. true | false
+  stay_on_own_tab: true    # an agent that doesn't say which tab it means gets the one it used in the last two minutes, so it
+                           # can't click in the page you're looking at by mistake; false = always the tab in front. true | false
+  record_video: true       # let agents film a tab while they work in it (record_video, `valerie record`), to show that a
+                           # change works. Only the page is filmed, never your screen. macOS. true | false
+  video_captions: true     # put the address, each step in words and the pointer in those videos. true | false
+  video_minutes: 5         # the longest such a video can get, in minutes (1-60)
   scripts: true            # let agents run a script that calls Valerie's tools (run_script, "code mode"): many steps in
                            # one go, and only the answer goes back to them. Each step is checked as if made by hand. true | false
   tool_sets: [dev]         # tools described to outside agents besides the core ones (reading the web, using a page),
@@ -1674,6 +1709,8 @@ extensions:
                            # works. true | false
   offer_from_apps: true    # "Extensions" offers the Safari extensions that come with your installed apps (Bitwarden,
                            # 1Password, …) and `valerie extensions` lists them. true | false
+  native_apps: true        # Chrome Web Store extensions may talk to the desktop app they belong to (1Password unlocking with
+                           # the app, KeePassXC …), if that app names them. true | false
   in_command_bar: true     # type a running extension's name in the command bar to open its popup. true | false
   switches_in_command_bar: false # "Extensions" in the command bar also lists Turn On / Turn Off for each one; false keeps
                            # those in "Manage Extensions". true | false

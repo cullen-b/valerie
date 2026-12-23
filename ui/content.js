@@ -822,11 +822,18 @@ function stopHold(coast = true) {
   // Ease to a stop rather than halting dead.
   if (carry > 1) scrollBy(carry * dx, carry * dy);
 }
+// On a Russian, Greek or other keyboard a letter key means here what it does on a US one, unless you gave its own letter a job.
+function latinKey(e) {
+  const k = e.key;
+  if (k.length !== 1 || k.charCodeAt(0) < 0x250 || (cfg.vim.bindings || {})[k] != null) return k;
+  const m = /^Key([A-Z])$/.exec(e.code);
+  return !m ? k : e.shiftKey ? m[1] : m[1].toLowerCase();
+}
 let holdTimer = 0;
 const keysDown = new Set();
-addEventListener("keydown", (e) => { if (e.key.length === 1) keysDown.add(e.key.toLowerCase()); }, true);
+addEventListener("keydown", (e) => { if (e.key.length === 1) keysDown.add(latinKey(e).toLowerCase()); }, true);
 addEventListener("keyup", (e) => {
-  const k = e.key.toLowerCase();
+  const k = latinKey(e).toLowerCase();
   keysDown.delete(k);
   if (hold.key && k === hold.key) stopHold();
 }, true);
@@ -1476,7 +1483,7 @@ function copyPick(z, shift) {
   cp.stack.push(next); cp.from = null; drawCopy();
 }
 function copyKey(e) {
-  const k = e.key;
+  const k = latinKey(e);
   if (k === "Escape") return stopCopy();
   if (k === "Backspace") {
     if (cp.typed) cp.typed = cp.typed.slice(0, -1);
@@ -1928,12 +1935,12 @@ window.addEventListener("keydown", (e) => {
   if (!e.isTrusted || !cfg.vim.enabled || e.defaultPrevented && mode !== "hints" && mode !== "copy") return;
   // Typing in Valerie's own UI (find box, prompts) lives in a closed shadow root the page can't see into.
   if (mode !== "hints" && mode !== "copy" && inOurUi(e)) return;
-  if (e.isTrusted && (e.key === "i" || e.key === "Tab" || e.key === "/")) userActed = true; // deliberate moves into fields
+  if (e.isTrusted && (latinKey(e) === "i" || e.key === "Tab" || e.key === "/")) userActed = true; // deliberate moves into fields
   if (e.isTrusted && e.key === "Enter" && mode === "normal" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing
     && (deepActive() || {}).tagName === "INPUT" && editable(deepActive()) && !excluded()) kbArm(false);
   // Shortcuts with ⌘/Ctrl/Alt still work while hints show; they end hints.
   if (mode === "hints" && (e.metaKey || e.ctrlKey || e.altKey)) { if (!/^(Meta|Control|Alt|Shift)$/.test(e.key)) { stayOff(); stopHints(); } return; }
-  if (mode === "hints") { e.preventDefault(); e.stopImmediatePropagation(); return hintKey(e.key); }
+  if (mode === "hints") { e.preventDefault(); e.stopImmediatePropagation(); return hintKey(latinKey(e)); }
   if (mode === "copy" && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); return copyKey(e); }
   if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
   if (e.key === "Escape" && hintStay) { stayOff(); return; }
@@ -1946,17 +1953,17 @@ window.addEventListener("keydown", (e) => {
   }
   if (mode === "insert" || editable(deepActive()) || excluded()) return;
   if (e.key.length !== 1) return;
-  const b = cfg.vim.bindings, next = buffer + e.key;
+  const pressed = latinKey(e), b = cfg.vim.bindings, next = buffer + pressed;
   // Key repeat on a scroll key means it's being held: switch to accelerating continuous scrolling.
   const HOLDS = { scroll_down: [0, 1], scroll_up: [0, -1], scroll_left: [-1, 0], scroll_right: [1, 0] };
-  if (!buffer && HOLDS[b[e.key]]) {
-    if (!e.repeat && passAtEdge(...HOLDS[b[e.key]])) return;
+  if (!buffer && HOLDS[b[pressed]]) {
+    if (!e.repeat && passAtEdge(...HOLDS[b[pressed]])) return;
     e.preventDefault(); e.stopImmediatePropagation();
-    if (cfg.vim.hold_to_accelerate === false) return run(b[e.key]);
+    if (cfg.vim.hold_to_accelerate === false) return run(b[pressed]);
     if (e.repeat || hold.key) return; // already gliding or holding
     // A tap glides one step; still down after hold_delay_ms means it's being held, without waiting for key repeat.
-    run(b[e.key]);
-    const key = e.key.toLowerCase(), dir = HOLDS[b[e.key]];
+    run(b[pressed]);
+    const key = pressed.toLowerCase(), dir = HOLDS[b[pressed]];
     clearTimeout(holdTimer);
     holdTimer = setTimeout(() => { if (keysDown.has(key)) startHold(key, ...dir); }, cfg.vim.hold_delay_ms ?? 180);
     return;
@@ -1970,7 +1977,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   buffer = "";
-  if (b[e.key] != null && !keys.some((k) => k !== e.key && k.startsWith(e.key))) { e.preventDefault(); e.stopImmediatePropagation(); run(b[e.key]); }
+  if (b[pressed] != null && !keys.some((k) => k !== pressed && k.startsWith(pressed))) { e.preventDefault(); e.stopImmediatePropagation(); run(b[pressed]); }
 }, true);
 
 // ---------- boosts (per-site CSS from the config dir; boost JS is run natively after load) ----------

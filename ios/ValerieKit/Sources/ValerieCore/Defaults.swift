@@ -23,6 +23,8 @@ enum Defaults {
       ask_to_keep_unused_days: 90
       unload_after_minutes: 240
       unload_while_window_open: false
+      keep_unfinished: true
+      keep_back_history: true
       new_tab_position: bottom
       autoplay_in_background: false
       play_when_shown: true
@@ -68,9 +70,18 @@ enum Defaults {
     content_blocking:
       enabled: true
       lists:
-        - https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
+        - https://easylist.to/easylist/easylist.txt
+        - https://easylist.to/easylist/easyprivacy.txt
+        - https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext
+        - https://ublockorigin.github.io/uAssets/filters/filters.min.txt
+        - https://ublockorigin.github.io/uAssets/filters/badware.min.txt
+        - https://ublockorigin.github.io/uAssets/filters/privacy.min.txt
+        - https://ublockorigin.github.io/uAssets/filters/quick-fixes.min.txt
+        - https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt
+      youtube_ads: true
+      allow_fraud_checks: true
       allow: ["docs.google.com", "drive.google.com", "mail.google.com", "calendar.google.com", "meet.google.com"]
-      refresh_days: 7
+      refresh_days: 3
     sync:
       repo: ""
       device: ""

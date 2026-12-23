@@ -21,6 +21,19 @@ returns is printed. Without a file (or with -) it's read from standard input."),
     ("screenshot", "valerie screenshot [--full] [--tab N] [--width W] [file.png]
 
 Save a picture of a tab (the active one; --full for the whole page) to file.png, or a Valerie Capture <time>.png here."),
+    ("record", "valerie record <url | tab> [--script file] [--seconds N] [--width W] [--plain] [-o file.mp4]
+
+Film a page while a script uses it, to show that a change works: an .mp4 with the address, each step in words and the
+pointer. An address opens in a hidden tab, which is closed afterwards. The script is like the ones for `valerie script`,
+with the tab's number in `tab` (- reads it from standard input):
+  await tools.click({ tab, text: \"Dark mode\" });
+  await tools.record_video({ tab, action: \"caption\", text: \"The page turns dark at once\" });
+Without a script it films for --seconds (5). --plain leaves the address, words and pointer out."),
+    ("project", "valerie project [folder] [--behind]
+
+A space for a project (this folder, if you name none): named after it, with its running localhost sites and its pull
+request as tabs, and localhost cookies of its own. Run it again to go back to it and open what has started since.
+--behind makes it without leaving the space on screen."),
     ("programs", "valerie programs: which AI apps and scripts may use Valerie
 
   valerie programs                 the list, with what each may do
@@ -230,11 +243,101 @@ pub fn run(args: &[String], config: &crate::config::Config) -> Option<Result<()>
             say(&words(port, "run_script", a)?);
             Ok(())
         })(),
+        "record" => record(rest, port),
+        "project" => project_call(rest).and_then(|a| words(port, "run_command", json!({ "command": a }))).map(|t| say(t.trim_matches('"'))),
         "programs" => programs(rest, port),
         "remote" => crate::remote::cli(rest, port),
         "skills" => crate::skills::cli(rest),
         _ => return None,
     })
+}
+
+fn project_call(args: &[String]) -> Result<Value> {
+    let usage = || anyhow::anyhow!("usage: valerie project [folder] [--behind]");
+    let folders: Vec<&String> = args.iter().filter(|a| *a != "--behind").collect();
+    if folders.len() > 1 || folders.iter().any(|f| f.starts_with("--")) {
+        return Err(usage());
+    }
+    // Valerie runs elsewhere, so it needs the whole path.
+    let folder = std::path::absolute(folders.first().map_or(".", |f| f.as_str()))?;
+    Ok(json!({ "cmd": "open_project", "folder": folder, "show": folders.len() == args.len() }))
+}
+
+/// What `valerie record` was asked: (address or tab, script file, seconds, options for the start, where to save).
+#[derive(Debug, Default, PartialEq)]
+struct Record {
+    page: String,
+    script: Option<String>,
+    seconds: u64,
+    start: Value,
+    save_to: Option<String>,
+}
+
+fn record_call(args: &[String]) -> Result<Record> {
+    let usage = || anyhow::anyhow!("usage: valerie record <url | tab> [--script file] [--seconds N] [--width W] [--plain] [-o file.mp4]");
+    let mut r = Record { seconds: 5, start: json!({ "action": "start" }), ..Default::default() };
+    let mut it = args.iter();
+    while let Some(x) = it.next() {
+        let number = |v: Option<&String>| v.and_then(|v| v.parse::<u64>().ok()).ok_or_else(usage);
+        match x.as_str() {
+            "--script" => r.script = Some(it.next().ok_or_else(usage)?.clone()),
+            "--seconds" => r.seconds = number(it.next())?,
+            "--width" => r.start["width"] = json!(number(it.next())?),
+            "--plain" => r.start["captions"] = json!(false),
+            "-o" | "--output" => r.save_to = Some(it.next().ok_or_else(usage)?.clone()),
+            s if s.starts_with("--") || !r.page.is_empty() => return Err(usage()),
+            s => r.page = s.to_string(),
+        }
+    }
+    if r.page.is_empty() { Err(usage()) } else { Ok(r) }
+}
+
+fn record(args: &[String], port: u16) -> Result<()> {
+    let r = record_call(args)?;
+    let script = match r.script.as_deref() {
+        None => None,
+        Some("-") => Some(std::io::read_to_string(std::io::stdin())?),
+        Some(f) => Some(std::fs::read_to_string(f).map_err(|e| anyhow::anyhow!("{f}: {e}"))?),
+    };
+    // Valerie runs elsewhere, so a path here has to be a whole one.
+    let save_to = match &r.save_to {
+        Some(p) => std::path::absolute(p)?,
+        None => std::env::current_dir()?,
+    };
+    let (tab, opened) = match r.page.parse::<u64>() {
+        Ok(t) => (t, false),
+        Err(_) => {
+            let v: Value = serde_json::from_str(&words(port, "open_tab", json!({ "url": r.page, "hidden": true }))?)?;
+            (v["tab"].as_u64().ok_or_else(|| anyhow::anyhow!("the page didn't open"))?, true)
+        }
+    };
+    let film = || -> Result<(Result<String>, String)> {
+        let mut start = r.start.clone();
+        start["tab"] = json!(tab);
+        words(port, "record_video", start)?;
+        let did = match &script {
+            Some(s) => words(port, "run_script", json!({ "script": format!("const tab = {tab};\nreturn await (async () => {{\n{s}\n}})();"), "timeout_seconds": 600 })),
+            None => {
+                std::thread::sleep(std::time::Duration::from_secs(r.seconds));
+                Ok(String::new())
+            }
+        };
+        Ok((did, words(port, "record_video", json!({ "tab": tab, "action": "stop", "save_to": save_to }))?))
+    };
+    let filmed = film();
+    if opened {
+        let _ = words(port, "close_tab", json!({ "tab": tab }));
+    }
+    let (did, made) = filmed?;
+    let made: Value = serde_json::from_str(&made)?;
+    if let Ok(said) = &did {
+        if script.is_some() {
+            eprintln!("{said}");
+        }
+    }
+    say(made["saved"].as_str().unwrap_or_default());
+    // The video of a step that failed is worth having too.
+    did.map(|_| ())
 }
 
 fn programs(args: &[String], port: u16) -> Result<()> {

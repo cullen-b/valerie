@@ -57,6 +57,7 @@ pub struct Config {
     pub routes: Vec<Route>,
     /// Host pattern → profile that site always uses.
     pub site_profiles: BTreeMap<String, Option<String>>,
+    pub projects: ProjectsConfig,
     pub remember_account: RememberAccountConfig,
     /// Another browser's shortcuts laid over Valerie's (see `shortcuts_like_keys`).
     pub shortcuts_like: String,
@@ -392,6 +393,10 @@ pub struct ContextMenuPanels {
 pub struct MouseConfig {
     pub back_button: Option<Binding>,
     pub forward_button: Option<Binding>,
+    #[serde(default)]
+    pub sidebar_back_button: Option<Binding>,
+    #[serde(default)]
+    pub sidebar_forward_button: Option<Binding>,
     pub middle_click_tab: Option<Binding>,
 }
 
@@ -512,6 +517,8 @@ pub struct ExtensionsConfig {
     pub switches_in_command_bar: bool,
     #[serde(default = "yes")]
     pub web_inspector: bool,
+    #[serde(default = "yes")]
+    pub native_apps: bool,
     #[serde(default = "yes")]
     pub log_page_problems: bool,
     #[serde(default = "default_ext_memory_limit_mb")]
@@ -723,6 +730,8 @@ pub struct TabsConfig {
     pub unload_while_window_open: bool,
     #[serde(default = "yes")]
     pub keep_unfinished: bool,
+    #[serde(default = "yes")]
+    pub keep_back_history: bool,
     pub new_tab_position: String,
     pub autoplay_in_background: bool,
     pub play_when_shown: bool,
@@ -1045,6 +1054,8 @@ pub struct TerminalPanelConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowConfig {
     pub remember: bool,
+    #[serde(default = "yes")]
+    pub page_title: bool,
     pub width: f64,
     pub height: f64,
     pub screen_fraction: f64,
@@ -1103,6 +1114,12 @@ pub struct HistoryConfig {
     pub max_pages: usize,
     pub max_archived_tabs: usize,
     pub max_closed_tabs: usize,
+    #[serde(default = "yes")]
+    pub reopen_together: bool,
+    #[serde(default = "yes")]
+    pub hide_sign_in_codes: bool,
+    #[serde(default = "yes")]
+    pub import: bool,
     #[serde(default)]
     pub page: HistoryPage,
 }
@@ -1147,6 +1164,10 @@ pub struct DownloadsConfig {
     pub keep_in_list: usize,
     pub ask: bool,
     pub open_when_done: bool,
+    #[serde(default = "yes")]
+    pub close_empty_tabs: bool,
+    #[serde(default = "yes")]
+    pub ask_before_quit: bool,
     pub rules: Vec<DownloadRule>,
     #[serde(default)]
     pub page: DownloadsPage,
@@ -1291,6 +1312,10 @@ pub struct PagesConfig {
     pub dark_mode: String,
     pub dark_fallback: String,
     pub loading_bar: bool,
+    #[serde(default = "yes")]
+    pub ask_before_leaving: bool,
+    #[serde(default = "yes")]
+    pub stop_repeated_dialogs: bool,
     /// adapt | off: Valerie's page styles on sites whose CSP blocks them (content.js setPageStyle).
     #[serde(default = "adapt")]
     pub strict_sites: String,
@@ -1343,6 +1368,8 @@ pub struct CaptureConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LittleWindowConfig {
     pub enabled: bool,
+    #[serde(default = "yes")]
+    pub reopen: bool,
     pub top_bar: String,
     #[serde(default = "room")]
     pub full_screen_bar: String,
@@ -1388,6 +1415,9 @@ pub struct SpaceConfig {
     pub theme: Option<ThemeRef>,
     #[serde(default)]
     pub icon: Option<String>,
+    /// The project folder this space is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// Settings that apply while this space is the one you're in (same shape as config.yaml).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<Value>,
@@ -1412,6 +1442,13 @@ pub struct Theme {
 
 fn dark() -> String {
     "dark".into()
+}
+
+/// Spaces for projects (projects.rs).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectsConfig {
+    pub own_localhost: bool,
+    pub open: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1555,6 +1592,17 @@ pub struct McpConfig {
     /// Go on as soon as the page has reacted to an action, instead of after a third of a second without a change.
     #[serde(default = "yes")]
     pub quick_actions: bool,
+    /// An agent's page tools act on the tab it used last, not on the one in front of you.
+    #[serde(default = "yes")]
+    pub stay_on_own_tab: bool,
+    /// Agents may film a tab they're working in (record_video).
+    #[serde(default = "yes")]
+    pub record_video: bool,
+    /// Those videos show the address, each step in words and the pointer.
+    #[serde(default = "yes")]
+    pub video_captions: bool,
+    #[serde(default = "video_minutes")]
+    pub video_minutes: u64,
     #[serde(default = "yes")]
     pub scripts: bool,
     /// Pages can offer agents tools of their own (WebMCP, `navigator.modelContext`), which page_tools and use_page_tool reach.
@@ -1595,6 +1643,10 @@ pub struct McpConfig {
 
 fn crawl_pages_at_once() -> usize {
     8
+}
+
+fn video_minutes() -> u64 {
+    5
 }
 
 fn snapshot_max() -> usize {
@@ -2222,7 +2274,7 @@ pub fn unknown_keys(user_text: &str) -> Vec<String> {
 }
 
 /// What `shortcuts_like` takes.
-pub const SHORTCUTS_LIKE: &[&str] = &["valerie", "chrome", "edge", "firefox", "safari"];
+pub const SHORTCUTS_LIKE: &[&str] = &["valerie", "arc", "helium", "chrome", "edge", "firefox", "safari"];
 
 /// The keybindings another browser's users expect, laid over Valerie's defaults; Valerie's own move to ⌥.
 pub fn shortcuts_like_keys(browser: &str) -> Option<Value> {
@@ -2243,9 +2295,23 @@ pub fn shortcuts_like_keys(browser: &str) -> Option<Value> {
 "CmdOrCtrl+Alt+N": { cmd: new_chat, in_project: true }
 "CmdOrCtrl+Alt+O": move_to_main_window
 "#;
+    // Arc's are mostly Valerie's own already.
+    if browser == "arc" {
+        return serde_yaml::from_str(r#"
+"CmdOrCtrl+T": new_tab
+"CmdOrCtrl+N": new_window
+"CmdOrCtrl+D": toggle_pin
+"CmdOrCtrl+Shift+K": clear_today_tabs
+"CmdOrCtrl+Alt+N": new_little_window
+"CmdOrCtrl+Y": history
+"CmdOrCtrl+Alt+J": open_chats
+"CmdOrCtrl+Alt+K": open_command_bar
+"CmdOrCtrl+Alt+Shift+N": { cmd: new_chat, in_project: true }
+"#).ok();
+    }
     let own = match (browser, mac) {
         ("valerie", _) => return None,
-        ("chrome" | "edge", true) => r#"
+        ("chrome" | "helium" | "edge", true) => r#"
 "CmdOrCtrl+Y": history
 "CmdOrCtrl+Shift+J": downloads
 "CmdOrCtrl+Alt+L": downloads
@@ -2253,7 +2319,7 @@ pub fn shortcuts_like_keys(browser: &str) -> Option<Value> {
 "CmdOrCtrl+Alt+Right": next_tab
 "CmdOrCtrl+Alt+Left": prev_tab
 "#,
-        ("chrome" | "edge", false) => r#"
+        ("chrome" | "helium" | "edge", false) => r#"
 "Ctrl+H": history
 "Ctrl+J": downloads
 "Ctrl+Shift+Delete": clear_cache_and_cookies
@@ -2410,6 +2476,9 @@ impl Config {
         if let Some(keys) = user.get("shortcuts_like").and_then(|v| v.as_str()).and_then(shortcuts_like_keys) {
             let mut over = serde_yaml::Mapping::new();
             over.insert("keybindings".into(), keys);
+            // In these ⌘D bookmarks or pins, so Valerie doesn't take it from every app for the command bar.
+            let free: Value = serde_yaml::from_str("\"CmdOrCtrl+D\": null")?;
+            over.insert("global_keybindings".into(), free);
             merge(&mut base, Value::Mapping(over));
         }
         if !user.is_null() {
@@ -2556,6 +2625,11 @@ mod tests {
         assert!(d(&Config::parse("shortcuts_like: edge
 ").unwrap()).contains("ToggleFavorite"));
         assert!(super::shortcuts_like_keys("valerie").is_none());
+        assert!(d(&Config::parse("shortcuts_like: arc\n").unwrap()).contains("TogglePin"));
+        // ⌘D is only taken from other apps where it still opens the command bar, or where you say so.
+        let everywhere = |t: &str| Config::parse(t).unwrap().global_keybindings.get("CmdOrCtrl+D").cloned().flatten().is_some();
+        assert!(everywhere("") && !everywhere("shortcuts_like: helium\n"));
+        assert!(everywhere("shortcuts_like: arc\nglobal_keybindings:\n  \"CmdOrCtrl+D\": open_command_bar\n"));
     }
 
     /// Older settings files said true or false; they still load, as always and never.

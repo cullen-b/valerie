@@ -183,7 +183,7 @@ impl App {
 
     /// The tab a program's call works on: checked, shown in the sidebar, and its site noted for the log.
     pub(super) fn agent_uses(&mut self, op: &str, tab: Option<TabId>, by: Option<&Arc<By>>) -> Result<(), String> {
-        const ON_PAGE: &[&str] = &["eval", "real_click", "screenshot", "page_pdf", "record_steps", "navigate", "ensure_loaded"];
+        const ON_PAGE: &[&str] = &["eval", "real_click", "screenshot", "page_pdf", "record_steps", "record_video", "navigate", "ensure_loaded"];
         if !ON_PAGE.contains(&op) {
             return Ok(());
         }

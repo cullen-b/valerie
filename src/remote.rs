@@ -311,14 +311,25 @@ fn remote_script(port: u16) -> String {
     include_str!("../assets/remote-valerie.sh").replace("@PORT@", &port.to_string())
 }
 
-/// What `add` runs over there, on ssh's standard input so that the token is on no command line.
-fn setup_script(token: &str, port: u16) -> String {
+/// Tells this computer's setup over there from another one's.
+fn owner() -> String {
+    hash(&crate::config::device_id())[..16].to_string()
+}
+
+/// What the setup prints, and stops at, when another computer's Valerie set that machine up.
+const TAKEN: &str = "taken by another computer's Valerie";
+
+/// What `add` runs over there, on ssh's standard input so that the token is on no command line. `ours`: write over what's
+/// there whoever put it there.
+fn setup_script(token: &str, port: u16, owner: &str, ours: bool) -> String {
     let skill = crate::skills::text("valerie");
     format!(
         r#"set -e
 umask 077
 d="$HOME/{FOLDER}"
+if [ -e "$d/token" ] && [ "$(cat "$d/owner" 2>/dev/null)" != '{owner}' ] && [ {ours} != true ]; then echo "{TAKEN}"; exit 0; fi
 mkdir -p "$d/skill"
+printf '%s\n' '{owner}' > "$d/owner"
 printf '%s\n' '{token}' > "$d/token"
 cat > "$d/valerie" <<'VALERIE_END_OF_FILE'
 {script}
@@ -343,7 +354,14 @@ if [ "$(command -v valerie 2>/dev/null)" ]; then echo "command: valerie"; else e
     )
 }
 
+/// Leaves what another computer's Valerie has put there since.
+fn clean_up(owner: &str) -> String {
+    CLEAN_UP.replace("@OWNER@", owner)
+}
+
 const CLEAN_UP: &str = r#"d="$HOME/.valerie-remote"
+o="$(cat "$d/owner" 2>/dev/null || true)"
+if [ -n "$o" ] && [ "$o" != '@OWNER@' ]; then exit 0; fi
 for l in "$HOME/.local/bin/valerie" "$HOME/.claude/skills/valerie" "$HOME/.codex/skills/valerie"; do
   case "$(readlink "$l" 2>/dev/null)" in "$d"/*) rm -f "$l" ;; esac
 done
@@ -367,9 +385,10 @@ fn over_there(host: &str, script: &str) -> Result<String> {
 pub const HELP: &str = "valerie remote: let agents on another computer use this browser, over SSH
 
   valerie remote                      the computers you added, and whether each is connected
-  valerie remote add <ssh host> [--name NAME] [--port N]
+  valerie remote add <ssh host> [--name NAME] [--port N] [--take-over]
                                       give it a token of its own, a `valerie` command, and a tunnel that Valerie
-                                      keeps up while it runs. Its programs ask you before they get in
+                                      keeps up while it runs. Its programs ask you before they get in. A computer
+                                      leads to one Valerie at a time; --take-over makes that this one
   valerie remote remove <name>        cut it off, and clean up over there
 
 Agents there can read the web and use pages, with the logins you allow; not your files, terminals or settings.";
@@ -403,13 +422,17 @@ pub fn cli(args: &[String], here: u16) -> Result<()> {
                 bail!("give it a short name of letters, numbers, dots and dashes: --name my-server");
             }
             let mut all = load();
+            let ours = all.iter().any(|r| r.host == *host) || args.iter().any(|a| a == "--take-over");
             all.retain(|r| r.name != name);
             let port = match flag("--port") {
                 Some(p) => p.parse().ok().filter(|p| *p >= 1024).context("--port needs a number from 1024 to 65535")?,
                 None => FIRST_PORT,
             };
             let token = crate::mcp::random_hex();
-            let said = over_there(host, &setup_script(&token, port))?;
+            let said = over_there(host, &setup_script(&token, port, &owner(), ours))?;
+            if said.trim() == TAKEN {
+                bail!("{host} already leads to the Valerie on another computer. To make it lead here instead: valerie remote add {host} --take-over");
+            }
             all.push(Remote { name: name.clone(), host: host.clone(), port, token_hash: hash(&token), added: crate::state::now() });
             save(&all)?;
             print!("{said}");
@@ -426,7 +449,7 @@ pub fn cli(args: &[String], here: u16) -> Result<()> {
             remove(name).map_err(anyhow::Error::msg)?;
             let _ = tell();
             println!("Removed {name}: its token no longer works.");
-            if over_there(&host, CLEAN_UP).is_err() {
+            if over_there(&host, &clean_up(&owner())).is_err() {
                 println!("Couldn't clean up over there; to do it yourself, delete ~/{FOLDER} on {name}.");
             }
             Ok(())
@@ -483,9 +506,31 @@ mod tests {
         assert_eq!(next_wait(300, Duration::from_secs(600)), 5);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_machine_that_another_computer_set_up_is_left_alone() {
+        let home = std::env::temp_dir().join(format!("valerie-remote-{}", &crate::mcp::random_hex()[..12]));
+        std::fs::create_dir_all(&home).unwrap();
+        let run = |script: String| {
+            let out = std::process::Command::new("sh").args(["-c", &script]).env("HOME", &home).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let token = || std::fs::read_to_string(home.join(FOLDER).join("token")).unwrap_or_default().trim().to_string();
+        assert_ne!(run(setup_script("one", 7787, "a", false)), TAKEN);
+        assert_eq!((run(setup_script("two", 7787, "b", false)).as_str(), token().as_str()), (TAKEN, "one"));
+        assert_ne!(run(setup_script("three", 7787, "a", false)), TAKEN);
+        assert_ne!(run(setup_script("four", 7787, "b", true)), TAKEN);
+        run(clean_up("a"));
+        assert_eq!(token(), "four");
+        run(clean_up("b"));
+        assert_eq!(token(), "");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
     #[test]
     fn the_token_goes_over_standard_input_and_is_kept_as_a_hash() {
-        let s = setup_script("abc123", 7790);
+        let s = setup_script("abc123", 7790, "me", false);
         assert!(s.contains("'abc123'") && s.contains("umask 077") && s.contains("127.0.0.1:7790"));
         assert!(!s.contains("@PORT@"));
         assert_eq!(hash("abc123").len(), 64);

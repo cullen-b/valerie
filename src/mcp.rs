@@ -437,7 +437,7 @@ handle pages that need a login or JavaScript, PDFs and YouTube. Use them alongsi
 tool comes back blocked, empty or thin. Give fetch_page a focus (your question) to get only the parts about it.\n\
 Using a page: open_tab with hidden: true gives you a tab only you see. snapshot lists its controls with refs; click, type and \
 press_key take a ref or the control's words, and say what changed, so you rarely snapshot again. run_script does many steps \
-in one call. Page tools act on the active tab unless given tab; open tabs with activate: false unless the user wants to watch.\n\
+in one call. Page tools without tab act on the tab you used in the last two minutes, else on the active one; open tabs with activate: false unless the user wants to watch.\n\
 A site's pop-up window (\"Sign in with Google\") is a tab too: click tells you its id, and list_tabs shows it (section popup). \
 Finish there; it closes itself, then carry on in the tab that opened it.\n\
 Need a person (sign in, a CAPTCHA, a code, paying, a choice)? ask_user hands them the page with your note and waits.\n\
@@ -448,7 +448,8 @@ lists them. When something fails, read_logs says why.";
 /// Tools beyond the core ones (reading the web, driving a page), in sets a connection can ask for (mcp.tool_sets). A tool
 /// left off the list can still be called by name (from run_script, say); it just isn't described to the agent up front.
 pub const TOOL_SETS: &[(&str, &[&str])] = &[
-    ("dev", &["check_page", "read_console", "read_network", "map_site", "crawl", "run_in_terminal", "read_terminal", "read_logs", "mock_network"]),
+    ("dev", &["check_page", "read_console", "read_network", "map_site", "crawl", "run_in_terminal", "read_terminal", "read_logs", "mock_network",
+        "record_video"]),
     ("browser", &["list_spaces", "activate_tab", "wait_for_tab", "search_history", "delete_history", "list_archived", "list_closed_tabs",
         "list_downloads", "site_state", "clear_site_data", "open_link", "save_pdf"]),
     ("valerie", &["get_settings", "set_setting", "show_page", "list_pages", "list_layouts", "check_panel", "screenshot_ui", "read_ui",
@@ -840,7 +841,7 @@ fn confirm_report(args: &Value, chat: &str, proxy: &EventLoopProxy<UserEvent>) -
 
 /// Tools that work on a tab's page (when not given an address of their own).
 const TAB_TOOLS: &[&str] = &["read_page", "snapshot", "click", "type", "hover", "drag", "upload_file", "press_key", "scroll", "wait_for", "screenshot",
-    "eval_js", "read_console", "read_network", "extract", "page_tools", "use_page_tool", "record_steps", "mock_network", "save_pdf", "history"];
+    "eval_js", "read_console", "read_network", "extract", "page_tools", "use_page_tool", "record_steps", "record_video", "mock_network", "save_pdf", "history"];
 
 /// mcp.blocked_sites and mcp.allowed_sites: why agents may not use this address, if they may not. Only web addresses count.
 pub(crate) fn site_refused(url: &str, c: &crate::config::McpConfig) -> Option<String> {
@@ -1043,7 +1044,7 @@ fn fenced(name: &str, body: String) -> String {
 fn explain_error(e: String, args: &Value) -> String {
     let tab = args["tab"].as_i64().map(|t| format!("tab {t}")).unwrap_or_else(|| "tab".into());
     match e.as_str() {
-        "no tab" | "tab has no page" | "no tab (open one first)" if args["tab"].is_i64() => format!("There's no {tab} open (it may have been closed). list_tabs shows the open tabs and their ids."),
+        "no tab" | "tab has no page" | "no tab (open one first)" if args["tab"].is_i64() => format!("There's no {tab} open (it may have been closed; of hidden tabs, the ones unused longest go when there are more than mcp.hidden_tabs_max). list_tabs shows the open tabs and their ids."),
         "no tab" | "tab has no page" | "no tab (open one first)" => "No tab is open to use. Open one with open_tab (hidden: true keeps it out of the user's way), then pass its id as tab.".into(),
         _ => e,
     }
@@ -1273,6 +1274,60 @@ fn task_result(id: &str) -> Result<Value, Value> {
 /// One tool call from an agent (or from its run_script): checked against the chat's access, then run. `json_out` is for
 /// `valerie call` and scripts, which get JSON where agents get text.
 fn dispatch(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>, json_out: bool) -> Result<Value, String> {
+    // Valerie's own chats talk about the page in front of you, so they aren't kept to theirs.
+    if who.own || who.session.is_empty() || !cached_config().mcp.stay_on_own_tab {
+        return dispatch_on(name, args, who, proxy, json_out);
+    }
+    let mut args = std::borrow::Cow::Borrowed(args);
+    if on_a_tab(name, &args) && args["tab"].is_null() {
+        let theirs = own_tab(&who.session, Instant::now());
+        // Closed in the meantime: the one in front, as for an agent that has none.
+        if let Some(t) = theirs.filter(|t| call(proxy, "tab_url", json!({ "tab": t })).is_ok_and(|u| u.is_string())) {
+            args.to_mut()["tab"] = json!(t);
+        }
+    }
+    let out = dispatch_on(name, &args, who, proxy, json_out);
+    let used = match (name, &out) {
+        ("open_tab", Ok(v)) => v["tab"].as_i64(),
+        ("activate_tab", _) => args["tab"].as_i64(),
+        _ if on_a_tab(name, &args) => args["tab"].as_i64(),
+        _ => None,
+    };
+    if let Some(t) = used {
+        uses_tab(&who.session, t, Instant::now());
+    }
+    out
+}
+
+/// The tab each connection used last, and when (mcp.stay_on_own_tab).
+static OWN_TABS: std::sync::Mutex<Vec<(String, i64, Instant)>> = std::sync::Mutex::new(Vec::new());
+/// An agent at work makes its next call well within this; after it, "the page" is again the one in front of the user.
+const OWN_TAB_FOR: Duration = Duration::from_secs(120);
+
+fn own_tab(session: &str, now: Instant) -> Option<i64> {
+    let mut all = OWN_TABS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(_, _, at)| now.duration_since(*at) < OWN_TAB_FOR);
+    all.iter().find(|(s, _, _)| s == session).map(|(_, t, _)| *t)
+}
+
+fn uses_tab(session: &str, tab: i64, now: Instant) {
+    let mut all = OWN_TABS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(s, _, _)| s != session);
+    all.push((session.to_string(), tab, now));
+}
+
+/// Whether this call works on a tab: the one it names, or else one that has to be picked.
+fn on_a_tab(name: &str, args: &Value) -> bool {
+    match name {
+        "navigate" => true,
+        // Ending a video finds the one being made by itself.
+        "record_video" => args["action"].as_str().is_none_or(|a| a == "start"),
+        "ask_user" => args["url"].is_null(),
+        _ => TAB_TOOLS.contains(&name) && args["url"].is_null(),
+    }
+}
+
+fn dispatch_on(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>, json_out: bool) -> Result<Value, String> {
     let_in(name, args, who, proxy)?;
     sites_allowed(name, args, proxy)?;
     allowed(name, args, who, proxy)?;
@@ -1545,7 +1600,7 @@ fn readable(name: &str, v: &Value) -> String {
 }
 
 fn tab_prop() -> Value {
-    json!({ "type": "integer", "description": "Default: the active tab" })
+    json!({ "type": "integer", "description": "Default: the tab you used last (within two minutes), else the active one" })
 }
 
 /// How an action answers the page's alert, confirm and prompt.
@@ -1882,6 +1937,15 @@ pub fn tools() -> Vec<Value> {
             "tab": tab_prop(), "url": { "type": "string", "description": "Save this address instead of a tab" },
             "save_to": { "type": "string", "description": "A file or folder (default: the Downloads folder, named after the page)" },
             "wait_for": { "type": "string", "description": "With url: a CSS selector or text to wait for first" } }), &[]),
+        tool("record_video", "Film a tab while you work in it, to show that a change works (for a pull request, say): an .mp4 with the address, \
+             each step in words and the pointer. Works in hidden tabs; the user's screen isn't filmed. Start, do the steps with the \
+             usual tools (each is held in view for a moment), then stop, which returns the file. caption puts your own words under \
+             the page: say what to look at. All of it can go in one run_script. macOS only.", json!({
+            "tab": tab_prop(), "action": { "type": "string", "enum": ["start", "caption", "stop"] },
+            "text": { "type": "string", "description": "With caption (or start): the words to show, until the next step" },
+            "save_to": { "type": "string", "description": "With stop: a .mp4 file or a folder (default: the Downloads folder, named after the page)" },
+            "width": { "type": "integer", "description": "With start: how wide the video is in pixels (default 1280, up to 1920)" },
+            "captions": { "type": "boolean", "description": "With start: false films only the page, without address, words or pointer" } }), &["action"]),
         tool("record_steps", "Learn a task by watching the user do it: action start records their own clicks and typing in a tab (across \
              pages; passwords are never kept), stop returns the steps and a run_script that repeats them. Start, then ask_user them \
              to do it once (\"Show me how: …, then press Done\"), then stop.", json!({
@@ -2142,7 +2206,7 @@ pub(crate) fn eval(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, script: 
 pub(crate) fn eval_for(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, script: &str, secs: u64) -> Result<Value, String> {
     let r = call(proxy, "eval", json!({ "tab": tab, "script": script }))?;
     if let Some(id) = r.get("pending").and_then(|p| p.as_str()) {
-        let poll = format!("var r = window.__vres && window.__vres['{id}']; if (r) delete window.__vres['{id}']; return r || {{waiting: true}};");
+        let poll = format!("var a = window.__vres; if (!a || !('{id}' in a)) return {{gone: location.href}}; var r = a['{id}']; if (r) delete a['{id}']; return r || {{waiting: true}};");
         let start = Instant::now();
         // Most answer in a few milliseconds.
         let mut pause = 4;
@@ -2151,6 +2215,9 @@ pub(crate) fn eval_for(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, scri
             pause = (pause * 3 / 2).min(100);
             let v = call(proxy, "eval", json!({ "tab": tab, "script": poll }))?;
             let inner = v.get("ok").cloned().unwrap_or(Value::Null);
+            if let Some(at) = inner.get("gone").and_then(Value::as_str) {
+                return Err(format!("the page went elsewhere before the script answered; it's at {at} now"));
+            }
             if inner.get("waiting").is_none() {
                 return unwrap_result(inner);
             }
@@ -2561,8 +2628,8 @@ function pageText() {
   }
   return parts.filter(Boolean).join('\n\n');
 }
-// `a` is `b` or inside it, through shadow roots.
-function within(a, b) { for (let n = a; n; n = n.parentNode || n.host) if (n === b) return true; return false; }
+// `a` is `b` or inside it, through shadow roots and the slots that show the page's own words in them.
+function within(a, b) { for (let n = a; n; n = n.assignedSlot || n.parentNode || n.host) if (n === b) return true; return false; }
 // What's at the middle of `e` if it isn't `e` (or part of it, or its label): null when a click there reaches `e`.
 function coverAt(e) {
   const r = e.getBoundingClientRect();
@@ -2617,6 +2684,11 @@ function nameOf(e) {
   if (!n && /^(checkbox|radio)$/.test(e.type)) { const t = (x) => x && x.nodeType === 3 ? x.data.trim() : x && x.nodeType === 1 && !x.matches('input,select,textarea,button') ? (x.innerText || '').trim() : ''; n = t(e.nextSibling) || t(e.previousSibling); }
   if (!n && field) n = e.placeholder || e.title || (/^(submit|button|reset)$/.test(e.type) ? e.value : '') || e.getAttribute('aria-placeholder') || e.name;
   if (!n && !field) n = (e.isContentEditable ? '' : e.innerText) || e.title || e.getAttribute('aria-placeholder') || [...e.querySelectorAll('img[alt],[title]')].map((i) => i.getAttribute('alt') || i.getAttribute('title')).join(' ');
+  // In a web component, the words are often what the page put in the control's slots, or a name on the component itself.
+  if (!clean(n) && root.host) {
+    if (!field) n = [...e.querySelectorAll('slot')].flatMap((s) => s.assignedNodes({ flatten: true })).map((x) => x.nodeType === 3 ? x.data : x.nodeType === 1 ? x.innerText || x.getAttribute('aria-label') || '' : '').join(' ');
+    if (!clean(n)) n = root.host.getAttribute('aria-label') || root.host.getAttribute('label') || '';
+  }
   return clean(n).slice(0, 100);
 }
 // What a control is, not where it sits (numbers dropped, like f hints), so its ref stays put while the page changes.
@@ -5682,6 +5754,170 @@ fn list_tabs(proxy: &EventLoopProxy<UserEvent>, a: Value) -> Result<Value, Strin
     Ok(json!(out))
 }
 
+/// Where a page's file goes: `want` (a file, or a folder), else the Downloads folder, named after the page.
+fn place_for_file(want: Option<&str>, title: &str, kind: &str) -> Result<PathBuf, String> {
+    let name: String = title.chars().map(|c| if c.is_alphanumeric() || " -_.".contains(c) { c } else { '-' }).collect::<String>().trim().chars().take(80).collect();
+    let name = if name.is_empty() { "page".to_string() } else { name };
+    let want = want.filter(|p| !p.trim().is_empty()).map(|p| PathBuf::from(p.strip_prefix("~/").map(|r| dirs::home_dir().unwrap_or_default().join(r)).unwrap_or_else(|| PathBuf::from(p))));
+    let folder = want.as_ref().is_none_or(|p| p.is_dir() || p.extension().is_none());
+    let mut path = want.unwrap_or_else(|| dirs::download_dir().unwrap_or_else(std::env::temp_dir));
+    if folder {
+        path = path.join(format!("{name}.{kind}"));
+        // Never over a file already there: "name 2.pdf", "name 3.pdf"…
+        let first = path.clone();
+        for n in 2..1000 {
+            if !path.exists() {
+                break;
+            }
+            path = first.with_file_name(format!("{name} {n}.{kind}"));
+        }
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    Ok(path)
+}
+
+/// Where a step's control is in the window, and its name. Null when there's none (or it's in another site's frame).
+const SPOT_JS: &str = r#"
+let e;
+try { e = find(); } catch (x) { return null; }
+if (!e) return null;
+const c = aim(e);
+let x = c.x, y = c.y, w = c.view;
+while (w !== window) {
+  const f = w.frameElement;
+  if (!f) return null;
+  const r = f.getBoundingClientRect();
+  x += r.left + f.clientLeft;
+  y += r.top + f.clientTop;
+  w = f.ownerDocument.defaultView;
+}
+return { x, y, name: nameOf(e) };
+"#;
+
+/// What a video says about a step. Never what is typed: the page shows that itself, or dots.
+fn step_words(tool: &str, a: &Value, name: &str) -> Option<String> {
+    let name: String = name.chars().take(60).collect();
+    let with = |verb: &str| if name.is_empty() { verb.to_string() } else { format!("{verb} “{name}”") };
+    Some(match tool {
+        "click" if a["double"].as_bool() == Some(true) => with("Double-click"),
+        "click" if a["button"] == "right" => with("Right-click"),
+        "click" => with("Click"),
+        "hover" => with("Point at"),
+        "drag" => with("Drag"),
+        "type" if a["fields"].is_array() || a["fields"].is_object() => "Fill in the form".into(),
+        "type" if name.is_empty() => "Type".into(),
+        "type" => format!("Type in “{name}”"),
+        "press_key" => format!("Press {}", a["key"].as_str()?),
+        "scroll" => "Scroll".into(),
+        "upload_file" => "Choose a file".into(),
+        "navigate" => match a["url"].as_str() {
+            Some(url) => format!("Go to {}", Some(crate::video::address(&as_address(url))).filter(|t| !t.is_empty())?),
+            None => match a["action"].as_str()? {
+                "back" => "Go back".into(),
+                "forward" => "Go forward".into(),
+                _ => "Reload the page".into(),
+            },
+        },
+        _ => return None,
+    })
+}
+
+/// Keeps a step's result in view for a moment before the next step.
+struct Filmed;
+
+impl Drop for Filmed {
+    fn drop(&mut self) {
+        if !cancelled() {
+            std::thread::sleep(crate::video::HOLD);
+        }
+    }
+}
+
+/// In a tab that's being filmed (record_video): say what this step does and take the pointer there first.
+fn film_step(name: &str, a: &Value, proxy: &EventLoopProxy<UserEvent>) -> Option<Filmed> {
+    if !crate::video::any() {
+        return None;
+    }
+    step_words(name, a, "")?;
+    let tab = match a["tab"].as_i64() {
+        Some(t) => t,
+        None => call(proxy, "ensure_loaded", json!({ "tab": Value::Null })).ok()?["tab"].as_i64()?,
+    };
+    let on = u64::try_from(tab).ok().filter(|t| crate::video::on(*t))?;
+    let points = matches!(name, "click" | "hover" | "drag" | "type") && !a["fields"].is_array() && !a["fields"].is_object();
+    let mut spot = if points { eval(proxy, Some(tab), &with_args(a, &format!("{FIND_JS}\n{POINTER_JS}\n{SPOT_JS}"))).unwrap_or(Value::Null) } else { Value::Null };
+    if name != "type" && a["x"].is_number() && a["y"].is_number() && a["ref"].is_null() && a["selector"].is_null() && a["find_text"].is_null() {
+        spot["x"] = a["x"].clone();
+        spot["y"] = a["y"].clone();
+    }
+    crate::video::say(on, &step_words(name, a, spot["name"].as_str().unwrap_or(""))?);
+    if let (Some(x), Some(y)) = (spot["x"].as_f64(), spot["y"].as_f64()) {
+        crate::video::point(on, x, y);
+        std::thread::sleep(crate::video::GLIDE + crate::video::EVERY);
+        if name == "click" || name == "type" {
+            crate::video::press(on);
+        }
+    }
+    Some(Filmed)
+}
+
+fn record_video(tab: Option<i64>, a: &Value, proxy: &EventLoopProxy<UserEvent>) -> Result<Value, String> {
+    if !cfg!(target_os = "macos") {
+        return Err("recording a video works on macOS only so far".into());
+    }
+    if !cached_config().mcp.record_video {
+        return Err("the user turned video recording off (the mcp.record_video setting)".into());
+    }
+    let text = a["text"].as_str().unwrap_or("").trim();
+    let number = |t: Option<i64>| t.and_then(|t| u64::try_from(t).ok()).ok_or_else(|| "no tab".to_string());
+    match a["action"].as_str() {
+        Some("start") => {
+            let t = wait_ready(proxy, tab)?;
+            call(proxy, "record_video", json!({ "tab": t, "action": "start", "width": a["width"], "captions": a["captions"] }))?;
+            crate::video::say(number(t)?, text);
+            std::thread::sleep(crate::video::HOLD);
+            Ok(json!(format!("Recording tab {}. Do the steps, then record_video with action stop. It ends by itself after {} minutes.", number(t)?, cached_config().mcp.video_minutes)))
+        }
+        Some("caption") => {
+            let t = number(match tab { Some(t) => Some(t), None => call(proxy, "ensure_loaded", json!({ "tab": Value::Null }))?["tab"].as_i64() })?;
+            if !crate::video::on(t) {
+                return Err(format!("tab {t} isn't being recorded: start first (action: start)"));
+            }
+            crate::video::say(t, text);
+            // Long enough to read: about 15 letters a second.
+            std::thread::sleep(crate::video::HOLD + Duration::from_millis(65 * text.chars().count().min(80) as u64));
+            Ok(json!("Shown."))
+        }
+        Some("stop") => {
+            let title = eval(proxy, tab, "return document.title || location.hostname;").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            let mut made = call_wait(proxy, "record_video", json!({ "tab": tab, "action": "stop" }), 60)?;
+            let file = PathBuf::from(made["file"].as_str().unwrap_or_default());
+            // A video is a video, whatever name was asked for: it never replaces another kind of file.
+            let want = a["save_to"].as_str().map(|p| {
+                let other = std::path::Path::new(p).extension().is_some_and(|x| !x.eq_ignore_ascii_case("mp4"));
+                if other { format!("{p}.mp4") } else { p.to_string() }
+            });
+            let path = place_for_file(want.as_deref(), &title, "mp4")?;
+            if std::fs::rename(&file, &path).is_err() {
+                std::fs::copy(&file, &path).map_err(|e| format!("couldn't save {}: {e} (the video is at {})", path.display(), file.display()))?;
+                let _ = std::fs::remove_file(&file);
+            }
+            made["bytes"] = json!(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0));
+            made["saved"] = json!(path.to_string_lossy());
+            if let Some(m) = made.as_object_mut() {
+                m.remove("file");
+                if m.remove("ended_early").is_some() {
+                    m.insert("note".into(), json!("it ended before you stopped it: the time limit (mcp.video_minutes), the tab closed, or the user stopped you"));
+                }
+            }
+            Ok(made)
+        }
+        _ => Err("action is one of: start, caption, stop".into()),
+    }
+}
+
 pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEvent>) -> Result<Value, String> {
     let tab = a.get("tab").and_then(|t| t.as_i64());
     // mcp.stable_refs: false numbers the controls 1, 2, 3… afresh on each snapshot.
@@ -5691,6 +5927,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
     if matches!(name, "click" | "hover" | "scroll" | "drag" | "upload_file") && a["text"].is_string() {
         a["find_text"] = a["text"].clone();
     }
+    let _filmed = film_step(name, &a, proxy);
     match name {
         "list_tabs" => list_tabs(proxy, a),
         "wait_for_tab" => {
@@ -6023,28 +6260,11 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
                 }
                 None => make(wait_ready(proxy, tab)?)?,
             };
-            let name: String = title.chars().map(|c| if c.is_alphanumeric() || " -_.".contains(c) { c } else { '-' }).collect::<String>().trim().chars().take(80).collect();
-            let name = if name.is_empty() { "page".to_string() } else { name };
-            let want = a["save_to"].as_str().filter(|p| !p.trim().is_empty()).map(|p| PathBuf::from(p.strip_prefix("~/").map(|r| dirs::home_dir().unwrap_or_default().join(r)).unwrap_or_else(|| PathBuf::from(p))));
-            let folder = want.as_ref().is_none_or(|p| p.is_dir() || p.extension().is_none());
-            let mut path = want.unwrap_or_else(|| dirs::download_dir().unwrap_or_else(std::env::temp_dir));
-            if folder {
-                path = path.join(format!("{name}.pdf"));
-                // Never over a file already there: "name 2.pdf", "name 3.pdf"…
-                let first = path.clone();
-                for n in 2..1000 {
-                    if !path.exists() {
-                        break;
-                    }
-                    path = first.with_file_name(format!("{name} {n}.pdf"));
-                }
-            }
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            }
+            let path = place_for_file(a["save_to"].as_str(), &title, "pdf")?;
             std::fs::write(&path, &pdf).map_err(|e| format!("couldn't save {}: {e}", path.display()))?;
             Ok(json!({ "saved": path.to_string_lossy(), "bytes": pdf.len() }))
         }
+        "record_video" => record_video(tab, &a, proxy),
         "record_steps" => {
             let r = call(proxy, "record_steps", json!({ "tab": tab, "action": a["action"] }))?;
             let t = r["tab"].clone();
@@ -6397,6 +6617,30 @@ mod tests {
         assert!(super::form_fields(&json!(["Email"])).is_err());
         assert!(super::one_text(json!({ "ref": "ab" })).is_err(), "no text is a mistake, not \"undefined\"");
         assert_eq!(super::one_text(json!({ "ref": "ab", "text": 3 })).unwrap()["text"], "3");
+    }
+
+    #[test]
+    fn an_agent_stays_on_the_tab_it_used() {
+        use super::*;
+        let t0 = Instant::now();
+        uses_tab("own-a", 7, t0);
+        uses_tab("own-b", 9, t0);
+        uses_tab("own-a", 8, t0);
+        assert_eq!((own_tab("own-a", t0), own_tab("own-b", t0), own_tab("own-c", t0)), (Some(8), Some(9), None));
+        assert_eq!(own_tab("own-a", t0 + OWN_TAB_FOR), None, "later it's the user's page again");
+        assert!(on_a_tab("click", &json!({})) && on_a_tab("navigate", &json!({ "url": "https://a.com" })));
+        assert!(!on_a_tab("list_tabs", &json!({})) && !on_a_tab("record_video", &json!({ "action": "stop" })));
+    }
+
+    #[test]
+    fn a_video_says_each_step_but_never_what_is_typed() {
+        let say = |tool: &str, a: serde_json::Value, name: &str| super::step_words(tool, &a, name).unwrap_or_default();
+        assert_eq!(say("click", json!({}), "Save"), "Click “Save”");
+        assert_eq!(say("click", json!({ "button": "right" }), ""), "Right-click");
+        assert_eq!(say("type", json!({ "text": "hunter2" }), "Password"), "Type in “Password”");
+        assert_eq!(say("type", json!({ "fields": [{ "field": "Password", "text": "hunter2" }] }), ""), "Fill in the form");
+        assert_eq!(say("navigate", json!({ "url": "http://localhost:3000/a?key=1" }), ""), "Go to localhost:3000/a");
+        assert!(super::step_words("read_page", &json!({}), "").is_none());
     }
 
     #[test]

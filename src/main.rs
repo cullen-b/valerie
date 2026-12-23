@@ -26,8 +26,10 @@ mod import;
 mod ios_compat;
 mod llm_guide;
 mod mcp;
+mod native_host;
 mod office;
 mod game_host;
+mod page_history;
 mod passwords;
 mod phone_asks;
 mod phone_passkeys;
@@ -41,6 +43,7 @@ mod popup_win;
 mod quick_fullscreen;
 mod plugins;
 mod programs;
+mod projects;
 mod cli;
 mod remote;
 mod skills;
@@ -49,6 +52,7 @@ mod saved_settings;
 mod state;
 mod sync;
 mod trust;
+mod video;
 mod window_layout;
 mod github;
 mod ai;
@@ -546,7 +550,7 @@ fn check_new_settings(c: &Config) -> Vec<String> {
             p.push(format!("menu: commands has {name:?}, which isn't a command (see `valerie llm-guide`)"));
         }
     }
-    for (what, b) in [("back_button", &c.mouse.back_button), ("forward_button", &c.mouse.forward_button), ("middle_click_tab", &c.mouse.middle_click_tab)] {
+    for (what, b) in [("back_button", &c.mouse.back_button), ("forward_button", &c.mouse.forward_button), ("sidebar_back_button", &c.mouse.sidebar_back_button), ("sidebar_forward_button", &c.mouse.sidebar_forward_button), ("middle_click_tab", &c.mouse.middle_click_tab)] {
         if b.as_ref().is_some_and(|b| b.command().is_none()) {
             p.push(format!("mouse: {what} isn't a command"));
         }
@@ -684,6 +688,34 @@ fn check_new_settings(c: &Config) -> Vec<String> {
         p.push(format!("extensions.turned_off: there's no extension called {name} in {}", ext.display()));
     }
     p
+}
+
+/// One copy per data folder: two would each save their own tabs over the other's. Holds the folder's lock while this copy
+/// runs, or gives the process that has it. `replacing`: the copy before this one may still be quitting.
+fn only_copy(replacing: bool) -> Result<Option<std::fs::File>, u32> {
+    use std::io::{Read, Seek, Write};
+    let path = config::data_dir().join("running.lock");
+    let _ = std::fs::create_dir_all(config::data_dir());
+    let Ok(mut f) = std::fs::File::options().create(true).read(true).write(true).truncate(false).open(&path) else { return Ok(None) };
+    let start = std::time::Instant::now();
+    loop {
+        match f.try_lock() {
+            Ok(()) => {
+                let _ = f.set_len(0).and_then(|_| f.rewind()).and_then(|_| write!(f, "{}", std::process::id()));
+                return Ok(Some(f));
+            }
+            Err(std::fs::TryLockError::WouldBlock) if start.elapsed().as_secs() < 10 && replacing => std::thread::sleep(std::time::Duration::from_millis(100)),
+            // The old copy hangs while it quits: it saved long ago, and you're waiting for this one.
+            Err(std::fs::TryLockError::WouldBlock) if replacing => return Ok(None),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                let mut pid = String::new();
+                let _ = f.read_to_string(&mut pid);
+                return Err(pid.trim().parse().unwrap_or(0));
+            }
+            // A drive that knows no locks.
+            Err(_) => return Ok(None),
+        }
+    }
 }
 
 /// `valerie screenshot [--full] [--tab N] [--width W] [file.png]`: a tab's picture, written where you say.
@@ -1085,6 +1117,15 @@ fn main() -> anyhow::Result<()> {
     if config.mcp.enabled && !replacing && std::env::var_os(mcp::STARTED_FOR_AGENT).is_none() && mcp::forward_open(config.mcp.port, &hand_over) {
         return Ok(());
     }
+    let _only = match only_copy(replacing) {
+        Ok(f) => f,
+        Err(pid) => {
+            log::line("app", format!("Valerie is already running with this data folder (process {pid}): this copy stops, so neither overwrites the other's tabs"));
+            eprintln!("Valerie is already running with the data in {} (process {pid}).", config::data_dir().display());
+            platform::bring_forward(pid);
+            return Ok(());
+        }
+    };
     log::line("app", format!("Valerie {} started on {}", app::version(), platform::os_version()));
     let crash = log::note_start(update::current(), &app::version());
     if update::roll_back_if_crashing(crash.as_ref(), config.updates.roll_back_on_crash) {

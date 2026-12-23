@@ -104,6 +104,11 @@ pub struct Space {
     pub split: Vec<TabId>,
     #[serde(default)]
     pub theme: Option<String>,
+    /// The project folder it's for (open_project), and the profile it was made with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// Last local edit of the pinned tree (0 = never edited here, so it never overrides another device).
     #[serde(default)]
     pub pinned_modified: u64,
@@ -134,6 +139,21 @@ pub struct Closed {
     /// Where it was in its space's Today list, so it comes back there.
     #[serde(default)]
     pub place: Option<usize>,
+    /// Tabs closed by one command have the same number here and come back together; 0 = closed by itself.
+    #[serde(default, skip_serializing_if = "alone")]
+    pub together: u64,
+}
+
+fn alone(n: &u64) -> bool {
+    *n == 0
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LittleWindow {
+    pub url: String,
+    pub space: String,
+    /// x, y, width, height
+    pub frame: (f64, f64, f64, f64),
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -255,6 +275,9 @@ pub struct State {
     /// Where the window was last (x, y, width, height in points), to reopen it there.
     #[serde(default)]
     pub window_frame: Option<(f64, f64, f64, f64)>,
+    /// The little windows that were open (little_window.reopen).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub little_windows: Vec<LittleWindow>,
     /// The size a little window was last resized to (width, height in points), for the next one.
     #[serde(default)]
     pub little_size: Option<(f64, f64)>,
@@ -280,6 +303,9 @@ pub struct State {
     /// How much history, archive and closed tabs to keep (from the `history` settings; not saved).
     #[serde(skip)]
     pub limits: Limits,
+    /// See `close_together`.
+    #[serde(skip)]
+    closing_together: u64,
     /// The date each task last ran ("2026-10-16").
     #[serde(default, alias = "brief_last")]
     pub task_last: BTreeMap<String, String>,
@@ -333,17 +359,51 @@ impl HintMemory {
     pub const MAX_SITES: usize = 300;
 }
 
+/// `url` without what a sign-in put in it: tokens, and the one-time code of a sign-in on its way back to a site.
+fn without_codes(url: &str) -> std::borrow::Cow<'_, str> {
+    const SECRET: &[&str] = &["access_token", "id_token", "refresh_token", "oauth_token", "oauth_verifier", "client_secret", "samlresponse", "session_state"];
+    let Some(at) = url.find(['?', '#']) else { return url.into() };
+    let key = |pair: &str| pair.split('=').next().unwrap_or("").to_ascii_lowercase();
+    let parts = |t: &str| t.split(['?', '#', '&']).map(key).collect::<Vec<_>>();
+    let keys = parts(&url[at + 1..]);
+    let has = |k: &str| keys.iter().any(|x| x == k);
+    // "code" alone is a plain word (a product's, say); with "state" it's a sign-in's.
+    let code = has("code") && has("state");
+    let secret = |pair: &str| {
+        let k = key(pair);
+        SECRET.contains(&k.as_str()) || code && (k == "code" || k == "state")
+    };
+    if !keys.iter().any(|k| secret(k)) {
+        return url.into();
+    }
+    let kept = |t: &str| t.split('&').filter(|p| !secret(p)).collect::<Vec<_>>().join("&");
+    let (rest, fragment) = url.split_once('#').map_or((url, None), |(r, f)| (r, Some(f)));
+    let (page, query) = rest.split_once('?').map_or((rest, None), |(p, q)| (p, Some(q)));
+    let mut out = page.to_string();
+    for (mark, text) in [('?', query), ('#', fragment)] {
+        if let Some(t) = text.map(kept).filter(|t| !t.is_empty()) {
+            out.push(mark);
+            out.push_str(&t);
+        }
+    }
+    out.into()
+}
+
 /// How many history pages, archived tabs and closed tabs to keep.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub history: usize,
     pub archive: usize,
     pub closed: usize,
+    /// Leave sign-in codes and tokens out of the addresses in history.
+    pub hide_codes: bool,
+    /// history.import is off.
+    pub no_imported_history: bool,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { history: 5000, archive: 1000, closed: 50 }
+        Limits { history: 5000, archive: 1000, closed: 50, hide_codes: true, no_imported_history: false }
     }
 }
 
@@ -677,10 +737,8 @@ impl State {
         let place = self.spaces[space].today.iter().position(|t| *t == tab);
         self.detach(tab);
         if let Some(t) = self.tabs.remove(&tab) {
-            self.closed.push(Closed { tab: t, space, place });
-            if self.closed.len() > self.limits.closed {
-                self.closed.remove(0);
-            }
+            self.closed.push(Closed { tab: t, space, place, together: self.closing_together });
+            self.forget_old_closed();
         }
         if !was_active {
             return self.spaces[space].active;
@@ -689,6 +747,32 @@ impl State {
         let next = pos.and_then(|p| order.get(p).or_else(|| order.last()).copied());
         self.spaces[space].active = next;
         next
+    }
+
+    /// Tabs closed from now on belong to one command (`done_closing_together` ends it).
+    pub fn close_together(&mut self) {
+        self.closing_together = self.closed.iter().map(|c| c.together).max().unwrap_or(0) + 1;
+    }
+
+    pub fn done_closing_together(&mut self) {
+        self.closing_together = 0;
+    }
+
+    /// Keeps the last `limits.closed` closings; many tabs closed by one command count once.
+    fn forget_old_closed(&mut self) {
+        let first = |c: &[Closed], i: usize| c[i].together == 0 || i == 0 || c[i - 1].together != c[i].together;
+        while (0..self.closed.len()).filter(|i| first(&self.closed, *i)).count() > self.limits.closed.max(1) {
+            let end = (1..self.closed.len()).find(|i| first(&self.closed, *i)).unwrap_or(self.closed.len());
+            self.closed.drain(..end);
+        }
+    }
+
+    /// How many of the last closed tabs the last closing took.
+    pub fn last_closing(&self) -> usize {
+        match self.closed.last() {
+            Some(c) if c.together != 0 => self.closed.iter().rev().take_while(|x| x.together == c.together).count(),
+            last => usize::from(last.is_some()),
+        }
     }
 
     /// Tabs kept in the sidebar: favorites, pinned and saved ("kept"), in every space.
@@ -951,6 +1035,7 @@ impl State {
         if url.is_empty() || url.starts_with("about:") {
             return;
         }
+        let url = &*if self.limits.hide_codes { without_codes(url) } else { url.into() };
         if let Some(i) = self.history.iter().position(|h| h.url == url) {
             let h = &mut self.history[i];
             h.visits += 1;
@@ -971,6 +1056,7 @@ impl State {
     }
 
     pub fn update_history_title(&mut self, url: &str, title: &str) {
+        let url = &*if self.limits.hide_codes { without_codes(url) } else { url.into() };
         if let Some(h) = self.history.iter_mut().find(|h| h.url == url) {
             h.title = title.to_string();
         }
@@ -988,9 +1074,12 @@ impl State {
                     self.spaces.len() - 1
                 }
             };
-            let pinned = self.import_nodes(&isp.pinned, &mut n_tabs);
+            // Importing again brings only what's new.
+            let here: std::collections::HashSet<String> = self.order(idx, false).iter().filter_map(|t| self.tabs.get(t)).map(|t| t.url.clone()).collect();
+            let new = without_tabs(&isp.pinned, &here);
+            let pinned = self.import_nodes(&new, &mut n_tabs);
             self.spaces[idx].pinned.extend(pinned);
-            for t in &isp.tabs {
+            for t in isp.tabs.iter().filter(|t| !here.contains(&t.url)) {
                 let id = self.import_tab(t);
                 n_tabs += 1;
                 self.spaces[idx].today.push(id);
@@ -1012,7 +1101,33 @@ impl State {
                 self.bookmarks.push(b);
             }
         }
-        format!("Imported {n_tabs} tabs and {n_bm} bookmarks from {source}")
+        let n_pages = self.import_history(imp.history);
+        let pages = if n_pages > 0 { format!(", and {n_pages} pages of history,") } else { String::new() };
+        format!("Imported {n_tabs} tabs and {n_bm} bookmarks{pages} from {source}")
+    }
+
+    /// Pages from another browser's history take their place among yours by date (history.import). How many were new.
+    fn import_history(&mut self, pages: Vec<crate::import::Visited>) -> usize {
+        if self.limits.no_imported_history {
+            return 0;
+        }
+        let mut at: std::collections::HashMap<String, usize> = self.history.iter().enumerate().map(|(i, h)| (h.url.clone(), i)).collect();
+        let before = self.history.len();
+        for p in pages {
+            let url = if self.limits.hide_codes { without_codes(&p.url).into_owned() } else { p.url };
+            // Known already: the larger count, so importing twice doesn't double it.
+            if let Some(h) = at.get(&url).and_then(|i| self.history.get_mut(*i)) {
+                h.visits = h.visits.max(p.visits);
+                h.last = h.last.max(p.last);
+                continue;
+            }
+            at.insert(url.clone(), self.history.len());
+            self.history.push(HistoryEntry { url, title: p.title, visits: p.visits, last: p.last });
+        }
+        let new = self.history.len() - before;
+        self.history.sort_by(|a, b| b.last.cmp(&a.last));
+        self.history.truncate(self.limits.history);
+        new
     }
 
     fn import_tab(&mut self, t: &ImportedTab) -> TabId {
@@ -1040,6 +1155,20 @@ impl State {
             })
             .collect()
     }
+}
+
+/// These, but for the tabs whose addresses are in `here`, and the folders which that empties.
+fn without_tabs(nodes: &[ImportedNode], here: &std::collections::HashSet<String>) -> Vec<ImportedNode> {
+    nodes
+        .iter()
+        .filter_map(|n| match n {
+            ImportedNode::Tab(t) => (!here.contains(&t.url)).then(|| n.clone()),
+            ImportedNode::Folder { title, children } => {
+                let left = without_tabs(children, here);
+                (!left.is_empty() || children.is_empty()).then(|| ImportedNode::Folder { title: title.clone(), children: left })
+            }
+        })
+        .collect()
 }
 
 fn flatten(nodes: &[ImportedNode], out: &mut Vec<ImportedTab>) {
@@ -1270,6 +1399,27 @@ mod tests {
     }
 
     #[test]
+    fn many_tabs_closed_at_once_count_as_one_closing() {
+        let mut s = state();
+        s.limits.closed = 2;
+        let tab = |s: &mut State, n: u64| {
+            s.tabs.insert(n, Tab { id: n, ..Default::default() });
+            s.spaces[0].today.push(n);
+        };
+        (1..=9).for_each(|n| tab(&mut s, n));
+        s.close_tab(1, |_| false);
+        s.close_tab(2, |_| false);
+        s.close_together();
+        (3..=7).for_each(|n| drop(s.close_tab(n, |_| false)));
+        s.done_closing_together();
+        assert_eq!((s.closed.len(), s.last_closing()), (6, 5));
+        s.close_tab(8, |_| false);
+        assert_eq!((s.closed.len(), s.last_closing()), (6, 1));
+        s.close_tab(9, |_| false);
+        assert_eq!(s.closed.iter().map(|c| c.tab.id).collect::<Vec<_>>(), [8, 9]);
+    }
+
+    #[test]
     fn pins_that_another_device_replaced_are_in_the_archive() {
         let mut s = state();
         let i = s.space_index("Home").unwrap_or(0);
@@ -1481,11 +1631,46 @@ mod tests {
         assert_eq!(s.spaces[0].splits, vec![vec![a, b]]);
         assert!(s.spaces[0].split.is_empty());
     }
+    #[test]
+    fn history_keeps_no_sign_in_codes() {
+        for (went, kept) in [
+            ("https://a.com/cb?code=SECRET&state=1#access_token=T", "https://a.com/cb"),
+            ("https://a.com/cb?next=home&code=S&state=2", "https://a.com/cb?next=home"),
+            ("https://a.com/#id_token=x&page=3", "https://a.com/#page=3"),
+            ("https://a.com/product?code=123", "https://a.com/product?code=123"),
+            ("https://a.com/search?q=state+code#top", "https://a.com/search?q=state+code#top"),
+        ] {
+            assert_eq!(super::without_codes(went), kept);
+        }
+        let mut s = State::default();
+        s.record_visit("https://a.com/cb?code=SECRET&state=1", "");
+        s.update_history_title("https://a.com/cb?code=SECRET&state=1", "Signed in");
+        assert_eq!((s.history[0].url.as_str(), s.history[0].title.as_str()), ("https://a.com/cb", "Signed in"));
+    }
+
+    #[test]
+    fn importing_twice_adds_nothing_twice() {
+        let tab = |u: &str| ImportedTab { title: u.into(), url: u.into() };
+        let imp = |extra: bool| {
+            let mut pinned = vec![ImportedNode::Tab(tab("https://a.com")), ImportedNode::Folder { title: "F".into(), children: vec![ImportedNode::Tab(tab("https://b.com"))] }];
+            if extra {
+                pinned.push(ImportedNode::Tab(tab("https://new.com")));
+            }
+            Imported { spaces: vec![crate::import::ImportedSpace { title: "Work".into(), pinned, tabs: vec![tab("https://c.com")] }], ..Default::default() }
+        };
+        let mut s = State::default();
+        s.apply_import("Arc", imp(false));
+        let i = s.space_index("Work").unwrap();
+        assert_eq!((s.tabs.len(), s.spaces[i].pinned.len()), (3, 2));
+        s.apply_import("Arc", imp(true));
+        assert_eq!((s.tabs.len(), s.spaces[i].pinned.len(), s.spaces[i].today.len()), (4, 3, 1));
+    }
+
     /// Configured spaces follow config order; one made in the app stays after the space it followed.
     #[test]
     fn reconcile_keeps_runtime_spaces_where_they_were_put() {
         let mut cfg = Config::defaults();
-        let sc = |n: &str| crate::config::SpaceConfig { name: n.into(), profile: None, theme: None, icon: None, settings: None };
+        let sc = |n: &str| crate::config::SpaceConfig { name: n.into(), profile: None, theme: None, icon: None, folder: None, settings: None };
         cfg.spaces = vec![sc("A"), sc("B"), sc("C")];
         let mut s = State::default();
         for n in ["New", "A", "B", "Mine", "C"] {

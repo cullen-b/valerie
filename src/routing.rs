@@ -117,8 +117,19 @@ pub fn resolve_input(input: &str, search_engine: &str) -> String {
                 h.contains('.') && !h.starts_with('.') && !h.ends_with('.')
                     && h.rsplit('.').next().is_some_and(|tld| tld.chars().all(|c| c.is_ascii_alphanumeric()) && tld.len() >= 2)
             }));
-    if looks_like_host {
-        let scheme = if s.starts_with("localhost") || is_ip { "http" } else { "https" };
+    // One word is a computer on your own network when a slash or a port comes right after it: nas/, printer:8080/jobs.
+    // (Not go/x: "and/or" and "he/him" are searches.)
+    let word = |w: &str| w.starts_with(|c: char| c.is_ascii_alphabetic()) && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let own_network = !s.contains(' ')
+        && match host.split_once(':') {
+            Some((w, port)) => word(w) && port.len() >= 2 && port.parse::<u16>().is_ok(),
+            None => word(host) && s.strip_prefix(host) == Some("/"),
+        };
+    if looks_like_host || own_network {
+        // Names only a home or office network knows: those servers seldom have a certificate.
+        let name = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+        let local = [".lan", ".local", ".home.arpa", ".internal", ".localhost"].iter().any(|end| name.ends_with(end));
+        let scheme = if s.starts_with("localhost") || is_ip || own_network || local { "http" } else { "https" };
         return format!("{scheme}://{s}");
     }
     let q: String = url::form_urlencoded::byte_serialize(s.as_bytes()).collect();
@@ -230,6 +241,12 @@ mod tests {
         let se = "https://s/?q=%s";
         assert_eq!(resolve_input("example.com", se), "https://example.com");
         assert_eq!(resolve_input("localhost:3000", se), "http://localhost:3000");
+        for (typed, opens) in [("nas/", "http://nas/"), ("printer:8080/jobs", "http://printer:8080/jobs"), ("host.lan:8080", "http://host.lan:8080"), ("pi.local", "http://pi.local"), ("example.com:8443/a", "https://example.com:8443/a")] {
+            assert_eq!(resolve_input(typed, se), opens);
+        }
+        for search in ["and/or", "he/him", "3:16", "note:", "24/7", "w/o", "what is nas/"] {
+            assert!(resolve_input(search, se).starts_with(se.split("%s").next().unwrap()), "{search}");
+        }
         assert_eq!(resolve_input("rust borrow checker", se), "https://s/?q=rust+borrow+checker");
         assert_eq!(resolve_input("v1.2", se), "https://s/?q=v1.2");
         assert_eq!(resolve_input("127.0.0.1:8960/p", se), "http://127.0.0.1:8960/p");

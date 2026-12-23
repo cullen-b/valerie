@@ -6,11 +6,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const SOURCES: [&str; 10] = [
-    "arc", "chrome", "brave", "edge", "vivaldi", "chromium", "dia", "safari", "firefox", "zen",
+const SOURCES: [&str; 12] = [
+    "arc", "ardia", "chrome", "helium", "brave", "edge", "vivaldi", "chromium", "dia", "safari", "firefox", "zen",
 ];
 const MAX_DEPTH: usize = 64;
 const ARC_SIDEBAR: &str = "Library/Application Support/Arc/StorableSidebar.json";
+/// The release's folder, then a developer build's.
+const ARDIA_SESSIONS: [&str; 2] = ["Library/Application Support/com.ardia.browser/session.json", "Library/Application Support/Ardia/session.json"];
 const SAFARI_BOOKMARKS: &str = "Library/Safari/Bookmarks.plist";
 const FIREFOX_PROFILES: &str = "Library/Application Support/Firefox/Profiles";
 const ZEN_PROFILES: &str = "Library/Application Support/zen/Profiles";
@@ -52,6 +54,18 @@ pub struct Imported {
     pub spaces: Vec<ImportedSpace>,
     pub favorites: Vec<ImportedNode>,
     pub bookmarks: Vec<Bookmark>,
+    /// Pages visited there, newest first.
+    #[serde(default)]
+    pub history: Vec<Visited>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Visited {
+    pub url: String,
+    pub title: String,
+    pub visits: u32,
+    /// Unix seconds.
+    pub last: u64,
 }
 
 /// Sources whose data exists on this machine.
@@ -64,12 +78,104 @@ pub fn import(source: &str) -> Result<Imported> {
         bail!("unknown import source: {source}");
     }
     let path = locate(source).ok_or_else(|| anyhow!("no {source} data found"))?;
-    match source {
+    let mut out = match source {
         "arc" => arc(&path),
+        "ardia" => ardia(&path),
         "safari" => safari(&path),
         "firefox" | "zen" => firefox(&path),
-        _ => chromium(&path),
+        _ => chromium_profiles(&chromium_folder(source).unwrap_or_default()),
+    }?;
+    out.history = visited(source, &path);
+    Ok(out)
+}
+
+/// Where a browser built on Chromium keeps its profiles.
+fn chromium_folder(source: &str) -> Option<PathBuf> {
+    let folder = match source {
+        "arc" => "Arc/User Data",
+        "helium" => "net.imput.helium",
+        "chrome" => "Google/Chrome",
+        "brave" => "BraveSoftware/Brave-Browser",
+        "edge" => "Microsoft Edge",
+        "vivaldi" => "Vivaldi",
+        "chromium" => "Chromium",
+        "dia" => "Dia/User Data",
+        _ => return None,
+    };
+    Some(dirs::home_dir()?.join("Library/Application Support").join(folder))
+}
+
+/// Its profiles that have `file`: the name you gave each, and where the file is. The first profile comes first.
+fn profiles_with(folder: &Path, file: &str) -> Vec<(String, PathBuf)> {
+    let names = read_json(&folder.join("Local State")).unwrap_or_default();
+    let mut found: Vec<(u32, String, PathBuf)> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let dir = e.file_name().to_string_lossy().into_owned();
+            let nth = if dir == "Default" { 0 } else { dir.strip_prefix("Profile ")?.parse().ok()? };
+            let name = names["profile"]["info_cache"][&dir]["name"].as_str().filter(|n| !n.trim().is_empty()).map(str::to_string);
+            Some((nth, name.unwrap_or(dir), e.path().join(file)))
+        })
+        .filter(|(_, _, p)| p.is_file())
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, name, path)| (name, path)).collect()
+}
+
+/// Every profile's bookmarks; with more than one profile, each in a folder with its name.
+fn chromium_profiles(folder: &Path) -> Result<Imported> {
+    let profiles = profiles_with(folder, "Bookmarks");
+    let mut out = Imported::default();
+    for (name, path) in &profiles {
+        let mut from = chromium(path)?;
+        if profiles.len() > 1 {
+            from.bookmarks.iter_mut().for_each(|b| b.folder.insert(0, name.clone()));
+        }
+        out.bookmarks.append(&mut from.bookmarks);
     }
+    Ok(out)
+}
+
+/// Most pages of history taken from another browser.
+const HISTORY: usize = 5000;
+
+/// The pages visited in another browser, newest first. Without them the rest still comes over, so a failure is only logged.
+fn visited(source: &str, path: &Path) -> Vec<Visited> {
+    // Chromium counts microseconds from 1601, Firefox from 1970.
+    const CHROMIUM: &str = "SELECT url, COALESCE(title, ''), visit_count, last_visit_time / 1000000 - 11644473600 FROM urls \
+        WHERE hidden = 0 AND url LIKE 'http%' ORDER BY last_visit_time DESC LIMIT 5000";
+    const FIREFOX: &str = "SELECT url, COALESCE(title, ''), visit_count, last_visit_date / 1000000 FROM moz_places \
+        WHERE hidden = 0 AND visit_count > 0 AND url LIKE 'http%' ORDER BY last_visit_date DESC LIMIT 5000";
+    let (files, query) = match source {
+        "firefox" | "zen" => (vec![path.to_path_buf()], FIREFOX),
+        _ => (chromium_folder(source).map(|f| profiles_with(&f, "History")).unwrap_or_default().into_iter().map(|(_, p)| p).collect(), CHROMIUM),
+    };
+    let mut out: Vec<Visited> = Vec::new();
+    for f in files {
+        match pages_in(&f, query) {
+            Ok(mut pages) => out.append(&mut pages),
+            Err(e) => crate::log::line("import", format!("couldn't read the history in {}: {e:#}", f.display())),
+        }
+    }
+    out.sort_by(|a, b| b.last.cmp(&a.last));
+    out.truncate(HISTORY);
+    out
+}
+
+fn pages_in(db: &Path, query: &str) -> Result<Vec<Visited>> {
+    use rusqlite::{Connection, OpenFlags};
+    let mut address = url::Url::from_file_path(db).map_err(|()| anyhow!("not a full path"))?;
+    // The browser may be running and hold its lock; read the file as it is.
+    address.set_query(Some("immutable=1"));
+    let db = Connection::open_with_flags(address.as_str(), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI)?;
+    let mut rows = db.prepare(query)?;
+    let pages = rows.query_map([], |r| {
+        Ok(Visited { url: r.get(0)?, title: r.get(1)?, visits: r.get::<_, i64>(2)?.clamp(1, 1_000_000) as u32, last: r.get::<_, i64>(3)?.max(0) as u64 })
+    })?;
+    // A row that can't be read (the browser wrote to it just then) is left out.
+    Ok(pages.flatten().collect())
 }
 
 /// The browsers on this computer Valerie can import from.
@@ -81,18 +187,11 @@ fn locate(source: &str) -> Option<PathBuf> {
     let home = dirs::home_dir()?;
     let path = match source {
         "arc" => home.join(ARC_SIDEBAR),
+        "ardia" => return ARDIA_SESSIONS.iter().map(|p| home.join(p)).find(|p| p.is_file()),
         "safari" => home.join(SAFARI_BOOKMARKS),
         "firefox" => return firefox_places(&home.join(FIREFOX_PROFILES)),
         "zen" => return firefox_places(&home.join(ZEN_PROFILES)),
-        "chrome" => home.join("Library/Application Support/Google/Chrome/Default/Bookmarks"),
-        "brave" => {
-            home.join("Library/Application Support/BraveSoftware/Brave-Browser/Default/Bookmarks")
-        }
-        "edge" => home.join("Library/Application Support/Microsoft Edge/Default/Bookmarks"),
-        "vivaldi" => home.join("Library/Application Support/Vivaldi/Default/Bookmarks"),
-        "chromium" => home.join("Library/Application Support/Chromium/Default/Bookmarks"),
-        "dia" => home.join("Library/Application Support/Dia/User Data/Default/Bookmarks"),
-        _ => return None,
+        _ => return profiles_with(&chromium_folder(source)?, "Bookmarks").into_iter().next().map(|(_, p)| p),
     };
     path.is_file().then_some(path)
 }
@@ -205,6 +304,65 @@ fn arc(path: &Path) -> Result<Imported> {
             pinned,
             tabs,
         });
+    }
+    Ok(out)
+}
+
+/// Ardia's profiles as spaces: its tiles become favorites, its pinned tabs and folders stay pinned, the rest are open tabs.
+fn ardia(path: &Path) -> Result<Imported> {
+    let root = read_json(path).context("reading Ardia's session")?;
+    let list = |key: &str| root.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let id_of = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
+    // In the order the sidebar shows them.
+    let mut order: Vec<String> = Vec::new();
+    for w in list("windows") {
+        order.extend(w.get("tabIds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned));
+    }
+    let mut rows: Vec<&Value> = list("tabs").iter().collect();
+    rows.sort_by_key(|t| id_of(t, "id").and_then(|id| order.iter().position(|o| *o == id)).unwrap_or(usize::MAX));
+    let tab = |t: &Value| {
+        let pin = t.get("pin").filter(|p| !p.is_null());
+        let url = pin.and_then(|_| non_empty(str_field(t, "pinnedUrl"))).unwrap_or_else(|| str_field(t, "url"));
+        let title = non_empty(str_field(t, "customTitle")).unwrap_or_else(|| str_field(t, "title"));
+        url.starts_with("http").then_some(ImportedTab { title, url })
+    };
+    let groups = list("groups");
+    let in_group = |id: &str, g: &Value| g.get("tabIds").and_then(Value::as_array).is_some_and(|t| t.iter().any(|x| x.as_str() == Some(id)));
+    // A folder lists the tabs of the folders inside it too; each tab goes in the innermost one.
+    fn folder(g: &Value, groups: &[Value], rows: &[&Value], tab: &dyn Fn(&Value) -> Option<ImportedTab>, in_group: &dyn Fn(&str, &Value) -> bool, depth: usize) -> ImportedNode {
+        let id = str_field(g, "id");
+        let inner: Vec<&Value> = groups.iter().filter(|c| depth < MAX_DEPTH && !id.is_empty() && str_field(c, "parentId") == id).collect();
+        let mut children: Vec<ImportedNode> = inner.iter().map(|c| folder(c, groups, rows, tab, in_group, depth + 1)).collect();
+        children.extend(rows.iter().filter(|t| {
+            let t = str_field(t, "id");
+            in_group(&t, g) && !inner.iter().any(|c| in_group(&t, c))
+        }).filter_map(|t| tab(t)).map(ImportedNode::Tab));
+        ImportedNode::Folder { title: non_empty(str_field(g, "name")).unwrap_or_else(|| "Folder".into()), children }
+    }
+    let mut out = Imported::default();
+    let profiles = root.get("profiles").and_then(Value::as_object).ok_or_else(|| anyhow!("Ardia's session has no profiles"))?;
+    let mut ids: Vec<&str> = list("profileOrder").iter().filter_map(Value::as_str).filter(|p| profiles.contains_key(*p)).collect();
+    ids.extend(profiles.keys().map(String::as_str).filter(|p| !list("profileOrder").iter().any(|o| o.as_str() == Some(p))));
+    for p in ids {
+        let here = |v: &Value| str_field(v, "profileId") == p;
+        let folders: Vec<&Value> = groups.iter().filter(|g| here(g) && g.get("pinned").and_then(Value::as_bool) == Some(true)).collect();
+        let mut space = ImportedSpace { title: str_field(&profiles[p], "name"), ..Default::default() };
+        let known = |id: &str| folders.iter().any(|g| str_field(g, "id") == id);
+        for g in folders.iter().filter(|g| !known(&str_field(g, "parentId"))) {
+            space.pinned.push(folder(g, groups, &rows, &tab, &in_group, 0));
+        }
+        for t in rows.iter().filter(|t| here(t)) {
+            let id = str_field(t, "id");
+            let (Some(found), false) = (tab(t), folders.iter().any(|g| in_group(&id, g))) else { continue };
+            match t.pointer("/pin/as").and_then(Value::as_str) {
+                Some("tile") => out.favorites.push(ImportedNode::Tab(found)),
+                Some(_) => space.pinned.push(ImportedNode::Tab(found)),
+                None => space.tabs.push(found),
+            }
+        }
+        if !space.pinned.is_empty() || !space.tabs.is_empty() {
+            out.spaces.push(space);
+        }
     }
     Ok(out)
 }
@@ -465,4 +623,64 @@ fn query_places_copy(db: &Path) -> Result<Vec<PlacesRow>> {
         return Ok(Vec::new());
     }
     serde_json::from_slice(&output.stdout).context("parsing sqlite3 output")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_chrome_profile_and_its_history_come_over() {
+        let dir = std::env::temp_dir().join(format!("valerie-import-test-{}", std::process::id()));
+        for (d, url) in [("Default", "https://a.com/"), ("Profile 2", "https://b.com/"), ("Guest Profile", "https://c.com/")] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+            let b = serde_json::json!({ "roots": { "bookmark_bar": { "type": "folder", "name": "Bar", "children": [{ "type": "url", "name": "x", "url": url }] } } });
+            std::fs::write(dir.join(d).join("Bookmarks"), b.to_string()).unwrap();
+        }
+        std::fs::write(dir.join("Local State"), r#"{"profile":{"info_cache":{"Profile 2":{"name":"Work"}}}}"#).unwrap();
+        let got: Vec<_> = super::chromium_profiles(&dir).unwrap().bookmarks.into_iter().map(|b| (b.url, b.folder.join("/"))).collect();
+        assert_eq!(got, [("https://a.com/".to_string(), "Default/Bar".to_string()), ("https://b.com/".into(), "Work/Bar".into())]);
+
+        let db = dir.join("Default/His tory");
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch("CREATE TABLE urls(url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER, hidden INTEGER);
+            INSERT INTO urls VALUES('https://a.com/', 'A', 3, (11644473600 + 1700000000) * 1000000, 0), ('chrome://settings', 'S', 1, 1, 0), ('https://h.com/', 'H', 1, 1, 1);").unwrap();
+        // Chrome is running: it holds its lock.
+        c.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        let q = "SELECT url, title, visit_count, last_visit_time / 1000000 - 11644473600 FROM urls WHERE hidden = 0 AND url LIKE 'http%'";
+        assert_eq!(super::pages_in(&db, q).unwrap(), [super::Visited { url: "https://a.com/".into(), title: "A".into(), visits: 3, last: 1_700_000_000 }]);
+        drop(c);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ardias_profiles_become_spaces() {
+        let session = serde_json::json!({
+            "profileOrder": ["b", "a", "gone"], "profiles": { "a": { "name": "Personal" }, "b": { "name": "Work" }, "c": { "name": "Empty" } },
+            "windows": [{ "tabIds": ["5", "1", "2", "3", "4", "6", "7"] }],
+            "groups": [
+                { "id": "g", "name": "Docs", "pinned": true, "profileId": "a", "tabIds": ["2", "3"] },
+                { "id": "h", "name": "", "parentId": "g", "pinned": true, "profileId": "a", "tabIds": ["3"] },
+            ],
+            "tabs": [
+                { "id": "1", "profileId": "a", "url": "https://one.example/now", "pinnedUrl": "https://one.example/", "pin": { "as": "tile" }, "title": "One" },
+                { "id": "2", "profileId": "a", "url": "https://two.example/", "pin": { "as": "row" }, "title": "Two", "customTitle": "Second" },
+                { "id": "3", "profileId": "a", "url": "https://three.example/", "pin": null, "title": "Three" },
+                { "id": "4", "profileId": "a", "url": "https://four.example/", "pin": null, "title": "Four" },
+                { "id": "5", "profileId": "a", "url": "https://five.example/", "pin": null, "title": "Five" },
+                { "id": "6", "profileId": "a", "url": "", "pin": null, "title": "" },
+                { "id": "7", "profileId": "b", "url": "https://seven.example/", "pin": { "as": "row" }, "title": "Seven" },
+            ],
+        });
+        let file = std::env::temp_dir().join(format!("valerie-ardia-{}.json", crate::crypt::hex(&crate::crypt::random::<6>())));
+        fs::write(&file, session.to_string()).unwrap();
+        let got = ardia(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        let show = |v: &Vec<ImportedNode>| serde_json::to_string(v).unwrap();
+        assert_eq!(got.spaces.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Work", "Personal"]);
+        assert_eq!(show(&got.favorites), r#"[{"Tab":{"title":"One","url":"https://one.example/"}}]"#);
+        assert_eq!(show(&got.spaces[1].pinned), r#"[{"Folder":{"title":"Docs","children":[{"Folder":{"title":"Folder","children":[{"Tab":{"title":"Three","url":"https://three.example/"}}]}},{"Tab":{"title":"Second","url":"https://two.example/"}}]}}]"#);
+        assert_eq!(got.spaces[1].tabs.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Five", "Four"]);
+        assert!(got.spaces[0].tabs.is_empty() && got.spaces[0].pinned.len() == 1);
+    }
 }

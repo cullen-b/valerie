@@ -66,8 +66,8 @@ html.anim-command-bar-selection .item.sel { background: none; box-shadow: none; 
 <body>
 <div id="backdrop"></div>
 <div id="card">
-  <div id="inputrow"><span class="glyph">⌕</span><span id="scope"></span><input id="q" spellcheck="false" autocomplete="off" placeholder="Search or enter URL…"></div>
-  <div id="list"></div>
+  <div id="inputrow"><span class="glyph">⌕</span><span id="scope"></span><input id="q" spellcheck="false" autocomplete="off" placeholder="Search or enter URL…" role="combobox" aria-label="Search or enter URL" aria-expanded="false" aria-controls="list" aria-autocomplete="list"></div>
+  <div id="list" role="listbox" aria-label="Results"></div>
   <div id="foot"><span><kbd>↑↓</kbd>navigate</span><span><kbd>↵</kbd><span id="foot-enter">open</span></span><span><kbd id="foot-shift-key">⇧↵</kbd><span id="foot-shift">open in new tab</span></span><span id="foot-esc"><kbd>esc</kbd>close</span></div>
 </div>
 <script>
@@ -376,6 +376,7 @@ function fill() {
     if (r.kind === "otp") { const u = txt.lastChild; u.classList.add("code"); u.dataset.key = r.key; u.dataset.sub = sub; codeText(u); }
     d.append(ic, txt);
     if (r.kind !== "go") { const k = document.createElement("span"); k.className = "kind"; k.textContent = KIND_LABEL[r.kind] || r.kind; d.append(k); }
+    d.id = "r" + i; d.setAttribute("role", "option");
     d.onmousemove = () => { if (sel !== i) { sel = i; mark(); } };
     d.onclick = (e) => choose(r, e.shiftKey);
     frag.append(d);
@@ -417,6 +418,10 @@ function mark(instant, key) {
 }
 // On "Ask agent" the footer says what Enter and Shift+Enter do there.
 function foot() {
+  // The row a screen reader reads out while the cursor stays in the box.
+  for (const c of list.querySelectorAll(".item")) c.setAttribute("aria-selected", String(c.id === "r" + sel));
+  q.setAttribute("aria-expanded", String(!!results.length));
+  if (results.length) q.setAttribute("aria-activedescendant", "r" + sel); else q.removeAttribute("aria-activedescendant");
   const o = D.options || {}, agent = results[sel] && results[sel].kind === "agent", mac = /Mac/.test(navigator.platform);
   const cmd = agent && o.cmd_enter_keeps_browsing !== false, ask = agent && (cmd || o.shift_enter_to_chats !== false);
   document.getElementById("foot-enter").textContent = agent ? "ask here" : "open";

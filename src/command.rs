@@ -197,6 +197,18 @@ pub enum Command {
         #[serde(default)]
         name: Option<String>,
     },
+    /// A space for a project's folder, with its local servers, pull request and T3 Code thread. Without `folder`, a
+    /// folder window asks.
+    OpenProject {
+        #[serde(default)]
+        folder: Option<String>,
+        /// Go to it (false: it's made and filled behind the space you're in).
+        #[serde(default = "yes")]
+        show: bool,
+        /// Also T3 Code, which only the person may open (agents' calls set it to false).
+        #[serde(default = "yes")]
+        t3: bool,
+    },
     RenameSpace {
         name: String,
         /// The space to rename (default: the one you're in).
@@ -720,6 +732,8 @@ pub enum Command {
     ClearCache,
     /// Clear every site's cache, cookies and storage in the current tab's profile, after asking (signs you out everywhere).
     ClearCacheAndCookies,
+    /// Clear history, cookies, storage and caches of every profile, and what removed profiles left, after asking.
+    ClearEverything,
     /// Open this page in Safari, where passkeys work, then offer to bring the login back.
     SignInWithSafari,
     /// Copy this site's login (its cookies) from Safari into this tab's profile, then reload.
@@ -993,6 +1007,10 @@ pub fn forbidden_name(name: &str) -> bool {
     [bare, filled].into_iter().any(|v| serde_json::from_value::<Command>(v).is_ok_and(|c| c.agent_forbidden()))
 }
 
+fn yes() -> bool {
+    true
+}
+
 /// Human titles for no-argument commands, used by the command bar and the native menu.
 pub const CATALOG: &[(&str, &str)] = &[
     ("new_tab", "New Tab"),
@@ -1017,6 +1035,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("next_space", "Next Space"),
     ("prev_space", "Previous Space"),
     ("new_space", "New Space"),
+    ("open_project", "Open Project in a Space…"),
     ("delete_space", "Remove Space (archives its tabs)"),
     ("split_view", "Split View"),
     ("unsplit", "Close Split View"),
@@ -1096,6 +1115,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("clear_site_data", "Clear Site Data for This Site (signs you out of it)"),
     ("clear_cache", "Clear Cache (keeps you signed in)"),
     ("clear_cache_and_cookies", "Clear Cache and Cookies… (signs you out of every site)"),
+    ("clear_everything", "Clear Everything in Every Profile… (history, cookies and cache)"),
     ("sign_in_with_safari", "Sign In with Safari (for passkeys)"),
     ("bring_login_from_safari", "Bring Login from Safari"),
     ("add_one_time_code", "Add One-Time Code… (to a saved login)"),
@@ -1158,6 +1178,7 @@ pub const WITH_ARGS: &[(&str, &str)] = &[
     ("delete_items", "{ tabs?: [tab], folders?: [folder], keep_tabs? }  (closes the tabs for good, pinned ones too; folders go with their tabs unless keep_tabs)"),
     ("switch_space", "{ index? | name? }"),
     ("new_space", "{ name? }"),
+    ("open_project", "{ folder?, show? }  (a space for that project folder, with its running localhost sites and its pull request as tabs; show: false leaves the user where they are)"),
     ("rename_space", "{ name, space? }"),
     ("move_space", "{ to, name? }  (to: its new place among the spaces, 0 = first; name: default the one you're in)"),
     ("delete_space", "{ name?, confirm? }  (its tabs are archived)"),
@@ -1169,7 +1190,7 @@ pub const WITH_ARGS: &[(&str, &str)] = &[
     ("move_to_little_window", "{ tab? }"),
     ("move_to_main_window", "{ space? }"),
     ("peek", "{ url }"),
-    ("import", "{ source: arc | chrome | brave | edge | vivaldi | chromium | dia | safari | firefox | zen }"),
+    ("import", "{ source: arc | ardia | chrome | helium | brave | edge | vivaldi | chromium | dia | safari | firefox | zen }"),
     ("find_in_page", "{ query? }"),
     ("toggle_mute", "{ tab? }"),
     ("copy_text", "{ text }"),

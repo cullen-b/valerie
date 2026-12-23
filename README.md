@@ -16,10 +16,10 @@ See [PLAN.md](PLAN.md) for the architecture, the engine decision and the roadmap
 
 Valerie is Mac-only for now (macOS 14 or later). Windows and Linux are coming after the Mac release.
 
-Valerie updates itself (`updates:` in the settings; "Check for Updates" in the command bar) from **stable**
-releases: builds that have been used and approved before they go out. Every push to `main` becomes an **edge**
-build first. To get those as they're made, run **Toggle Test Builds** from the command bar (it sets
-`updates.channel: edge` for that computer); run it again to go back to stable. Mac releases are signed with Valerie's Apple Developer ID and notarized, so
+Valerie updates itself (`updates:` in the settings; "Check for Updates" in the command bar). Every push to `main` becomes a
+release once its tests pass and the built app has opened on macOS 15 and 26. Releases go to everyone (**stable**) for now;
+**Toggle Test Builds** in the command bar (`updates.channel: edge` for that computer) also gets builds that are held back
+from that. A release that crashes at launch twice in a row is undone by itself. Mac releases are signed with Valerie's Apple Developer ID and notarized, so
 downloaded and Homebrew copies open without a warning.
 
 ## Run it
@@ -234,6 +234,8 @@ LM Studio and Amp. The welcome guide offers to add Valerie to the ones on your c
 valerie connect                  # add Valerie to every AI app found here (--list shows them, --undo takes it out)
 valerie mcp-config               # the settings for any other MCP app (stdio command, or URL + token)
 valerie open <url>               # for agents in a shell: a hidden tab and its controls (also: read, script, call)
+valerie record <url> --script steps.js -o proof.mp4   # film a page while a script uses it, to show that a change works
+valerie project ~/code/app       # a space for a project: its localhost sites and pull request, with localhost cookies of its own
 valerie remote add <ssh host>    # let agents on another computer use this browser, through an SSH tunnel
 ```
 

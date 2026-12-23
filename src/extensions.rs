@@ -184,13 +184,21 @@ pub fn find(root: &Path) -> Vec<Found> {
             let button = ["action", "browser_action", "page_action"].iter().any(|k| m.get(*k).is_some());
             let options = m.get("options_page").is_some() || m.get("options_ui").is_some();
             let description = manifest_text(&m, "description", &base);
-            let limits = limits(&m, !appex && dir.join(".chrome-web-store-id").is_file());
+            let from_store = !appex && dir.join(".chrome-web-store-id").is_file();
+            let mut limits = limits(&m, from_store);
+            // Apps name the extensions they talk to by their store id, which other folders don't have.
+            if !appex && !from_store && wants.iter().any(|w| w == "nativeMessaging") {
+                limits.push("talking to its desktop app (that takes the Chrome Web Store's copy)".into());
+            }
             Some(Found { name, dir, title, description, version: m["version"].as_str().unwrap_or("").to_string(), wants, print: crate::blocking::hash(&text), button, options, appex, limits })
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
 }
+
+/// extensions.native_apps
+pub static NATIVE_APPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Something an extension asks Valerie to do with its tabs.
 #[derive(Debug, Clone)]
@@ -239,7 +247,18 @@ mod mac {
     use objc2_foundation::NSString;
     use std::cell::RefCell;
 
+    /// Where a loaded extension came from, for who may talk to a desktop app and how (extensions.native_apps).
+    #[derive(Clone)]
+    enum Origin {
+        /// Inside an installed app: WebKit connects it to that app itself.
+        App,
+        /// The Chrome Web Store, with its id there.
+        Store(String),
+        Folder,
+    }
+
     thread_local! {
+        static ORIGINS: RefCell<std::collections::HashMap<String, Origin>> = RefCell::new(std::collections::HashMap::new());
         static CONTROLLER: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
         /// Loaded extensions: (folder name, its WKWebExtensionContext).
         static LOADED: RefCell<Vec<(String, Retained<AnyObject>)>> = const { RefCell::new(Vec::new()) };
@@ -364,12 +383,12 @@ mod mac {
     /// Valerie's one window and its tabs, as WebKit's extension engine asks about them: without this, extensions can't
     /// tell which page you're on (`tabs.query`), message it, or open and close tabs.
     mod bridge {
-        use super::{name_of, CONTROLLER};
+        use super::{name_of, Origin, CONTROLLER, ORIGINS};
         use crate::extensions::{Ask, Seen};
         use block2::Block;
         use objc2::rc::{Retained, Weak};
-        use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, NSObject, NSObjectProtocol};
-        use objc2::{define_class, msg_send, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
+        use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, NSObject, NSObjectProtocol, Sel};
+        use objc2::{define_class, msg_send, sel, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
         use objc2_foundation::{NSArray, NSString};
         use std::cell::{Cell, RefCell};
         use std::collections::HashMap;
@@ -430,6 +449,18 @@ mod mac {
                 }
             }
             out
+        }
+
+        /// The extension's name and store id, if it may talk to the desktop apps that name it.
+        fn store_id(ctx: *mut AnyObject) -> Result<(String, String), &'static str> {
+            let name = name_of(ctx).ok_or("that extension isn't loaded")?;
+            if !crate::extensions::NATIVE_APPS.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("extensions don't talk to desktop apps here (extensions.native_apps)");
+            }
+            match ORIGINS.with_borrow(|o| o.get(&name).cloned()) {
+                Some(Origin::Store(id)) => Ok((name, id)),
+                _ => Err("only extensions from the Chrome Web Store can talk to desktop apps"),
+            }
         }
 
         fn ask(a: Ask) {
@@ -690,6 +721,30 @@ mod mac {
             pub struct Delegate;
 
             impl Delegate {
+                // WebKit connects an app's own extension to its app by itself, but only while nobody here offers to do it.
+                #[unsafe(method(respondsToSelector:))]
+                fn responds(&self, what: Sel) -> bool {
+                    let native = what == sel!(webExtensionController:sendMessage:toApplicationWithIdentifier:forExtensionContext:replyHandler:)
+                        || what == sel!(webExtensionController:connectUsingMessagePort:forExtensionContext:completionHandler:);
+                    let app_does = native && ORIGINS.with_borrow(|o| o.values().any(|o| matches!(o, Origin::App)));
+                    !app_does && unsafe { msg_send![super(self), respondsToSelector: what] }
+                }
+
+                #[unsafe(method(webExtensionController:connectUsingMessagePort:forExtensionContext:completionHandler:))]
+                fn connect_app(&self, _c: *mut AnyObject, port: *mut AnyObject, ctx: *mut AnyObject, done: &Done) {
+                    let r = store_id(ctx).map_err(crate::native_host::error).and_then(|(name, id)| crate::native_host::connect(&name, &id, port));
+                    done.call((r.as_ref().err().map_or(std::ptr::null_mut(), |e| Retained::as_ptr(e) as *mut AnyObject),));
+                }
+
+                #[unsafe(method(webExtensionController:sendMessage:toApplicationWithIdentifier:forExtensionContext:replyHandler:))]
+                fn message_app(&self, _c: *mut AnyObject, message: *mut AnyObject, app: *mut NSString, ctx: *mut AnyObject, reply: &DoneWith) {
+                    let app = unsafe { app.as_ref() }.map(|a| a.to_string()).unwrap_or_default();
+                    match store_id(ctx) {
+                        Ok((name, id)) => crate::native_host::send_once(&name, &id, &app, message, reply.copy()),
+                        Err(why) => reply.call((std::ptr::null_mut(), Retained::as_ptr(&crate::native_host::error(why)) as *mut AnyObject)),
+                    }
+                }
+
                 #[unsafe(method_id(webExtensionController:openWindowsForExtensionContext:))]
                 fn windows(&self, _c: *mut AnyObject, _ctx: *mut AnyObject) -> Retained<NSArray<ExtWindow>> {
                     NSArray::from_retained_slice(&[window()])
@@ -790,7 +845,14 @@ mod mac {
             return done(Err("couldn't open the extension's app bundle".into()));
         }
         // Chrome Web Store folders carry ui/extension-shim.js (chrome_store::prepare).
-        let shimmed = !appex && dir.join(".chrome-web-store-id").is_file();
+        let store = std::fs::read_to_string(dir.join(".chrome-web-store-id")).ok().filter(|_| !appex);
+        let shimmed = store.is_some();
+        let origin = match store.as_deref().and_then(crate::chrome_store::extension_id) {
+            _ if appex => Origin::App,
+            Some(id) => Origin::Store(id),
+            None => Origin::Folder,
+        };
+        ORIGINS.with_borrow_mut(|o| o.insert(name.clone(), origin));
         let once = RefCell::new(Some((done, name, ctrl)));
         let block = block2::RcBlock::new(move |ext: *mut AnyObject, err: *mut AnyObject| {
             let Some((done, name, ctrl)) = once.borrow_mut().take() else { return };
@@ -867,6 +929,7 @@ mod mac {
             }
         }
         LOADED.with(|l| l.borrow_mut().remove(i));
+        ORIGINS.with_borrow_mut(|o| o.remove(name));
         crate::ext_more::forget(name);
         Ok(())
     }
