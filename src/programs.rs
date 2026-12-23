@@ -221,6 +221,9 @@ pub fn set_access(name: &str, access: Access) {
             e.machine = m;
         }
     });
+    if access != Access::Allow {
+        end_calls(|n| n == name);
+    }
     ASKS.lock().unwrap_or_else(|e| e.into_inner()).retain(|a| a.name != name);
     crate::log::line("programs", format!("{name}: you chose {}", access.word()));
 }
@@ -245,11 +248,17 @@ pub fn forget(name: &str) -> bool {
 
 /// Forget every program of another machine that was removed.
 pub fn forget_machine(machine: &str) {
-    let mut all = store();
-    if let Some(s) = all.as_mut() {
-        s.programs.retain(|_, e| e.machine != machine);
+    let mut gone = Vec::new();
+    if let Some(s) = store().as_mut() {
+        s.programs.retain(|n, e| e.machine != machine || { gone.push(n.clone()); false });
         save(s);
     }
+    end_calls(|n| gone.iter().any(|g| g == n));
+}
+
+/// End the calls that these programs have running.
+fn end_calls(whose: impl Fn(&str) -> bool) {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(n, _)| whose(n)).for_each(|(_, f)| f.store(true, Ordering::Relaxed));
 }
 
 pub fn ask_from_now_on() {
@@ -270,7 +279,7 @@ pub fn stop(name: Option<&str>) {
             }
         }
     }
-    RUNNING.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(n, _)| name.is_none_or(|x| x == n)).for_each(|(_, f)| f.store(true, Ordering::Relaxed));
+    end_calls(|n| name.is_none_or(|x| x == n));
     WORK.lock().unwrap_or_else(|e| e.into_inner()).retain(|n, _| name.is_some_and(|x| x != n));
     ASKS.lock().unwrap_or_else(|e| e.into_inner()).retain(|a| name.is_some_and(|x| x != a.name));
     crate::log::line("programs", format!("you stopped {}", name.unwrap_or("all agents")));
@@ -518,6 +527,11 @@ pub fn own_key(chat: &str, access: &str) -> String {
     }
     own.push((key.clone(), Own { chat: chat.into(), access: access.into() }));
     key
+}
+
+/// A script that Valerie ran is over, and its key with it.
+pub fn drop_key(key: &str) {
+    OWN.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _)| k != key);
 }
 
 pub fn own(key: &str) -> Option<Own> {
@@ -863,6 +877,8 @@ mod tests {
         let o = own(&k).unwrap();
         assert_eq!((o.chat.as_str(), o.access.as_str()), ("chat-1", "read"));
         assert!(own("").is_none() && own("chat-1").is_none());
+        drop_key(&k);
+        assert!(own(&k).is_none());
     }
 
     #[test]

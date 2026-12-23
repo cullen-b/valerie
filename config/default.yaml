@@ -370,6 +370,8 @@ tabs:
   unload_after_minutes: 240 # free the memory of tabs unused this long (they reload on click); 0 = never
   unload_while_window_open: false # true also frees them while the window is open; false keeps every opened tab loaded
                            # until you close the window (true | false)
+  keep_unfinished: true    # tabs with text you typed and haven't sent, sound playing, or the camera or microphone on are
+                           # never closed, archived or freed by themselves (true | false)
   new_tab_position: bottom # where new tabs (and reopened ones) appear in the list. one of: top | bottom
   autoplay_in_background: false   # let tabs opened in the background start playing video/audio before you look at them
   play_when_shown: true           # a video a background tab held back starts playing when you open that tab, even if the site gave up on it (true | false)
@@ -739,6 +741,7 @@ links:
                            # links to other apps (calendar subscriptions, Office "Open in Desktop App", Telegram …) that
                            # open in the app on your computer, besides Valerie's own list (mailto, tel, zoommtg, slack …).
                            # Other kinds are blocked. A list of link kinds, the part before the colon
+  apps_from_background_tabs: false # let a tab that isn't on screen open other apps (say, one an agent works in). true | false
 
 little_window:
   enabled: true            # links opened from other apps appear in a small window (like Little Arc)
@@ -1213,6 +1216,9 @@ mcp:
                            # 1, 2, 3… afresh on every snapshot. true | false
   report_changes: true     # after an agent clicks, types or presses a key, tell it what appeared, went away or changed on
                            # the page, so it needn't list the page again. true | false
+  quick_actions: true      # agents go on as soon as the page has reacted to a click, typing or a key press (its requests
+                           # answered, nothing moving), and look again for a moment for a control that isn't there yet.
+                           # false = always wait for a third of a second without a change. true | false
   scripts: true            # let agents run a script that calls Valerie's tools (run_script, "code mode"): many steps in
                            # one go, and only the answer goes back to them. Each step is checked as if made by hand. true | false
   tool_sets: [dev]         # tools described to outside agents besides the core ones (reading the web, using a page),

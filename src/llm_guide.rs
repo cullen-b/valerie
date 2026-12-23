@@ -682,7 +682,8 @@ buttons, take it; the user's cursor doesn't move), falling back to a script's cl
 `snapshot` lists a page's controls as short lines grouped by the part of the page they're in (`mcp.snapshot_format: json`
 gives the old details), with letter refs that stay put while the control is there (`mcp.stable_refs: false` numbers them
 afresh). `click` takes `text` and `type` takes `field` instead of a ref (the words on the control, optionally `within` a
-region like `dialog`); `click`, `type` and `press_key` say what changed on the page afterwards (`mcp.report_changes`);
+region like `dialog`); `click`, `type` and `press_key` say what changed on the page afterwards (`mcp.report_changes`) and
+return once the page has reacted (`mcp.quick_actions: false` waits a fixed moment longer);
 `screenshot` with `marks: true` draws each ref on its control. `run_script` ("code mode", off with `mcp.scripts: false`)
 runs an agent's JavaScript that calls `await tools.<name>({{…}})` for many steps and returns only its answer.
 `snapshot` takes `query` (words or a /regex/) and `within` (a part of the page) to list only some controls; past

@@ -334,8 +334,10 @@ pub fn run_script(dir: &std::path::Path, script: &str, env: &[(&str, String)]) -
         cmd.env(k, v);
     }
     // The person allowed this plugin's scripts already, so its `valerie call` isn't asked about again.
-    cmd.env("VALERIE_KEY", crate::programs::own_key("", "full"));
-    let out = cmd.current_dir(dir).stdin(std::process::Stdio::null()).output().context("could not start script")?;
+    let key = crate::programs::own_key("", "full");
+    let out = cmd.env("VALERIE_KEY", &key).current_dir(dir).stdin(std::process::Stdio::null()).output();
+    crate::programs::drop_key(&key);
+    let out = out.context("could not start script")?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     if !out.status.success() {
         text.push_str(&String::from_utf8_lossy(&out.stderr));

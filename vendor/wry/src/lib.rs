@@ -682,7 +682,8 @@ struct WebViewAttributes<'a> {
   /// absolute. The closure returns a `bool` to allow or deny the download.
   ///
   /// [`Self::default()`] sets a handler allowing all downloads to match browser behavior.
-  pub download_started_handler: Option<Box<dyn FnMut(String, &mut PathBuf) -> bool + 'static>>,
+  /// Fn, not FnMut: a save panel it shows lets another download start meanwhile (changed for Valerie).
+  pub download_started_handler: Option<Box<dyn Fn(String, &mut PathBuf) -> bool + 'static>>,
 
   /// A download completion handler to manage downloads that have finished.
   ///
@@ -1363,7 +1364,7 @@ impl<'a> WebViewBuilder<'a> {
   /// By default a handler that allows all downloads is set to match browser behavior.
   pub fn with_download_started_handler(
     mut self,
-    download_started_handler: impl FnMut(String, &mut PathBuf) -> bool + 'static,
+    download_started_handler: impl Fn(String, &mut PathBuf) -> bool + 'static,
   ) -> Self {
     self.attrs.download_started_handler = Some(Box::new(download_started_handler));
     self

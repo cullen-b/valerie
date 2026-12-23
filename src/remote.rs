@@ -85,9 +85,28 @@ pub fn fit(tool: &str, args: &Value) -> Result<(), String> {
     }
     let one = args["url"].as_str().into_iter();
     let many = args["urls"].as_array().into_iter().flatten().filter_map(Value::as_str);
-    match one.chain(many).find_map(out_of_reach) {
+    match one.chain(many).find_map(|u| out_of_reach(u).or_else(|| leads_here(u))) {
         Some(why) => Err(why),
         None => Ok(()),
+    }
+}
+
+/// Why a web address is off limits after all: its name leads to this computer, as localtest.me does. Looks the name up, so
+/// never on the main thread. A name that can't be looked up leads nowhere.
+pub fn leads_here(address: &str) -> Option<String> {
+    use std::net::ToSocketAddrs;
+    let a = address.trim();
+    let u = url::Url::parse(&if a.contains("://") { a.to_string() } else { format!("https://{a}") }).ok()?;
+    let found = (u.host_str()?.trim_matches(['[', ']']), u.port_or_known_default().unwrap_or(443)).to_socket_addrs().ok()?;
+    found.into_iter().any(|s| this_computer(s.ip())).then(|| NOT_YOURS.to_string())
+}
+
+const NOT_YOURS: &str = "that address is the user's own computer, not yours: serve the page on an address that their computer can reach (its name on your network, say)";
+
+fn this_computer(ip: std::net::IpAddr) -> bool {
+    match ip.to_canonical() {
+        std::net::IpAddr::V4(ip) => ip.is_loopback() || ip.is_unspecified() || ip.is_link_local(),
+        std::net::IpAddr::V6(ip) => ip.is_loopback() || ip.is_unspecified(),
     }
 }
 
@@ -106,12 +125,15 @@ pub fn out_of_reach(address: &str) -> Option<String> {
     };
     let Ok(u) = url::Url::parse(&full) else { return no() };
     let here = match u.host() {
-        Some(url::Host::Domain(d)) => d == "localhost" || d.ends_with(".localhost"),
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified() || ip.is_link_local(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified() || ip.to_ipv4_mapped().is_some_and(|v| v.is_loopback() || v.is_unspecified()),
+        Some(url::Host::Domain(d)) => {
+            let d = d.trim_end_matches('.');
+            d == "localhost" || d.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => this_computer(ip.into()),
+        Some(url::Host::Ipv6(ip)) => this_computer(ip.into()),
         None => return no(),
     };
-    here.then(|| "that address is the user's own computer, not yours: serve the page on an address that their computer can reach (its name on your network, say)".to_string())
+    here.then(|| NOT_YOURS.to_string())
 }
 
 // ---------------------------------------------------------------- the tunnel
@@ -423,7 +445,7 @@ mod tests {
             assert_eq!(out_of_reach(ok), None, "{ok}");
         }
         for no in ["file:///etc/passwd", "/etc/passwd", "~/notes.md", "./x", "valerie://page/agents", "localhost:3000", "http://localhost/", "http://127.1/",
-            "http://2130706433/", "http://0x7f.0.0.1", "http://0.0.0.0:7777", "http://[::1]:7777/", "http://[::ffff:127.0.0.1]/", "http://a.localhost", "http://169.254.169.254/", "javascript:alert(1)", "data:text/html,x", ""] {
+            "http://2130706433/", "http://0x7f.0.0.1", "http://0.0.0.0:7777", "http://[::1]:7777/", "http://[::ffff:127.0.0.1]/", "http://a.localhost", "http://localhost.:3000", "http://a.localhost./", "http://169.254.169.254/", "javascript:alert(1)", "data:text/html,x", ""] {
             assert!(out_of_reach(no).is_some(), "{no}");
         }
     }
@@ -437,6 +459,7 @@ mod tests {
         }
         assert!(fit("crawl", &json!({ "url": "example.com", "save_to": "/tmp/x" })).is_err());
         assert!(fit("fetch_page", &json!({ "urls": ["example.com", "/etc/passwd"] })).is_err());
+        assert!(leads_here("http://localhost:3000").is_some() && leads_here("http://192.168.1.4:3000").is_none());
         // Each tool listed is one that exists, so a renamed tool doesn't stay on the list.
         let real = crate::mcp::tools();
         for t in TOOLS {

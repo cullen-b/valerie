@@ -9,7 +9,12 @@ use std::sync::Arc;
 
 /// The page where you decide about programs; page tools refuse it (`page_refused`).
 pub(super) const PAGE: &str = "agents";
-const PAGE_URL: &str = "valerie://page/agents";
+
+/// The name of one of Valerie's pages: however its address is written, it opens the same page.
+pub(super) fn page_name(url: &str) -> Option<String> {
+    let u = url::Url::parse(url.trim()).ok().filter(|u| u.scheme() == "valerie" && u.host_str() == Some("page"))?;
+    u.path_segments()?.find(|s| !s.is_empty()).map(str::to_ascii_lowercase)
+}
 
 /// What you can answer on your phone, and what each answer means.
 const PHONE_CHOICES: [(&str, Access); 3] = [("Allow", Access::Allow), ("Only reading", Access::ReadOnly), ("Don't allow", Access::Refuse)];
@@ -17,7 +22,7 @@ const PHONE_CHOICES: [(&str, Access); 3] = [("Allow", Access::Allow), ("Only rea
 /// Why a program's tool may not touch a page. The Agents page is yours alone; a program on another machine gets websites,
 /// not files, Valerie's own pages or servers on this computer.
 pub(super) fn page_refused(url: &str, by: Option<&By>) -> Option<String> {
-    if url.split(['?', '#']).next() == Some(PAGE_URL) {
+    if page_name(url).as_deref() == Some(PAGE) {
         return Some("this page is where the user decides what agents may do, so agents can't use it".into());
     }
     if by.is_some_and(|b| b.elsewhere) && url != "about:blank" && !url.is_empty() {
@@ -187,11 +192,9 @@ impl App {
             Some(p) => p.url().unwrap_or_default(),
             None => self.state.tabs.get(&t).map(|x| x.url.clone()).unwrap_or_default(),
         };
-        // Going somewhere else is always fine; where to is checked with the address.
-        if op != "navigate" {
-            if let Some(why) = page_refused(&url, by.map(|b| b.as_ref())) {
-                return Err(why);
-            }
+        // Also before going somewhere else: until the new page answers, scripts still run in this one.
+        if let Some(why) = page_refused(&url, by.map(|b| b.as_ref())) {
+            return Err(why);
         }
         let Some(b) = by.filter(|b| !b.own) else { return Ok(()) };
         if let Some(host) = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)).filter(|_| url.starts_with("http")) {
@@ -312,7 +315,7 @@ mod tests {
 
     #[test]
     fn agents_cant_use_the_page_that_decides_about_them() {
-        for url in ["valerie://page/agents", "valerie://page/agents?x=1", "valerie://page/agents#top"] {
+        for url in ["valerie://page/agents", "valerie://page/agents?x=1", "valerie://page/agents#top", "valerie://page/agents/", "valerie://page//agents", "VALERIE://page/Agents/x"] {
             assert!(page_refused(url, None).is_some(), "{url}");
         }
         assert!(page_refused("valerie://page/downloads", None).is_none());

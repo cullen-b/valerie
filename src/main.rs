@@ -1,6 +1,7 @@
 // No console window behind the app on Windows; command-line uses borrow the terminal they ran in (see main).
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+mod action_wait;
 mod agents;
 mod app;
 mod chromium;

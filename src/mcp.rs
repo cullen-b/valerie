@@ -1,5 +1,6 @@
 //! Built-in MCP server (Streamable HTTP, JSON responses) so agents can drive the browser.
 //! Binds to 127.0.0.1, requires a bearer token, and rejects browser origins and foreign Host headers.
+use crate::action_wait::{self, Kind};
 use crate::app::UserEvent;
 use crate::command::{CATALOG, WITH_ARGS};
 use crate::programs;
@@ -503,8 +504,8 @@ impl Caller {
         }
         let claimed = |v: &Value| v["clientInfo"]["name"].as_str().or(v["_meta"]["io.modelcontextprotocol/clientInfo"]["name"].as_str()).map(str::to_string);
         let program = programs::name_of_request(header(rq, "X-Valerie-Program"), claimed(&msg["params"]).as_deref(), Some(&session), header(rq, "User-Agent"));
-        // Only a step down is taken on its word.
-        let access = header(rq, "X-Valerie-Access").filter(|a| *a == "read").unwrap_or("full").to_string();
+        // Only a step down is taken on its word. A chat that asks first but has lost its key can't ask, so it only reads.
+        let access = header(rq, "X-Valerie-Access").filter(|a| matches!(*a, "read" | "ask")).map_or("full", |_| "read").to_string();
         Caller { access, chat: String::new(), own: false, program: programs::full_name(&program, &machine), machine, tools, session }
     }
 
@@ -539,12 +540,19 @@ fn let_in(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEve
     }
     if !who.machine.is_empty() {
         crate::remote::fit(name, args)?;
+        // A page that it got to some other way (a link, a redirect).
+        if args["url"].is_null() && TAB_TOOLS.contains(&name) {
+            let on = call(proxy, "tab_url", json!({ "tab": args["tab"] })).ok();
+            if let Some(why) = on.as_ref().and_then(Value::as_str).filter(|u| u.starts_with("http")).and_then(crate::remote::leads_here) {
+                return Err(why);
+            }
+        }
     }
     // What `open <address>` does for any program: nothing to ask about.
     if name == "open_link" {
         return Ok(());
     }
-    let looking = LOOKING.contains(&name) || name == "run_script" || name == "crawl";
+    let looking = only_looks(name, args) || name == "run_script" || (name == "crawl" && !saves(args));
     let until = Instant::now() + Duration::from_secs(if PATIENT.get() { 600 } else { ASK_WAIT_SECS });
     loop {
         match programs::standing(&who.program, &who.machine, looking) {
@@ -793,8 +801,18 @@ fn ask_person(proxy: &EventLoopProxy<UserEvent>, ask: Value) -> Result<Value, St
     }
 }
 
+/// Why the user is asked about this every time, for the question itself.
+fn why_each_time(name: &str, args: &Value) -> &'static str {
+    match (name, args["command"]["cmd"].as_str().unwrap_or("")) {
+        ("set_setting", _) => "This changes what agents may do or what you see of them, so Valerie asks every time.",
+        ("run_command", "quit" | "restart") => "It stops what's running, so Valerie asks every time (the mcp.ask_before_quitting setting).",
+        ("run_command", "delete_space" | "close_other_tabs") => "It takes away tabs of yours, so Valerie asks every time.",
+        _ => "It may cost money, so Valerie asks every time (the mcp.ask_before_paying setting).",
+    }
+}
+
 fn ask_each_time(what: &str, name: &str, args: &Value, chat: &str, proxy: &EventLoopProxy<UserEvent>) -> Result<(), String> {
-    let answer = ask_person(proxy, json!({ "chat": chat, "tool": ASK_EACH_TIME, "args": { "what": what } }))?;
+    let answer = ask_person(proxy, json!({ "chat": chat, "tool": ASK_EACH_TIME, "args": { "what": what, "why": why_each_time(name, args) } }))?;
     if answer["allowed"].as_bool() != Some(true) {
         return Err(format!("The user said no to this: {what}. Don't try it another way; ask them what they'd like instead."));
     }
@@ -813,7 +831,7 @@ fn confirm_report(args: &Value, chat: &str, proxy: &EventLoopProxy<UserEvent>) -
         None => format!("post this bug report on GitHub, from your account: “{}”", title.chars().take(120).collect::<String>()),
     };
     let content = format!("{title}\n\n{}", args["body"].as_str().unwrap_or("").trim());
-    let answer = ask_person(proxy, json!({ "chat": chat, "tool": ASK_EACH_TIME, "args": { "what": what, "content": content } }))?;
+    let answer = ask_person(proxy, json!({ "chat": chat, "tool": ASK_EACH_TIME, "args": { "what": what, "content": content, "why": "It would be public and under your name, so Valerie asks every time." } }))?;
     match answer["allowed"].as_bool() {
         Some(true) => Ok(()),
         _ => Err("The user said no to sending the report. Ask what they'd like changed, or show them the text to post themselves.".into()),
@@ -866,16 +884,26 @@ fn routing_guess(u: &str) -> String {
     if u.contains("://") { u.to_string() } else { format!("https://{u}") }
 }
 
-/// Settings that say what agents may do.
+/// Whether a call writes what it finds to a file.
+fn saves(args: &Value) -> bool {
+    !matches!(&args["save_to"], Value::Null) && args["save_to"].as_str().is_none_or(|p| !p.trim().is_empty())
+}
+
+/// Whether a call only looks: a tool that does, unless it's told to write a file.
+fn only_looks(name: &str, args: &Value) -> bool {
+    LOOKING.contains(&name) && !saves(args)
+}
+
+/// Settings that say what agents may do, and those that show who is at work.
 fn guards_agents(key: &str) -> bool {
     let key = key.split('.').map(str::trim).filter(|k| !k.is_empty()).collect::<Vec<_>>().join(".");
-    ["mcp", "mcp.new_programs", "mcp.agent_space", "mcp.blocked_sites", "mcp.allowed_sites"].contains(&key.as_str())
+    ["mcp", "mcp.new_programs", "mcp.agent_space", "mcp.blocked_sites", "mcp.allowed_sites", "sidebar", "sidebar.agents_at_work", "sidebar.agent_tab_mark"].contains(&key.as_str())
 }
 
 /// Check a tool call against the chat's access level, asking the user for "ask" chats.
 fn allowed(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>) -> Result<(), String> {
     // run_script isn't asked about itself: each call it makes is checked on its own.
-    if LOOKING.contains(&name) || name == "approve" || name == "run_script" {
+    if only_looks(name, args) || name == "approve" || name == "run_script" {
         return Ok(());
     }
     if who.access == "read" {
@@ -1383,7 +1411,7 @@ fn drive_script(runner: i64, script: &str, limit: Duration, who: &Caller, agent:
             return finish(&logs, calls, Err(CANCELLED.into()));
         }
         if v["calls"].as_array().is_none_or(|c| c.is_empty()) {
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 }
@@ -2116,8 +2144,11 @@ pub(crate) fn eval_for(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, scri
     if let Some(id) = r.get("pending").and_then(|p| p.as_str()) {
         let poll = format!("var r = window.__vres && window.__vres['{id}']; if (r) delete window.__vres['{id}']; return r || {{waiting: true}};");
         let start = Instant::now();
+        // Most answer in a few milliseconds.
+        let mut pause = 4;
         loop {
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(pause));
+            pause = (pause * 3 / 2).min(100);
             let v = call(proxy, "eval", json!({ "tab": tab, "script": poll }))?;
             let inner = v.get("ok").cloned().unwrap_or(Value::Null);
             if inner.get("waiting").is_none() {
@@ -2207,44 +2238,77 @@ fn with_notes(v: Value, notes: Vec<String>) -> Value {
     }
 }
 
-/// Run a click, typing or key press, then wait (up to 4s) for the page to react: until nothing has changed for a
-/// moment, or a page it went to has loaded. Says where it ended up if the address changed, which tabs it opened and
+/// Run a click, typing or key press, then wait (up to 4s) for the page to react (action_wait.rs): until what it started
+/// is done, or a page it went to has loaded. Says where it ended up if the address changed, which tabs it opened and
 /// what the page asked in dialogs meanwhile.
 fn act(proxy: &EventLoopProxy<UserEvent>, a: &Value, script: &str) -> Result<Value, String> {
     act_with(proxy, a, |tab| eval(proxy, tab, script))
 }
 
 /// `act` with the action itself given as a step that can make several calls (a real click: aim, click, check).
-fn act_with(proxy: &EventLoopProxy<UserEvent>, a: &Value, action: impl FnOnce(Option<i64>) -> Result<Value, String>) -> Result<Value, String> {
+fn act_with(proxy: &EventLoopProxy<UserEvent>, a: &Value, action: impl Fn(Option<i64>) -> Result<Value, String>) -> Result<Value, String> {
+    act_since(proxy, a, open_tabs(proxy), action)
+}
+
+/// `act_with`, saying which tabs are new since `before` (None: don't say).
+fn act_since(proxy: &EventLoopProxy<UserEvent>, a: &Value, before: Option<Vec<Value>>, action: impl Fn(Option<i64>) -> Result<Value, String>) -> Result<Value, String> {
+    let quick = cached_config().mcp.quick_actions;
+    let kind = match a["_typing"].as_str() {
+        Some("more") => Kind::TypingOn,
+        Some(_) => Kind::Typing,
+        None => Kind::Act,
+    };
     let tab = match a.get("tab").and_then(Value::as_i64) {
         Some(t) => Some(t),
         None => call(proxy, "ensure_loaded", json!({ "tab": Value::Null }))?["tab"].as_i64(),
     };
-    let before = open_tabs(proxy);
     watch_dialogs(proxy, tab, a);
     let _ = eval(proxy, tab, FRAMES_JS);
-    let _ = eval(proxy, tab, WATCH_JS);
     // mcp.report_changes: the page's controls now, so the answer can say what the action changed.
     let changes = a["changes"].as_bool() != Some(false)
         && cached_config().mcp.report_changes
         && eval(proxy, tab, &with_args(a, &format!("{FIND_JS}\n{CHANGES_BEFORE_JS}"))).is_ok();
+    let _ = eval(proxy, tab, WATCH_JS);
     let _ = call(proxy, "agent_acts", json!({ "tab": tab }));
-    let done = match action(tab) {
+    let requests = |step: &str| if quick { call(proxy, "requests", json!({ "tab": tab, "step": step })).unwrap_or(Value::Null) } else { Value::Null };
+    requests("begin");
+    let first = Instant::now();
+    let mut did = action(tab);
+    // The page may still be drawing the control (the last action's result, a page that has just loaded).
+    while quick && first.elapsed() < Duration::from_millis(2500) && !cancelled() && did.as_ref().is_err_and(|e| action_wait::not_there_yet(e)) {
+        let moving = eval(proxy, tab, "const m = window.__vgMut; return !m || document.readyState !== 'complete' || performance.now() - (m.n ? m.at : m.prev) < 800;");
+        if moving != Ok(json!(true)) && requests("now")["running"].as_u64().unwrap_or(0) == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        did = action(tab);
+    }
+    let done = match did {
         Ok(v) => v,
         Err(e) => {
+            requests("end");
             let notes = dialogs_seen(proxy, tab, a);
             return Err(if notes.is_empty() { e } else { format!("{e}\n{}", notes.join("\n")) });
         }
     };
     let start = Instant::now();
     let mut last = Value::Null;
+    let mut pause = if quick { 5 } else { 100 };
     while start.elapsed() < Duration::from_millis(4000) {
-        std::thread::sleep(Duration::from_millis(100));
-        let check = &format!("{FINISH_ANIMATIONS_JS}\nconst m = window.__vgMut; \
+        std::thread::sleep(Duration::from_millis(pause));
+        pause = if !quick { 100 } else if start.elapsed() < Duration::from_millis(400) { 15 } else { 40 };
+        // Another page than the one acted on: watched from here on, so what it draws after loading counts too.
+        let watch = if quick { format!("if (!window.__vgMut) {{ {WATCH_JS} window.__vgMut.fresh = true; }}") } else { String::new() };
+        let check = &format!("{FINISH_ANIMATIONS_JS}\n{watch}\nconst m = window.__vgMut; \
+            const at = (() => {{ let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; \
+              return (!e || e === document.body) && window.__vgFocus && window.__vgFocus.isConnected ? window.__vgFocus : e; }})(); \
+            const suggests = !!(at && at.matches && at.matches('[type=search],[role=combobox],[role=searchbox],[aria-autocomplete]:not([aria-autocomplete=none]),[list],[name=q],[name*=search i],[id*=search i],[placeholder*=search i],[role=search] input')); \
             const shows = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'; \
             const busy = [...document.querySelectorAll('[aria-busy=true],[role=progressbar]')].some(shows) \
               || [...document.querySelectorAll('[class*=spinner i],[class*=loading i]')].some((e) => shows(e) && e.getAnimations && e.getAnimations({{ subtree: true }}).length > 0); \
-            return {{ url: location.href, title: document.title, ready: document.readyState, quiet: m ? performance.now() - m.at : null, was: m ? m.url : null, was_title: m ? m.title : null, busy }};");
+            const timers = !!(window.__vgTimers && window.__vgTimers.pending()); \
+            return {{ url: location.href, title: document.title, ready: document.readyState, timers, quiet: m ? performance.now() - m.at : null, n: m ? m.n : 0, \
+                fresh: !m || !!m.fresh, was: m && !m.fresh ? m.url : null, was_title: m && !m.fresh ? m.title : null, busy, suggests }};");
         let v = match eval_for(proxy, tab, check, 2) {
             Ok(v) => v,
             Err(e) if e.contains(POPUP_CLOSED) => break,
@@ -2254,6 +2318,13 @@ fn act_with(proxy: &EventLoopProxy<UserEvent>, a: &Value, action: impl FnOnce(Op
         // A site that changes its address itself (GitHub, YouTube) sets the new title a moment later.
         let title_pending = v["was"].is_string() && v["was"] != v["url"] && v["was_title"] == v["title"] && start.elapsed() < Duration::from_millis(2000);
         let settled = match v["quiet"].as_f64() {
+            Some(quiet) if quick => {
+                let r = requests("now");
+                let asked = r["started"].as_u64().map(|started| action_wait::Requests { started, running: r["running"].as_u64().unwrap_or(0), idle: r["idle"].as_f64().unwrap_or(f64::MAX) });
+                let page = action_wait::Page { ready, quiet, title_pending, loading: r["loading"] == true, busy: v["busy"] == true, timers: v["timers"] == true,
+                    fresh: v["fresh"] == true, suggests: v["suggests"] == true, changed: v["n"].as_u64().unwrap_or(0) > 0 };
+                action_wait::over(kind, &page, asked, start.elapsed().as_secs_f64() * 1000.0)
+            }
             Some(q) => q >= 300.0 && ready && v["busy"] != true && !title_pending,
             None => ready && start.elapsed() > Duration::from_millis(400),
         };
@@ -2262,6 +2333,7 @@ fn act_with(proxy: &EventLoopProxy<UserEvent>, a: &Value, action: impl FnOnce(Op
             break;
         }
     }
+    requests("end");
     if let Some(e) = call(proxy, "ensure_loaded", json!({ "tab": tab })).err().filter(|e| e.contains(POPUP_CLOSED)) {
         return Ok(with_notes(done, vec![format!("Then {e}.")]));
     }
@@ -2275,7 +2347,7 @@ fn act_with(proxy: &EventLoopProxy<UserEvent>, a: &Value, action: impl FnOnce(Op
             notes.extend((!said.is_empty()).then_some(said));
         }
     }
-    let moved = last["quiet"].is_null() || (last["was"].is_string() && last["was"] != last["url"]);
+    let moved = last["fresh"] == true || (last["was"].is_string() && last["was"] != last["url"]);
     let done = match (done, moved && last["url"].is_string()) {
         (Value::String(text), true) => {
             let title = last["title"].as_str().filter(|t| !t.is_empty() && last["was_title"].as_str() != Some(t));
@@ -2292,6 +2364,7 @@ pub(crate) fn wait_ready(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) ->
     let start = Instant::now();
     // Until a page starts loading, scripts sent to it go unanswered: give a busy computer longer to get it going.
     let mut started = false;
+    let mut pause = 20;
     while start.elapsed() < Duration::from_secs(if started { 10 } else { 30 }) {
         if let Ok(v) = eval(proxy, tab, "return document.readyState") {
             started = true;
@@ -2299,7 +2372,8 @@ pub(crate) fn wait_ready(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) ->
                 break;
             }
         }
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(Duration::from_millis(pause));
+        pause = (pause * 3 / 2).min(150);
     }
     // Let a hidden page that waits on animation frames draw before it's read or pictured.
     if eval(proxy, tab, FRAMES_JS) == Ok(Value::Bool(true)) {
@@ -3027,7 +3101,29 @@ if (document.visibilityState === 'hidden' && document.getAnimations) {
 const FRAMES_JS: &str = "if (document.visibilityState !== 'hidden' || !window.__valerie || !__valerie.timerFrames || !__valerie.timerFrames()) return false; dispatchEvent(new Event('resize')); return true;";
 
 /// Notes DOM changes after an action, so `act` can wait until the page has reacted.
-const WATCH_JS: &str = "if (!window.__vgMut) { const m = window.__vgMut = { at: 0 }; new MutationObserver(() => { m.at = performance.now(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true }); } window.__vgMut.at = performance.now(); window.__vgMut.url = location.href; window.__vgMut.title = document.title;";
+/// Not the marks Valerie puts on controls. `prev`: when the page last changed before this action. `__vgTimers`: the short
+/// timers and frames that the page asks for in the action's first moments, which are likely to draw what it does; the page
+/// has its own functions back after that.
+const WATCH_JS: &str = "if (!window.__vgMut) { const m = window.__vgMut = { at: 0, n: 0 }; new MutationObserver((l) => { \
+    if (l.every((r) => r.type === 'attributes' && r.attributeName.startsWith('data-valerie'))) return; m.at = performance.now(); m.n++; \
+    }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true }); } \
+    if (!window.__vgTimers) { \
+      const T = window.__vgTimers = { due: new Map() }, names = ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame']; \
+      T.pending = () => { const now = performance.now(); return [...T.due.values()].some((t) => now < t); }; \
+      T.watch = () => { \
+        if (T.undo) T.undo(); \
+        const due = T.due = new Map(), had = names.map((n) => window[n]), [st, ct, raf, caf] = had, soon = (ms) => performance.now() + ms; \
+        const mine = [ \
+          function setTimeout(f, ms, ...a) { if (typeof f !== 'function' || ms > 400) return st.call(window, f, ms, ...a); \
+            const id = st.call(window, function () { due.delete(id); return f.apply(this, a); }, ms); due.set(id, soon((+ms || 0) + 60)); return id; }, \
+          function clearTimeout(id) { due.delete(id); return ct.call(window, id); }, \
+          function requestAnimationFrame(f) { const id = raf.call(window, (t) => { due.delete('f' + id); return f(t); }); due.set('f' + id, soon(120)); return id; }, \
+          function cancelAnimationFrame(id) { due.delete('f' + id); return caf.call(window, id); }]; \
+        names.forEach((n, i) => { window[n] = mine[i]; }); \
+        const undo = T.undo = () => { if (T.undo === undo) T.undo = null; names.forEach((n, i) => { if (window[n] === mine[i]) window[n] = had[i]; }); }; \
+        st.call(window, undo, 200); }; } \
+    window.__vgTimers.watch(); \
+    window.__vgMut.prev = window.__vgMut.at; window.__vgMut.n = 0; window.__vgMut.fresh = false; window.__vgMut.at = performance.now(); window.__vgMut.url = location.href; window.__vgMut.title = document.title;";
 
 /// Key events with the modifiers a shortcut names ("cmd+a", "Ctrl+Shift+Z", "mod+z" = ⌘ on Mac, Ctrl elsewhere).
 const KEYS_JS: &str = r#"
@@ -3269,14 +3365,15 @@ if (box) {
     root.textContent = A.text;
     root.dispatchEvent(new W.InputEvent('input', { bubbles: true, inputType: 'insertReplacementText', data: A.text }));
   }
-  await nextFrame();
+  if (e.isContentEditable) await nextFrame();
 } else {
   setValue(fit(A.clear ? '' : e.value, A.text));
   changed();
 }
 // What the field holds now, if the page (a length limit, a format) or the browser made it something else.
 if (plain && !box && !how.startsWith('pasted')) {
-  await nextFrame();
+  // Pages rewrite a value while they hear of it or right after.
+  await new Promise((r) => setTimeout(r, 12));
   const want = (A.clear || whole ? '' : old) + (whole ? A.text.trim() : A.text), now = e.value;
   if (e.type === 'color' ? now.toLowerCase() !== want.toLowerCase() : now !== want) {
     const show = (v) => !v ? 'nothing' : e.type === 'password' ? v.length + ' characters' : '“' + (v.length > 200 ? v.slice(0, 200) + '…' : v) + '”';
@@ -4184,6 +4281,7 @@ fn loaded(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, mark: &str, was: 
         failed: e ? (t('h1') + '. ' + t('main p')).trim() : null, status: (performance.getEntriesByType('navigation')[0] || {{}}).responseStatus || null }};");
     let start = Instant::now();
     let mut last = Value::Null;
+    let mut pause = 20;
     while start.elapsed() < Duration::from_secs(15) {
         if let Ok(v) = eval_for(proxy, tab, &js, 3) {
             let new_page = v["old"] != true;
@@ -4206,7 +4304,8 @@ fn loaded(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, mark: &str, was: 
                     "note": "the page didn't change: the address may have downloaded a file (list_downloads) or opened in another tab (list_tabs)" }));
             }
         }
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(Duration::from_millis(pause));
+        pause = (pause * 3 / 2).min(150);
     }
     let mut out = json!({ "tab": tab.map(Value::from).unwrap_or(went["tab"].clone()) });
     if last.is_null() || last["old"] == true {
@@ -4479,7 +4578,7 @@ fn office_file(url: &str, offset: usize, max: usize) -> Option<Result<Value, Str
     let path = url.split(['?', '#']).next().unwrap_or("");
     let name = path.rsplit(['/', '\\']).next().unwrap_or("");
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
-    if !crate::office::KINDS.contains(&ext.as_str()) {
+    if !crate::office::KINDS.contains(&ext.as_str()) || from_elsewhere() {
         return None;
     }
     let bytes = if url.starts_with("http://") || url.starts_with("https://") {
@@ -4499,8 +4598,17 @@ fn office_file(url: &str, offset: usize, max: usize) -> Option<Result<Value, Str
     }))
 }
 
+/// Whether this call comes from another machine. Those read the web only in the browser: curl would follow a redirect to
+/// this computer's own servers.
+fn from_elsewhere() -> bool {
+    programs::acting().is_some_and(|b| b.elsewhere)
+}
+
 /// A text file at `url`, fetched without the browser (so without the user's logins).
 fn plain_file(url: &str, offset: usize, max: usize) -> Option<Value> {
+    if from_elsewhere() {
+        return None;
+    }
     let out = crate::platform::command("curl")
         .args(["-fsSL", "--max-time", "20", "--max-filesize", "20000000", "--proto", "=https,http", "--", url])
         .output()
@@ -5678,6 +5786,9 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
             if page.is_empty() || page.len() > 60 || !page.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
                 return Err("name must be letters, digits, - and _ (up to 60)".into());
             }
+            if page.eq_ignore_ascii_case("agents") {
+                return Err("the Agents page is where the user decides what agents may do; pick another name".into());
+            }
             if html.trim().is_empty() || html.len() > 4 << 20 {
                 return Err("html must be a whole page, up to 4 MB".into());
             }
@@ -5997,8 +6108,8 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
                     && call(proxy, "real_click", json!({ "tab": tab, "x": aim["x"], "y": aim["y"], "right": a["button"] == "right", "clicks": clicks })).is_ok();
                 if sent {
                     // The page has the click once its mousedown has run; give it a moment to arrive.
-                    for _ in 0..10 {
-                        std::thread::sleep(Duration::from_millis(50));
+                    for pause in [8, 12, 20, 30, 50, 50, 50, 50, 50, 50, 50, 50, 50] {
+                        std::thread::sleep(Duration::from_millis(pause));
                         // No probe (or no page to ask): the click already took the tab to another page, so it landed.
                         let seen = eval(proxy, tab, REAL_SEEN_JS).unwrap_or_else(|_| json!({ "gone": true }));
                         if seen["got"] == true || seen["other"].is_string() || seen["gone"] == true {
@@ -6022,10 +6133,18 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
             })
         }
         "type" => {
-            let type_one = |a: &Value| act(proxy, a, &with_args(a, &format!("{END_SCRIPT_GUARDS_JS}\n{FIND_JS}\n{KEYS_JS}\n{TYPE_JS}")));
+            let type_one = |a: &Value, before: Option<Vec<Value>>| {
+                let mut a = a.clone();
+                if a["submit"].as_bool() != Some(true) && a["_typing"].is_null() {
+                    a["_typing"] = json!("one");
+                }
+                let script = with_args(&a, &format!("{END_SCRIPT_GUARDS_JS}\n{FIND_JS}\n{KEYS_JS}\n{TYPE_JS}"));
+                act_since(proxy, &a, before, |tab| eval(proxy, tab, &script))
+            };
+            let before = open_tabs(proxy);
             let fields = match &a["fields"] {
-                Value::Null => return type_one(&one_text(a.clone())?),
-                Value::Array(f) if f.is_empty() => return type_one(&one_text(a.clone())?),
+                Value::Null => return type_one(&one_text(a.clone())?, before),
+                Value::Array(f) if f.is_empty() => return type_one(&one_text(a.clone())?, before),
                 f => form_fields(f)?,
             };
             // A whole form in one call: each field as its own type, in order.
@@ -6034,7 +6153,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
                 let last = i + 1 == fields.len();
                 // Only the last field says what changed on the page (the others would repeat it), and submits the form.
                 let mut one = json!({ "tab": a["tab"], "dialog": a["dialog"], "dialog_text": a["dialog_text"], "_numbered": a["_numbered"], "changes": last,
-                    "submit": last && a["submit"].as_bool() == Some(true) });
+                    "submit": last && a["submit"].as_bool() == Some(true), "_typing": if last { Value::Null } else { json!("more") } });
                 for (k, v) in f.as_object().into_iter().flatten().filter(|(k, _)| k.as_str() != "submit") {
                     one[k.as_str()] = v.clone();
                 }
@@ -6043,7 +6162,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
                 if let Some(what) = risky_action("type", &one, proxy).map_err(&failed)? {
                     return Err(failed(format!("this would {what}, which the user approves: type this field on its own, without fields")));
                 }
-                let r = type_one(&one).map_err(&failed)?;
+                let r = type_one(&one, before.clone().filter(|_| last)).map_err(&failed)?;
                 done.push(json!({ "field": name, "result": r }));
             }
             Ok(json!(done))
@@ -6128,7 +6247,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
                     let what = a["selector"].as_str().or(a["text"].as_str()).unwrap_or("the page");
                     return Err(format!("timed out after {}ms waiting for {what}{}", timeout.as_millis(), if gone { " to go away" } else { "" }));
                 }
-                std::thread::sleep(Duration::from_millis(200));
+                std::thread::sleep(Duration::from_millis(60));
             }
         }
         "screenshot" => {
@@ -6179,6 +6298,10 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
             }
         }
         "eval_js" => {
+            // Valerie's own pages may call every tool without a question, so a script there could too.
+            if call(proxy, "tab_url", json!({ "tab": tab }))?.as_str().is_some_and(crate::app::own_page) {
+                return Err("scripts can't run on Valerie's built-in pages; its tools do what those pages do".into());
+            }
             let tab = wait_ready(proxy, tab)?;
             watch_dialogs(proxy, tab, &a);
             let _ = call(proxy, "agent_acts", json!({ "tab": tab }));
@@ -6231,6 +6354,22 @@ pub fn base64(bytes: &[u8]) -> String {
 mod tests {
     use super::{calm, hidden_note, highlights, lines_changed, redact, task_result, TaskRun, TASKS};
     use serde_json::json;
+
+    #[test]
+    fn a_call_that_writes_a_file_does_more_than_look() {
+        use super::{guards_agents, only_looks};
+        use serde_json::json;
+        assert!(only_looks("screenshot", &json!({})) && only_looks("screenshot", &json!({ "save_to": " " })) && only_looks("read_page", &json!({ "tab": 1 })));
+        assert!(!only_looks("screenshot", &json!({ "save_to": "~/.zshrc" })) && !only_looks("check_page", &json!({ "save_to": ["/tmp"] })) && !only_looks("click", &json!({})));
+        for key in ["mcp.new_programs", " sidebar . agents_at_work", "sidebar", "mcp..agent_space"] {
+            assert!(guards_agents(key), "{key}");
+        }
+        assert!(!guards_agents("sidebar.new_tab_button"));
+        // Only what may cost money says that it may.
+        let why = |name: &str, args: serde_json::Value| super::why_each_time(name, &args);
+        assert!(!why("set_setting", json!({ "key": "sidebar.agents_at_work" })).contains("money") && !why("run_command", json!({ "command": { "cmd": "quit" } })).contains("money"));
+        assert!(why("click", json!({ "text": "Buy now" })).contains("money"));
+    }
 
     #[test]
     fn raw_files_are_told_from_pages() {

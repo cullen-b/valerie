@@ -74,7 +74,7 @@ pub enum UserEvent {
     PopupBlocked { target: Target, url: String },
     /// A pop-up window opened from `target`'s page; `id` is what `platform::popup` knows it by.
     PopupOpened { target: Target, id: u64 },
-    ExternalScheme(String),
+    ExternalScheme { target: Target, url: String },
     /// A tab or one of its frames asked for an address that names an account (`remember_account`), redirects included.
     SiteAccount { target: Target, url: String },
     /// The floating video's return button was pressed, in this webview (see `platform::is_webview`).
@@ -362,6 +362,8 @@ pub struct App {
     overlay: Option<WebView>,
     overlay_ready: bool,
     overlay_pending: Option<String>,
+    /// When pages last opened a link in another app: one that keeps doing it is stopped.
+    apps_opened: Vec<std::time::Instant>,
     views: HashMap<TabId, WebView>,
     /// Tabs that were opened in the background (need `__valerie.shown()` once when first shown).
     background_opened: HashSet<TabId>,
@@ -897,13 +899,20 @@ fn page_source(name: &str) -> Option<(String, bool)> {
     if !page_name_ok(name) {
         return None;
     }
-    if let Ok(html) = std::fs::read_to_string(pages_dir().join(format!("{name}.html"))) {
+    // The page that decides about agents is always Valerie's own: agents can write files in pages/.
+    let own_only = name.eq_ignore_ascii_case(agents_ui::PAGE);
+    if let Some(html) = std::fs::read_to_string(pages_dir().join(format!("{name}.html"))).ok().filter(|_| !own_only) {
         return Some((html, false));
     }
     let html = BUILT_IN_PAGES.contains(&name).then(|| ui(&format!("pages/{name}.html")))?;
     // pages.game_help off: the casino's games leave out their ? and rules.
     let off = name == "casino" && !platform::GAME_HELP.load(std::sync::atomic::Ordering::Relaxed);
     Some((if off { html.replacen("<main>", "<main><script>window.casinoHelp=false</script>", 1) } else { html }, true))
+}
+
+/// Whether an address shows one of Valerie's built-in pages (not one of yours in pages/).
+pub(crate) fn own_page(url: &str) -> bool {
+    agents_ui::page_name(url).and_then(|n| page_source(&n)).is_some_and(|(_, built_in)| built_in)
 }
 
 /// The tools a page asks for: `<meta name="valerie-tools" content="open_tab close_tab">`.
@@ -1875,6 +1884,7 @@ impl App {
             overlay: None,
             overlay_ready: false,
             overlay_pending: None,
+            apps_opened: Vec::new(),
             views: HashMap::new(),
             background_opened: HashSet::new(),
             bordered_panes: Default::default(),
@@ -2619,7 +2629,7 @@ impl App {
                 if matches!(scheme.as_str(), "http" | "https" | "about" | "data" | "blob" | "file" | "valerie" | "webkit-extension") {
                     return true;
                 }
-                send(&p5, UserEvent::ExternalScheme(url));
+                send(&p5, UserEvent::ExternalScheme { target, url });
                 false
             });
         let (permission2, navigate2) = (permission.clone(), navigate.clone());
@@ -2790,6 +2800,9 @@ impl App {
                 }
                 if !self.panes().contains(&tab) {
                     platform::set_occlusion_detection(&v, true);
+                }
+                if self.state.tabs.get(&tab).is_some_and(|t| t.muted) {
+                    platform::mute(&v, true);
                 }
                 self.views.insert(tab, v);
             }
@@ -5609,6 +5622,8 @@ impl App {
             self.repaint_under_bar();
         } else {
             self.overlay_pending = Some(script);
+            // What you type meanwhile is for the bar, not the page.
+            platform::hold_keys();
         }
     }
 
@@ -6146,6 +6161,7 @@ impl App {
             return;
         }
         self.overlay_pending = None;
+        platform::give_keys(true);
         if let Some(ov) = &self.overlay {
             let _ = ov.evaluate_script("palette.hide()");
             let _ = ov.set_visible(false);
@@ -6524,6 +6540,7 @@ impl App {
             UserEvent::PopupBlocked { target, url } => UserEvent::PopupBlocked { target: t(target), url },
             UserEvent::PopupOpened { target, id } => UserEvent::PopupOpened { target: t(target), id },
             UserEvent::SiteAccount { target, url } => UserEvent::SiteAccount { target: t(target), url },
+            UserEvent::ExternalScheme { target, url } => UserEvent::ExternalScheme { target: t(target), url },
             UserEvent::MarkdownChanged(target) => UserEvent::MarkdownChanged(t(target)),
             UserEvent::MarkdownSave { target, file, text } => UserEvent::MarkdownSave { target: t(target), file, text },
             UserEvent::PasswordToFill { target, origin, username, read } => UserEvent::PasswordToFill { target: t(target), origin, username, read },
@@ -8475,6 +8492,13 @@ impl App {
         }
     }
 
+    /// Whether a tab holds something that closing or freeing it would lose: unsent text, sound, a call (tabs.keep_unfinished).
+    fn unfinished(&self, id: &TabId) -> bool {
+        self.config.tabs.keep_unfinished
+            && (self.state.tabs.get(id).is_some_and(|t| t.unsent || t.playing)
+                || self.views.get(id).is_some_and(|v| matches!(platform::capturing(v), (true, _) | (_, true))))
+    }
+
     /// The window has been closed a while with Valerie left running: let go of every page and idle panel (each web view
     /// is a process holding tens to hundreds of MB); show_main loads them again.
     fn free_memory_when_closed(&mut self, t: u64) {
@@ -8491,7 +8515,7 @@ impl App {
             .views
             .keys()
             .copied()
-            .filter(|id| !self.agent_tabs.contains_key(id) && !self.state.web_tabs.contains(id))
+            .filter(|id| !self.agent_tabs.contains_key(id) && !self.state.web_tabs.contains(id) && !self.unfinished(id))
             .filter(|id| self.state.tabs.get(id).is_none_or(|tab| self.site_settings(&tab.url).unload != Some(false)))
             .collect();
         let freed = tabs.len() + [self.chat_view.is_some(), self.answer_view.is_some()].iter().filter(|b| **b).count();
@@ -8581,7 +8605,7 @@ impl App {
             .views
             .keys()
             .copied()
-            .filter(|id| !panes.contains(id) && !self.agent_tabs.contains_key(id) && !self.state.web_tabs.contains(id))
+            .filter(|id| !panes.contains(id) && !self.agent_tabs.contains_key(id) && !self.state.web_tabs.contains(id) && !self.unfinished(id))
             .filter(|id| self.state.tabs.get(id).is_some_and(|tab| !tab.playing && self.site_settings(&tab.url).unload != Some(false)))
             .collect();
         idle.sort_by_key(|id| self.state.tabs.get(id).map_or(0, |tab| tab.last_active));
@@ -8688,7 +8712,7 @@ impl App {
                 .spaces
                 .iter()
                 .flat_map(|s| s.today.iter().copied().filter(|id| !s.active.is_some_and(|a| a == *id || s.splits.iter().any(|g| g.contains(&a) && g.contains(id)))))
-                .filter(|id| self.state.tabs.get(id).is_some_and(|tab| !tab.playing && t.saturating_sub(tab.last_active) > archive_secs))
+                .filter(|id| self.state.tabs.get(id).is_some_and(|tab| !tab.playing && t.saturating_sub(tab.last_active) > archive_secs) && !self.unfinished(id))
                 .collect();
             for id in stale {
                 self.state.archive_tab(id);
@@ -8704,7 +8728,7 @@ impl App {
                 .views
                 .keys()
                 .copied()
-                .filter(|id| !panes.contains(id))
+                .filter(|id| !panes.contains(id) && !self.unfinished(id))
                 .filter(|id| self.preloaded.get(id).is_none_or(|p| t.saturating_sub(p.at) > unload_secs))
                 .filter(|id| self.state.tabs.get(id).is_some_and(|tab| !tab.playing && t.saturating_sub(tab.last_active) > unload_secs && self.site_settings(&tab.url).unload != Some(false)))
                 .collect();
@@ -9500,7 +9524,16 @@ impl App {
             }
             Command::ToggleMute { tab } | Command::ToggleMedia { tab } => {
                 let action = if matches!(cmd, Command::ToggleMute { .. }) { "mute" } else { "toggle" };
-                if let Some(v) = self.target_tab(tab).and_then(|t| self.views.get(&t)) {
+                let Some(t) = self.target_tab(tab) else { return };
+                let muted = !self.state.tabs.get(&t).is_some_and(|x| x.muted);
+                let Some(v) = self.views.get(&t) else { return };
+                if action == "mute" && platform::mute(v, muted) {
+                    if let Some(x) = self.state.tabs.get_mut(&t) {
+                        x.muted = muted;
+                    }
+                    self.dirty = true;
+                    self.render();
+                } else {
                     let _ = v.evaluate_script(&format!("window.__valerie && __valerie.media({action:?})"));
                 }
             }
@@ -10717,6 +10750,7 @@ impl App {
                         platform::bring_to_front(ov);
                         let _ = focus_view(ov);
                     }
+                    platform::give_keys(false);
                     self.repaint_under_bar();
                 }
             }
@@ -10944,7 +10978,11 @@ impl App {
                         self.dirty = true;
                     }
                     t.playing = m["playing"].as_bool().unwrap_or(false);
-                    t.muted = m["muted"].as_bool().unwrap_or(false);
+                    t.unsent = m["unsent"].as_bool().unwrap_or(false);
+                    // On a Mac the whole page is muted from outside, which it doesn't know about.
+                    if !cfg!(target_os = "macos") {
+                        t.muted = m["muted"].as_bool().unwrap_or(false);
+                    }
                     t.media = m["media"].as_str().filter(|s| matches!(*s, "playing" | "paused")).map(str::to_string);
                     if let Some(u) = real_url.filter(|u| !u.is_empty() && u != "about:blank") {
                         t.url = u;
@@ -11596,9 +11634,16 @@ impl App {
                     self.show_main();
                 }
             }
-            UserEvent::ExternalScheme(url) => {
+            UserEvent::ExternalScheme { target, url } => {
                 let scheme = scheme_of(&url);
+                let unseen = matches!(target, Target::Tab(t) if !self.panes().contains(&t));
+                self.apps_opened.retain(|t| t.elapsed().as_secs() < 15);
+                if (unseen && !self.config.links.apps_from_background_tabs) || self.apps_opened.len() >= 3 {
+                    let why = if unseen { "its tab isn't on screen" } else { "three were opened in a few seconds" };
+                    return crate::log::line("links", format!("a page may not open a {scheme}: link in another app: {why}"));
+                }
                 if EXTERNAL_SCHEMES.contains(&scheme.as_str()) || self.config.links.app_schemes.iter().any(|s| s.trim().trim_end_matches(':').eq_ignore_ascii_case(&scheme)) {
+                    self.apps_opened.push(std::time::Instant::now());
                     platform::open_external(&url);
                     self.toast(&format!("Opened {scheme}: link in another app"));
                 } else {
@@ -12542,11 +12587,17 @@ impl App {
                 let filter = args.get("space").and_then(|s| s.as_str()).and_then(|s| self.state.space_index(s));
                 let active = self.state.active_tab();
                 let row = |id: &TabId, space: Option<usize>, section: &str| {
-                    self.state.tabs.get(id).map(|t| json!({
-                        "tab": t.id, "title": t.display_title(), "url": t.url, "section": section,
-                        "space": space.map(|s| self.state.spaces[s].name.clone()),
-                        "active": Some(t.id) == active, "loaded": self.tab_loaded(t.id),
-                    }))
+                    self.state.tabs.get(id).map(|t| {
+                        let mut r = json!({
+                            "tab": t.id, "title": t.display_title(), "url": t.url, "section": section,
+                            "space": space.map(|s| self.state.spaces[s].name.clone()),
+                            "active": Some(t.id) == active, "loaded": self.tab_loaded(t.id),
+                        });
+                        for (what, _) in [("playing", t.playing), ("muted", t.muted)].iter().filter(|(_, on)| *on) {
+                            r[*what] = json!(true);
+                        }
+                        r
+                    })
                 };
                 let mut out: Vec<Value> = Vec::new();
                 if filter.is_none() {
@@ -12733,6 +12784,19 @@ impl App {
                 }
                 None => Err("no tab".into()),
             },
+            // The page's requests while an agent's action runs (action_wait.rs).
+            "requests" => {
+                let v = self.target_tab(tab_arg).and_then(|t| self.views.get(&t));
+                match (args["step"].as_str(), v) {
+                    (Some("begin"), Some(v)) => crate::action_wait::begin(v),
+                    (Some("end"), Some(v)) => crate::action_wait::end(v),
+                    _ => {}
+                }
+                Ok(match v.and_then(crate::action_wait::now) {
+                    Some((r, loading)) => json!({ "started": r.started, "running": r.running, "idle": r.idle.min(1e9), "loading": loading }),
+                    None => Value::Null,
+                })
+            }
             "real_click" => {
                 let Some(v) = self.target_tab(tab_arg).and_then(|t| self.views.get(&t)) else {
                     let _ = reply.send(Err("tab has no page".into()));
@@ -13554,6 +13618,7 @@ fn test_window_frame(elwt: &EventLoopWindowTarget<UserEvent>) -> Option<(f64, f6
 
 /// After building: the position given to WindowBuilder is off for anything but the main display.
 fn place_test_window(window: &tao::window::Window, elwt: &EventLoopWindowTarget<UserEvent>) {
+    platform::unseen_test_window(window);
     if let Some((x, y, _, _)) = test_window_frame(elwt) {
         window.set_outer_position(tao::dpi::LogicalPosition::new(x, y));
     }
@@ -16839,7 +16904,7 @@ impl App {
             self.render_chat();
             return;
         }
-        let why = if tool == crate::mcp::ASK_EACH_TIME { "It may cost money, so Valerie asks every time (the mcp.ask_before_paying setting)." } else { "Its chat is set to ask first." };
+        let why = if tool == crate::mcp::ASK_EACH_TIME { a["why"].as_str().unwrap_or("Valerie asks about this every time.") } else { "Its chat is set to ask first." };
         platform::ask(&self.chrome, &format!("Let the agent {what}?"), &format!("{chat} wants to do this. {why}"), "Allow", "Don't Allow", move |ok| {
             let _ = reply.send(Ok(json!({ "allowed": ok })));
         });

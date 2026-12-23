@@ -647,6 +647,8 @@ pub struct LinksConfig {
     pub sign_in_windows: bool,
     pub block_popups: bool,
     pub app_schemes: Vec<String>,
+    #[serde(default)]
+    pub apps_from_background_tabs: bool,
     pub open_below_current_tab: bool,
 }
 
@@ -719,6 +721,8 @@ pub struct TabsConfig {
     pub ask_to_keep_unused_days: f64,
     pub unload_after_minutes: f64,
     pub unload_while_window_open: bool,
+    #[serde(default = "yes")]
+    pub keep_unfinished: bool,
     pub new_tab_position: String,
     pub autoplay_in_background: bool,
     pub play_when_shown: bool,
@@ -1548,6 +1552,9 @@ pub struct McpConfig {
     pub snapshot_max: usize,
     #[serde(default = "yes")]
     pub report_changes: bool,
+    /// Go on as soon as the page has reacted to an action, instead of after a third of a second without a change.
+    #[serde(default = "yes")]
+    pub quick_actions: bool,
     #[serde(default = "yes")]
     pub scripts: bool,
     /// Pages can offer agents tools of their own (WebMCP, `navigator.modelContext`), which page_tools and use_page_tool reach.
@@ -1881,11 +1888,16 @@ pub fn start_background_file(v: &str) -> Option<PathBuf> {
 /// `{ … }` block.
 pub fn set_setting(path: &[&str], value: &str) -> Result<()> {
     let file = config_path();
-    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let text = existing_text(&file)?.unwrap_or_default();
     let new = match set_in_text(&text, path, value) {
         Some(t) => t,
         None => {
-            let mut v: serde_yaml::Value = serde_yaml::from_str(&text).unwrap_or(serde_yaml::Value::Mapping(Default::default()));
+            // Starting afresh from a file with a mistake in it would lose everything else in it.
+            let mut v: serde_yaml::Value = serde_yaml::from_str(&text).context("config.yaml has a mistake in it, so nothing was changed (valerie check-config says where)")?;
+            if v.is_null() {
+                v = serde_yaml::Value::Mapping(Default::default());
+            }
+            anyhow::ensure!(v.is_mapping(), "config.yaml isn't a list of settings, so nothing was changed");
             let mut at = &mut v;
             for k in path {
                 if !at.get(*k).is_some_and(|x| x.is_mapping()) {
@@ -1897,7 +1909,27 @@ pub fn set_setting(path: &[&str], value: &str) -> Result<()> {
             serde_yaml::to_string(&v)?
         }
     };
-    std::fs::write(&file, new)?;
+    replace_file(&file, &new)
+}
+
+/// A settings file's text; None if there is none. A file that's there but can't be read is an error, not an empty one.
+fn existing_text(file: &std::path::Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(file) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("couldn't read {}, so nothing was changed", file.display())),
+    }
+}
+
+/// Writes the whole file or nothing, through a link to where it really is (settings kept in a dotfiles folder).
+fn replace_file(file: &std::path::Path, text: &str) -> Result<()> {
+    let real = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let tmp = real.with_extension("yaml.tmp");
+    std::fs::write(&tmp, text)?;
+    if let Ok(m) = std::fs::metadata(&real) {
+        let _ = std::fs::set_permissions(&tmp, m.permissions());
+    }
+    std::fs::rename(tmp, real)?;
     Ok(())
 }
 
@@ -2075,11 +2107,10 @@ pub fn this_mac_path() -> PathBuf {
 /// `set_setting` for this computer only (this-mac.yaml).
 pub fn set_this_mac_setting(path: &[&str], value: &str) -> Result<()> {
     let file = this_mac_path();
-    let text = std::fs::read_to_string(&file).unwrap_or_else(|_| "# Settings for this computer only (they win over config.yaml and never sync).\n".into());
+    let text = existing_text(&file)?.unwrap_or_else(|| "# Settings for this computer only (they win over config.yaml and never sync).\n".into());
     let new = set_in_text(&text, path, value).context("this-mac.yaml has a one-line block there")?;
     std::fs::create_dir_all(config_dir())?;
-    std::fs::write(&file, new)?;
-    Ok(())
+    replace_file(&file, &new)
 }
 
 /// Whether an agent CLI is on this computer (checked at most every 30 seconds, so installing one is noticed).
@@ -2473,6 +2504,25 @@ pub fn preset(name: &str) -> Option<Theme> {
 #[cfg(test)]
 mod tests {
     use super::Config;
+
+    #[test]
+    fn a_settings_file_that_cant_be_read_isnt_taken_for_an_empty_one() {
+        let dir = std::env::temp_dir().join(format!("valerie-config-{}", crate::crypt::hex(&crate::crypt::random::<6>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, real) = (dir.join("config.yaml"), dir.join("dotfiles.yaml"));
+        assert_eq!(super::existing_text(&file).unwrap(), None);
+        std::fs::write(&real, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(super::existing_text(&real).is_err());
+        // A link to the real file stays a link.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&real, &file).unwrap();
+            super::replace_file(&file, "a: 1\n").unwrap();
+            assert!(std::fs::symlink_metadata(&file).unwrap().is_symlink());
+            assert_eq!(std::fs::read_to_string(&real).unwrap(), "a: 1\n");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn kept_on_flips_only_kept_section_false() {

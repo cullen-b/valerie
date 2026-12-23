@@ -179,14 +179,26 @@ define_class!(
     ) -> Option<Retained<objc2_web_kit::WKWebView>> {
       if let Some(new_window_req_handler) = &self.ivars().new_window_req_handler {
         let request = action.request();
-        let url = request.URL().unwrap().absoluteString().unwrap();
+        let url = request
+          .URL()
+          .and_then(|u| u.absoluteString())
+          .map(|u| u.to_string())
+          .unwrap_or_default();
 
-        let current_window = webview.window().unwrap();
-        let screen = current_window.screen().unwrap();
-        let screen_frame = screen.frame();
+        // A page in no window, or in one on no screen (closed, display unplugged), can open windows too.
+        let current_window = webview.window();
+        let screen_frame = current_window
+          .as_ref()
+          .and_then(|w| w.screen())
+          .or_else(|| MainThreadMarker::new().and_then(objc2_app_kit::NSScreen::mainScreen))
+          .map(|s| s.frame())
+          .unwrap_or(objc2_foundation::NSRect::new(
+            objc2_foundation::NSPoint::new(0.0, 0.0),
+            objc2_foundation::NSSize::new(1440.0, 900.0),
+          ));
 
         match new_window_req_handler(
-          url.to_string(),
+          url,
           NewWindowFeatures {
             size: if let (Some(width), Some(height)) =
               (window_features.width(), window_features.height())
@@ -217,7 +229,7 @@ define_class!(
           NewWindowResponse::Allow => {
             let mtm = MainThreadMarker::new().unwrap();
 
-            let defaults = current_window.frame();
+            let defaults = current_window.map_or(screen_frame, |w| w.frame());
             let size = objc2_foundation::NSSize::new(
               window_features
                 .width()

@@ -1,6 +1,8 @@
 // Injected into every page as (function (CFG) { ... })(config). Pages can see and call this; it only talks to the
 // browser through a whitelist of harmless messages.
 if (window.__valerie || window.top !== window) return;
+// Valerie's own timers, apart from the page's: an agent's click waits only for those that the page starts (WATCH_JS).
+const setTimeout = window.setTimeout.bind(window);
 
 // ---------- WebMCP: tools a page offers agents (navigator.modelContext), for page_tools and use_page_tool ----------
 // Runs before the page's own scripts. Where the browser has its own navigator.modelContext, tools still reach it too.
@@ -2233,11 +2235,28 @@ function storeButton() {
   if (want && !theirs && storeTries < 6) { storeTries++; setTimeout(storeButton, 700); } else if (!want || theirs) storeTries = 0;
 }
 
+// ---------- text typed here and not sent yet (tabs.keep_unfinished: such a tab isn't closed or freed by itself) ----------
+const typedIn = new Set();
+const unsent = () => [...typedIn].some((e) => {
+  if (!e.isConnected) { typedIn.delete(e); return false; }
+  const text = "value" in e ? e.value : e.textContent;
+  return text.trim().length > 2 && text !== e.defaultValue;
+});
+document.addEventListener("input", (e) => {
+  const to = e.composedPath()[0];
+  if (!e.isTrusted || !to || !(to.isContentEditable || to.tagName === "TEXTAREA" || (to.tagName === "INPUT" && /^(text|email|url|tel|number)$/.test(to.type)))) return;
+  const first = !typedIn.size;
+  typedIn.add(to);
+  if (first) setTimeout(report, 1500);
+}, true);
+document.addEventListener("submit", () => setTimeout(() => { typedIn.clear(); report(); }, 0), true);
+document.addEventListener("focusout", () => { if (typedIn.size) setTimeout(report, 0); }, true);
+
 let lastMeta = "";
 function report() {
   storeButton();
   const m = { t: "meta", favicon: favicon(), playing: [...document.querySelectorAll("video, audio")].some((v) => !v.paused && (!v.muted || tabMuted)),
-    muted: tabMuted, media: mediaState(), url: location.href };
+    muted: tabMuted, media: mediaState(), unsent: unsent(), url: location.href };
   const s = JSON.stringify(m); if (s !== lastMeta) { lastMeta = s; post(m); }
 }
 for (const fn of ["pushState", "replaceState"]) {

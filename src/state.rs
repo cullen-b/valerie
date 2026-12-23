@@ -36,12 +36,15 @@ pub struct Tab {
     pub playing: bool,
     #[serde(default, skip)]
     pub loading: bool,
-    /// Muted from Valerie (sidebar ♪, toggle_mute).
-    #[serde(default, skip)]
+    /// Muted from Valerie (sidebar ♪, toggle_mute), until you unmute it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub muted: bool,
     /// The tab's last-played video/audio: "playing" | "paused" (drives the sidebar mini player).
     #[serde(default, skip)]
     pub media: Option<String>,
+    /// Holds text you typed and haven't sent.
+    #[serde(default, skip)]
+    pub unsent: bool,
     /// The tab a link opened this one from, so several links from one page line up below it in order.
     #[serde(default, skip)]
     pub opener: Option<TabId>,
@@ -447,12 +450,25 @@ fn take_folder(nodes: &mut Vec<Node>, folder: TabId) -> Option<Node> {
     })
 }
 
+fn backup_path(state: &Path) -> std::path::PathBuf {
+    state.with_file_name("state.backup.json")
+}
+
 impl State {
     pub fn load(path: &Path) -> State {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        let read = |p: &Path| -> Result<State> { Ok(serde_json::from_slice(&std::fs::read(p)?)?) };
+        read(path).unwrap_or_else(|e| {
+            if !path.exists() {
+                return State::default();
+            }
+            // The next save would write over it, so it's kept, and the last copy that could be read takes its place.
+            let aside = path.with_file_name(format!("state-unreadable-{}.json", now()));
+            let kept = std::fs::rename(path, &aside).is_ok();
+            let copy = read(&backup_path(path));
+            crate::log::line("state", format!("couldn't read {}: {e:#}; kept as {} ({kept}); {}", path.display(), aside.display(),
+                if copy.is_ok() { "went back to the last good copy" } else { "no copy to go back to, so it starts empty" }));
+            copy.unwrap_or_default()
+        })
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -461,6 +477,12 @@ impl State {
         }
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_vec(self)?)?;
+        // What's there now could be read (`load` moves away what can't): it's the copy to go back to, for an hour.
+        let copy = backup_path(path);
+        let recent = std::fs::metadata(&copy).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 3600));
+        if !recent && path.exists() && std::fs::copy(path, &copy).is_err() {
+            crate::log::line("state", "couldn't keep a copy of the last state");
+        }
         std::fs::rename(tmp, path)?;
         Ok(())
     }
@@ -1161,6 +1183,7 @@ impl State {
     /// Adopt any pinned tree or favorites edited more recently on another device. Returns tabs that went away.
     pub fn apply_remote(&mut self, devices: &[DeviceTabs]) -> Vec<TabId> {
         let mut removed = Vec::new();
+        let mut gone: Vec<(Option<Tab>, String)> = Vec::new();
         let mut names: Vec<String> = Vec::new();
         for d in devices {
             for s in &d.spaces {
@@ -1200,7 +1223,7 @@ impl State {
                 if s.active == Some(id) {
                     s.active = None;
                 }
-                self.tabs.remove(&id);
+                gone.push((self.tabs.remove(&id), s.name.clone()));
                 removed.push(id);
             }
         }
@@ -1218,11 +1241,20 @@ impl State {
                             s.active = None;
                         }
                     }
-                    self.tabs.remove(&id);
+                    gone.push((self.tabs.remove(&id), String::new()));
                     removed.push(id);
                 }
             }
         }
+        // Two devices may have changed the same pins at once: what one of them lost can still be found in the archive.
+        for (tab, space) in gone {
+            let Some(t) = tab else { continue };
+            let url = t.pinned_url.clone().unwrap_or_else(|| t.url.clone());
+            if url.starts_with("http") && !self.tabs.values().any(|x| x.url == url || x.pinned_url.as_ref() == Some(&url)) {
+                self.archive.insert(0, Archived { title: t.display_title().to_string(), url, space, archived_at: now() });
+            }
+        }
+        self.archive.truncate(self.limits.archive);
         removed
     }
 }
@@ -1235,6 +1267,33 @@ mod tests {
         let mut s = State::default();
         s.spaces.push(Space { name: "A".into(), ..Default::default() });
         s
+    }
+
+    #[test]
+    fn pins_that_another_device_replaced_are_in_the_archive() {
+        let mut s = state();
+        let i = s.space_index("Home").unwrap_or(0);
+        let name = s.spaces[i].name.clone();
+        s.apply_remote(&[device(vec![synced(&name, &["https://a.com/", "https://b.com/"], 10)])]);
+        s.apply_remote(&[device(vec![synced(&name, &["https://b.com/", "https://c.com/"], 20)])]);
+        let kept: Vec<&str> = s.archive.iter().map(|a| a.url.as_str()).collect();
+        assert!(kept.contains(&"https://a.com/") && !kept.contains(&"https://b.com/"), "{kept:?}");
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_and_the_last_good_copy_comes_back() {
+        let dir = std::env::temp_dir().join(format!("valerie-state-{}", crate::crypt::hex(&crate::crypt::random::<6>())));
+        let file = dir.join("state.json");
+        let named = |n: &str| super::State { spaces: vec![super::Space { name: n.into(), ..Default::default() }], ..Default::default() };
+        assert!(super::State::load(&file).spaces.is_empty());
+        named("Home").save(&file).unwrap();
+        named("Work").save(&file).unwrap(); // copies "Home" first
+        assert_eq!(super::State::load(&file).spaces[0].name, "Work");
+        std::fs::write(&file, "{ \"spaces\": [").unwrap();
+        assert_eq!(super::State::load(&file).spaces[0].name, "Home");
+        let kept = std::fs::read_dir(&dir).unwrap().flatten().find(|f| f.file_name().to_string_lossy().starts_with("state-unreadable-")).unwrap();
+        assert_eq!(std::fs::read_to_string(kept.path()).unwrap(), "{ \"spaces\": [");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Links open right below their tab, in the order they were opened; from a saved tab, at the top of Today.

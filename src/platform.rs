@@ -404,6 +404,67 @@ mod mac {
         Ok(())
     }
 
+    /// Mute a page whatever it plays with (frames and Web Audio too), also after it goes somewhere else. False: WebKit can't.
+    pub fn mute(wv: &WebView, on: bool) -> bool {
+        use objc2::sel;
+        let v = ptr(wv);
+        unsafe {
+            let can: bool = msg_send![v, respondsToSelector: sel!(_setPageMuted:)];
+            if can {
+                let _: () = msg_send![v, _setPageMuted: usize::from(on)];
+            }
+            can
+        }
+    }
+
+    type HeldKeys = (objc2::rc::Retained<AnyObject>, Vec<objc2::rc::Retained<AnyObject>>);
+    thread_local! {
+        /// The key watcher, and what it has kept.
+        static HELD: std::cell::RefCell<Option<HeldKeys>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Keep what's typed from now on for a view that isn't ready to take it (the command bar's first time), until
+    /// `give_keys`. Shortcuts with ⌘ go through; after two seconds everything does again.
+    pub fn hold_keys() {
+        use objc2::{class, rc::Retained};
+        if HELD.with_borrow(|h| h.is_some()) {
+            return;
+        }
+        let since = std::time::Instant::now();
+        let watch = block2::RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
+            // NSEventModifierFlagCommand
+            let flags: usize = unsafe { msg_send![event, modifierFlags] };
+            if flags & (1 << 20) != 0 || since.elapsed().as_secs() >= 2 {
+                return event;
+            }
+            HELD.with_borrow_mut(|h| match h {
+                Some((_, keys)) => {
+                    keys.extend(unsafe { Retained::retain(event) });
+                    std::ptr::null_mut()
+                }
+                None => event,
+            })
+        });
+        unsafe {
+            // NSEventMaskKeyDown | NSEventMaskKeyUp
+            let monitor: *mut AnyObject = msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: (1u64 << 10) | (1u64 << 11), handler: &*watch];
+            HELD.with_borrow_mut(|h| *h = Retained::retain(monitor).map(|m| (m, Vec::new())));
+        }
+    }
+
+    /// Stop holding keys, and give the ones held to whatever has the focus now (`drop_them`: to nobody).
+    pub fn give_keys(drop_them: bool) {
+        use objc2::class;
+        let Some((monitor, keys)) = HELD.with_borrow_mut(|h| h.take()) else { return };
+        unsafe {
+            let _: () = msg_send![class!(NSEvent), removeMonitor: &*monitor];
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            for k in keys.iter().filter(|_| !drop_them) {
+                let _: () = msg_send![app, postEvent: &**k, atStart: false];
+            }
+        }
+    }
+
     /// Reaches the page ahead of the close, so sound stops before the site's unload code (which can run for 100s of ms).
     pub fn silence(wv: &WebView) {
         use objc2::sel;
@@ -1322,6 +1383,9 @@ mod mac {
         }
         unsafe fn ask(wv: *mut AnyObject, host: String, secure: bool, failures: isize, done: block2::RcBlock<dyn Fn(isize, *mut AnyObject)>) {
             crate::log::line("page", format!("{host} asked for a name and password (HTTP sign-in)"));
+            if crate::platform::test_windows().as_deref() == Some("unseen") {
+                return done.call((0, std::ptr::null_mut()));
+            }
             let alert: *mut AnyObject = msg_send![class!(NSAlert), new];
             let _: () = msg_send![alert, setMessageText: &*NSString::from_str(&format!("Sign in to {}", host.trim_start_matches("www.")))];
             let mut note = Vec::new();
@@ -1609,12 +1673,21 @@ mod mac {
             } else {
                 let _: () = msg_send![window, setContentView: webview];
             }
+            see_through(window);
             let _: () = msg_send![window, makeKeyAndOrderFront: std::ptr::null_mut::<AnyObject>()];
             // Showing can move it to the display in use.
             if let Some(spot) = test_spot {
                 let _: () = msg_send![window, setFrameOrigin: spot];
             }
             objc2::rc::Retained::from_raw(webview.cast())
+        }
+    }
+
+    /// VALERIE_TEST_WINDOWS=unseen: the window is there and its pages draw, but nothing shows and the mouse goes through it.
+    pub fn see_through(window: *mut AnyObject) {
+        if super::test_windows().as_deref() == Some("unseen") {
+            let _: () = unsafe { msg_send![window, setAlphaValue: 0.0f64] };
+            let _: () = unsafe { msg_send![window, setIgnoresMouseEvents: true] };
         }
     }
 
@@ -1739,6 +1812,11 @@ mod mac {
             let h: *mut NSString = if origin.is_null() { std::ptr::null_mut() } else { msg_send![origin, host] };
             (!h.is_null()).then(|| (*h).to_string()).filter(|s| !s.is_empty())
         })();
+        // A test copy that nobody sees (scripts/test-copy.sh) doesn't put a question on the screen of whoever uses this Mac.
+        if super::test_windows().as_deref() == Some("unseen") {
+            crate::log::line("page", format!("a question in an unseen test copy got “{}”: {}", buttons.last().unwrap_or(&""), heading.unwrap_or("a page's dialog")));
+            return reply(999 + buttons.len().max(1) as isize, None);
+        }
         let alert: *mut AnyObject = msg_send![class!(NSAlert), new];
         let title = heading.map(str::to_string).unwrap_or_else(|| host.map_or("This page says".to_string(), |h| format!("{} says", h.trim_start_matches("www."))));
         let _: () = msg_send![alert, setMessageText: &*NSString::from_str(&title)];
@@ -4342,7 +4420,15 @@ pub fn local_timestamp() -> String {
 
 /// Make `alert()`, `confirm()` and `prompt()` in web pages show real dialogs (pass any webview Valerie made).
 #[cfg(target_os = "macos")]
-pub use mac::{note_popup, page_sheet, popup, popup_at, popup_window};
+pub use mac::{give_keys, hold_keys, mute, note_popup, page_sheet, popup, popup_at, popup_window};
+#[cfg(not(target_os = "macos"))]
+pub fn mute(_wv: &wry::WebView, _on: bool) -> bool {
+    false
+}
+#[cfg(not(target_os = "macos"))]
+pub fn hold_keys() {}
+#[cfg(not(target_os = "macos"))]
+pub fn give_keys(_drop_them: bool) {}
 
 /// Pop-up windows count from here, far above any tab's id, so agents can use either as `tab`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -4374,6 +4460,17 @@ impl PopupPage {
 /// a display other than the main one, if there is one.
 pub fn test_windows() -> Option<String> {
     std::env::var("VALERIE_TEST_WINDOWS").ok().filter(|v| !v.is_empty())
+}
+
+/// A test copy's window on a Mac someone is using.
+pub fn unseen_test_window(window: &tao::window::Window) {
+    #[cfg(target_os = "macos")]
+    {
+        use tao::platform::macos::WindowExtMacOS;
+        mac::see_through(window.ns_window().cast());
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
 }
 
 

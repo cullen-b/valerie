@@ -306,7 +306,7 @@ impl WebContextExt for super::WebContext {
 
   fn register_download_handler(
     &mut self,
-    download_started_handler: Option<Box<dyn FnMut(String, &mut PathBuf) -> bool>>,
+    download_started_handler: Option<Box<dyn Fn(String, &mut PathBuf) -> bool>>,
     download_completed_handler: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
   ) {
     let context = &self.os.context;

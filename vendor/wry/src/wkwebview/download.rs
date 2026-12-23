@@ -13,6 +13,29 @@ use super::class::{
   wry_download_delegate::WryDownloadDelegate, wry_navigation_delegate::WryNavigationDelegate,
 };
 
+thread_local! {
+  /// WebKit holds a download's delegate weakly, and the page that started it may close first: each stays here until its
+  /// download has ended.
+  static UNDER_WAY: std::cell::RefCell<Vec<(usize, Retained<WryDownloadDelegate>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+unsafe fn follow(download: &WKDownload, delegate: &Retained<WryDownloadDelegate>) {
+  let proto_delegate = ProtocolObject::from_ref(&**delegate);
+  download.setDelegate(Some(proto_delegate));
+  UNDER_WAY.with_borrow_mut(|u| u.push((download as *const _ as usize, delegate.clone())));
+}
+
+fn ended(download: &WKDownload) -> Option<Retained<WryDownloadDelegate>> {
+  let id = download as *const _ as usize;
+  UNDER_WAY.with_borrow_mut(|u| u.iter().position(|(d, _)| *d == id).map(|i| u.swap_remove(i).1))
+}
+
+/// The address a download came from; empty if WebKit doesn't say.
+unsafe fn address(download: &WKDownload) -> String {
+  let url = download.originalRequest().and_then(|r| r.URL()).and_then(|u| u.absoluteString());
+  url.map(|u| u.to_string()).unwrap_or_default()
+}
+
 // Download action handler
 pub(crate) fn navigation_download_action(
   this: &WryNavigationDelegate,
@@ -22,8 +45,7 @@ pub(crate) fn navigation_download_action(
 ) {
   unsafe {
     if let Some(delegate) = &this.ivars().download_delegate {
-      let proto_delegate = ProtocolObject::from_ref(&**delegate);
-      download.setDelegate(Some(proto_delegate));
+      follow(download, delegate);
     }
   }
 }
@@ -37,8 +59,7 @@ pub(crate) fn navigation_download_response(
 ) {
   unsafe {
     if let Some(delegate) = &this.ivars().download_delegate {
-      let proto_delegate = ProtocolObject::from_ref(&**delegate);
-      download.setDelegate(Some(proto_delegate));
+      follow(download, delegate);
     }
   }
 }
@@ -51,8 +72,7 @@ pub(crate) fn download_policy(
   completion_handler: &block2::Block<dyn Fn(*const NSURL)>,
 ) {
   unsafe {
-    let request = download.originalRequest().unwrap();
-    let url = request.URL().unwrap().absoluteString().unwrap();
+    let url = address(download);
     let suggested_filename = suggested_filename.to_string();
     let mut download_destination =
       dirs::download_dir().unwrap_or_else(|| current_dir().unwrap_or_default());
@@ -73,8 +93,7 @@ pub(crate) fn download_policy(
 
     let started_fn = &this.ivars().started;
     if let Some(started_fn) = started_fn {
-      let mut started_fn = started_fn.borrow_mut();
-      match started_fn(url.to_string(), &mut download_destination) {
+      match started_fn(url, &mut download_destination) {
         true => {
           let path = NSString::from_str(&download_destination.display().to_string());
           let ns_url = NSURL::fileURLWithPath_isDirectory(&path, false);
@@ -91,11 +110,11 @@ pub(crate) fn download_policy(
 }
 
 pub(crate) fn download_did_finish(this: &WryDownloadDelegate, download: &WKDownload) {
+  let _until_done = ended(download);
   unsafe {
-    let original_request = download.originalRequest().unwrap();
-    let url = original_request.URL().unwrap().absoluteString().unwrap();
+    let url = address(download);
     if let Some(completed_fn) = this.ivars().completed.clone() {
-      completed_fn(url.to_string(), None, true);
+      completed_fn(url, None, true);
     }
   }
 }
@@ -106,6 +125,7 @@ pub(crate) fn download_did_fail(
   error: &NSError,
   _resume_data: &NSData,
 ) {
+  let _until_done = ended(download);
   unsafe {
     #[cfg(debug_assertions)]
     {
@@ -113,10 +133,9 @@ pub(crate) fn download_did_fail(
       eprintln!("Download failed with error: {description}");
     }
 
-    let original_request = download.originalRequest().unwrap();
-    let url = original_request.URL().unwrap().absoluteString().unwrap();
+    let url = address(download);
     if let Some(completed_fn) = this.ivars().completed.clone() {
-      completed_fn(url.to_string(), None, false);
+      completed_fn(url, None, false);
     }
   }
 }

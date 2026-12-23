@@ -88,17 +88,29 @@ gently() {
   local status=0; wait $CHILD || status=$?; CHILD=; return $status
 }
 
+# Runs a download until it works: a dropped connection only costs a retry.
+again() {
+  local try
+  for try in $(seq 1 30); do
+    "$@" && return 0
+    say "trying again in 2 minutes ($try): $1 $2"; sleep 120 & wait $! || true
+  done
+  say "gave up: $*"; return 1
+}
+copy_of() { [ -d "$2/.git" ] || { rm -rf "$2.part" && git clone -q "$1" "$2.part" && mv "$2.part" "$2"; }; }
+
 # ---- Tools, at the versions that this CEF names ----
 if ! finished tools; then
   stage tools
-  [ -d "$DT/.git" ] || git clone -q https://chromium.googlesource.com/chromium/tools/depot_tools.git "$DT"
-  [ -d "$ROOT/cef/.git" ] || git clone -q https://github.com/chromiumembedded/cef.git "$ROOT/cef"
-  git -C "$ROOT/cef" fetch -q origin
+  [ -d "$DT/.git" ] || rm -rf "$DT"
+  again copy_of https://chromium.googlesource.com/chromium/tools/depot_tools.git "$DT"
+  again copy_of https://github.com/chromiumembedded/cef.git "$ROOT/cef"
+  again git -C "$ROOT/cef" fetch -q origin
   git -C "$ROOT/cef" checkout -q --force "$COMMIT"
-  git -C "$DT" fetch -q origin
+  again git -C "$DT" fetch -q origin
   git -C "$DT" checkout -q --force "$(sed -n "s/.*'depot_tools_checkout': '\(.*\)'.*/\1/p" "$ROOT/cef/CHROMIUM_BUILD_COMPATIBILITY.txt")"
   grep -q "refs/tags/$CHROMIUM'" "$ROOT/cef/CHROMIUM_BUILD_COMPATIBILITY.txt" || { say "CEF $COMMIT isn't made for Chromium $CHROMIUM"; exit 1; }
-  (cd "$DT" && ./ensure_bootstrap)
+  (cd "$DT" && again ./ensure_bootstrap)
   finish tools
 fi
 export PATH="$DT/python-bin:$PATH"
