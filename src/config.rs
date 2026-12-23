@@ -1736,6 +1736,8 @@ pub struct PasswordsConfig {
     pub enabled: bool,
     pub save_prompt_seconds: f64,
     pub offer_passkeys: String,
+    pub phone_passkeys: bool,
+    pub passkey_safari_button: String,
     pub passkeys_through_safari: bool,
     pub passkey_note: bool,
     pub explain_keychain_prompt: bool,

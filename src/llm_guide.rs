@@ -152,9 +152,10 @@ changed in plain words. Some translations:
 | "Don't update by yourself" / "ask before updating" | `updates.install: ask` (or `off` to only be told) |
 | "Give me test builds" / "early versions" / "beta" | `updates.channel: edge` in this-mac.yaml (or "Toggle Test Builds"); `stable` goes back |
 | "Open my settings in VS Code" / "in vim" | `editor: "Visual Studio Code"` (any app's name), or `editor: vim` with `terminal: Ghostty` (or Terminal, iTerm, WezTerm, kitty, Alacritty) |
-| "I need to sign in with a passkey" | `passwords.passkeys_through_safari: true`: clicking a site's passkey button offers Safari, or run "Sign In with Safari" in the command bar (needs Full Disk Access for Valerie) |
+| "I need to sign in with a passkey" | On a Mac, click the site's passkey button and scan the code with your phone's camera (`passwords.phone_passkeys: true`, the default; needs Bluetooth on both). A passkey that's only on this Mac: "Sign In with Safari" in the command bar, or "Use Safari Instead" once the phone didn't work (`passwords.passkey_safari_button: always` shows it from the start; `passwords.passkeys_through_safari: true`; needs Full Disk Access for Valerie) |
+| "Stop showing the passkey code" / "sites should ask for my password" | `passwords.phone_passkeys: false` (new pages follow) |
 | "Stop the note about passkeys on sign-in pages" | `passwords.passkey_note: false` |
-| "Sites ask for a passkey and it never works" | leave `passwords.offer_passkeys: auto` (Apple hasn't given Valerie the passkey permission yet, on computers or on the phone, so sites are told to use passwords) |
+| "Sites ask for a passkey and it never works" | leave `passwords.offer_passkeys: auto` (on a Mac passkeys come from your phone; Apple hasn't given Valerie the permission for its own passkeys yet, on computers or on the phone) |
 | "Stop explaining the Keychain window" / "stop the Always Allow message" | `passwords.explain_keychain_prompt: false` |
 | "Stop asking about the WebCrypto Master Key" | `passwords.webcrypto_key: valerie` (the default: Valerie keeps that key in its data folder, so the Mac never asks); `keychain` keeps it in the Keychain, which asks after every update |
 | "A site's pop-up won't open" / "stop blocking pop-ups" | for one site `sites: {{ example.com: {{ block_popups: false }} }}`; everywhere `links.block_popups: false` (pop-ups from a click always open) |

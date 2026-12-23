@@ -48,6 +48,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key><string>Websites you allow can use the microphone, for example for video calls.</string>
   <key>NSLocationUsageDescription</key><string>Websites you allow can use your location, for example for maps.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>Websites you allow can use your location, for example for maps.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Valerie checks that the phone with your passkey is next to this Mac.</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

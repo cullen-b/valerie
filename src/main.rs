@@ -30,6 +30,7 @@ mod office;
 mod game_host;
 mod passwords;
 mod phone_asks;
+mod phone_passkeys;
 mod phone_requests;
 mod otp;
 mod permission_tile;
@@ -452,6 +453,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["valerie", "keychain"].contains(&c.passwords.webcrypto_key.as_str()) {
                 problems.push(format!("passwords: webcrypto_key is {:?}; use valerie or keychain", c.passwords.webcrypto_key));
             }
+            if !["failed", "always", "never"].contains(&c.passwords.passkey_safari_button.as_str()) {
+                problems.push(format!("passwords: passkey_safari_button is {:?}; use failed, always or never", c.passwords.passkey_safari_button));
+            }
             if !["auto", "on", "off"].contains(&c.passwords.offer_passkeys.as_str()) {
                 problems.push(format!("passwords: offer_passkeys is {:?}; use auto, on or off", c.passwords.offer_passkeys));
             }
@@ -782,6 +786,9 @@ fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     let _ = unsafe { windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS) };
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == phone_passkeys::HELPER) {
+        return phone_passkeys::helper();
+    }
     if let Some(text) = cli::help(&args) {
         println!("{text}");
         return Ok(());

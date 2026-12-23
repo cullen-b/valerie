@@ -1865,6 +1865,112 @@ mod mac {
         unsafe { sheet_titled(view, m, std::ptr::null_mut(), Some(title), buttons, input, move |r, text| reply((r - 1000).max(0) as usize, text)) }
     }
 
+    /// The sheet with the code to scan for a passkey (passkeys_ui.rs). Dropping it closes it.
+    pub struct PasskeyPanel {
+        alert: objc2::rc::Retained<AnyObject>,
+        picture: objc2::rc::Retained<AnyObject>,
+        words: objc2::rc::Retained<AnyObject>,
+        open: std::rc::Rc<std::cell::Cell<bool>>,
+    }
+
+    /// `done` gets the place of the button pressed, from 0.
+    pub fn passkey_panel(wv: &impl PageView, title: &str, body: &str, buttons: &[&str], done: impl FnOnce(usize) + 'static) -> PasskeyPanel {
+        use objc2::{class, rc::Retained};
+        use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+        const W: f64 = 400.0;
+        const CODE: f64 = 220.0;
+        const WORDS: f64 = 50.0;
+        // NSTextAlignmentCenter has another number on Intel.
+        const CENTER: isize = if cfg!(target_arch = "x86_64") { 2 } else { 1 };
+        let at = |x: f64, y: f64, w: f64, h: f64| NSRect::new(NSPoint::new(x, y), NSSize::new(w, h));
+        unsafe {
+            let made = |class: &objc2::runtime::AnyClass, frame: NSRect| {
+                let v: *mut AnyObject = msg_send![class, alloc];
+                let v: *mut AnyObject = msg_send![v, initWithFrame: frame];
+                Retained::from_raw(v).expect("a view")
+            };
+            let alert: *mut AnyObject = msg_send![class!(NSAlert), new];
+            let alert = Retained::from_raw(alert).expect("an alert");
+            let _: () = msg_send![&*alert, setMessageText: &*NSString::from_str(title)];
+            let _: () = msg_send![&*alert, setInformativeText: &*NSString::from_str(body)];
+            for b in buttons {
+                let _: *mut AnyObject = msg_send![&*alert, addButtonWithTitle: &*NSString::from_str(b)];
+            }
+            let all = made(class!(NSView), at(0.0, 0.0, W, CODE + WORDS));
+            let picture = made(class!(NSImageView), at((W - CODE) / 2.0, WORDS, CODE, CODE));
+            let _: () = msg_send![&*picture, setWantsLayer: true];
+            let layer: *mut AnyObject = msg_send![&*picture, layer];
+            let _: () = msg_send![layer, setCornerRadius: 12.0f64];
+            let _: () = msg_send![layer, setMasksToBounds: true];
+            let tint: *mut AnyObject = msg_send![class!(NSColor), secondaryLabelColor];
+            let _: () = msg_send![&*picture, setContentTintColor: tint];
+            let words: *mut AnyObject = msg_send![class!(NSTextField), wrappingLabelWithString: &*NSString::from_str("")];
+            let words = Retained::retain(words).expect("a label");
+            let _: () = msg_send![&*words, setFrame: at(0.0, 0.0, W, WORDS - 10.0)];
+            let _: () = msg_send![&*words, setAlignment: CENTER];
+            let _: () = msg_send![&*words, setSelectable: false];
+            let _: () = msg_send![&*all, addSubview: &*picture];
+            let _: () = msg_send![&*all, addSubview: &*words];
+            let _: () = msg_send![&*alert, setAccessoryView: &*all];
+            let window: *mut AnyObject = msg_send![ptr(wv), window];
+            // A test copy that nobody sees doesn't put it on the screen of whoever uses this Mac.
+            let window = if super::test_windows().as_deref() == Some("unseen") { std::ptr::null_mut() } else { window };
+            let panel = PasskeyPanel { alert, picture, words, open: std::rc::Rc::new(std::cell::Cell::new(!window.is_null())) };
+            panel.show(None, "Getting ready…");
+            if !window.is_null() {
+                let (open, done) = (panel.open.clone(), std::cell::RefCell::new(Some(done)));
+                let block = block2::RcBlock::new(move |code: isize| {
+                    if let Some(done) = done.borrow_mut().take().filter(|_| open.replace(false)) {
+                        done((code - 1000).max(0) as usize);
+                    }
+                });
+                let _: () = msg_send![&*panel.alert, beginSheetModalForWindow: window, completionHandler: &*block];
+            }
+            panel
+        }
+    }
+
+    impl PasskeyPanel {
+        /// The code (a picture file's bytes), or a phone when there's none to scan, and what to do.
+        pub fn show(&self, code: Option<&[u8]>, words: &str) {
+            use objc2::class;
+            use objc2_foundation::{NSData, NSString};
+            unsafe {
+                let image: *mut AnyObject = match code {
+                    Some(b) => {
+                        let i: *mut AnyObject = msg_send![class!(NSImage), alloc];
+                        let i: *mut AnyObject = msg_send![i, initWithData: &*NSData::with_bytes(b)];
+                        msg_send![i, autorelease]
+                    }
+                    None => {
+                        let i: *mut AnyObject = msg_send![class!(NSImage), imageWithSystemSymbolName: &*NSString::from_str("iphone.radiowaves.left.and.right"), accessibilityDescription: std::ptr::null_mut::<AnyObject>()];
+                        let size: *mut AnyObject = msg_send![class!(NSImageSymbolConfiguration), configurationWithPointSize: 64.0f64, weight: 0.0f64];
+                        msg_send![i, imageWithSymbolConfiguration: size]
+                    }
+                };
+                let _: () = msg_send![&*self.picture, setImage: image];
+                let label = if code.is_some() { "QR code for your phone's camera" } else { "Phone" };
+                let _: () = msg_send![&*self.picture, setAccessibilityLabel: &*NSString::from_str(label)];
+                let _: () = msg_send![&*self.words, setStringValue: &*NSString::from_str(words)];
+            }
+        }
+    }
+
+    impl Drop for PasskeyPanel {
+        fn drop(&mut self) {
+            if !self.open.replace(false) {
+                return;
+            }
+            unsafe {
+                let sheet: *mut AnyObject = msg_send![&*self.alert, window];
+                let parent: *mut AnyObject = msg_send![sheet, sheetParent];
+                if !parent.is_null() {
+                    let _: () = msg_send![parent, endSheet: sheet, returnCode: -1isize];
+                }
+            }
+        }
+    }
+
     pub fn print(wv: &WebView) {
         unsafe { print_view(ptr(wv), std::ptr::null_mut()) }
     }
@@ -4420,7 +4526,7 @@ pub fn local_timestamp() -> String {
 
 /// Make `alert()`, `confirm()` and `prompt()` in web pages show real dialogs (pass any webview Valerie made).
 #[cfg(target_os = "macos")]
-pub use mac::{give_keys, hold_keys, mute, note_popup, page_sheet, popup, popup_at, popup_window};
+pub use mac::{give_keys, hold_keys, mute, note_popup, page_sheet, passkey_panel, popup, popup_at, popup_window, PasskeyPanel};
 #[cfg(not(target_os = "macos"))]
 pub fn mute(_wv: &wry::WebView, _on: bool) -> bool {
     false
@@ -4429,6 +4535,18 @@ pub fn mute(_wv: &wry::WebView, _on: bool) -> bool {
 pub fn hold_keys() {}
 #[cfg(not(target_os = "macos"))]
 pub fn give_keys(_drop_them: bool) {}
+#[cfg(not(target_os = "macos"))]
+pub struct PasskeyPanel;
+
+#[cfg(not(target_os = "macos"))]
+impl PasskeyPanel {
+    pub fn show(&self, _code: Option<&[u8]>, _words: &str) {}
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn passkey_panel<V>(_: &V, _title: &str, _body: &str, _buttons: &[&str], _done: impl FnOnce(usize) + 'static) -> PasskeyPanel {
+    PasskeyPanel
+}
 
 /// Pop-up windows count from here, far above any tab's id, so agents can use either as `tab`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

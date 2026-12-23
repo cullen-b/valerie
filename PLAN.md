@@ -119,7 +119,8 @@ WebAuthn/passkeys only work in a WKWebView browser that holds Apple's
 (Account Holder role), a request to Apple, and a provisioning-profile-signed build. Plan:
 1. Enrol in the Apple Developer Program and request the entitlement (form: "macOS Web Browser Public Key Credential")
 2. Sign `Valerie.app` with a Developer ID + the entitlement in `scripts/bundle-macos.sh`
-3. Until then: passkey-only sites fall back to password/2FA; the Chromium (CEF) backend would also solve it
+3. Until then: a passkey on your phone signs you in on the Mac by QR code and Bluetooth (`src/phone_passkeys.rs`,
+   `passwords.phone_passkeys`), which needs nothing from Apple. Passkeys kept on the Mac go through Safari
 
 ### Round 2 ✅ (2026-10-15)
 - [x] Password manager: per-profile Keychain vaults, shared vaults (`passwords.shared`), save prompt after login,

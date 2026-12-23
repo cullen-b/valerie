@@ -1073,12 +1073,17 @@ passwords:
   enabled: true
   save_prompt_seconds: 30  # how long "Save password?" stays up before going away by itself
   offer_passkeys: auto     # tell websites they can sign you in with a passkey. one of: auto (only when passkeys
-                           # work: on Mac and iPhone that needs a permission Apple hasn't given Valerie yet, so sites ask for
-                           # your password instead of showing a passkey prompt that never finishes) | on | off
-  passkeys_through_safari: true  # when a site asks for a passkey, offer to sign in through Safari (where passkeys
-                           # work) and bring the login back. Also "Sign In with Safari" in the command bar. true | false
+                           # work: on a Mac from your phone (phone_passkeys); on iPhone they need a permission Apple hasn't given
+                           # Valerie yet, so sites ask for your password there) | on | off
+  phone_passkeys: true     # on Mac, when a site wants a passkey, show a code that you scan with your phone's camera; the
+                           # phone's passkey signs you in. Uses Bluetooth to be sure the phone is next to you (macOS asks
+                           # the first time). A change counts for pages opened after it. true | false
+  passkey_safari_button: failed  # when the window with that code has a "Use Safari Instead" button. one of: failed (only once the
+                           # phone didn't work, e.g. Bluetooth is off) | always | never
+  passkeys_through_safari: true  # when a site asks for a passkey, offer to sign in through Safari (where this Mac's own
+                           # passkeys work) and bring the login back. Also "Sign In with Safari" in the command bar. true | false
   passkey_note: true       # on a sign-in page that takes passkeys, show a small note offering Safari, once per site until
-                           # Valerie quits (needs passkeys_through_safari; clicking a passkey button always offers). true | false
+                           # Valerie quits (only with phone_passkeys off and passkeys_through_safari on). true | false
   explain_keychain_prompt: true  # on Mac, when the system asks for permission to use a saved password, explain why
                            # and to click Always Allow ("Don't Show Again" turns this off). true | false
   fewer_keychain_prompts: true  # on Mac, after an update the system asks again before Valerie reads each saved

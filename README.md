@@ -212,7 +212,8 @@ Each profile has its own vault in the system's own store (the Keychain on Mac, C
 desktop's keyring on Linux); `passwords.shared` lets several profiles share one. Valerie
 offers to save after you sign in, and shows your saved logins when you focus a login field. Search "Password:" in
 the command bar to copy one (the clipboard clears after 45s). Import an export with
-`valerie import-passwords export.csv [vault]`. Passkeys need an Apple entitlement; see PLAN.md.
+`valerie import-passwords export.csv [vault]`. On a Mac, passkeys come from your phone:
+scan the code that Valerie shows with its camera (Bluetooth on for both).
 
 ## Ad blocking and Boosts
 
@@ -337,7 +338,7 @@ Vivaldi, Safari (needs Full Disk Access) and Firefox.
   [WWDR G3 intermediate](https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer) (double-click it).
 - **Paid account**: a *Developer ID Application* certificate is picked automatically. Set `VALERIE_NOTARY_PROFILE`
   (see `xcrun notarytool store-credentials`) to notarize so the app runs on other Macs.
-- **Passkeys** need Apple's `web-browser.public-key-credential` entitlement (paid account, requested from Apple).
+- **Passkeys kept on the Mac itself** need Apple's `web-browser.public-key-credential` entitlement (paid account, requested from Apple).
   Point `VALERIE_PROVISIONING_PROFILE` at the profile that carries it and the script adds the entitlement.
 
 Run "Make Valerie the Default Browser" from the command bar once the app is in /Applications.

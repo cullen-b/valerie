@@ -23,6 +23,7 @@ argon2 = "0.5"
 sha2 = "0.10"
 getrandom = "0.2"
 portable-pty = "0.9.0"
+qrcode = { version = "0.12", default-features = false }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 
@@ -31,6 +32,12 @@ objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
 block2 = "0.6"
+# Passkeys from your phone (src/phone_passkeys.rs).
+webauthn-authenticator-rs = { version = "=0.6.3", features = ["cable"] }
+btleplug = "0.11.8"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+serde_cbor_2 = "0.13"
+base64 = "0.21"
 
 # Screenshots and image copying off macOS (the same versions wry and arboard already use).
 [target.'cfg(not(target_os = "macos"))'.dependencies]
@@ -53,3 +60,6 @@ codegen-units = 4
 # And src/blocking.rs hears about each page before it opens and about each request that a content rule blocks (PageHooks).
 [patch.crates-io]
 wry = { path = "vendor/wry" }
+# webauthn-authenticator-rs (MPL-2.0) with three changes: it keeps the user's handle and a new passkey's ID and type, it asks
+# the phone for a passkey that needs no user name (`rk`), and it writes the client data as browsers do (`client_data_json`).
+webauthn-authenticator-rs = { path = "vendor/webauthn-authenticator-rs" }
