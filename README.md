@@ -225,6 +225,8 @@ into `~/.config/valerie/boosts/` to restyle or script a site (CSS updates live).
 
 ## Agents (MCP)
 
+Claude Code finished 42 of 42 runs of a 14-task browser benchmark with it: [results and method](docs/agent-benchmark.md).
+
 Valerie runs an MCP server inside the browser on `127.0.0.1:7777` (bearer-token protected), so any agent can use it:
 Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI, OpenCode, VS Code (Copilot), Copilot CLI, Windsurf, Cline, Kiro,
 LM Studio and Amp. The welcome guide offers to add Valerie to the ones on your computer (or skip); later, run

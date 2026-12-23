@@ -154,6 +154,9 @@ GCLIENT
   finish source
 fi
 
+# PDFium's test files, which nothing here builds: some imitate attacks, so malware scanners raise an alarm about them.
+rm -rf "$SRC/third_party/pdfium/testing/resources"
+
 # ---- CEF's changes to it, Chromium's own set-up steps, and ours ----
 if ! finished prepared; then
   stage prepare
