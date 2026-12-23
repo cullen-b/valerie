@@ -173,7 +173,7 @@ impl App {
         }
         let Some(release) = chromium::release() else { return self.toast("This version of Valerie has no Chromium to download yet") };
         let body = format!(
-            "Valerie shows pages with WebKit, the engine that's part of macOS. Chromium is the engine in Chrome, and some sites work better in it. Only the sites you choose use it.\n\nIt's a {} MB download and takes about 300 MB on disk. It can't play some video (H.264, and films with copy protection), and extensions don't work in it.",
+            "Valerie shows pages with WebKit, the engine that's part of macOS. Chromium is the engine in Chrome, and some sites work better in it. Only the sites you choose use it.\n\nIt's a {} MB download and takes about 300 MB on disk. It can't play films with copy protection (Netflix, Disney+), and extensions don't work in it.",
             release.megabytes()
         );
         let p = self.proxy.clone();

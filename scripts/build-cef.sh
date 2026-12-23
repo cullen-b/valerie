@@ -219,8 +219,9 @@ DIST="$ROOT/dist"; mkdir -p "$DIST"
 gently "$PY" make_distrib.py --output-dir "$DIST" --allow-partial --ninja-build --arm64-build --minimal --no-docs --no-symbols --no-archive
 NAME="cef_binary_${CEF}_macosarm64_minimal"
 [ -d "$DIST/$NAME" ] || { say "expected $NAME, got: $(ls "$DIST")"; exit 1; }
-cp "$OUT/args.gn" "$DIST/$NAME/args.gn"
-(cd "$DIST" && gently tar -cJf "$NAME.tar.xz.part" --options 'xz:compression-level=9,xz:threads=4' "$NAME" && mv "$NAME.tar.xz.part" "$NAME.tar.xz")
+sed "s|$ROOT|\$ROOT|g" "$OUT/args.gn" > "$DIST/$NAME/args.gn" # how it was built, without this Mac's folders
+! grep -rqF "$ROOT" "$DIST/$NAME" || { say "the archive names this Mac's folders"; exit 1; }
+(cd "$DIST" && gently tar -cJf "$NAME.tar.xz.part" --options 'xz:compression-level=9,xz:threads=4' --uid 0 --gid 0 --uname root --gname wheel "$NAME" && mv "$NAME.tar.xz.part" "$NAME.tar.xz")
 shasum -a 256 "$DIST/$NAME.tar.xz" | tee "$DIST/$NAME.sha256"
 echo "finished ($(date '+%m-%d %H:%M'))" >> "$ROOT/stage"
 say "finished: $DIST/$NAME.tar.xz"

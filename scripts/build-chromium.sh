@@ -4,22 +4,25 @@
 #   scripts/build-chromium.sh [folder]     build into folder (default target/chromium), signed ad hoc unless
 #                                          VALERIE_SIGN_IDENTITY names a certificate
 # CHROMIUM_CACHE is where the CEF archive is kept (default ~/Library/Caches/valerie-chromium-build). Needs cmake and ninja.
-# chromium/version.json pins the archive by its SHA-256. Signing, notarizing and publishing: scripts/release-chromium.sh.
+# chromium/version.json pins the archive by its SHA-256 and says where it is ("url": our own build with H.264 and AAC, made by
+# scripts/build-cef.sh; without it, CEF's standard download). Signing, notarizing and publishing: scripts/release-chromium.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT="${1:-target/chromium}"
 CACHE="${CHROMIUM_CACHE:-$HOME/Library/Caches/valerie-chromium-build}"
 pin() { plutil -extract "$1" raw -o - chromium/version.json; }
 CEF=$(pin cef) SHA256=$(pin sha256) VERSION=$(pin version)
+FROM=$(pin url 2>/dev/null) || FROM=
 command -v cmake >/dev/null && command -v ninja >/dev/null || { echo "needs cmake and ninja" >&2; exit 1; }
 
 # ---- CEF: download once, check it's the pinned one, lay it out the way the cef crate's build expects ----
 NAME="cef_binary_${CEF}_macosarm64_minimal"
+: "${FROM:=https://cef-builds.spotifycdn.com/${NAME//+/%2B}.tar.xz}"
 SDK="$CACHE/$SHA256"
 if [ ! -f "$SDK/archive.json" ]; then
   mkdir -p "$CACHE"
   ARCHIVE="$CACHE/$SHA256.tar.xz"
-  [ -f "$ARCHIVE" ] || { curl -fSL --retry 3 -o "$ARCHIVE.part" "https://cef-builds.spotifycdn.com/${NAME//+/%2B}.tar.xz" && mv "$ARCHIVE.part" "$ARCHIVE"; }
+  [ -f "$ARCHIVE" ] || { curl -fSL --retry 3 -o "$ARCHIVE.part" "$FROM" && mv "$ARCHIVE.part" "$ARCHIVE"; }
   GOT=$(shasum -a 256 "$ARCHIVE" | cut -d' ' -f1)
   [ "$GOT" = "$SHA256" ] || { echo "the CEF archive isn't the pinned one: $GOT" >&2; rm -f "$ARCHIVE"; exit 1; }
   rm -rf "$SDK" "$SDK.unpack"

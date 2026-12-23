@@ -776,6 +776,8 @@ pub struct TabsConfig {
     pub picture_in_picture_on_leave: bool,
     pub live_icons: bool,
     pub undo_close: bool,
+    #[serde(default)]
+    pub hold_to_close: bool,
     pub close_window_when_empty: bool,
     pub after_close: String,
     pub next_tab: String,
@@ -1383,6 +1385,7 @@ pub struct PagesConfig {
     pub offline_game_pick: String,
     pub game_help: bool,
     pub http_sign_in: bool,
+    pub client_certificates: bool,
     pub visit_anyway: bool,
     pub crash_reloads_per_minute: u32,
     pub site_print: bool,

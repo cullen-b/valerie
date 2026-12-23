@@ -385,6 +385,8 @@ tabs:
                            # false keeps the icon the page loaded with (true | false)
   undo_close: true         # ⌘Z (Ctrl+Z elsewhere) brings back the last closed tab when you're not typing in a box and
                            # the page doesn't use ⌘Z itself. true | false (false = ⌘Z only undoes typing; ⌘⇧T still works)
+  hold_to_close: false     # keep closing tabs for as long as you hold ⌘W (Ctrl+W elsewhere) down; false = one press closes
+                           # one tab, however long you hold it. true | false
   close_window_when_empty: true  # ⌘W (Ctrl+W elsewhere) with no tab open closes the window. true | false
   after_close: previous    # which tab you land on when you close the one you're on. one of: previous (the tab you were
                            # on before it, like going back) | neighbor (the tab next to it in the list)
@@ -675,13 +677,15 @@ pages:
   engine: webkit           # Mac with Apple silicon: the engine that shows sites. one of: webkit (built into macOS, light on battery,
                            # runs extensions) | chromium (Chrome's engine, a separate download that Valerie asks about first).
                            # One site at a time: `engine` in `sites:`, or "Open This Site in Chromium" in the command bar.
-                           # Chromium here can't play H.264/AAC video (x.com, Twitch) or copy-protected films (those sites stay
-                           # in WebKit), runs no extensions, and has its own logins. Little windows, private windows and Peek
-                           # always use WebKit
+                           # Chromium here can't play copy-protected films (those sites stay in WebKit), runs no extensions,
+                           # and has its own logins. Little windows, private windows and Peek always use WebKit
   bring_logins_to_chromium: true # "Open This Site in Chromium" copies the site's cookies over, so you stay signed in (most
                            # sites). false = you sign in again there. true | false
   http_sign_in: true       # Mac: the name and password box for sites that ask the old way (HTTP sign-in: routers, staging
                            # sites, intranets). false = such sites only show their "401" page. true | false
+  client_certificates: true # Mac: a site that asks for a certificate of yours (company sign-in, smart cards) gets the one you
+                           # choose from your keychain; Valerie asks once a site until it quits. false = such sites are told
+                           # that you have none. true | false
   visit_anyway: true       # Mac: the error page for a site whose security certificate can't be checked has "Visit anyway"
                            # under Advanced; you confirm in a dialog, and that site's certificate is trusted until Valerie
                            # quits (never saved). false = no way past that error page. true | false
@@ -1024,7 +1028,7 @@ gestures:
   swipe_to_go_back: true   # two-finger swipe sideways on a page goes back / forward. true | false
   swipe_back_closes_tab: false # a swipe back on a tab a link opened, before you've gone anywhere in it, closes that tab
                            # and takes you back to the tab the link was in (a × follows your fingers). true | false
-  pinch_to_zoom: false     # pinch to zoom into a page (like Safari). true | false
+  pinch_to_zoom: false     # pinch to zoom into a page (like Safari); zoom_reset (⌘0, Ctrl+0 elsewhere) undoes it. true | false
 
 # Vim keys inside web pages. They're ignored while you type in a text field (Escape leaves the field).
 # Value: a page action (scroll_down | scroll_up | scroll_left | scroll_right | half_page_down | half_page_up | top |

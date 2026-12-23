@@ -242,7 +242,7 @@ extern "C" fn event(id: u64, text: *const c_char) {
     if let Some(opener) = POPUPS.with_borrow(|p| p.get(&id).copied()) {
         match what.as_str() {
             "closed" => drop(POPUPS.with_borrow_mut(|p| p.remove(&id))),
-            "permission" | "sign_in" => tell(id, json!({ "do": "answer", "id": v["id"], "yes": false })),
+            "permission" | "sign_in" | "certificate" => tell(id, json!({ "do": "answer", "id": v["id"], "yes": false })),
             "dialog" => dialog(id, std::ptr::null_mut(), &v),
             "open_tab" => {
                 if let Some(p) = page(opener) {
@@ -332,6 +332,15 @@ extern "C" fn event(id: u64, text: *const c_char) {
         "permission" => permission(&p, &v),
         "dialog" => dialog(id, p.view, &v),
         "sign_in" => sign_in(&p, &v, delegate),
+        "certificate" => {
+            let question = v["id"].clone();
+            let answer = move |n: Option<usize>| tell(id, json!({ "do": "answer", "id": question, "yes": n.is_some(), "pick": n }));
+            if !crate::platform::CLIENT_CERTIFICATES.load(std::sync::atomic::Ordering::Relaxed) {
+                return answer(None);
+            }
+            let names: Vec<String> = v["names"].as_array().into_iter().flatten().map(|n| n.as_str().unwrap_or("Certificate").to_string()).collect();
+            unsafe { crate::client_certs::choose(p.view, &at("host"), names, answer) }
+        }
         "crashed" => {
             crate::log::line("chromium", format!("a page's process ended ({})", at("text")));
             if !delegate.is_null() {

@@ -1,0 +1,33 @@
+# Chromium for chosen sites
+
+An optional download for Macs with Apple silicon: Valerie shows a site in Chromium when its `engine` says so. It's built on
+[CEF](https://github.com/chromiumembedded/cef), which wraps Chromium as a library. Valerie itself builds without any of this.
+
+- `src/` is the bridge between Valerie and CEF, `version.json` the CEF that's used, `release.json` the download that people get.
+- `scripts/build-chromium.sh` builds the component, `scripts/release-chromium.sh` signs, notarizes and publishes it
+  (`.github/workflows/chromium.yml` runs both).
+- `scripts/check-chromium.py` says when a security fix is out. It runs every day.
+
+## Our own CEF
+
+CEF's standard download plays no H.264, HEVC or AAC, which x.com, Twitch, Reddit and most news sites use. So we build CEF ourselves
+(`scripts/build-cef.sh`), from the same commit as the standard download, with `proprietary_codecs=true` and `ffmpeg_branding=Chrome`.
+The archive is a release of its own (`cef-<version>`), and holds the `args.gn` that it was built with. `patches/` has our only change to
+Chromium's source.
+
+After a new version: put it in `version.json` (`version`, `cef`, and the `url` and `sha256` of the archive), run
+`scripts/build-cef.sh start` on a Mac with 100 GB free, wait some hours, upload the archive, then run the workflow.
+
+## Who decodes what
+
+| Format | Decoded by |
+|---|---|
+| H.264, HEVC | macOS (VideoToolbox) |
+| AAC-LC, xHE-AAC | macOS (AudioToolbox) |
+| HE-AAC, and H.264 or AAC that macOS declines | FFmpeg, inside Chromium |
+| VP8, VP9, AV1, Opus, MP3 | Chromium's own decoders |
+
+H.264 is encoded, for calls, by macOS: OpenH264 is left out.
+
+H.264, HEVC and AAC are covered by patents, and groups such as [Via LA](https://www.via-la.com) sell licences for them. Valerie leaves
+the work to macOS where it can, but the FFmpeg decoders are in the download too, and Valerie holds no such licence.

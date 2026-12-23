@@ -784,8 +784,8 @@ Pages show in WebKit, the engine that's part of macOS. On a Mac with Apple silic
 it with what its sites kept), and newer versions with security fixes come by themselves while `updates.check` is on. Until it's
 installed, those sites open in WebKit. Vim keys, link hints, find, plugins, boosts, ad blocking, saved passwords, profiles and your
 browser tools work in both. Say this before you switch someone, because it can't do everything:
-- **Video**: it has no H.264, AAC or HEVC, so video on x.com, Twitch, Reddit and many news sites doesn't play. YouTube does. It has
-  no Widevine either, so Netflix, Spotify and the like stay in WebKit unless the site has `engine: chromium` of its own.
+- **Films with copy protection**: it has no Widevine, so Netflix, Spotify and the like stay in WebKit unless the site has
+  `engine: chromium` of its own. Other video and sound plays, H.264, HEVC and AAC included.
 - **Logins** are kept apart from WebKit's. The command copies the site's cookies over (`pages.bring_logins_to_chromium`); most sites
   stay signed in, and some ask again. With `pages.engine: chromium` nothing is copied, and the user signs in again.
 - **Extensions** and passkeys don't work there.

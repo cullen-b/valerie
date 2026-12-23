@@ -589,6 +589,42 @@ mod mac {
         }
     }
 
+    thread_local! {
+        /// When a key held down last repeated.
+        static REPEATED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Notes when a held key repeats, for `key_held`.
+    pub fn watch_key_repeats() {
+        let watch = block2::RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
+            if unsafe { msg_send![event, isARepeat] } {
+                REPEATED.set(Some(std::time::Instant::now()));
+            }
+            event
+        });
+        unsafe {
+            // NSEventMaskKeyDown
+            let _: *mut AnyObject = msg_send![objc2::class!(NSEvent), addLocalMonitorForEventsMatchingMask: 1u64 << 10, handler: &*watch];
+        }
+        std::mem::forget(watch);
+    }
+
+    /// Whether what's running now comes from a key that's being held down, not from a new press.
+    pub fn key_held() -> bool {
+        // The slowest repeat that macOS offers is one every 2 seconds, but the command follows its own repeat at once.
+        REPEATED.get().is_some_and(|t| t.elapsed().as_millis() < 100)
+    }
+
+    /// Back to the size before pinching (gestures.pinch_to_zoom).
+    pub fn undo_pinch(wv: &WebView) {
+        unsafe {
+            let now: f64 = msg_send![ptr(wv), magnification];
+            if now != 1.0 {
+                let _: () = msg_send![ptr(wv), setMagnification: 1.0f64];
+            }
+        }
+    }
+
     /// Reaches the page ahead of the close, so sound stops before the site's unload code (which can run for 100s of ms).
     pub fn silence(wv: &WebView) {
         use objc2::sel;
@@ -1482,6 +1518,9 @@ mod mac {
             let method = if space.is_null() { String::new() } else { text(msg_send![space, authenticationMethod]) };
             if method == "NSURLAuthenticationMethodServerTrust" && super::VISIT_ANYWAY.load(Relaxed) {
                 return server_trust(space, done);
+            }
+            if method == "NSURLAuthenticationMethodClientCertificate" && super::CLIENT_CERTIFICATES.load(Relaxed) {
+                return crate::client_certs::asked(wv, space, done.copy());
             }
             let password = matches!(method.as_str(), "NSURLAuthenticationMethodDefault" | "NSURLAuthenticationMethodHTTPBasic" | "NSURLAuthenticationMethodHTTPDigest" | "NSURLAuthenticationMethodNTLM");
             // 1 = what WebKit does by itself (certificates, a name and password the system already holds).
@@ -3742,6 +3781,25 @@ pub fn allow_magnification(wv: &WebView, on: bool) {
     let _ = (wv, on);
 }
 
+pub fn undo_pinch(wv: &WebView) {
+    #[cfg(target_os = "macos")]
+    mac::undo_pinch(wv);
+    #[cfg(not(target_os = "macos"))]
+    let _ = wv;
+}
+
+pub fn watch_key_repeats() {
+    #[cfg(target_os = "macos")]
+    mac::watch_key_repeats();
+}
+
+pub fn key_held() -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::key_held();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// Ask sites for their own dark look (pages.dark_mode: always), or let them follow the computer.
 pub fn prefer_dark(wv: &WebView, dark: bool) {
     #[cfg(target_os = "macos")]
@@ -5020,6 +5078,8 @@ fn webcrypto_key() -> Option<Vec<u8>> {
     Some(key)
 }
 pub static HTTP_SIGN_IN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// `pages.client_certificates`.
+pub static CLIENT_CERTIFICATES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// `pages.offline_game`: the offline page has a hand of blackjack to play while you wait.
 pub static OFFLINE_GAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// `pages.site_print`: a page's own Print button (window.print()) opens the print panel on the Mac.

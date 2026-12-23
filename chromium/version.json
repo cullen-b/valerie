@@ -1,5 +1,6 @@
 {
   "version": "156.0.35",
   "cef": "156.0.35+gee5e2fa+chromium-156.0.8078.149",
-  "sha256": "0e5581353f2afa0dcc514a11e64a69e3b168da04d5e85d92b8c820b69847d6fd"
+  "url": "https://github.com/cullen-b/valerie/releases/download/cef-156.0.35/valerie-cef-156.0.35-arm64.tar.xz",
+  "sha256": "90de137533cded5e4137285ac622d771fd115963fbd77e08248d86cc5bdb6e53"
 }

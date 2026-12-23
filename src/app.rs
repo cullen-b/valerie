@@ -1903,6 +1903,7 @@ impl App {
         trace("  sidebar view");
         platform::install_page_dialogs(&chrome);
         platform::watch_scroll_phases(&chrome);
+        platform::watch_key_repeats();
         {
             let p = proxy.clone();
             platform::on_video_return(&chrome, move |id| send(&p, UserEvent::VideoReturn(id)));
@@ -7643,6 +7644,7 @@ impl App {
         #[cfg(target_os = "macos")]
         crate::passwords::keychain::configure(self.config.passwords.mac_keychain != "classic", self.config.passwords.icloud_keychain);
         platform::HTTP_SIGN_IN.store(self.config.pages.http_sign_in, std::sync::atomic::Ordering::Relaxed);
+        platform::CLIENT_CERTIFICATES.store(self.config.pages.client_certificates, std::sync::atomic::Ordering::Relaxed);
         platform::OFFLINE_GAME.store(self.config.pages.offline_game, std::sync::atomic::Ordering::Relaxed);
         if let Ok(mut pick) = platform::OFFLINE_GAME_PICK.write() {
             pick.clone_from(&self.config.pages.offline_game_pick);
@@ -9111,6 +9113,9 @@ impl App {
         if let Some(name) = serde_json::to_value(&cmd).ok().and_then(|v| v["cmd"].as_str().map(str::to_string)) {
             crate::log::event("command", name);
         }
+        if matches!(cmd, Command::CloseTab { tab: None } | Command::ClosePeek | Command::CloseWindow) && !self.config.tabs.hold_to_close && platform::key_held() {
+            return;
+        }
         let little = self.focused_little.filter(|id| self.littles.contains_key(id));
         if self.peek.is_some() && little.is_none() {
             match &cmd {
@@ -9238,6 +9243,9 @@ impl App {
                         _ => self.default_zoom(),
                     };
                     let z = (z * 100.0).round() / 100.0;
+                    if matches!(cmd, Command::ZoomReset) {
+                        platform::undo_pinch(&l.view);
+                    }
                     let _ = l.view.zoom(z);
                     if let Some(l) = self.littles.get_mut(&id) {
                         l.zoom = z;
@@ -9856,6 +9864,9 @@ impl App {
             }
             Command::ZoomIn | Command::ZoomOut | Command::ZoomReset => {
                 if let Some(t) = self.state.active_tab() {
+                    if let Some(v) = self.views.get(&t).filter(|_| matches!(cmd, Command::ZoomReset)) {
+                        platform::undo_pinch(v);
+                    }
                     let z = self.zoom_for(t);
                     let tc = &self.config.tabs;
                     let (step, lo, hi) = (tc.zoom_step.max(1.0) / 100.0, tc.zoom_min.max(10.0) / 100.0, tc.zoom_max.max(tc.zoom_min) / 100.0);

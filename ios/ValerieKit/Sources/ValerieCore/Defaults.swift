@@ -31,6 +31,7 @@ enum Defaults {
       picture_in_picture_on_leave: true
       live_icons: true
       undo_close: true
+      hold_to_close: false
       close_window_when_empty: true
       after_close: previous
       next_tab: open

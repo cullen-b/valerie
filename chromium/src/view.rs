@@ -30,6 +30,7 @@ enum Question {
     Permission(PermissionPromptCallback),
     Dialog(JsdialogCallback),
     SignIn(AuthCallback),
+    Certificate(SelectClientCertificateCallback, Vec<X509Certificate>),
 }
 
 /// What request handlers read off the main thread.
@@ -138,6 +139,7 @@ fn create(id: u64, config: Value) {
     let settings = BrowserSettings::default();
     let ok = browser_host_create_browser(Some(&window), Some(&mut client), Some(&url.as_str().into()), Some(&settings), extra.as_mut(), context.as_mut());
     if ok != 1 {
+        with(id, |v| v.parent = None); // nothing will be made in it
         emit(id, json!({ "on": "failed" }));
     }
 }
@@ -230,6 +232,8 @@ fn answer(c: Value) {
         Question::Dialog(cb) => cb.cont(yes as i32, Some(&text.into())),
         Question::SignIn(cb) if yes => cb.cont(Some(&c["name"].as_str().unwrap_or_default().into()), Some(&text.into())),
         Question::SignIn(cb) => cb.cancel(),
+        // Nothing = go on without one.
+        Question::Certificate(cb, mut all) => cb.select(c["pick"].as_u64().filter(|_| yes).and_then(|n| all.get_mut(n as usize))),
     }
 }
 
@@ -273,8 +277,9 @@ pub fn forget_everything() {
     SHARED.with(|m| m.borrow_mut().clear());
 }
 
+/// Pages that are open, and those that Chromium was asked for and is still making: it puts them in a view that has to be there.
 pub fn open_count() -> usize {
-    VIEWS.with(|v| v.borrow().values().filter(|v| v.browser.is_some()).count())
+    VIEWS.with(|v| v.borrow().values().filter(|v| v.browser.is_some() || v.parent.is_some()).count())
 }
 
 wrap_client! {
@@ -503,6 +508,16 @@ wrap_request_handler! {
             let Some(cb) = callback else { return 0 };
             // This is called off the main thread.
             post_task(ThreadId::UI, Some(&mut AskSignIn::new(self.id, cb.clone(), s(host), port, s(realm), s(scheme))));
+            1
+        }
+
+        // Left alone, CEF hands the site the first certificate that fits without asking.
+        fn on_select_client_certificate(&self, _browser: Option<&mut Browser>, _is_proxy: i32, host: Option<&CefString>, _port: i32, certificates: Option<&[Option<X509Certificate>]>, callback: Option<&mut SelectClientCertificateCallback>) -> i32 {
+            let Some(cb) = callback else { return 0 };
+            let all: Vec<X509Certificate> = certificates.into_iter().flatten().flatten().cloned().collect();
+            let who = |p: Option<X509CertPrincipal>| p.map(|p| own(p.display_name())).unwrap_or_default();
+            let names: Vec<String> = all.iter().map(|c| format!("{} (issued by {})", who(c.subject()), who(c.issuer()))).collect();
+            ask(self.id, Question::Certificate(cb.clone(), all), json!({ "on": "certificate", "host": s(host), "names": names }));
             1
         }
 

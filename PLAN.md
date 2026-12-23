@@ -214,8 +214,8 @@ Chats good enough to replace a separate coding-agent app (T3 Code, Conductor…)
 Mac first (owner, 2026-12-06): Windows and Linux builds are paused until the final Mac release; then agents port
 everything to them and bring back their jobs in `release.yml` and `ci.yml`.
 - Windows/Linux polish (WebView2 profiles, WebKitGTK data dirs), CI release builds for all three
-- Chromium for chosen sites (`chromium/`, `src/chromium*.rs`) works on Apple silicon Macs. Still open: H.264/AAC (needs a CEF built with
-  them, and a patent licence), Widevine, extensions, little and private windows, Chromium's pop-ups for agents, other systems
+- Chromium for chosen sites (`chromium/`, `src/chromium*.rs`) works on Apple silicon Macs, with a CEF of our own that
+  plays H.264, HEVC and AAC (`scripts/build-cef.sh`, `chromium/README.md`). Still open: Widevine, extensions, little and private windows, Chromium's pop-ups for agents, other systems
 - Mobile: PWA that reads the sync repo through the GitHub API (tabs, pinned, send-to-device)
 - Agent features: per-agent sandboxed spaces, action approval prompts, recorded action log
 

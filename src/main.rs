@@ -7,6 +7,8 @@ mod app;
 mod chromium;
 #[cfg(target_os = "macos")]
 mod chromium_view;
+#[cfg(target_os = "macos")]
+mod client_certs;
 mod blocking;
 mod filter_regex;
 mod filters;
