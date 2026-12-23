@@ -9,7 +9,9 @@ itself, with your logins, and that no site offers:
    again or stops.
 2. **Compare Tabs**: pick two to five tabs. Valerie reads the same facts from each page, and a tap on a fact goes to where the page says so.
 
-Both are under the address, in the search field ("filter …", "compare"), and there as commands for buttons and gestures.
+Later that day the owner asked for a third: **Ask About This Page**, a chat about the open page only (`mobile.ask_page`; see `ios/README.md`).
+
+The first two are under the address, in the search field ("filter …", "compare"), and there as commands for buttons and gestures.
 
 ## What the trial showed (2026-12-22, on a Mac with an M4; not on a phone yet)
 

@@ -178,6 +178,17 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         #expect(StubProtocol.seen.map(\.path).sorted() == ["/repos/me/valerie-sync/git/blobs/m2", "/repos/me/valerie-sync/git/trees/d2", "/repos/me/valerie-sync/git/trees/main"])
     }
 
+    @Test func filesWithPasswordsAreNeverSavedOnTheDisk() async throws {
+        defer { try? FileManager.default.removeItem(at: cache) }
+        serve()
+        let b = backend, files = try await b.read(passwords: true)
+        #expect(files["devices/aa.passwords.enc"] == Data("blob pw".utf8))
+        let kept = try FileManager.default.contentsOfDirectory(atPath: cache.path)
+        #expect(kept.contains("m1") && !kept.contains("pw"), "\(kept)")
+        StubProtocol.seen = []
+        #expect(try await b.read(passwords: true) == files && StubProtocol.seen.count == 1, "it's still there while the app runs")
+    }
+
     @Test func retriesWhenTheFileMoved() async throws {
         defer { try? FileManager.default.removeItem(at: cache) }
         serve()

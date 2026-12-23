@@ -39,12 +39,30 @@ import XCTest
         signIn.tap()
         wait(app.webViews.buttons["Signed in"].firstMatch)
         shot("agent-2-page")
+        check(app.buttons["agent-done"].frame.minY > app.frame.height / 2, "Done isn’t down by the bar")
         app.buttons["agent-done"].tap()
         until("no answer", 10) { self.answer("a1") != nil }
         let a = answer("a1")!, cookies = a["cookies"] as? [[String: Any]] ?? []
         check(a["done"] as? Bool == true && cookies.contains { $0["name"] as? String == "session" && $0["value"] as? String == "from-the-phone" }, "the sign-in didn’t come along")
         until("the page didn’t close", 10) { self.app.webViews.staticTexts["The first page"].exists && !open.exists }
         shot("agent-3-sent")
+        let goesOn = app.buttons["agent-goes-on"]
+        wait(goesOn)
+        // The computer says which tab it is, and sends a picture once you look.
+        let now = Int(Date().timeIntervalSince1970)
+        func put(_ name: String, _ fields: [String: Any]) throws { try JSONSerialization.data(withJSONObject: fields).write(to: folder.appending(path: name), options: .atomic) }
+        try FileManager.default.removeItem(at: folder.appending(path: "ask-a1"))
+        try put("work-m1", ["id": "m1", "from": "Studio Mac", "at": now, "until": now + 170, "tabs": [["tab": 7, "who": "Claude Code", "title": "Orders", "url": site.address + "/orders"]]])
+        goesOn.tap()
+        until("nobody asked for a picture", 20) { FileManager.default.fileExists(atPath: self.folder.appending(path: "watch-m1").path) }
+        let page = UIGraphicsImageRenderer(size: CGSize(width: 760, height: 500)).image { UIColor.systemTeal.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 760, height: 500)) }
+        try put("picture-m1", ["id": "m1", "tab": 7, "at": now + 1, "title": "Orders", "url": site.address + "/orders", "jpeg": page.jpegData(compressionQuality: 0.7)!.base64EncodedString()])
+        wait(app.images["Picture of the tab"], 10)
+        shot("agent-5-watching")
+        app.navigationBars.buttons["Done"].tap()
+        until("it goes on asking for pictures", 10) { !FileManager.default.fileExists(atPath: self.folder.appending(path: "watch-m1").path) }
+        try FileManager.default.removeItem(at: folder.appending(path: "work-m1"))
+        until("it still says that the agent works", 60) { !goesOn.exists }
     }
 
     /// A pick sends no sign-in, and what's answered at the computer goes away here.

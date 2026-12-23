@@ -197,6 +197,8 @@ struct TabCount: View {
         .contextMenu {
             if browser.activeTab != nil { Button("Start Page", systemImage: "house") { browser.home(); browser.showTabs(false) } }
             NewTabMenu()
+            if browser.config.mobile.historyButton { Button("History", systemImage: "clock") { browser.sheet = .history } }
+            if browser.config.mobile.readingList { Button("Reading List", systemImage: "eyeglasses") { browser.sheet = .readingList } }
             if let c = browser.state.closed.first { Button("Reopen \(c.tab.displayTitle)", systemImage: "arrow.uturn.backward") { browser.reopen() } }
             if let id = browser.activeTab { Button("Close This Tab", systemImage: "xmark", role: .destructive) { browser.close(id) } }
             ChangeThis("the button with the tab count, which opens the tab list")
@@ -256,9 +258,11 @@ struct PageMenu: View {
                 Button("Downloads", systemImage: "tray.and.arrow.down") { browser.sheet = .downloads }
             }
             Button("Find on Page", systemImage: "doc.text.magnifyingglass") { page.find() }
+            if !browser.pageTools.isEmpty { Button("Page Tools…", systemImage: "wrench.and.screwdriver") { browser.sheet = .pageTools } }
             if page.canGoForward { Button("Forward", systemImage: "chevron.forward") { page.web.goForward() } }
             Button("Reload", systemImage: "arrow.clockwise") { page.reload() }
             Toggle("Desktop Site", systemImage: "desktopcomputer", isOn: Binding(get: { tab.desktopSite }, set: { browser.setDesktopSite($0, for: id) }))
+            OpenInWindow(id: id)
             Divider()
             TabMenu(id: id, link: false)
         }

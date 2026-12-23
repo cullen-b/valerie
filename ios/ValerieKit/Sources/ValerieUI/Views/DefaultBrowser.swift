@@ -34,14 +34,6 @@ extension Browser {
         device.askedDefaultLater = true
         if isDefaultBrowser != true { sheet = .defaultBrowser }
     }
-
-    /// A web address another app hands over: it opens in a new tab.
-    func openFromOutside(_ url: URL) {
-        guard !vpn.takes(url), ["http", "https"].contains(url.scheme?.lowercased()) else { return }
-        sheet = nil
-        commandBar = nil
-        go(url.absoluteString, newTab: true)
-    }
 }
 
 /// What asking says, while setting up and later.

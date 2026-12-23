@@ -48,6 +48,7 @@ extension Browser {
         }
         out.append(MenuEntry(title: "Copy Link", symbol: "doc.on.doc") { self.copy(tab.url) })
         if let url = Routing.shareable(tab.url) { out.append(MenuEntry(title: "Share…", symbol: "square.and.arrow.up") { self.share(url) }) }
+        if canSendTab, !isPrivate(id), SentTab.opens(tab.url) { out.append(MenuEntry(title: "Send to Another Device…", symbol: "iphone.and.arrow.forward") { self.sendTab(id) }) }
         if !isPrivate(id) { out.append(MenuEntry(title: "Rename", symbol: "pencil") { self.renaming = id }) }
         let saved = place.section != .today
         if canClose(id) { out.append(MenuEntry(title: "Close Tab", symbol: saved ? "minus" : "xmark", destructive: !saved) { withAnimation(Motion.move) { self.close(id) } }) }
@@ -58,9 +59,9 @@ extension Browser {
     /// The system's share sheet, over whatever is on screen.
     private func share(_ url: URL) {
         let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
-        guard var top = windows.first?.rootViewController else { return }
+        guard var top = (mainScene?.keyWindow ?? windows.first)?.rootViewController else { return }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-        top.present(Page.shareSheet([url], from: top.view), animated: true)
+        top.present(Page.shareSheet([url], from: top.view, self), animated: true)
     }
 
     /// Everything a drag can do, for when you can't or would rather not drag.

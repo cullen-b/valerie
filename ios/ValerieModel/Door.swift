@@ -33,4 +33,27 @@ import Foundation
         guard #available(iOS 27, *) else { throw Missing() }
         return try await LocalModel.facts(names, page: page)
     }
+
+    /// Tokens that fit in one question and its answer, 0 while there's no model.
+    @objc func room() async -> Int { if #available(iOS 27, *) { LocalModel.room } else { 0 } }
+
+    @objc func tokens(in text: String) async throws -> Int {
+        guard #available(iOS 27, *) else { throw Missing() }
+        return try await LocalModel.tokens(in: text)
+    }
+
+    /// One answer, told in pieces. A task's end doesn't come through this door, so `stop` is what ends it. Its errors have the domain
+    /// "ValerieModel" and the codes of `LocalModel.code`, so that whatever model is in here says the same.
+    @objc func answer(_ prompt: String, instructions: String, before: [String], most: Int, stop: Progress, heard: @escaping @Sendable (String) -> Void) async throws -> String {
+        guard #available(iOS 27, *) else { throw Missing() }
+        let work = Task {
+            do { return try await LocalModel.answer(prompt, instructions: instructions, before: before, most: most, heard: heard) } catch let e where !(e is CancellationError) {
+                throw NSError(domain: "ValerieModel", code: LocalModel.code(e), userInfo: [NSLocalizedDescriptionKey: String(describing: type(of: e))])
+            }
+        }
+        stop.cancellationHandler = { work.cancel() }
+        if stop.isCancelled { work.cancel() }
+        defer { stop.cancellationHandler = nil }
+        return try await work.value
+    }
 }

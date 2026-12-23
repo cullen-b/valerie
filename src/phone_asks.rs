@@ -1,6 +1,7 @@
 //! What agents ask you (ask_user) on your iPhone too, for when you're away from the computer. A request goes through your
 //! own iCloud, sealed with the sync key, so only your devices can read it; the phone shows it, you sign in or pick there, and
-//! its answer (for a sign-in with that site's cookies) comes back the same way.
+//! its answer (for a sign-in with that site's cookies) comes back the same way. So does what agents are working on now
+//! (mobile.agents_at_work), and pictures of such a tab while you watch it there.
 //!
 //! iCloud needs a permission that macOS checks when an app opens, and it refuses to open one whose profile doesn't fit. So a
 //! small app inside Valerie.app does it (mac/phone-helper): refused, it takes only this feature with it.
@@ -48,6 +49,63 @@ pub struct Answer {
     pub cookies: Vec<Cookie>,
 }
 
+/// What agents do on this computer now, for the phone's start page.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Work {
+    /// This computer's ID.
+    pub id: String,
+    pub from: String,
+    pub at: u64,
+    /// The phone doesn't show it any longer than this, in case the computer goes to sleep.
+    pub until: u64,
+    pub tabs: Vec<WorkTab>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkTab {
+    pub tab: u64,
+    pub who: String,
+    pub title: String,
+    pub url: String,
+}
+
+/// The phone has such a tab open to watch.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Watch {
+    /// The computer it's for.
+    pub id: String,
+    pub tab: u64,
+    pub until: u64,
+}
+
+/// What that tab looks like.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Picture {
+    pub id: String,
+    pub tab: u64,
+    pub at: u64,
+    pub title: String,
+    pub url: String,
+    /// Base64.
+    pub jpeg: String,
+}
+
+/// How long the phone believes what it was told last, and how often it's told again.
+pub const WORK_LASTS: u64 = 180;
+pub const WORK_AGAIN: u64 = 80;
+/// An agent goes from page to page; the phone hears of it this often at most.
+pub const WORK_PAUSE: u64 = 8;
+
+/// What the phone sent.
+pub enum Heard {
+    Answer(Answer),
+    Watch(Watch),
+}
+
 impl Ask {
     pub fn new(now: u64) -> Ask {
         Ask { id: crate::mcp::random_hex(), at: now, until: now + LASTS, ..Default::default() }
@@ -81,6 +139,8 @@ struct Said {
 enum Job {
     Ask(Box<Ask>),
     Withdraw(String),
+    /// Keep this under that name, or (None) take it away. Only these names reach iCloud in the clear.
+    Put(String, Option<Vec<u8>>),
     /// The helper said something, or (None) ended.
     Said(Option<Said>),
 }
@@ -103,8 +163,8 @@ fn sync_key() -> Option<crate::crypt::Key> {
 }
 
 impl Post {
-    /// `heard` gets each answer, on another thread.
-    pub fn new(heard: impl Fn(Answer) + Send + 'static) -> Post {
+    /// `heard` gets what the phone sends, on another thread.
+    pub fn new(heard: impl Fn(Heard) + Send + 'static) -> Post {
         let (jobs, rx) = std::sync::mpsc::channel();
         let back = jobs.clone();
         std::thread::spawn(move || work(rx, back, helper, sync_key, heard));
@@ -117,6 +177,21 @@ impl Post {
 
     pub fn withdraw(&self, id: String) {
         let _ = self.jobs.send(Job::Withdraw(id));
+    }
+
+    /// None: nobody works any more.
+    pub fn work(&self, id: &str, w: Option<&Work>) {
+        self.put(format!("work-{id}"), w.map(serde_json::to_vec));
+    }
+
+    pub fn picture(&self, id: &str, p: Option<&Picture>) {
+        self.put(format!("picture-{id}"), p.map(serde_json::to_vec));
+    }
+
+    fn put(&self, name: String, words: Option<serde_json::Result<Vec<u8>>>) {
+        if let Ok(words) = words.transpose() {
+            let _ = self.jobs.send(Job::Put(name, words));
+        }
     }
 }
 
@@ -147,7 +222,13 @@ impl Running {
     }
 }
 
-fn work(rx: Receiver<Job>, back: Sender<Job>, helper: impl Fn() -> Option<PathBuf>, key: impl Fn() -> Option<crate::crypt::Key>, heard: impl Fn(Answer)) {
+/// What the phone sealed.
+fn read<T: serde::de::DeserializeOwned>(data: Option<String>, key: &impl Fn() -> Option<crate::crypt::Key>) -> Option<T> {
+    let sealed = crate::mcp::unbase64(&data?)?;
+    serde_json::from_slice(&crate::crypt::open(&key()?, &sealed).ok()?).ok()
+}
+
+fn work(rx: Receiver<Job>, back: Sender<Job>, helper: impl Fn() -> Option<PathBuf>, key: impl Fn() -> Option<crate::crypt::Key>, heard: impl Fn(Heard)) {
     let mut running: Option<Running> = None;
     let mut open: HashSet<String> = HashSet::new();
     let mut told = HashSet::new();
@@ -159,7 +240,12 @@ fn work(rx: Receiver<Job>, back: Sender<Job>, helper: impl Fn() -> Option<PathBu
     };
     while let Ok(job) = rx.recv() {
         match job {
-            Job::Ask(a) => {
+            Job::Put(name, None) => {
+                if let Some(r) = running.as_mut() {
+                    let _ = r.put(&Line { op: "remove", id: &name, data: None });
+                }
+            }
+            Job::Ask(_) | Job::Put(_, Some(_)) => {
                 let Some(k) = key() else {
                     say_once("not asked on the phone: that needs sync with a passphrase".into());
                     continue;
@@ -177,12 +263,19 @@ fn work(rx: Receiver<Job>, back: Sender<Job>, helper: impl Fn() -> Option<PathBu
                         }
                     }
                 }
-                let Ok(plain) = serde_json::to_vec(&a) else { continue };
-                let data = Some(crate::mcp::base64(&crate::crypt::seal(&k, &plain)));
-                if let Some(r) = running.as_mut() {
-                    if r.put(&Line { op: "ask", id: &a.id, data }).is_ok() {
-                        open.insert(a.id);
+                let sealed = |plain: &[u8]| Some(crate::mcp::base64(&crate::crypt::seal(&k, plain)));
+                let Some(r) = running.as_mut() else { continue };
+                match job {
+                    Job::Ask(a) => {
+                        let Ok(plain) = serde_json::to_vec(&a) else { continue };
+                        if r.put(&Line { op: "ask", id: &a.id, data: sealed(&plain) }).is_ok() {
+                            open.insert(a.id);
+                        }
                     }
+                    Job::Put(name, Some(plain)) => {
+                        let _ = r.put(&Line { op: "put", id: &name, data: sealed(&plain) });
+                    }
+                    _ => {}
                 }
             }
             Job::Withdraw(id) => {
@@ -198,13 +291,17 @@ fn work(rx: Receiver<Job>, back: Sender<Job>, helper: impl Fn() -> Option<PathBu
                     if !open.remove(&s.id) {
                         continue;
                     }
-                    let sealed = s.data.and_then(|d| crate::mcp::unbase64(&d)).unwrap_or_default();
-                    let read = key().and_then(|k| crate::crypt::open(&k, &sealed).ok()).and_then(|p| serde_json::from_slice::<Answer>(&p).ok());
-                    match read.filter(|a| a.id == s.id) {
-                        Some(a) => heard(a),
+                    match read::<Answer>(s.data, &key).filter(|a| a.id == s.id) {
+                        Some(a) => heard(Heard::Answer(a)),
                         None => crate::log::line("phone-asks", format!("couldn't read the phone's answer ({})", s.id)),
                     }
                 }
+                "watch" => {
+                    if let Some(w) = read::<Watch>(s.data, &key).filter(|w| w.id == s.id) {
+                        heard(Heard::Watch(w));
+                    }
+                }
+                "unsaved" => say_once(format!("couldn't show the phone what agents work on: {}", s.error.unwrap_or_default())),
                 _ => {
                     open.remove(&s.id);
                     crate::log::line("phone-asks", format!("couldn't ask on the phone: {}", s.error.unwrap_or_default()));
@@ -262,7 +359,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let (answers, got) = std::sync::mpsc::channel();
         let back = tx.clone();
-        std::thread::spawn(move || work(rx, back, move || Some(script.clone()), move || Some(key), move |a| answers.send(a).unwrap()));
+        std::thread::spawn(move || work(rx, back, move || Some(script.clone()), move || Some(key), move |h| if let Heard::Answer(a) = h { answers.send(a).unwrap() }));
         for id in ["b1", "b2"] {
             tx.send(Job::Ask(Box::new(Ask { id: id.into(), note: "Please sign in to the secret site".into(), ..Default::default() }))).unwrap();
         }
@@ -271,5 +368,14 @@ mod tests {
         let said = std::fs::read_to_string(&seen).unwrap();
         assert!(said.contains("\"op\":\"ask\"") && !said.contains("secret"), "{said}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The phone's app reads these very names (ValerieCore/AgentAsks.swift).
+    #[test]
+    fn work_reads_the_same_on_both_sides() {
+        let w = Work { id: "m1".into(), from: "Mac".into(), at: 1, until: 2, tabs: vec![WorkTab { tab: 7, who: "Codex".into(), title: "T".into(), url: "https://a.com/".into() }] };
+        let j = serde_json::json!({ "id": "m1", "from": "Mac", "at": 1, "until": 2, "tabs": [{ "tab": 7, "who": "Codex", "title": "T", "url": "https://a.com/" }] });
+        assert_eq!(serde_json::to_value(&w).unwrap(), j);
+        assert_eq!(serde_json::from_str::<Watch>(r#"{"id":"m1","tab":7,"until":9}"#).unwrap(), Watch { id: "m1".into(), tab: 7, until: 9 });
     }
 }

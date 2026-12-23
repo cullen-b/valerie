@@ -181,6 +181,23 @@ import XCTest
         settle(0.5)
     }
 
+    /// The system's menus have a Settings of their own, which is nowhere on the screen.
+    func openAllSettings() {
+        openTabs()
+        wait(app.buttons["Settings"].firstMatch)
+        let screen = app.windows.firstMatch.frame
+        app.buttons.matching(identifier: "Settings").allElementsBoundByIndex.last { $0.frame.width > 1 && screen.contains($0.frame) }?.tap()
+        wait(app.navigationBars["Settings"])
+        settle()
+    }
+
+    /// Page Tools begins at half height, with the switches for the site below what you see.
+    func pageSwitch(_ e: XCUIElement) {
+        let screen = app.windows.firstMatch
+        for _ in 0..<4 where !(e.exists && e.isHittable) { screen.at(0.5, 0.8).press(forDuration: 0.05, thenDragTo: screen.at(0.5, 0.35)); settle() }
+        wait(e)
+    }
+
     /// The line above today's tabs, in the list you see: the other spaces' lists have one too.
     var todayLine: XCUIElement {
         let all = app.descendants(matching: .any).matching(identifier: "today-line"), screen = app.windows.firstMatch.frame

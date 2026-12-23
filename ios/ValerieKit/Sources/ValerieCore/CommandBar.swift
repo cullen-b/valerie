@@ -27,7 +27,31 @@ public struct History: Codable, Sendable, Equatable {
         if entries.count > 5000 { entries.removeLast(entries.count - 5000) }
     }
 
-    public mutating func clear() { entries = [] }
+    /// Takes in pages that you visited in another browser, by when you last did.
+    public mutating func add(_ more: [HistoryEntry]) {
+        var all: [String: HistoryEntry] = [:]
+        for e in entries + more.filter({ $0.url.hasPrefix("http") }) {
+            guard let old = all[e.url] else { all[e.url] = e; continue }
+            let last = old.last >= e.last ? old : e
+            all[e.url] = HistoryEntry(url: e.url, title: last.title.isEmpty ? (old.title.isEmpty ? e.title : old.title) : last.title, visits: old.visits + e.visits, last: last.last)
+        }
+        entries = Array(all.values.sorted { ($0.last, $1.url) > ($1.last, $0.url) }.prefix(5000))
+    }
+
+    /// All of it, or what you last visited since then.
+    public mutating func clear(since: Int = 0) { entries.removeAll { $0.last >= since } }
+    public mutating func remove(_ url: String) { entries.removeAll { $0.url == url } }
+
+    /// The pages whose name or address has all the words, a group for each day, newest first.
+    public func days(matching words: String = "", calendar: Calendar = .current) -> [(day: Date, entries: [HistoryEntry])] {
+        let words = words.lowercased().split(separator: " ")
+        var out: [(day: Date, entries: [HistoryEntry])] = []
+        for e in entries where words.allSatisfy({ e.title.lowercased().contains($0) || e.url.lowercased().contains($0) }) {
+            let day = calendar.startOfDay(for: Date(timeIntervalSince1970: Double(e.last)))
+            if out.last?.day == day { out[out.count - 1].entries.append(e) } else { out.append((day, [e])) }
+        }
+        return out
+    }
 }
 
 /// One row of the command bar.

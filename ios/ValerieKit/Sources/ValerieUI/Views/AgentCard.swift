@@ -3,8 +3,10 @@ import SwiftUI
 import UserNotifications
 import ValerieCore
 
-/// What an agent needs you for, over the page: all of it at first, one line while you're on its page.
+/// What an agent needs you for: all of it at the top at first, and one line above the bar while you're on its page.
 struct AgentCard: View {
+    /// How far above the bottom it stands; nil for the one at the top.
+    var bottom: CGFloat?
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @State private var opened: String?
@@ -12,23 +14,27 @@ struct AgentCard: View {
     var body: some View {
         let desk: AgentDesk = browser.agents
         VStack(spacing: 0) {
-            if let a = desk.current, browser.device.welcomed, browser.tour == nil {
-                let onPage = desk.tabs[a.id] != nil && desk.tabs[a.id] == browser.activeTab && opened != a.id
-                Group { if onPage { line(a) } else { whole(a) } }
+            if bottom != nil { Spacer(minLength: 0) }
+            if let a = desk.current, browser.device.welcomed, browser.tour == nil, desk.isOnPage(a) == (bottom != nil) {
+                Group { if bottom != nil, opened != a.id { line(a) } else { whole(a) } }
                     .foregroundStyle(look.text)
                     .glass(RoundedRectangle(cornerRadius: 26, style: .continuous), look: look)
-                    .frame(maxWidth: 440).padding(.horizontal, 12).padding(.top, 6)
+                    .frame(maxWidth: 440).padding(.horizontal, bottom == nil ? 12 : 20).padding(.top, 6).padding(.bottom, bottom ?? 0)
                     .disabled(desk.sending)
-                    .transition(.move(edge: .top).combined(with: .opacity)).id(a.id)
+                    .transition(.move(edge: bottom == nil ? .top : .bottom).combined(with: .opacity)).id(a.id)
                     .accessibilityElement(children: .contain).accessibilityIdentifier("agent-card")
+            } else if let bottom, desk.showsGoesOn, let j = desk.goesOn {
+                GoesOn(job: j).padding(.horizontal, 20).padding(.bottom, bottom)
+                    .transition(.scale(scale: 0.92, anchor: .bottom).combined(with: .opacity))
             }
-            Spacer(minLength: 0)
+            if bottom == nil { Spacer(minLength: 0) }
         }
-        .animation(Motion.move, value: desk.current?.id).animation(Motion.move, value: opened)
+        .frame(maxWidth: .infinity)
+        .animation(Motion.move, value: desk.current?.id).animation(Motion.move, value: opened).animation(Motion.move, value: desk.showsGoesOn)
     }
 
     private func whole(_ a: AgentAsk) -> some View {
-        let desk: AgentDesk = browser.agents, onPage = desk.tabs[a.id] != nil && desk.tabs[a.id] == browser.activeTab
+        let desk: AgentDesk = browser.agents, onPage = desk.isOnPage(a)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -38,7 +44,7 @@ struct AgentCard: View {
                 .padding(.top, 12)
                 Spacer(minLength: 0)
                 Button { if onPage { opened = nil } else { desk.hide(a) } } label: {
-                    Image(systemName: onPage ? "chevron.up" : "xmark").font(.footnote.weight(.semibold)).foregroundStyle(look.dim).target()
+                    Image(systemName: onPage ? "chevron.down" : "xmark").font(.footnote.weight(.semibold)).foregroundStyle(look.dim).target()
                 }
                 .buttonStyle(.press).accessibilityLabel(onPage ? "Show less" : "Later")
             }
@@ -85,6 +91,34 @@ struct AgentCard: View {
                 .background(prominent ? look.tint : look.active, in: Capsule())
         }
         .buttonStyle(.press)
+    }
+}
+
+/// While setting up: says what the notifications are for, then iOS asks. It asks only once, so this has no way around it.
+struct NotifyAsk: View {
+    var done: () -> Void
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+    @State private var asking = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Image(systemName: "bell.badge").font(.system(size: 34, weight: .medium)).foregroundStyle(look.accentText)
+                .frame(width: 64, height: 64).background(look.tile, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.bottom, 20).accessibilityHidden(true)
+            Text("Know when an agent needs you").font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
+            Text("When an agent on your computer needs you to sign in or pick something and you’re away, you get a notification here. That’s all Valerie sends.")
+                .font(.body).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 28).fixedSize(horizontal: false, vertical: true)
+            WideButton("Continue", prominent: true, busy: asking) {
+                guard !asking else { return }
+                asking = true
+                Task {
+                    await browser.agents.askToNotify()
+                    done()
+                }
+            }
+        }
+        .foregroundStyle(look.text)
     }
 }
 

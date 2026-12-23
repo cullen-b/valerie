@@ -158,7 +158,7 @@
   ],
   [
    "https://a.com/x?UTM_Source=1&q=a%20b#top",
-   "https://a.com/x?q=a+b#top"
+   "https://a.com/x?q=a%20b#top"
   ],
   [
    "https://a.com/x#utm_source=1",
@@ -166,7 +166,7 @@
   ],
   [
    "https://a.com/?gclid=1&flag&k=v%26w",
-   "https://a.com/?flag=&k=v%26w"
+   "https://a.com/?flag&k=v%26w"
   ]
  ]
 }

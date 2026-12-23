@@ -321,8 +321,8 @@ struct Outline {
         if case .folder = k, children[k] == nil { children[k] = [] }
         let list = children[target]!
         let before = siblings[..<i].reversed().lazy.compactMap { list.firstIndex(of: $0) }.first
-        let after = siblings[(i + 1)...].lazy.compactMap { list.firstIndex(of: $0) }.first
-        children[target]!.insert(k, at: before.map { $0 + 1 } ?? after ?? list.count)
+        // Only looked for without one before it: in a big new folder nothing after it is there yet, which takes long to find out.
+        children[target]!.insert(k, at: before.map { $0 + 1 } ?? siblings[(i + 1)...].lazy.compactMap { list.firstIndex(of: $0) }.first ?? list.count)
     }
 
     /// Folders of `a` that are gone in `b`, where a new one holds at least half of what was in them.

@@ -295,6 +295,7 @@ extension BrowserState {
         hiddenMobile?.forgetSync()
         favoritesElsewhere.forget()
         (syncedWith, moved, heard) = (nil, [], [:])
+        mail.forgetSync()
     }
 
     private static func favoriteList(of d: DeviceTabs) -> SavedCopy { SavedCopy(pinned: d.favorites, modified: d.favorites_modified) }
@@ -455,7 +456,10 @@ extension BrowserState {
     }
 
     /// Notes what did go up.
-    public mutating func uploaded(_ file: DeviceTabs) { forEachList(in: file) { e, copy, mine in e.uploaded(copy, mine: mine) } }
+    public mutating func uploaded(_ file: DeviceTabs, now: Int = now()) {
+        forEachList(in: file) { e, copy, mine in e.uploaded(copy, mine: mine) }
+        mail.uploaded(file.sent ?? [], now: now)
+    }
 
     private mutating func forEachList(in file: DeviceTabs, _ f: (inout Elsewhere, _ copy: SavedCopy, _ mine: SavedCopy) -> Void) {
         for s in file.spaces { if let i = sharedSpace(named: s.name) { f(&spaces[i].elsewhere, SavedCopy(s), saved(in: i)) } }

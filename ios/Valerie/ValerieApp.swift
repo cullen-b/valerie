@@ -9,7 +9,7 @@ struct ValerieApp: App {
     @State private var browser = Self.makeBrowser()
 
     var body: some Scene {
-        WindowGroup { RootView(browser) }
+        WindowGroup { AnyWindow(browser) }
             .commands { ValerieCommands(browser) }
             .onChange(of: phase) { _, now in
                 if now == .background { leave() }
@@ -18,6 +18,8 @@ struct ValerieApp: App {
                 await Self.plan()
                 await browser.syncInBackground()
             }
+        // An iPad's windows with one page each.
+        WindowGroup(for: WindowPage.self) { $page in if let page { AnyWindow(browser, opens: page) } }
     }
 
     private static func makeBrowser() -> Browser {
@@ -35,10 +37,12 @@ struct ValerieApp: App {
         sync = env["VALERIE_SYNC_FOLDER"].map { URL(filePath: $0) }
         #endif
         let browser = Browser(folder: folder, syncFolder: sync, githubClientID: Bundle.main.object(forInfoDictionaryKey: "ValerieGitHubClientID") as? String ?? "")
+        Actions.begin(browser)
         #if DEBUG
         if env["VALERIE_WELCOMED"] != nil { browser.skipWelcome() }
         if let f = env["VALERIE_DOWNLOADS"] { browser.saveDownloads(to: URL(filePath: f)) }
         if let s = env["VALERIE_UNDO_STAYS"].flatMap(Double.init) { browser.undoStays = s }
+        if let f = env["VALERIE_ADD_EXTENSION"] { browser.addExtension(from: URL(filePath: f)) }
         browser.openForTests(env["VALERIE_OPEN"]?.components(separatedBy: " ") ?? [], in: env["VALERIE_SPACE"])
         #endif
         return browser
@@ -47,6 +51,8 @@ struct ValerieApp: App {
     /// Saves pages and sends a last sync while the system still lets the app run.
     private func leave() {
         Self.plan()
+        // Siri learns the names of your spaces, now that nobody waits for the app.
+        ValerieShortcuts.updateAppShortcutParameters()
         let time = ExtraTime()
         time.id = UIApplication.shared.beginBackgroundTask {
             // Time is up: what's here is saved, and the sync goes on when you're back.

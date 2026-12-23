@@ -75,6 +75,7 @@ import XCTest
         settle()
         shot("first-ready")
         app.buttons["Start Browsing"].tap()
+        allowNotifications()
         wait(tourNext)
         app.buttons["Skip"].tap()
         openTabs()
@@ -231,6 +232,45 @@ import XCTest
         wait(tourNext)
         app.buttons["Skip"].tap()
         until("the tour stayed") { !self.tourNext.exists }
+    }
+
+    /// iOS asks once for each install, so on a simulator that already knows there's no step.
+    @discardableResult private func allowNotifications() -> Bool {
+        guard app.staticTexts["Know when an agent needs you"].waitForExistence(timeout: 5) else { return false }
+        settle()
+        shot("first-notify")
+        app.buttons["Continue"].tap()
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+        wait(allow)
+        shot("first-notify-system")
+        allow.tap()
+        return true
+    }
+
+    /// Once agents can reach this phone, setting up asks for notifications before the tour. A folder stands in for sync and iCloud.
+    func testAskingForNotifications() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "notify-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        more["VALERIE_AGENT_FOLDER"] = folder.path
+        try launch("notify-off", welcomed: false, synced: false, settings: "mobile: { ask_notifications: false }")
+        wait(app.buttons["Start Without Sync"], 40)
+        app.buttons["Start Without Sync"].tap()
+        wait(tourNext)
+        app.terminate()
+        try launch("notify", welcomed: false, synced: false)
+        wait(app.buttons["Start Without Sync"], 40)
+        app.buttons["Start Without Sync"].tap()
+        let asked = allowNotifications()
+        wait(tourNext)
+        app.buttons["Skip"].tap()
+        openSettings()
+        // The row in Settings says what iOS knows, so a step that never came can't pass for one that wasn't needed.
+        let never = app.buttons["Notify Me When an Agent Needs Me"]
+        for _ in 0..<3 where !never.exists && !app.staticTexts["Agents’ requests"].exists && !app.buttons["Allow Notifications in Settings"].exists { app.swipeUp(); settle() }
+        shot("first-notify-settings")
+        check(!never.exists, "setting up never asked for notifications")
+        if !asked { throw XCTSkip("this simulator was asked before") }
+        check(app.staticTexts["Agents’ requests"].exists, "allowed, but Settings doesn’t say so")
     }
 
     /// With `mobile.tour: false` you're in right away.

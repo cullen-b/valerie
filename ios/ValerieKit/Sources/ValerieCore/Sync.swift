@@ -6,8 +6,13 @@ public typealias SyncFiles = [String: Data]
 
 /// Where synced files live. GitHub today; a CloudKit one can be added without touching the engine.
 public protocol SyncBackend: Sendable {
-    func read() async throws -> SyncFiles
+    /// `passwords`: also the (sealed) files with other devices' logins.
+    func read(passwords: Bool) async throws -> SyncFiles
     func write(_ path: String, _ data: Data, message: String) async throws
+}
+
+extension SyncBackend {
+    func read() async throws -> SyncFiles { try await read(passwords: false) }
 }
 
 public enum SyncProblem: Error, Equatable, LocalizedError {
@@ -40,10 +45,10 @@ public struct FolderSyncBackend: SyncBackend {
     let folder: URL
     public init(folder: URL) { self.folder = folder }
 
-    public func read() async throws -> SyncFiles {
+    public func read(passwords: Bool) async throws -> SyncFiles {
         var out: SyncFiles = [:]
         for name in ["config.yaml", Crypt.keyFileName] { out[name] = try? Data(contentsOf: folder.appending(path: name)) }
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "devices").path)) ?? [] {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "devices").path)) ?? [] where passwords || !name.hasSuffix(".passwords.enc") {
             out["devices/" + name] = try? Data(contentsOf: folder.appending(path: "devices/" + name))
         }
         return out
@@ -76,6 +81,12 @@ public struct SyncReading: Sendable {
     /// The repo is encrypted and this phone doesn't have the passphrase yet.
     public var locked: Bool { keyFile != nil && key == nil }
     var mine: Data?
+    /// Every device's logins by path, still sealed.
+    var passwords: SyncFiles = [:]
+    /// Whether those files were asked for: without it, "none" says nothing about what's there.
+    public internal(set) var readPasswords = false
+    /// This repo with this key, which logins only go to after you agreed to it; nil without the key.
+    public func home(in repo: String) -> String? { key == nil ? nil : keyFile.map { "\(repo)\n\($0.salt)\n\($0.check)" } }
     /// This phone's own file as it's there now.
     public var own: DeviceTabs? {
         mine.flatMap { m in [m, key.flatMap { try? Data(Crypt.open($0, m)) }].lazy.compactMap { $0.flatMap { try? JSONDecoder().decode(DeviceTabs.self, from: $0) } }.first }
@@ -83,11 +94,12 @@ public struct SyncReading: Sendable {
 }
 
 /// What became of a file that was ready to go up. It's only in the repo with `written` and `unchanged`.
-public enum Published: Sendable { case written, unchanged, withheld }
+/// `asks`: logins are saved here that never went to this repo, so they wait until you agree.
+public enum Published: Sendable { case written, unchanged, withheld, asks }
 
 /// Reads other devices' files and writes this phone's own. All of it runs off the main thread.
 public actor SyncEngine {
-    private let backend: any SyncBackend
+    let backend: any SyncBackend
     private let secrets: any SecretStore
     public let deviceID: String
     private var known: Crypt.Key?
@@ -96,9 +108,10 @@ public actor SyncEngine {
         (self.backend, self.secrets, self.deviceID) = (backend, secrets, deviceID)
     }
 
-    public func read() async throws -> SyncReading {
-        let files = try await backend.read()
+    public func read(passwords: Bool = false) async throws -> SyncReading {
+        let files = try await backend.read(passwords: passwords)
         var out = SyncReading()
+        out.readPasswords = passwords
         out.config = files["config.yaml"].map { String(decoding: $0, as: UTF8.self) }
         out.keyFile = files[Crypt.keyFileName].flatMap { try? JSONDecoder().decode(Crypt.KeyFile.self, from: $0) }
         if let kf = out.keyFile { out.key = key(for: kf) }
@@ -106,6 +119,7 @@ public actor SyncEngine {
             let name = path.dropFirst("devices/".count)
             let plain: Data?
             if name.hasSuffix(".passwords.enc") {
+                out.passwords[path] = data
                 continue
             } else if name.hasSuffix(".json.enc") {
                 if name == "\(deviceID).json.enc" { out.mine = data; continue }
@@ -121,7 +135,7 @@ public actor SyncEngine {
             do {
                 var d = try JSONDecoder().decode(DeviceTabs.self, from: plain)
                 // Where files are encrypted, a plain one could be anybody's who can write to the repo.
-                if out.keyFile != nil, !name.hasSuffix(".enc") { (d.asks, d.answers) = (nil, nil) }
+                if out.keyFile != nil, !name.hasSuffix(".enc") { (d.asks, d.answers, d.sent, d.takes_tabs) = (nil, nil, nil, nil) }
                 out.devices.append(d)
             } catch {
                 Log.line("sync", "another device's tabs file has a shape this version doesn't know")

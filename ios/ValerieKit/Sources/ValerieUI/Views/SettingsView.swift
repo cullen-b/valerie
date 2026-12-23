@@ -56,8 +56,15 @@ struct SettingsView: View {
                 if browser.config.mobile.customizes || !browser.config.mobile.code.isEmpty { Section { NavigationLink("Customize Valerie") { CustomizeView() } }.listRowBackground(look.tile) }
 
                 Section {
+                    if browser.config.mobile.historyButton { NavigationLink("History") { HistoryView() } }
+                    if browser.config.mobile.readingList { NavigationLink("Reading List") { ReadingListView() } }
+                    if browser.config.logins.enabled { NavigationLink("Passwords") { PasswordsView() } }
                     NavigationLink("Downloads") { DownloadsView() }
+                    if browser.config.mobile.adBlockingButton { NavigationLink("Ad Blocking") { AdBlockingView() } }
+                    if browser.extensions.works { NavigationLink("Extensions") { ExtensionsView() } }
                     NavigationLink("VPN") { VPNSettings() }
+                    if browser.config.mobile.iconChoice, UIApplication.shared.supportsAlternateIcons { NavigationLink("App Icon") { IconView() } }
+                    if browser.config.mobile.importButton { NavigationLink("Import from Another Browser") { ImportView() } }
                 }
                 .listRowBackground(look.tile)
 
@@ -65,7 +72,7 @@ struct SettingsView: View {
                     Section {
                         Toggle("On-Device AI", isOn: Binding(get: { !browser.device.aiOff }, set: { browser.device.aiOff = !$0 }))
                     } footer: {
-                        Text("Filters the list on a page and compares tabs with Apple’s model. Nothing you read leaves this \(UIDevice.current.localizedModel). Tap the address to use it.")
+                        Text("Filters the list on a page, compares tabs and answers questions about a page, all with Apple’s model. Nothing you read leaves this \(UIDevice.current.localizedModel). Tap the address to use it.")
                     }
                     .listRowBackground(look.tile)
                 }
@@ -98,9 +105,7 @@ struct SettingsView: View {
         .presentationBackground { Backdrop().ignoresSafeArea() }
         // The steps, the button and the field all fit at full height.
         .onChange(of: setup) { if setup { height = .large } }
-        .confirmationDialog("Clear history and website data?", isPresented: $clearing, titleVisibility: .visible) {
-            Button("Clear", role: .destructive) { Task { dismiss(); await browser.clearEverything() } }
-        } message: { Text("You’ll be signed out of websites on this \(UIDevice.current.localizedModel). Your spaces and saved tabs stay.") }
+        .modifier(ClearData(asking: $clearing))
         .confirmationDialog("Stop syncing this \(UIDevice.current.localizedModel)?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Stop Syncing", role: .destructive) { browser.sync.disconnect() }
         } message: { Text("Your tabs stay on this \(UIDevice.current.localizedModel) and on your other devices.") }

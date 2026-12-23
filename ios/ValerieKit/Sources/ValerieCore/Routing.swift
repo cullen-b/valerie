@@ -78,7 +78,12 @@ public enum Routing {
 
     /// Command-bar input as an address: real addresses pass through, bare domains get https, the rest is a search.
     public static func resolve(_ input: String, searchEngine: String) -> String {
-        address(input) ?? searchEngine.replacingOccurrences(of: "%s", with: formEncode(input.trimmingCharacters(in: .whitespacesAndNewlines)))
+        address(input) ?? search(input, searchEngine: searchEngine)
+    }
+
+    /// The search for these words, also when they look like an address.
+    public static func search(_ words: String, searchEngine: String) -> String {
+        searchEngine.replacingOccurrences(of: "%s", with: formEncode(words.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 
     static func formEncode(_ s: String) -> String {
@@ -100,17 +105,15 @@ public enum Routing {
     public static func stripTracking(_ url: String, params: [String]) -> String {
         let parts = url.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
         guard let q = parts[0].firstIndex(of: "?"), !params.isEmpty else { return url }
-        let pairs = parts[0][parts[0].index(after: q)...].split(separator: "&").map { pair -> (String, String) in
-            let kv = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-            return (formDecode(kv[0]), kv.count > 1 ? formDecode(kv[1]) : "")
-        }
+        let pairs = parts[0][parts[0].index(after: q)...].split(separator: "&", omittingEmptySubsequences: false)
         func tracks(_ key: String) -> Bool {
             let k = key.lowercased()
             return params.contains { $0.hasSuffix("*") ? k.hasPrefix($0.dropLast().lowercased()) : $0.lowercased() == k }
         }
-        let keep = pairs.filter { !tracks($0.0) }
+        // What stays is left exactly as it was: some sites sign their addresses.
+        let keep = pairs.filter { !tracks(formDecode($0.prefix { $0 != "=" })) }
         guard keep.count < pairs.count else { return url }
-        let query = keep.map { "\(formEncode($0.0))=\(formEncode($0.1))" }.joined(separator: "&")
+        let query = keep.joined(separator: "&")
         return parts[0][..<q] + (query.isEmpty ? "" : "?" + query) + (parts.count > 1 ? "#" + parts[1] : "")
     }
 

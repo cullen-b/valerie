@@ -2,9 +2,10 @@
 import SwiftUI
 import ValerieCore
 
-/// First launch: choose a way to sync or none, say whether Valerie is your default browser, and you're in. Then the tour.
+/// First launch: choose a way to sync or none, with sync say whether agents may notify you, say whether Valerie is your
+/// default browser, and you're in. Then the tour.
 struct Welcome: View {
-    private enum Step: Equatable { case choose, sync(SyncRoute), ready, defaultBrowser }
+    private enum Step: Equatable { case choose, sync(SyncRoute), ready, notify, defaultBrowser }
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @State private var step = Step.choose
@@ -20,6 +21,7 @@ struct Welcome: View {
                         case .choose: choose
                         case .sync(let route): sync(route)
                         case .ready: ready
+                        case .notify: NotifyAsk { afterNotify() }
                         case .defaultBrowser: DefaultBrowserAsk { done() }
                         }
                     }
@@ -28,7 +30,7 @@ struct Welcome: View {
                 }
                 .scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
             }
-            .id(step == .choose ? 0 : step == .ready ? 2 : step == .defaultBrowser ? 3 : 1)
+            .id(step == .choose ? 0 : step == .ready ? 2 : step == .defaultBrowser ? 3 : step == .notify ? 4 : 1)
             .transition(.opacity)
         }
         .foregroundStyle(look.text)
@@ -69,8 +71,12 @@ struct Welcome: View {
         WideButton("Start Browsing", prominent: true) { finish() }
     }
 
-    /// Asks about the default browser first, once, where it can be.
     private func finish() {
+        if browser.agents.asksAtSetup { step = .notify } else { afterNotify() }
+    }
+
+    /// Asks about the default browser, once, where it can be.
+    private func afterNotify() {
         if browser.asksDefaultAtSetup { step = .defaultBrowser } else { done() }
     }
 

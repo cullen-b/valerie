@@ -49,6 +49,7 @@ mod remote;
 mod skills;
 mod routing;
 mod saved_settings;
+mod sent_tabs;
 mod state;
 mod sync;
 mod trust;

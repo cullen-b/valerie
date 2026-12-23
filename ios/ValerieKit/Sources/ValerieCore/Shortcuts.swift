@@ -7,17 +7,21 @@ public struct Shortcut: Sendable, Equatable, Identifiable {
         case space(Int), tab(Int), lastTab
         // Only for `mobile.buttons` and `mobile.gestures`.
         case home, savePage, share, desktopSite, scan, speak, clearToday, scrollTop, scrollBottom, customize, filterPage, compareTabs
+        case pageTools, reader, readLater, readingList, translate, darkPage, printPage, savePDF, biggerText, smallerText, normalText, adBlocking, history, askPage, sendTab, passwords, extensions
 
         fileprivate static let desktop: [String: Command] = [
             "new_tab": .newTab, "close_tab": .closeTab, "reopen_closed_tab": .reopenTab, "new_private_window": .privateTab, "copy_url": .copyLink,
             "toggle_sidebar": .sidebar, "toggle_pin": .pin, "reload": .reload, "hard_reload": .reload, "back": .back, "forward": .forward,
             "find_in_page": .find, "sync": .sync, "open_config": .settings, "downloads": .downloads, "next_tab": .nextTab, "prev_tab": .previousTab,
             "next_space": .nextSpace, "prev_space": .previousSpace, "unsplit": .endSplit,
+            "reader_view": .reader, "translate_page": .translate, "toggle_dark_page": .darkPage, "print": .printPage, "zoom_in": .biggerText,
+            "zoom_out": .smallerText, "zoom_reset": .normalText, "history": .history, "extensions": .extensions,
         ]
         private static let phone: [String: Command] = [
             "open_command_bar": .search, "home": .home, "save_page": .savePage, "share": .share, "desktop_site": .desktopSite, "scan": .scan,
             "speak": .speak, "clear_today": .clearToday, "scroll_top": .scrollTop, "scroll_bottom": .scrollBottom, "customize": .customize,
-            "filter_page": .filterPage, "compare_tabs": .compareTabs,
+            "filter_page": .filterPage, "compare_tabs": .compareTabs, "page_tools": .pageTools, "read_later": .readLater, "reading_list": .readingList,
+            "save_pdf": .savePDF, "toggle_ad_blocking": .adBlocking, "ask_page": .askPage, "send_tab": .sendTab, "passwords": .passwords,
         ]
 
         /// The names that buttons and gestures use (`PHONE_COMMANDS` in src/phone_requests.rs).

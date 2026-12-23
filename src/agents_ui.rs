@@ -48,6 +48,7 @@ impl App {
     pub(super) fn agents_changed(&mut self) {
         let working = programs::at_work();
         self.used_by.retain(|n, _| working.contains(n));
+        self.show_work_on_phone(false);
         self.render();
         self.pages_changed(PAGE);
     }
@@ -86,9 +87,68 @@ impl App {
                 ..crate::phone_asks::Ask::new(now())
             };
             self.program_phone_asks.insert(a.name, ask.id.clone());
-            let p = self.proxy.clone();
-            self.phone_post.get_or_insert_with(|| crate::phone_asks::Post::new(move |a| send(&p, UserEvent::AskAnswered(Box::new(a))))).ask(ask);
+            self.phone_way().ask(ask);
         }
+    }
+
+    /// The way to your phone, made with the first thing that goes there.
+    pub(super) fn phone_way(&mut self) -> &crate::phone_asks::Post {
+        use crate::phone_asks::{Heard, Post};
+        let p = self.proxy.clone();
+        self.phone_post.get_or_insert_with(|| Post::new(move |h| send(&p, match h {
+            Heard::Answer(a) => UserEvent::AskAnswered(Box::new(a)),
+            Heard::Watch(w) => UserEvent::PhoneWatches(w),
+        })))
+    }
+
+    /// Tells your phone which tabs agents work on (mobile.agents_at_work): when that changes, and now and then while it stays.
+    /// `now`: without the usual pause, because you've just answered there.
+    pub(super) fn show_work_on_phone(&mut self, now_please: bool) {
+        use crate::phone_asks::{Work, WorkTab, WORK_AGAIN, WORK_LASTS, WORK_PAUSE};
+        // Without a phone in the sync repo there's nobody to show it to.
+        let on = self.config.mobile.agents_at_work && self.config.sync.encrypt && self.remote.iter().any(|d| d.mobile.is_some());
+        let mut tabs: Vec<WorkTab> = Vec::new();
+        if on {
+            for (who, t) in &self.used_by {
+                // One that waits for you isn't at work, and has its own request there.
+                let Some(tab) = self.state.tabs.get(t).filter(|x| x.url.starts_with("http") && !self.helping.contains_key(t)) else { continue };
+                tabs.push(WorkTab { tab: *t, who: who.clone(), title: tab.display_title().to_string(), url: tab.url.clone() });
+            }
+            tabs.sort_by(|a, b| (&a.who, a.tab).cmp(&(&b.who, b.tab)));
+        }
+        let (at, id) = (now(), crate::config::device_id());
+        if tabs.is_empty() {
+            if self.phone_work.take().is_some() {
+                self.phone_way().work(&id, None);
+                self.phone_way().picture(&id, None);
+            }
+            return;
+        }
+        if let Some(w) = &self.phone_work {
+            let since = at.saturating_sub(w.at);
+            if since < if w.tabs == tabs { WORK_AGAIN } else if now_please { 0 } else { WORK_PAUSE } {
+                return;
+            }
+        }
+        let w = Work { id: id.clone(), from: self.config.device_name(), at, until: at + WORK_LASTS, tabs };
+        self.phone_way().work(&id, Some(&w));
+        self.phone_work = Some(w);
+    }
+
+    /// Your phone has a tab open that an agent works on: send what it looks like. Only a tab that it was told of.
+    pub(super) fn phone_watches(&mut self, w: crate::phone_asks::Watch) {
+        let id = crate::config::device_id();
+        let known = self.phone_work.as_ref().is_some_and(|x| x.tabs.iter().any(|t| t.tab == w.tab)) && self.used_by.values().any(|t| *t == w.tab);
+        if !known || w.id != id || w.until < now() {
+            return;
+        }
+        let (Some(v), Some(tab)) = (self.views.get(&w.tab), self.state.tabs.get(&w.tab)) else { return };
+        let (title, url, proxy) = (tab.display_title().to_string(), tab.url.clone(), self.proxy.clone());
+        crate::platform::snapshot(v, 760.0, move |png| {
+            if let Some(jpeg) = png.ok().and_then(|p| crate::platform::jpeg(&p)) {
+                send(&proxy, UserEvent::PhonePicture(Box::new(crate::phone_asks::Picture { id, tab: w.tab, at: now(), title, url, jpeg: crate::mcp::base64(&jpeg) })));
+            }
+        });
     }
 
     /// Your answer about a program from the phone; false when it was about something else.
@@ -202,6 +262,7 @@ impl App {
         }
         if self.used_by.get(&b.name) != Some(&t) {
             self.used_by.insert(b.name.clone(), t);
+            self.show_work_on_phone(false);
             if self.config.sidebar.agent_tab_mark {
                 self.render();
             }

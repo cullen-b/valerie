@@ -5,6 +5,9 @@ import WebKit
 /// A web view that can leave out the room for the clock: when the clock isn't above the page, or floats over it at the side.
 final class PageWebView: WKWebView {
     var noClock = false, underClock = false
+    /// You want this site dark, whatever the phone is.
+    var dark = false { didSet { if dark != oldValue { matchSystem() } } }
+    func matchSystem() { overrideUserInterfaceStyle = dark ? .dark : UIScreen.main.traitCollection.userInterfaceStyle }
     override var safeAreaInsets: UIEdgeInsets {
         var i = super.safeAreaInsets
         if noClock { i.top = 0 }
@@ -63,7 +66,7 @@ final class HostController: UIViewController {
         web = next
         next.frame = view.bounds
         tell(next)
-        next.overrideUserInterfaceStyle = UIScreen.main.traitCollection.userInterfaceStyle
+        (next as? PageWebView)?.matchSystem()
         view.addSubview(next)
         view.setNeedsLayout()
     }

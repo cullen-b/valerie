@@ -15,6 +15,8 @@
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)dev.valerie.browser</string>
+		<!-- Second, so that what the app saves stays in its own. The share sheet has only this one. -->
+		<string>$(AppIdentifierPrefix)dev.valerie.browser.shared</string>
 	</array>
 </dict>
 </plist>

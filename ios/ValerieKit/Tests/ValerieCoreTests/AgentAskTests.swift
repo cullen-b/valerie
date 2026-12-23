@@ -14,6 +14,26 @@ struct AgentAskTests {
         #expect(try JSONDecoder().decode(AgentAsk.self, from: Data(#"{"id":"a1"}"#.utf8)) == AgentAsk(id: "a1"))
     }
 
+    /// As the computer writes it (src/phone_asks.rs), and only from computers that still tell of it.
+    @Test func work() throws {
+        let words = #"{"id":"m1","from":"Mac","at":1,"until":20,"tabs":[{"tab":7,"who":"Codex","title":"T","url":"https://a.com/x"},{"tab":9,"who":"Claude Code","title":"","url":"https://id.b.com/"}]}"#
+        let w = try JSONDecoder().decode(AgentWork.self, from: Data(words.utf8)), jobs = AgentWork.jobs([w], now: 20)
+        #expect(jobs.map(\.id) == ["m1/7", "m1/9"] && AgentWork.jobs([w], now: 21).isEmpty)
+        var a = AgentAsk(id: "a1")
+        (a.from, a.who, a.url) = ("Mac", "Claude Code", "https://www.b.com/login")
+        #expect(AgentWork.job(after: a, in: jobs)?.tab == 9)
+        (a.who, a.url) = ("Someone", "https://a.com/")
+        #expect(AgentWork.job(after: a, in: jobs)?.tab == 7)
+        a.from = "Other"
+        #expect(AgentWork.job(after: a, in: jobs) == nil)
+    }
+
+    /// Base64 in a string, which is how the computer sends it.
+    @Test func picture() throws {
+        let p = try JSONDecoder().decode(AgentPicture.self, from: Data(#"{"id":"m1","tab":7,"at":3,"title":"T","url":"https://a.com/","jpeg":"/9j/"}"#.utf8))
+        #expect(p.jpeg == Data([0xFF, 0xD8, 0xFF]))
+    }
+
     @Test func cookiesOfTheSiteOnly() {
         func has(_ domain: String) -> Bool {
             AgentAnswer.Cookie(HTTPCookie(properties: [.domain: domain, .name: "sid", .path: "/", .value: "v"])!).belongs(to: "example.com")

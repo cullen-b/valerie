@@ -116,6 +116,8 @@ public actor GitHubSyncBackend: SyncBackend {
     private let cache: URL
     private var head: (etag: String, tree: Tree)?
     private var shas: [String: String] = [:]
+    /// Files with logins by SHA. They're sealed, and still never saved outside the Keychain.
+    private var logins: [String: Data] = [:]
 
     /// - Parameter repo: "owner/name".
     public init(api: GitHubAPI, repo: String, branch: String = "main", cache: URL) {
@@ -125,24 +127,26 @@ public actor GitHubSyncBackend: SyncBackend {
         try? folder.keepOutOfBackups()
     }
 
-    public func read() async throws -> SyncFiles {
+    public func read(passwords: Bool) async throws -> SyncFiles {
         let root = try await headTree()
         var wanted = root.tree.filter { $0.type == "blob" && ["config.yaml", Crypt.keyFileName].contains($0.path) }
         if let devices = root.tree.first(where: { $0.path == "devices" && $0.type == "tree" }) {
             let sub = try JSONDecoder().decode(Tree.self, from: await cached(devices.sha) { try await self.api.get("/repos/\(self.repo)/git/trees/\(devices.sha)") })
-            wanted += sub.tree.filter { $0.type == "blob" && !$0.path.hasSuffix(".passwords.enc") }.map { Entry(path: "devices/" + $0.path, type: $0.type, sha: $0.sha) }
+            wanted += sub.tree.filter { $0.type == "blob" && (passwords || !$0.path.hasSuffix(".passwords.enc")) }.map { Entry(path: "devices/" + $0.path, type: $0.type, sha: $0.sha) }
         }
         var out: SyncFiles = [:]
         shas = [:]
         try await withThrowingTaskGroup(of: (String, Data).self) { group in
             for e in wanted {
                 shas[e.path] = e.sha
+                let secret = e.path.hasSuffix(".passwords.enc")
                 group.addTask {
-                    (e.path, try await self.cached(e.sha) { try await self.api.get("/repos/\(self.repo)/git/blobs/\(e.sha)", accept: "application/vnd.github.raw+json") })
+                    (e.path, try await self.cached(e.sha, onDisk: !secret) { try await self.api.get("/repos/\(self.repo)/git/blobs/\(e.sha)", accept: "application/vnd.github.raw+json") })
                 }
             }
             for try await (path, data) in group { out[path] = data }
         }
+        logins = logins.filter { sha, _ in wanted.contains { $0.sha == sha } }
         dropCache(keeping: Set(wanted.map(\.sha) + root.tree.filter { $0.path == "devices" }.map(\.sha)))
         return out
     }
@@ -158,7 +162,13 @@ public actor GitHubSyncBackend: SyncBackend {
     }
 
     // Git objects never change under a SHA, so a saved copy is always right.
-    private func cached(_ sha: String, _ fetch: @Sendable () async throws -> Data) async throws -> Data {
+    private func cached(_ sha: String, onDisk: Bool = true, _ fetch: @Sendable () async throws -> Data) async throws -> Data {
+        guard onDisk else {
+            if let d = logins[sha] { return d }
+            let d = try await fetch()
+            logins[sha] = d
+            return d
+        }
         let file = cache.appending(path: sha)
         if let d = try? Data(contentsOf: file) { return d }
         let d = try await fetch()

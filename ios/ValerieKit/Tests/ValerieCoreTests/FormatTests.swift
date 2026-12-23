@@ -104,12 +104,12 @@ struct FormatTests {
         }
     }
 
-    @Test func defaultsMatchTheMac() throws {
+    @Test(arguments: ["generate-defaults.py", "generate-page-scripts.py"]) func madeFromTheMacs(_ script: String) throws {
         let p = Process()
         p.executableURL = URL(filePath: "/usr/bin/python3")
-        p.arguments = [repo.appending(path: "ios/scripts/generate-defaults.py").path, "--check"]
+        p.arguments = [repo.appending(path: "ios/scripts/" + script).path, "--check"]
         try p.run()
         p.waitUntilExit()
-        #expect(p.terminationStatus == 0, "run ios/scripts/generate-defaults.py")
+        #expect(p.terminationStatus == 0, "run ios/scripts/\(script)")
     }
 }

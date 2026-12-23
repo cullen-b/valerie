@@ -21,7 +21,7 @@ fn tab(title: &str, url: &str) -> SyncNode {
 }
 
 fn device(id: &str, spaces: Vec<SyncedSpace>) -> DeviceTabs {
-    DeviceTabs { device: id.into(), id: id.into(), updated: 1, spaces, favorites: vec![], favorites_modified: 0, asks: vec![], answers: vec![], shortcuts: vec![], mobile: None }
+    DeviceTabs { device: id.into(), id: id.into(), updated: 1, spaces, favorites: vec![], favorites_modified: 0, asks: vec![], answers: vec![], shortcuts: vec![], ..Default::default() }
 }
 
 /// A state whose spaces hold `spaces` as they are.
@@ -223,11 +223,129 @@ fn reads_addresses_like_the_phone() {
     }
 }
 
-/// ios/scripts/build-blocklist.sh runs this to compile the phone's bundled rules with the code the Mac uses.
+#[derive(Deserialize, serde::Serialize)]
+struct Lists {
+    filters: Vec<String>,
+    hosts: Vec<String>,
+    rules: Vec<Rule>,
+    /// `rules` as Adblock filters, the selector for common ad boxes, and what WebKit gets from `filters` with `rules`, and from `hosts`.
+    mine: String,
+    boxes: String,
+    lists: Vec<String>,
+    host_lists: Vec<String>,
+}
+
+#[derive(Default, Deserialize, serde::Serialize)]
+#[serde(default)]
+struct Rule {
+    block: String,
+    hide: String,
+    site: String,
+}
+
+fn webkit_lists(texts: &[&str]) -> Vec<String> {
+    let mut f = crate::filters::Filters::default();
+    texts.iter().for_each(|t| f.add(t));
+    f.finish();
+    crate::blocking::webkit_rules(&f)
+}
+
+fn ad_boxes() -> String {
+    let rules: Vec<serde_json::Value> = serde_json::from_str(&crate::blocking::rules_json(&[], &[])).unwrap();
+    rules[0]["action"]["selector"].as_str().unwrap().into()
+}
+
+/// The fixture with what this app makes of its filters now.
+fn made(mut l: Lists) -> Lists {
+    let rules: Vec<_> = l.rules.iter().map(|r| crate::config::NetRule { block: r.block.clone(), site: r.site.clone(), ..Default::default() }).collect();
+    l.mine = crate::blocking::user_rules(&rules);
+    l.boxes = ad_boxes();
+    l.lists = webkit_lists(&[&l.filters.join("\n"), &l.mine]);
+    l.host_lists = webkit_lists(&[&l.hosts.join("\n")]);
+    l
+}
+
+/// The phone makes its blocking rules itself (ValerieCore/AdRules.swift). Both turn the same filters into the same rules, letter for
+/// letter. After a change here, `cargo test -- --ignored write_ios_filters` writes them again, and then the phone's test says what to port.
+#[test]
+fn blocks_like_the_phone() {
+    let (was, now): (Lists, Lists) = (json("filters.json"), made(json("filters.json")));
+    let rules = |l: &[String]| l.iter().map(|s| serde_json::from_str::<Vec<serde_json::Value>>(s).unwrap()).collect::<Vec<_>>();
+    assert_eq!(rules(&now.lists), rules(&was.lists));
+    assert_eq!((now.lists, now.host_lists, now.mine, now.boxes), (was.lists, was.host_lists, was.mine, was.boxes));
+}
+
+#[test]
+#[ignore]
+fn write_ios_filters() {
+    std::fs::write(fixture("filters.json"), serde_json::to_string_pretty(&made(json("filters.json"))).unwrap() + "\n").unwrap();
+}
+
+/// ios/scripts/build-blocklist.sh runs this to make the phone's bundled rules with the code the Mac uses, one list per line.
 #[test]
 #[ignore]
 fn write_ios_blocklist() {
     let (Ok(hosts), Ok(out)) = (std::env::var("BLOCKLIST_HOSTS"), std::env::var("BLOCKLIST_OUT")) else { return };
-    let domains = crate::blocking::parse_hosts(&std::fs::read_to_string(hosts).unwrap());
-    std::fs::write(out, crate::blocking::rules_json(&domains, &[])).unwrap();
+    let boxes = format!("[Adblock]\n##{}\n", ad_boxes());
+    let lists = webkit_lists(&[&std::fs::read_to_string(hosts).unwrap(), &boxes, include_str!("../config/fraud-checks.txt")]);
+    std::fs::write(out, lists.join("\n")).unwrap();
+}
+
+/// `cargo test -- --ignored write_ios_logins` seals ios/fixtures/passwords.json as this app does, for the phone's tests to open.
+#[test]
+#[ignore]
+fn write_ios_logins() {
+    let key = crypt::unlock(&json("rust-key.json"), PASSPHRASE).unwrap();
+    let all: Vec<crate::passwords::Synced> = json("passwords.json");
+    std::fs::write(fixture("rust-passwords.json.enc"), crypt::seal(&key, &serde_json::to_vec(&all).unwrap())).unwrap();
+}
+
+#[test]
+fn opens_the_logins_the_phone_sealed() {
+    let want: Vec<crate::passwords::Synced> = json("passwords.json");
+    for (key, file) in [("swift-key.json", "swift-passwords.json.enc"), ("rust-key.json", "rust-passwords.json.enc")] {
+        let key = crypt::unlock(&json(key), PASSPHRASE).unwrap();
+        let plain = crypt::open(&key, &std::fs::read(fixture(file)).unwrap()).unwrap();
+        assert_eq!(serde_json::from_slice::<Vec<crate::passwords::Synced>>(&plain).unwrap(), want, "{file}");
+    }
+    assert!(want.iter().any(|e| e.deleted && e.password.is_empty()) && want.iter().any(|e| e.password.contains('☕')));
+}
+
+/// Tabs sent between a phone and a computer: this app writes such a file letter for letter, and opens the same ones.
+#[test]
+fn sends_tabs_like_the_phone() {
+    #[derive(Deserialize)]
+    struct Sent {
+        phone: serde_json::Value,
+        mac: serde_json::Value,
+        later: serde_json::Value,
+        came: std::collections::HashMap<String, Vec<[String; 3]>>,
+        opens: Vec<String>,
+        refused: Vec<String>,
+    }
+    let f: Sent = json("sent-tabs.json");
+    let mac = DeviceTabs {
+        device: "Test Mac".into(),
+        id: "0123456789ab".into(),
+        updated: 1_766_300_100,
+        spaces: vec![SyncedSpace { name: "Personal".into(), pinned: vec![], tabs: vec![], tree: vec![], kept: vec![], modified: 0 }],
+        sent: vec![crate::sent_tabs::SentTab { id: "b1b1b1b1b1b1b1b1".into(), to: "ba9876543210".into(), url: "http://192.168.1.4:8080/".into(), title: "".into(), at: 1_766_300_050 }],
+        takes_tabs: true,
+        ..Default::default()
+    };
+    assert_eq!(serde_json::to_value(&mac).unwrap(), f.mac);
+    let all: Vec<DeviceTabs> = [f.phone, f.mac, f.later].into_iter().map(|d| serde_json::from_value(d).unwrap()).collect();
+    for (me, want) in &f.came {
+        let mut s = State::default();
+        s.spaces.push(Space { name: "Personal".into(), ..Default::default() });
+        let came: Vec<[String; 3]> = s.receive_tabs(&all, me, &[], true).into_iter().map(|(from, id)| [from, s.tabs[&id].title.clone(), s.tabs[&id].url.clone()]).collect();
+        assert_eq!(came, *want);
+        assert!(s.receive_tabs(&all, me, &[], true).is_empty());
+    }
+    for u in f.opens {
+        assert!(crate::sent_tabs::opens(&u), "{u}");
+    }
+    for u in f.refused {
+        assert!(!crate::sent_tabs::opens(&u), "{u}");
+    }
 }

@@ -133,7 +133,6 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
     func watch(_ page: Page) {
         guard let m = page.browser?.config.mobile, m.doubleTapLink != .off || m.twoFingerTapLink != .off || m.doubleTapPage == .commandBar else { return }
         let c = page.web.configuration.userContentController
-        // A window that a page opened shares its opener's.
         if !c.userScripts.contains(where: { $0.source == Self.script }) {
             c.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
             c.add(self, contentWorld: .defaultClient, name: Self.name)

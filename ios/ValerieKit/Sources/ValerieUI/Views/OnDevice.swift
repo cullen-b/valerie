@@ -65,7 +65,7 @@ struct FilterPill: View {
 }
 
 /// Says what to do when the model can't answer yet.
-private struct ModelNote: View {
+struct ModelNote: View {
     var state: DeviceModel.State
 
     var body: some View {

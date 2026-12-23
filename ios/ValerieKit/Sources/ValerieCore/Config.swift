@@ -129,6 +129,7 @@ public struct MobileConfig: Sendable, Equatable {
     public var downloadsFolder = true
     public var downloadsMenu = true
     public var fromOtherDevices = true
+    public var agentsAtWork = true
     public var searchSuggestions = true
     /// The field is right above the keyboard on every screen, not at the top of its panel on big ones.
     public var searchFieldLow = true
@@ -173,6 +174,8 @@ public struct MobileConfig: Sendable, Equatable {
     /// On an open iPhone Duo.
     public var clockInSidebar = true
     public var tour = true
+    /// Ask while setting up whether agents may notify you.
+    public var askNotifications = true
     /// Ask once while setting up, and once more later, whether Valerie should be the default browser.
     public var askDefaultBrowser = true
     /// Ask your computer's AI for changes to Valerie, and from the menus of what you want changed.
@@ -182,6 +185,35 @@ public struct MobileConfig: Sendable, Equatable {
     /// Apple's model on the phone may filter a page and compare tabs, and the address offers both.
     public var onDeviceAI = true
     public var suggestsOnDeviceAI = true
+    /// It may also answer questions about the page.
+    public var asksPage = true
+    /// How big websites are, in percent.
+    public var textSize = 100.0
+    /// What Page Tools offers, in order (`PAGE_TOOLS` in src/phone_requests.rs).
+    public enum PageTool: String, Sendable, CaseIterable {
+        case reader, readLater = "read_later", translate, askPage = "ask_page", sendTab = "send_tab", extensions, textSize = "text_size", darkPage = "dark_page"
+        case adBlocking = "ad_blocking", desktopSite = "desktop_site", print, savePDF = "save_pdf"
+    }
+    public var pageTools = PageTool.allCases
+    public var locksPrivate = true
+    public var coversPrivate = true
+    /// "Ad Blocking" in Settings.
+    public var adBlockingButton = true
+    /// What may carry new copies of the filter lists without being asked.
+    public enum ListDownloads: String, Sendable { case any, wifi, never }
+    public var adListDownloads = ListDownloads.any
+    public var pictureMenu = true
+    public var linkPreview = true
+    public var historyButton = true
+    public var importButton = true
+    public var iconChoice = true
+    public var readingList = true
+    public var pageWindows = true
+    public var extensions = true
+    public var handsOff = true
+    /// Siri, the Shortcuts app and Control Center may use Valerie, and read the link and title of the page on screen.
+    public var shortcuts = true
+    public var shortcutsReadPage = true
     public var buttons: [CustomButton] = []
     /// The command or the button's name for each gesture that does something.
     public var gestures: [PhoneGesture: String] = [:]
@@ -195,6 +227,8 @@ public struct AppConfig: Sendable, Equatable {
     public private(set) var searchEngine: String
     public private(set) var newTabURL: String
     public private(set) var startPage: String
+    /// Where the list of extensions to add comes from.
+    public private(set) var marketplaceIndex: String
     public private(set) var liquidGlass: Bool
     public private(set) var archiveAfterHours: Double
     public private(set) var stripTracking: Bool
@@ -204,16 +238,25 @@ public struct AppConfig: Sendable, Equatable {
     public private(set) var themes: [String: Theme]
     public private(set) var blockAds: Bool
     public private(set) var blockingAllowed: [String]
+    /// The filter lists, and how many days a copy of one is good for.
+    public private(set) var filterLists: [String]
+    public private(set) var filterDays: Double
+    public private(set) var allowsFraudChecks: Bool
+    /// Your own `rules:` that block or hide something.
+    public private(set) var rules: [SiteRule]
     public private(set) var syncEncrypted: Bool
     public private(set) var syncDelaySeconds: Double
+    public private(set) var sendTabs: Bool
     public private(set) var mobile: MobileConfig
     public private(set) var newTabsOnTop: Bool
     public private(set) var pinnedHint: Bool
     public private(set) var closedTabGoesHome: Bool
     public private(set) var iCloudKeychain: Bool
+    public private(set) var logins: LoginConfig
     /// nil is `auto`: only when they work.
     public private(set) var offerPasskeys: Bool?
     public private(set) var shortcuts: [Shortcut]
+    public private(set) var web: WebConfig
 
     public static let standard = AppConfig(yaml: "")
 
@@ -238,22 +281,30 @@ public struct AppConfig: Sendable, Equatable {
         searchEngine = pick(["search_engine"]) { $0.string.flatMap { $0.contains("%s") ? $0 : nil } } ?? "https://www.google.com/search?q=%s"
         newTabURL = pick(["new_tab_url"], \.string) ?? ""
         startPage = pick(["start_page"], \.string) ?? "logo"
+        marketplaceIndex = pick(["plugin_marketplace", "index"], \.string) ?? ""
         liquidGlass = pick(["liquid_glass"], \.bool) ?? false
         archiveAfterHours = max(0, pick(["tabs", "archive_after_hours"], \.double) ?? 24)
         stripTracking = pick(["privacy", "strip_tracking"], \.bool) ?? true
         trackingParams = pick(["privacy", "tracking_params"], \.strings) ?? []
         blockAds = pick(["content_blocking", "enabled"], \.bool) ?? true
         blockingAllowed = pick(["content_blocking", "allow"], \.strings) ?? []
+        filterLists = pick(["content_blocking", "lists"], \.strings) ?? []
+        filterDays = max(0.1, pick(["content_blocking", "refresh_days"], \.double) ?? 3)
+        allowsFraudChecks = pick(["content_blocking", "allow_fraud_checks"], \.bool) ?? true
+        rules = (raw["rules"].list ?? []).compactMap(SiteRule.init)
         syncEncrypted = pick(["sync", "encrypt"], \.bool) ?? true
         syncDelaySeconds = max(1, pick(["sync", "delay_seconds"], \.double) ?? 10)
+        sendTabs = pick(["sync", "send_tabs"], \.bool) ?? true
 
         newTabsOnTop = pick(["tabs", "new_tab_position"], \.string) == "top"
         pinnedHint = raw["sidebar"]["pinned_hint"].bool ?? true
         iCloudKeychain = raw["passwords"]["icloud_keychain"].bool ?? true
+        logins = LoginConfig(raw)
         // YAML reads a bare `on` or `off` as true or false.
         offerPasskeys = raw["passwords"]["offer_passkeys"].bool ?? raw["passwords"]["offer_passkeys"].string.flatMap { ["on": true, "off": false][$0] }
         closedTabGoesHome = raw["sidebar"]["closed_tab_goes_home"].bool ?? true
         shortcuts = Shortcut.all(raw["keybindings"])
+        web = WebConfig(raw)
 
         var themes: [String: Theme] = [:]
         for (name, t) in raw["themes"].map ?? [:] { themes[name] = Theme(t) }
@@ -332,6 +383,7 @@ public struct AppConfig: Sendable, Equatable {
         m.downloadsFolder = pick(["mobile", "downloads", "folder"]) { $0.string.flatMap { ["downloads": true, "valerie": false][$0] } } ?? m.downloadsFolder
         m.downloadsMenu = pick(["mobile", "downloads", "menu"], \.bool) ?? m.downloadsMenu
         m.fromOtherDevices = pick(["mobile", "from_other_devices"], \.bool) ?? m.fromOtherDevices
+        m.agentsAtWork = pick(["mobile", "agents_at_work"], \.bool) ?? m.agentsAtWork
         m.searchSuggestions = pick(["mobile", "search_suggestions"], \.bool) ?? m.searchSuggestions
         m.searchFieldLow = pick(["mobile", "search", "field"]) { $0.string.flatMap { ["bottom": true, "top": false][$0] } } ?? m.searchFieldLow
         m.searchTopHit = pick(["mobile", "search", "top_hit"], \.bool) ?? m.searchTopHit
@@ -344,12 +396,31 @@ public struct AppConfig: Sendable, Equatable {
         m.sidebarCornerRadius = min(60, max(0, pick(["mobile", "sidebar_corner_radius"], \.double) ?? m.sidebarCornerRadius))
         m.clockInSidebar = pick(["mobile", "clock_in_sidebar"], \.bool) ?? m.clockInSidebar
         m.tour = pick(["mobile", "tour"], \.bool) ?? m.tour
+        m.askNotifications = pick(["mobile", "ask_notifications"], \.bool) ?? m.askNotifications
         m.askDefaultBrowser = pick(["mobile", "ask_default_browser"], \.bool) ?? m.askDefaultBrowser
         m.customizes = pick(["mobile", "customize", "enabled"], \.bool) ?? m.customizes
         m.customizeInMenus = pick(["mobile", "customize", "hold_menu"], \.bool) ?? m.customizeInMenus
         m.customizeInTour = pick(["mobile", "customize", "in_tour"], \.bool) ?? m.customizeInTour
         m.onDeviceAI = pick(["mobile", "on_device_ai", "enabled"], \.bool) ?? m.onDeviceAI
         m.suggestsOnDeviceAI = pick(["mobile", "on_device_ai", "suggestions"], \.bool) ?? m.suggestsOnDeviceAI
+        m.asksPage = pick(["mobile", "ask_page"], \.bool) ?? m.asksPage
+        m.textSize = min(300, max(50, pick(["mobile", "text_size"], \.double) ?? m.textSize))
+        m.pageTools = pick(["mobile", "page_tools"], \.strings).map { $0.compactMap(MobileConfig.PageTool.init) } ?? m.pageTools
+        m.locksPrivate = pick(["mobile", "private_tabs", "lock"], \.bool) ?? m.locksPrivate
+        m.coversPrivate = pick(["mobile", "private_tabs", "cover"], \.bool) ?? m.coversPrivate
+        m.adBlockingButton = pick(["mobile", "ad_blocking_button"], \.bool) ?? m.adBlockingButton
+        m.adListDownloads = pick(["mobile", "ad_list_downloads"]) { $0.string.flatMap(MobileConfig.ListDownloads.init) } ?? m.adListDownloads
+        m.pictureMenu = pick(["mobile", "picture_menu"], \.bool) ?? m.pictureMenu
+        m.linkPreview = pick(["mobile", "link_preview"], \.bool) ?? m.linkPreview
+        m.historyButton = pick(["mobile", "history_button"], \.bool) ?? m.historyButton
+        m.iconChoice = pick(["mobile", "icon_choice"], \.bool) ?? m.iconChoice
+        m.importButton = pick(["mobile", "import_button"], \.bool) ?? m.importButton
+        m.readingList = pick(["mobile", "reading_list"], \.bool) ?? m.readingList
+        m.pageWindows = pick(["mobile", "page_windows"], \.bool) ?? m.pageWindows
+        m.extensions = pick(["mobile", "extensions"], \.bool) ?? m.extensions
+        m.handsOff = pick(["mobile", "handoff"], \.bool) ?? m.handsOff
+        m.shortcuts = pick(["mobile", "outside", "shortcuts"], \.bool) ?? m.shortcuts
+        m.shortcutsReadPage = pick(["mobile", "outside", "current_page"], \.bool) ?? m.shortcutsReadPage
         var names = Set<String>()
         m.buttons = (raw["mobile"]["buttons"].list ?? []).compactMap(CustomButton.init).filter { names.insert($0.name).inserted }
         for g in PhoneGesture.allCases {

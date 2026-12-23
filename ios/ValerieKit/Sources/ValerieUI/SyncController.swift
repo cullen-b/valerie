@@ -11,6 +11,9 @@ import ValerieCore
     private(set) var unlocking = false
     /// The repo as last read has no passphrase, so nothing in it can prove that it's from you.
     private(set) var needsPassphrase = false
+    /// Where the saved logins would go, as `SyncReading.home`, while they wait for your yes.
+    private(set) var loginsWait: String?
+    @ObservationIgnored private weak var question: UIAlertController?
     @ObservationIgnored private var asking: Task<Void, Never>?
     let githubClientID: String
     @ObservationIgnored private unowned let browser: Browser
@@ -87,6 +90,7 @@ import ValerieCore
         asking?.cancel()
         engine = nil
         status = .off
+        loginsWait = nil
         browser.forgetDevices()
         keyFile = nil
         browser.store.write(nil, "key-file.json")
@@ -155,6 +159,35 @@ import ValerieCore
         }
     }
 
+    // MARK: logins on their way to a repo that never had them
+
+    /// In words first: somebody else may have set up this sync, and Face ID alone would only take your look at the screen.
+    private func askAboutLogins(_ home: String) {
+        guard browser.device.loginsStayFrom != home else { return }
+        Task {
+            // The sheet in which you set up sync goes away first.
+            try? await Task.sleep(for: .seconds(1))
+            guard loginsWait == home, ![browser.device.loginsStayFrom, browser.device.loginsGoTo].contains(home), question == nil, UIApplication.shared.applicationState == .active, let top = Downloads.top else { return }
+            let a = UIAlertController(title: String(localized: "Sync your saved passwords?"),
+                                      message: String(localized: "They would go to \(repo ?? ""), encrypted with its passphrase. Everybody who knows that passphrase and can open the repo could read them."), preferredStyle: .alert)
+            // Asked once. After a no, or a face that isn't yours, the list of passwords has a button for it.
+            a.addAction(UIAlertAction(title: String(localized: "Not Now"), style: .cancel) { [weak self] _ in self?.browser.device.loginsStayFrom = home })
+            a.addAction(UIAlertAction(title: String(localized: "Sync Passwords"), style: .default) { [weak self] _ in
+                self?.browser.device.loginsStayFrom = home
+                Task { await self?.syncLogins() }
+            })
+            question = a
+            top.present(a, animated: true)
+        }
+    }
+
+    func syncLogins() async {
+        guard let home = loginsWait, await browser.logins.isYou(String(localized: "Sync your saved passwords with \(repo ?? "")"), always: true), loginsWait == home else { return }
+        (browser.device.loginsGoTo, browser.device.loginsStayFrom, loginsWait) = (home, nil, nil)
+        await running?.value
+        await run()
+    }
+
     #if DEBUG
     /// Test runs share a readable folder.
     private static let asksUnsealed = ProcessInfo.processInfo.environment["VALERIE_ASK_UNSEALED"] != nil
@@ -165,7 +198,7 @@ import ValerieCore
     private func once(_ engine: SyncEngine, quietly: Bool) async {
         if !quietly || status != .idle { status = .working }
         do {
-            let found = try await engine.read()
+            let found = try await engine.read(passwords: browser.config.logins.syncs)
             // Turned off, or moved to another repo, while this was on its way.
             guard engine === self.engine else { return }
             let known = key != nil
@@ -176,10 +209,15 @@ import ValerieCore
             guard !found.locked else { return status = .locked }
             let sealed = found.keyFile != nil && browser.config.syncEncrypted || Self.asksUnsealed
             needsPassphrase = !sealed
+            let sends = sealed && browser.config.sendTabs
             if sealed { browser.heard(found.devices) }
+            if sends { browser.receive(found.devices) }
             var me = browser.state.deviceTabs(name: deviceName, id: browser.device.id)
             let asks = sealed ? browser.asks.outgoing() : []
             if !asks.isEmpty { me.asks = asks }
+            let sent = sends ? browser.state.mail.outgoing() : []
+            if !sent.isEmpty { me.sent = sent }
+            if sends { me.takes_tabs = true }
             browser.sending(me)
             let published = try await engine.publish(me, after: found, encrypted: browser.config.syncEncrypted)
             guard engine === self.engine else { return }
@@ -187,9 +225,29 @@ import ValerieCore
                 browser.uploaded(me)
                 browser.asks.uploaded(asks)
             }
+            if browser.config.logins.syncs {
+                do {
+                    // Nothing saved here yet: agreed before others' logins come in, so that an upload that fails doesn't ask later.
+                    if found.readPasswords, let home = found.home(in: place), (try? browser.logins.logins.isEmpty) == true { browser.device.loginsGoTo = home }
+                    let done = try await engine.syncPasswords(browser.logins.logins, after: found, repo: place, agreed: browser.device.loginsGoTo, vaults: Set(browser.config.logins.vaults), device: deviceName)
+                    guard engine === self.engine else { return }
+                    loginsWait = done == .asks ? found.home(in: place) : nil
+                    switch done {
+                    case .asks: if let loginsWait { askAboutLogins(loginsWait) }
+                    case .withheld: if !found.readPasswords { soon(after: 0.5) }
+                    case .written, .unchanged:
+                        browser.device.loginsGoTo = found.home(in: place)
+                        browser.logins.synced()
+                    }
+                } catch let e as SyncProblem { throw e } catch is CancellationError { throw CancellationError() } catch {
+                    // The tabs are in sync, and the passwords wait for a phone that's unlocked.
+                    LoginDesk.log("syncing", error)
+                }
+                guard engine === self.engine else { return }
+            }
             lookForAnswers()
-            // Asked, or called off, while this was on its way.
-            if sealed, browser.asks.outgoing() != asks { soon(after: 0.5) }
+            // Asked, called off or sent while this was on its way.
+            if sealed && browser.asks.outgoing() != asks || sends && browser.state.mail.outgoing() != sent { soon(after: 0.5) }
             browser.device.lastSync = BrowserState.now()
             failures = 0
             status = .idle

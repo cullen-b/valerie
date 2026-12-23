@@ -82,6 +82,9 @@ public struct DeviceTabs: Codable, Sendable, Equatable {
     public var answers: [Answer]?
     /// The names of this Mac's shortcuts. Only computers write it.
     public var shortcuts: [String]?
+    /// Tabs this device sends to others, and whether it opens what they send (SentTabs.swift).
+    public var sent: [SentTab]?
+    public var takes_tabs: Bool?
 
     public init(device: String, id: String, updated: Int, spaces: [SyncedSpace], favorites: [SyncNode] = [], favoritesModified: Int = 0, mobile: SyncedSpace? = nil) {
         (self.device, self.id, self.updated, self.spaces) = (device, id, updated, spaces)
@@ -101,5 +104,7 @@ public struct DeviceTabs: Codable, Sendable, Equatable {
         asks = (try? c.decodeIfPresent([Ask].self, forKey: .asks)) ?? nil
         answers = (try? c.decodeIfPresent([Answer].self, forKey: .answers)) ?? nil
         shortcuts = (try? c.decodeIfPresent([String].self, forKey: .shortcuts)) ?? nil
+        sent = (try? c.decodeIfPresent(Each<SentTab>.self, forKey: .sent))?.all
+        takes_tabs = (try? c.decodeIfPresent(Bool.self, forKey: .takes_tabs)) ?? nil
     }
 }

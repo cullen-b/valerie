@@ -518,7 +518,9 @@ private struct PageActions: View {
                 action("Copy Link", "doc.on.doc") { browser.copy(tab.url) }
                 action("Share", "square.and.arrow.up") { after { page.share() } }
                 action("Find", "doc.text.magnifyingglass") { after { page.find() } }
-                action(tab.desktopSite ? "Mobile Site" : "Desktop Site", tab.desktopSite ? "iphone" : "desktopcomputer") { browser.setDesktopSite(!tab.desktopSite, for: id) }
+                if !browser.pageTools.isEmpty {
+                    action("Tools", "wrench.and.screwdriver") { after { browser.sheet = .pageTools } }
+                } else { action(tab.desktopSite ? "Mobile Site" : "Desktop Site", tab.desktopSite ? "iphone" : "desktopcomputer") { browser.setDesktopSite(!tab.desktopSite, for: id) } }
             }
             .padding(8)
         }

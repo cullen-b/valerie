@@ -24,8 +24,23 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     public var aiOff = false
     /// The iOS version that said it has no model for this phone, so that Valerie stops offering it; empty = none did.
     public var noModelIn = ""
+    /// What you chose for a site in Page Tools, by its host without "www.".
+    public var sites: [String: SiteChoice] = [:]
+    /// Filter lists that you added on this phone, and those of the settings that you switched off here.
+    public var adLists: [String] = []
+    public var adListsOff: [String] = []
+    /// Sites whose passwords Valerie never offers to save, as "https://example.com".
+    public var neverSave: [String] = []
+    /// The repo and key that your logins sync with, and one that you said no to: `SyncReading.home`.
+    public var loginsGoTo: String?
+    public var loginsStayFrom: String?
+    /// The device on which you agreed that passwords open without Face ID, as `mobile.passwords.face_id: false` asks. Another one
+    /// that gets this from a backup asks again.
+    public var opensLoginsOn: String?
+    /// How you set the reader; nil: as the settings have it.
+    public var reader: ReaderStyle?
 
-    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater, aiOff, noModelIn }
+    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater, aiOff, noModelIn, sites, adLists, adListsOff, neverSave, loginsGoTo, loginsStayFrom, opensLoginsOn, reader }
     public init() {}
 
     /// The time you open the app on which you're asked once more.

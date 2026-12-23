@@ -21,6 +21,14 @@
 		</dict>
 		<dict>
 			<key>CFBundleURLName</key>
+			<string>Valerie</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>valerie</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
 			<string>Back from a shortcut</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
@@ -67,6 +75,11 @@
 			</array>
 		</dict>
 	</array>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+	</dict>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
@@ -91,6 +104,6 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Valerie opens pages from devices on your network, and connects to your Tailscale computers directly when they’re near.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Websites can use Face ID to sign you in.</string>
+	<string>Valerie shows your private tabs and saved passwords only to you, and websites can use Face ID to sign you in.</string>
 </dict>
 </plist>

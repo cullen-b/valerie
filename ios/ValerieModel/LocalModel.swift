@@ -64,4 +64,34 @@ enum LocalModel {
         let c = try await s.respond(to: page, schema: GenerationSchema(root: root, dependencies: []), options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 60 * names.count)).content
         return keys.map { (try? c.value(String.self, forProperty: $0)) ?? "" }
     }
+
+    /// How many tokens it can hold, with what it's told, what it reads and what it writes.
+    static var room: Int { SystemLanguageModel.default.contextSize }
+
+    static func tokens(in text: String) async throws -> Int { try await model.tokenCount(for: text) }
+
+    /// `before` holds the last questions and answers in turn. `heard` gets all of the answer so far, each time there's more.
+    static func answer(_ prompt: String, instructions: String, before: [String], most: Int, heard: (String) -> Void) async throws -> String {
+        func words(_ s: String) -> [Transcript.Segment] { [.text(.init(content: s))] }
+        let entries = [.instructions(.init(segments: words(instructions), toolDefinitions: []))]
+            + before.enumerated().map { $0 % 2 == 0 ? Transcript.Entry.prompt(.init(segments: words($1))) : .response(.init(assetIDs: [], segments: words($1))) }
+        let s = LanguageModelSession(model: model, transcript: Transcript(entries: entries))
+        var all = ""
+        for try await part in s.streamResponse(to: prompt, options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: most)) {
+            all = part.content
+            heard(all)
+        }
+        try Task.checkCancellation()
+        return all
+    }
+
+    /// Why there's no answer, as `Door` says it: 1 too much to read, 2 it won't, 3 not in this language, 0 anything else.
+    static func code(_ e: any Error) -> Int {
+        switch e {
+        case LanguageModelError.contextSizeExceeded: 1
+        case LanguageModelError.guardrailViolation, LanguageModelError.refusal: 2
+        case LanguageModelError.unsupportedLanguageOrLocale: 3
+        default: 0
+        }
+    }
 }

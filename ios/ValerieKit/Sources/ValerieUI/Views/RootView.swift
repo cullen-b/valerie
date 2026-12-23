@@ -22,11 +22,15 @@ public struct RootView: View {
         .modifier(ClockPlace(mobile: browser.config.mobile, wide: browser.shape == "wide")).statusBarHidden(clockHidden)
         .ignoresSafeArea(.keyboard)
         .background { OtherKeys() }
+        .background { HandsOff(browser: browser).allowsHitTesting(false).accessibilityHidden(true) }
         .background { OwnGestures(browser: browser).allowsHitTesting(false).accessibilityHidden(true) }
         .background { SecondTap(browser: browser).allowsHitTesting(false).accessibilityHidden(true) }
         .tour(browser)
+        .overlay { LoginLayer() }
         .overlay { AgentCard() }
         .overlay { CommandBarLayer() }
+        .overlay { PrivateCover(browser: browser) }
+        .modifier(Translates(browser: browser))
         .overlay { if !browser.device.welcomed { Welcome().transition(.opacity) } }
         .environment(browser)
         .environment(\.look, look)
@@ -47,6 +51,15 @@ public struct RootView: View {
                 case .customize: CustomizeSheet()
                 case .filter: FilterSheet()
                 case .compare: CompareSheet()
+                case .askPage: PageChatSheet()
+                case .pageTools: PageToolsSheet()
+                case .reader: ReaderSheet()
+                case .readingList: ListSheet { ReadingListView() }
+                case .sendTab: SendTabSheet()
+                case .watching: WatchSheet()
+                case .history: ListSheet { HistoryView() }
+                case .passwords: ListSheet { PasswordsView() }
+                case .extensions: ListSheet { ExtensionsView(showsButtons: true) }
                 }
             }
             .environment(browser).environment(\.look, look).tint(look.accentText)
@@ -57,7 +70,11 @@ public struct RootView: View {
             RenameFields(browser: browser, id: id)
         }
         .onChange(of: phase) { _, now in
-            if now == .active { browser.becameActive() } else if now == .background { browser.away = true }
+            if now == .active { browser.becameActive() } else if now == .background {
+                browser.away = true
+                browser.lockPrivate()
+                browser.logins.lock()
+            }
         }
         .onOpenURL { browser.openFromOutside($0) }
         .onAppear {
@@ -65,6 +82,7 @@ public struct RootView: View {
             browser.cameOnScreen()
             // The app can start in front already, and then `phase` never changes to active.
             browser.agents.cameBack()
+            if phase == .active { browser.tellCame() }
         }
     }
 }
@@ -346,8 +364,10 @@ private struct Stage: View {
                     .modifier(Away(hidden: !l.sidebarShows && hidden(l), by: size.height - t.minY + 12))
             }
             SpaceSwipes(browser: browser, page: l.page).frame(width: 1, height: 1).accessibilityHidden(true)
-            FilterPill(bottom: toastClearance(l, size)).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing)
-            ToastView(bottom: toastClearance(l, size) + (browser.activePage?.filter != nil && !hidden(l) ? 56 : 0)).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing).zIndex(3)
+            let overAgent: CGFloat = browser.agents.isOverBar ? 60 : 0
+            AgentCard(bottom: toastClearance(l, size) - 4).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing)
+            FilterPill(bottom: toastClearance(l, size) + overAgent).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing)
+            ToastView(bottom: toastClearance(l, size) + overAgent + (browser.activePage?.filter != nil && !hidden(l) ? 56 : 0)).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing).zIndex(3)
         }
         .frame(width: size.width, height: size.height)
         .ignoresSafeArea()

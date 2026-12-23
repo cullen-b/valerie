@@ -198,6 +198,7 @@ private struct PageSlot: View {
     @Environment(Browser.self) private var browser
 
     var body: some View {
+        let _ = browser.remakes
         let page = browser.page(id)
         ZStack {
             PageHost(web: page.web, covered: layout.covered, noClock: layout.underTopClock || layout.besideClock != nil && layout.inset.top == 0, underClock: layout.underClock, width: width, holds: holds, slides: browser.sidebarSlides)
@@ -266,7 +267,10 @@ struct ProblemView: View {
                     Text("Try Again").font(.body.weight(.semibold)).foregroundStyle(look.onAccent).padding(.horizontal, 22).frame(minHeight: 46).background(look.tint, in: Capsule())
                 }
                 .buttonStyle(.press).padding(.top, 10)
-                if let fix = problem.fix {
+                if problem.fix == .openAnyway {
+                    Button("Open Anyway") { if let page = browser.activePage { browser.openAnyway(problem, in: page) } }
+                        .font(.body.weight(.medium)).foregroundStyle(look.accentText).frame(minHeight: 44).buttonStyle(.press)
+                } else if let fix = problem.fix {
                     HStack(spacing: 12) {
                         Button(fix == .signIn ? "Sign In to Tailscale" : "Set Up Tailscale in Valerie") { browser.vpn.signIn() }
                             .font(.body.weight(.medium)).foregroundStyle(look.accentText).frame(minHeight: 44).buttonStyle(.press)

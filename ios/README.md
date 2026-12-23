@@ -29,7 +29,8 @@ To get a newer version later, do step 3 again. Your tabs and sign-in stay.
 
 ## TestFlight
 
-Nothing has been uploaded yet, and nothing is until someone runs the last line here. In this order:
+Builds go to TestFlight as soon as a change is committed and checked: `ios/scripts/testflight.sh ship --yes-upload <commit>`.
+Steps 1, 4 and 5 are done once and are here for reference.
 
 1. **The app record.** In [App Store Connect](https://appstoreconnect.apple.com/apps): Apps, +, New App, iOS, bundle ID `dev.valerie.browser`,
    any SKU, and a name. Names are unique across the whole App Store, so "Valerie" may be taken; the name under the icon
@@ -87,7 +88,7 @@ starts without sync, and walks through the tour. With `TEST_RUNNER_SNAP=<folder>
 Debug builds read these environment variables: `VALERIE_PROFILE` (its own data), `VALERIE_FRESH` (start empty),
 `VALERIE_WELCOMED` (skip the first screens), `VALERIE_SPACE` (the space to start in; the UI tests use Personal),
 `VALERIE_SETTINGS` (YAML that takes the place of the synced settings), `VALERIE_OPEN` (addresses to open, with spaces between them),
-`VALERIE_UNDO_STAYS` (seconds that a message with a button stays), `VALERIE_SYNC_FOLDER` (sync through a folder instead of
+`VALERIE_UNDO_STAYS` (seconds that a message with a button stays), `VALERIE_ADD_EXTENSION` (a .zip file to add, as if you had picked it), `VALERIE_SYNC_FOLDER` (sync through a folder instead of
 GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for GitHub's API and website).
 
 ## What's where
@@ -96,18 +97,28 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 | --- | --- |
 | `ValerieKit/Sources/ValerieCore` | No UIKit: settings, spaces and tabs, encryption, merging, sync, command bar matching, layout rules |
 | `ValerieKit/Sources/ValerieUI` | The interface and the web views |
-| `Valerie`, `Config` | The app target: launch, background refresh, icon, Info.plist, build settings |
+| `Valerie`, `Config` | The app target: launch, background refresh, actions for Shortcuts, icon, Info.plist, build settings |
+| `ValerieWidgets`, `ValerieShare`, `Shared` | The widgets, the share sheet, and the actions that the widgets and the app both have |
 | `fixtures` | Files that both the phone's tests and `src/ios_compat.rs` read, so neither side can change a format alone |
 | `scripts` | `install-on-phone.sh`, `testflight.sh`, `generate-defaults.py`, `build-blocklist.sh`, `make-shortcut.sh`, `make-icon.sh` |
 | `screenshots` | What the app looks like on each device |
 
 - **Settings** come from the synced `config.yaml` on top of `config/default.yaml`. After changing a default that the
   phone uses, run `scripts/generate-defaults.py` (a test fails until you do). The phone's own settings are under `mobile:`.
-- **Blocking** uses the desktop's default list, [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (ads, trackers
-  and malware), compiled by the desktop's own code. `scripts/build-blocklist.sh` refreshes it.
+- **Blocking** uses the lists of `content_blocking.lists`, the site rules (`rules:`, block and hide) and lists that you add in Settings → Ad
+  Blocking, which stay on this device. `ValerieCore/AdFilters.swift`, `AdRegex.swift` and `AdRules.swift` are `src/filters.rs`,
+  `src/filter_regex.rs` and `webkit_rules` of `src/blocking.rs` again, and `fixtures/filters.json` holds both to the same rules, letter for letter
+  (after a change on the desktop: `cargo test -- --ignored write_ios_filters`, then port what the phone's test names).
+  `Web/Blocker.swift` downloads the lists every `refresh_days` (`mobile.ad_list_downloads`), a few seconds after the start, over https and up to 15 MB
+  each. Pages keep the rules that they have until WebKit has compiled the new ones, and a failed download or compile changes nothing. Compiling the
+  standard lists takes about 420 MB in WebKit's own process, so it waits when memory is short, and stops after three starts that didn't survive it.
+  Until the lists are here, [StevenBlack/hosts](https://github.com/StevenBlack/hosts) blocks: it comes with the app, because its licence allows that.
+  `scripts/build-blocklist.sh` refreshes it. A page that you open yourself is blocked only by a filter for pages (`$document`).
+  Not on the phone: scriptlets, hiding by a page's text, hiding by a list on Google's own sites and `youtube_ads`, which need a script in every page.
 - **The first run** (`Views/Welcome.swift`) offers each way to sync in `SyncRoute.available` (`ValerieCore/FirstRun.swift`), and
   starting without. Another way to sync is a case there with its words and its form in `Views/SyncSetup.swift`; with more than
-  one, Settings asks which too. The steps on GitHub follow the page's address only, never what is on the page.
+  one, Settings asks which too. The steps on GitHub follow the page's address only, never what is on the page. With sync on, it then asks for
+  notifications (`mobile.ask_notifications`, `NotifyAsk`): iOS asks once per install, so the step says why first and leads to nothing else.
 - **The tour** runs once after the first setup (`mobile.tour`), and again only from Settings. Everything it says is in
   `ValerieCore/Tour.swift`, by the shape of the device and whether sync is on. It points at views marked with `.tourSpot(…)`.
 - **Sync** reads the repo that the desktop writes and only ever writes this phone's own `devices/<id>.json.enc`. The key
@@ -199,6 +210,18 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 - **Stop Syncing cuts the link**: the phone forgets what the other devices had, and which computers there were. Connecting again, to the same repo too, joins
   the lists as the first sync did, so nothing that was removed in between goes away on a computer. "Use Another Token"
   only swaps the token, and sync goes on where it was, unless the app closes before there's a new one.
+- **Sent tabs** (`ValerieCore/SentTabs.swift`, `ValerieUI/SendTab.swift`, on the computer `src/sent_tabs.rs`; `sync.send_tabs`) are in the sender's own
+  encrypted file, in `sent`, with the id of the device they're for. Nobody writes another device's file. A device says with `takes_tabs` that it opens
+  what comes, so one with an older version, or with the setting off, can't be picked. The receiver keeps the ids of what came in the same file as its
+  tabs: after a restart both are there, or neither is and the tab comes once more. A tab stays in the sender's file for a week from when it first
+  went up, and nobody compares two devices' clocks. A device that's off for longer than that week doesn't get it. At most 300 wait at a time: the
+  next one is refused with a message, and none is dropped to make room. What came isn't archived until you've been told (on a computer: until its
+  space was on screen with somebody there), also when the app was stopped in between. A copy of these notes, `sent-tabs.json`, is written after the
+  state and only read when the state has none, because an older version drops them when it saves. An entry that can't be read is skipped, and the
+  others still come. Logs and web pages only get to see "Tab from" and the device's name. Devices with the same name are all offered, with when each was
+  last heard from, because a phone that was installed again leaves its old self behind. Only http and https
+  addresses travel, never private tabs, and only sealed files count. `fixtures/sent-tabs.json` holds both sides to the same format.
+- **Handoff** (`HandsOff` in `ValerieUI/SendTab.swift`, `mobile.handoff`) offers the address of the page on screen to your other Apple devices nearby, never a private one.
 - **A sync that fails is tried again** while the app is in front: after 15 seconds, then each time twice as long, up to 5
   minutes. When only you can fix it (a token that's refused or can't save), it waits for you.
 - **Closing and removing** are different things, as on the computer. Closing a pinned, kept or favorite tab (also when a page
@@ -212,6 +235,30 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   the device, not in a backup either. Site icons come from a site's front page and its usual icon files; the full address
   of a tab is never fetched for one. Only text in the shape of a GitHub token is ever sent to
   GitHub, and a token that worked is cleared from the clipboard after Paste.
+- **Passwords** (`ValerieCore/Logins.swift`, `Web/LoginFields.swift`, `Views/LoginBar.swift`, `Views/PasswordsView.swift`; `mobile.passwords`) are the
+  logins of `passwords:` on a computer. They're one Keychain item that opens only while the device is unlocked and is in no backup and not in
+  iCloud. iOS keeps it when the app is deleted, and Stop Syncing leaves it too. With `sync.encrypt` and `sync.passwords`, each device writes
+  `devices/<id>.passwords.enc`, and the newest change wins, also a deletion. Two changes in the same second would leave two computers apart, so the
+  phone picks one and gives it a later time. A change made here is always later than the one it replaces, whatever another device's clock said.
+  A file that doesn't open is skipped, and with a locked Keychain, or when the files weren't read, nothing is written.
+  Somebody who holds your phone could set up sync with a repo of their own. So logins only go to the repo and key they went to before
+  (`SyncReading.home`, kept as `DeviceSettings.loginsGoTo`). With any other, `syncPasswords` sends and takes nothing while logins are saved here,
+  and the tabs sync on. Valerie asks once, in words and then with Face ID; after a no, the list has a "Sync Passwords" button.
+  In the same way `face_id: false` waits for "Stop Asking on This Device" in the list (`opensLoginsOn`), because others can write the settings;
+  a request from the phone can't change `mobile.passwords` at all. Both need a passcode on the device.
+  The list locks when you leave its last screen or the app. A page's cookies and logins are of one profile (`Page.profile`).
+  Renaming a login sends a deletion of the old name; a computer keeps that name's one-time-code key, which exists nowhere else.
+  A page's script lives in a world of its own. It says that you tapped a sign-in field, with a key made for that tap. The logins are shown by
+  the app, never by the page, only for exactly that origin over https (or on this device), in the page itself or a frame of the same origin.
+  After your tap and Face ID, one password goes into that frame, and the script takes it only with that key. Copies stay on this device's
+  clipboard for a minute. In tests, `VALERIE_LOCK=1` stands for a Face ID that says yes, `no` for one that doesn't, and `yes,no` for one after the other.
+- **The app's icon** comes in five colors (`Views/IconView.swift`, `mobile.icon_choice`). `scripts/make-icon.sh` draws them all from `assets/icon.svg`;
+  a new color is one more line there and its name in `IconView.names`.
+- **Importing** (`ValerieCore/Importing.swift`, `Views/ImportView.swift`; `mobile.import_button`) reads the .zip that Safari exports (Settings, Apps,
+  Safari, Export; from iOS 26 on a button opens that), or another browser's bookmarks (.html) and passwords (.csv). Safari names its files in your
+  language, so a file's contents say what it is; payment cards are skipped. Bookmarks go in a folder among the kept tabs of a space you pick, at most
+  5000 at a time, without pages which that space has already. A password that's here already is never replaced. In tests, `VALERIE_IMPORT` is the file
+  that "Choose File…" takes.
 - **VPNs** (`ValerieCore/VPN.swift`, `ValerieUI/VPN.swift`, `vpn/`): Tailscale is a Go library that `scripts/build-vpn.sh` builds. Run that once
   before you open the project in Xcode; the other scripts run it themselves. `scripts/build-vpn.sh --licenses` also rewrites the licenses
   that the app shows, so use it after a change to `vpn/go.mod`. `VPNTests` uses `vpn/testnet`, a tailnet without an account.
@@ -230,11 +277,20 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   would load either at launch. Prices and which facts count are checked in code
   (`ValerieCore/PageWish.swift`, `PageFacts.swift`). In tests, `VALERIE_MODEL=ready` puts a simple stand-in there, and `real` asks the model that
   the simulator borrows from its Mac, if that has one.
+- **Ask About This Page** (`ValerieCore/PageParts.swift`, `ValerieUI/PageChat.swift`, `Views/PageChatSheet.swift`, `mobile.ask_page`): a chat about the open
+  page with that same model, in Page Tools and as the command `ask_page`. The page is cut into parts under their headings. A question gets the
+  parts that share its words. "Summarize" goes through all of them in turn and then answers from its notes. When an answer didn't see the whole page, it says so.
+  The page's text stands between two lines with a random mark, the model has no tools, and links in an answer are plain text. The chat goes with its sheet, so
+  private tabs have it too. Prompts and sizes are the app's: the framework only takes text and streams text back (`answer`, `room`, `tokens` in `Door.swift`),
+  so another model can go behind it without a change to the sheet.
 - **Agents' requests** (`ValerieCore/AgentAsks.swift`, `AgentDesk.swift`, `AgentCloud.swift`, `Views/AgentCard.swift`, on the computer
   `src/phone_asks.rs` and `mac/phone-helper`): when an agent calls `ask_user` and nobody is at the computer (`mcp.ask_on_phone`), the request
   also lies in your private iCloud database (zone `Agents`, types `AgentAsk` and `AgentAnswer`, one field `sealed`), sealed with the sync key. A
   subscription there makes iCloud send the notification. Done on the request's page sends that site's cookies back; a pick sends none. TestFlight
   and release builds use the container's Production schema, so a new type or field has to be deployed there first. `AgentTests` uses a folder instead.
+- **Agents at work** (`mobile.agents_at_work`, `Views/AgentWork.swift`, on the computer `show_work_on_phone` in `src/agents_ui.rs`): while an
+  agent uses a tab, the computer keeps a sealed record `work-<computer>` in the same zone. It has the type `AgentAnswer`, since a new `AgentAsk`
+  makes iCloud notify you. Watching a tab writes `watch-<computer>`; the computer then answers with `picture-<computer>` every few seconds.
 - **Buttons, gestures, widgets and scripts of your own** (`ValerieCore/Custom.swift`, `Views/OwnButtons.swift`, `Web/Custom.swift`)
   are settings (`mobile.buttons` and so on). Anything with code waits for an OK on each phone. The OK is for that exact code,
   is kept in `asks.json` and never syncs. The code runs only in web views, in Valerie's own content world.
@@ -317,6 +373,54 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   the tab count.
 
 `StageLayout` decides all of this from sizes and safe areas, and `LayoutTests` checks it for every shape and setting.
+
+## Outside the app
+
+- **Everything that comes in** is an `OutsideRequest` (`ValerieLinks`, a small module that the extensions share with the app) and goes through
+  `Browser.act(on:)` (`ValerieUI/Outside.swift`). A locked private space stays as it is; what isn't for it goes to another space.
+- **Links**: `valerie://search`, `new-tab` (the start page), `private-tab`, `reading-list`, `show`, and `open?url=` with a percent-encoded http or https
+  address. Any website or app can use them, so everything else does nothing, and none of them saves, closes or changes anything.
+- **Siri and Shortcuts** (`Valerie/Actions.swift`, `Shared/ControlActions.swift`; `mobile.outside`): Open Link, Search, New Tab, New Private Tab, Open Space,
+  Save to Reading List and Get Current Page. The last one needs an unlocked device, and with a private tab on screen it says that no page is open.
+- **Widgets** (`ValerieWidgets`) hold only links, so they need no data from the app: Search and Tabs (medium, and a rectangle on the Lock Screen) and One Button
+  (small, and a circle or a line on the Lock Screen), whose button you choose. Control Center has Search and New Tab from iOS 18 on. The system runs those two actions
+  in the app, which is why `Shared` is in both targets.
+- **The share sheet** (`ValerieShare`) offers Open in Valerie and Read Later. It leaves the page in a keychain group that it has with the app
+  (`dev.valerie.browser.shared`, `SharedLinks`), and Valerie takes it from there. That's not an app group, because each profile of the team allows any keychain group
+  that starts with its ID, so nothing has to be set up at Apple. It can't read the app's own group with the sync key. iOS has no sure way to open
+  an app from there: it asks the app that shares, as Firefox does, and otherwise the page opens the next time you go to Valerie.
+- **Versions**: both extensions get the app's settings through `Config/Extension.xcconfig`, and the build number that `scripts/testflight.sh` gives is for all targets.
+  They use no API that Apple wants a reason for, so they have no privacy manifest. `ValerieLinks` must stay free of `ValerieCore`, whose libsodium would need one.
+
+## Extensions
+
+- **Web extensions** (Settings → Extensions, `mobile.extensions`) run in WebKit's own `WKWebExtension`, so they need iOS 18.4. On older systems nothing of it shows.
+  `ValerieUI/Web/Extensions.swift` has all of it. Call WebKit there by the names that start with two underscores where there are such (`__extension(withResourceBaseURL:)`): their
+  Swift versions need a library that iOS 18 and older don't have, and the app wouldn't open there.
+- **Adding one**: from the marketplace's `index.json` (each file's checksum must be right) or a .zip file. `ZipArchive` and `ExtensionManifest` in `ValerieCore` look at
+  everything before a file is written, the question lists what it can read, and nothing runs before the answer. They're on this device only, in `extensions/` beside `extensions.json`.
+- **One controller for each profile**, made with the first page after an extension is on, so without extensions nothing of it loads. Pages from before that are made
+  again where they were. Private tabs have a controller of their own, only for extensions that you let in there, and it goes with the last private tab.
+- **No service workers**: WebKit runs them only in apps with Apple's `com.apple.developer.web-browser` entitlement, and otherwise an extension waits for its own forever. So
+  `ExtensionManifest.prepare` makes them scripts of a background page, which Safari's extensions have too. `importScripts` doesn't exist there.
+- **A new version gets a new address** (`place`), so nothing that WebKit kept of the old one's pages can run (a Mac did that with workers on macOS 26).
+- **Not there**: messages to other apps, items in menus, keyboard shortcuts, side panels, and what only Chrome has. The question and the detail page name what an extension misses.
+
+## Tools for a page
+
+- **Page Tools** (hold the address, or the Tools button above the search field; `mobile.page_tools` picks and orders them) has the reader, Read Later, Translate, text
+  size, dark page, ad blocking, desktop site, print and Save as PDF. What you pick for a site there is kept on this device
+  (`DeviceSettings.sites`) and wins over the shared settings (`pages.dark_mode`, `content_blocking`, `sites`).
+- **Page scripts** (`Resources/page-tools.js`) come from the computer's `ui/content.js` through `ios/scripts/generate-page-scripts.py`, so cookie
+  banners (`privacy.cookie_banners`), finding the article and telling whether a page is dark work the same on both. A core test fails when the file is out of date.
+- **The reader** shows text and pictures only: `Article.html` has no scripts and forbids them. **The reading list** keeps whole articles in
+  `reading-<id>.json`, for reading without a connection. It stays on the device.
+- **Translate** uses Apple's translation on the device on iOS 18 and later, and the service in `translate.service` otherwise.
+- **Private tabs** ask for Face ID when you come back to the app (`mobile.private_tabs.lock`), and a cover hides them in the app switcher (`cover`).
+- **A page that was blocked** says so and offers Open Anyway. A page that crashes three times within a minute stays closed until you reload it.
+  From the third message in a row, a site's messages can be stopped.
+- **Windows on an iPad** (`Views/PageWindow.swift`, `mobile.page_windows`): Open in New Window, in the address's menu, gives the page a window of its own. It isn't a
+  tab there: its number is below zero, it's never saved or synced, and Move to Your Tabs brings it back. Only one window has the tabs.
 
 ## Touch: who gets the finger
 
@@ -445,9 +549,7 @@ Each feel means one thing everywhere. Code says what happened, `browser.feel(.sn
   Until then the button is hidden and a fine-grained token works.
 - Being the default browser and passkeys: both wait for Apple's `com.apple.developer.web-browser` entitlement. Until `VALERIE_DEFAULT_BROWSER`
   is YES, `passwords.offer_passkeys: auto` hides passkeys from sites (`Web/Passkeys.swift`), so they offer another way to sign in
-- Opening links sent from other apps
-- Valerie's own passwords and one-time codes; AutoFill from iCloud Keychain works through the system
+- One-time codes from Valerie's own logins; AutoFill from iCloud Keychain works through the system
 - A CloudKit backend behind `SyncBackend`
-- Share extension and widgets
-- Changing `config.yaml` from the phone, site rules (`rules:`), refreshing the block list between app updates, reading chats
+- Changing `config.yaml` from the phone, reading chats
 - The App Store (TestFlight is ready to go, see above)

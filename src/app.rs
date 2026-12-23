@@ -130,6 +130,9 @@ pub enum UserEvent {
     PhoneLook,
     /// What you answered on your phone to an agent's request (mcp.ask_on_phone).
     AskAnswered(Box<crate::phone_asks::Answer>),
+    /// Your phone has a tab open that an agent works on here (mobile.agents_at_work), and the picture for it.
+    PhoneWatches(crate::phone_asks::Watch),
+    PhonePicture(Box<crate::phone_asks::Picture>),
     /// A page wants a passkey (or no longer does); `from` is the address of the frame that says so.
     PasskeyAsked { target: Target, from: String, msg: String },
     PasskeySaid(u64, crate::phone_passkeys::Said),
@@ -466,6 +469,8 @@ pub struct App {
     /// The requests that are on your phone too, and the way there (made with the first one).
     phone_asks: HashMap<TabId, String>,
     phone_post: Option<crate::phone_asks::Post>,
+    /// What your phone was told last about agents at work.
+    phone_work: Option<crate::phone_asks::Work>,
     /// Questions about a new program that are on your phone too, by its name.
     program_phone_asks: HashMap<String, String>,
     /// The tab each program at work used last (sidebar.agent_tab_mark).
@@ -612,6 +617,8 @@ pub struct App {
     /// in the sync that's going on, and whether a `PhoneLook` is on its way.
     phone_desk: crate::phone_requests::Desk,
     phone_sent: Vec<crate::phone_requests::Answer>,
+    /// The tabs for other devices in the file that's going up (`sync.send_tabs`).
+    tabs_sent: Vec<crate::sent_tabs::SentTab>,
     phone_looking: bool,
     /// Answers that came while a sync was changing the same files.
     phone_waiting: Vec<UserEvent>,
@@ -1296,8 +1303,17 @@ fn shell_word(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// Hosts where everybody gets a name of their own: alice.github.io is a site by itself (`sharedHosts` in the phone's AgentAsks.swift).
+const SHARED_HOSTS: &[&str] = &[
+    "github.io", "gitlab.io", "pages.dev", "workers.dev", "vercel.app", "netlify.app", "web.app", "firebaseapp.com", "appspot.com", "herokuapp.com",
+    "fly.dev", "onrender.com", "azurewebsites.net", "cloudfront.net", "amazonaws.com", "blogspot.com", "myshopify.com", "ngrok.io", "ngrok-free.app", "ts.net",
+];
+
 /// The part of a host that logins are shared across: accounts.google.com → google.com, www.bbc.co.uk → bbc.co.uk.
 fn cookie_base(host: &str) -> String {
+    if SHARED_HOSTS.iter().any(|s| host.strip_suffix(s).is_some_and(|h| h.ends_with('.'))) {
+        return host.to_string();
+    }
     let parts: Vec<&str> = host.split('.').collect();
     let n = parts.len();
     let two_part_suffix = n >= 3 && parts[n - 1].len() == 2 && ["co", "com", "org", "net", "ac", "gov", "edu", "ne", "or"].contains(&parts[n - 2]);
@@ -1976,6 +1992,7 @@ impl App {
             help_answers: HashMap::new(),
             phone_asks: HashMap::new(),
             phone_post: None,
+            phone_work: None,
             program_phone_asks: HashMap::new(),
             used_by: HashMap::new(),
             tab_profiles: HashMap::new(),
@@ -2062,6 +2079,7 @@ impl App {
             last_sync: 0,
             syncing: false,
             phone_desk: crate::phone_requests::Desk::load(),
+            tabs_sent: Vec::new(),
             phone_sent: Vec::new(),
             phone_looking: false,
             phone_waiting: Vec::new(),
@@ -5349,8 +5367,7 @@ impl App {
                 ..crate::phone_asks::Ask::new(now())
             };
             self.phone_asks.insert(t, ask.id.clone());
-            let p = self.proxy.clone();
-            self.phone_post.get_or_insert_with(|| crate::phone_asks::Post::new(move |a| send(&p, UserEvent::AskAnswered(Box::new(a))))).ask(ask);
+            self.phone_way().ask(ask);
         }
     }
 
@@ -5449,6 +5466,7 @@ impl App {
             answer["url_on_phone"] = json!(there);
         }
         self.answer_help(t, h.reply, Ok(answer));
+        self.show_work_on_phone(true);
     }
 
     /// Hand an answer to the waiting agent, or keep it for when it asks again (its call may have timed out).
@@ -6176,6 +6194,12 @@ impl App {
         e.push(item("Move to Little Window", json!({ "cmd": "move_to_little_window", "tab": tab })));
         e.push(item("Rename…", json!({ "cmd": "prompt", "label": "Rename tab", "value": t.display_title(), "then": { "cmd": "rename_tab", "tab": tab }, "field": "title" })));
         e.push(item("Copy Link", json!({ "cmd": "copy_url", "tab": tab })));
+        if let (true, false, Ok(places)) = (crate::sent_tabs::opens(&t.url), self.is_private(Target::Tab(tab)), self.tab_places()) {
+            match &places[..] {
+                [p] => e.push(item(&format!("Send to {}", p.label), json!({ "cmd": "send_tab", "tab": tab, "to": p.id }))),
+                _ => e.push(item("Send to Another Device…", json!({ "cmd": "send_tab", "tab": tab, "x": x, "y": y }))),
+            }
+        }
         let others: Vec<String> = self.state.spaces.iter().enumerate().filter(|(i, _)| *i != self.state.active_space).map(|(_, s)| s.name.clone()).collect();
         if !others.is_empty() {
             e.push(None);
@@ -8365,7 +8389,11 @@ impl App {
         }
         self.phone_sent = if self.config.sync.encrypt { self.phone_desk.published(now()) } else { Vec::new() };
         let lists_shortcuts = self.config.mobile.vpn.shortcut_list && self.remote.iter().any(|d| d.mobile.is_some());
+        let sends = self.config.sync.send_tabs && self.config.sync.encrypt;
+        self.tabs_sent = if sends { self.state.mail.outgoing(now()) } else { Vec::new() };
         let mut me = sync::DeviceTabs {
+            sent: self.tabs_sent.clone(),
+            takes_tabs: sends,
             asks: Vec::new(),
             shortcuts: Vec::new(),
             mobile: None,
@@ -8447,6 +8475,82 @@ impl App {
             }
             send(&p, UserEvent::SyncDone(sync::run(&dir, &me, &opt).map_err(|e| format!("{e:#}"))))
         });
+    }
+
+    /// After a sync that worked: what this computer sent is in the repo now, and what others sent here opens.
+    fn tabs_came(&mut self) -> Vec<(String, TabId)> {
+        let sent = std::mem::take(&mut self.tabs_sent);
+        self.state.mail.uploaded(&sent, now());
+        if !self.config.sync.send_tabs {
+            return Vec::new();
+        }
+        let came = self.state.receive_tabs(&self.remote, &config::device_id(), &self.config.routes, self.config.tabs.new_tab_position != "bottom");
+        self.background_opened.extend(came.iter().map(|(_, id)| *id));
+        came
+    }
+
+    fn tell_tabs_came(&self, came: &[(String, TabId)]) {
+        let Some(words) = crate::sent_tabs::news(came) else { return };
+        self.toast(&words);
+        if !self.window_focused {
+            self.notify_valerie(&words, &crate::sent_tabs::details(&self.state, came), came.last().map(|(_, id)| json!({ "cmd": "activate_tab", "tab": id })));
+        }
+    }
+
+    /// The devices a tab can go to, or what's missing.
+    fn tab_places(&self) -> Result<Vec<crate::sent_tabs::Place>, &'static str> {
+        let c = &self.config.sync;
+        if !c.send_tabs {
+            return Err("Sending tabs is off (sync.send_tabs)");
+        }
+        if c.repo.is_empty() {
+            return Err("Sending tabs needs sync: run \"Set Up Sync\" from the command bar");
+        }
+        if !self.sync_checked {
+            return Err("Valerie hasn't synced yet: try again in a moment");
+        }
+        if !c.encrypt || !self.sync_passphrase || self.sync_locked {
+            return Err("Sending tabs needs your sync passphrase: run \"Sync Passphrase\" from the command bar");
+        }
+        let places = crate::sent_tabs::places(&self.remote, &config::device_id());
+        if places.is_empty() {
+            return Err("None of your other devices can take tabs yet: Valerie has to be up to date and synced there");
+        }
+        Ok(places)
+    }
+
+    fn send_tab(&mut self, tab: Option<TabId>, to: Option<String>, x: Option<f64>, y: Option<f64>) {
+        let Some((id, t)) = self.target_tab(tab).and_then(|id| Some((id, self.state.tabs.get(&id)?.clone()))) else { return self.toast("Open a page to send it") };
+        if self.is_private(Target::Tab(id)) {
+            return self.toast("Private pages are never sent");
+        }
+        if !crate::sent_tabs::opens(&t.url) {
+            return self.toast("Only web pages can go to another device");
+        }
+        let places = match self.tab_places() {
+            Ok(p) => p,
+            Err(why) => return self.toast(why),
+        };
+        let place = match &to {
+            Some(to) => match places.iter().find(|p| p.id == *to).or_else(|| places.iter().find(|p| p.name.eq_ignore_ascii_case(to.trim()))) {
+                Some(p) => p,
+                None => return self.toast(&format!("None of your devices that take tabs is called “{to}”")),
+            },
+            None if places.len() == 1 => &places[0],
+            None => {
+                let z = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+                let (ax, ay, _, _) = self.content_area(z.width, z.height);
+                let e = places.iter().map(|p| Some((format!("Send to {}", p.label), json!({ "cmd": "send_tab", "tab": id, "to": p.id })))).collect();
+                return self.popup(e, x.unwrap_or(ax + 12.0), y.unwrap_or(ay + 12.0));
+            }
+        };
+        if let Err(why) = self.state.mail.send(&t.url, crate::sent_tabs::title(&t), &place.id, now()) {
+            return self.toast(why);
+        }
+        // On disk before it goes up: a restart must not lose it.
+        self.save();
+        self.start_sync();
+        self.toast(&format!("Sending to {}. It opens there when that device syncs", place.name));
     }
 
     /// Claim, start, stop or take back what phones asked for, as the sync that just worked shows it.
@@ -8905,6 +9009,7 @@ impl App {
         self.update_chromium();
         self.offer_chromium_for_settings();
         self.ask_on_phone();
+        self.show_work_on_phone(false);
         self.check_passkey();
         if crate::programs::drop_old_asks() {
             self.agents_changed();
@@ -8941,6 +9046,10 @@ impl App {
         self.restore_next();
         let mut ui_changed = false;
         let panes = self.panes();
+        // Somebody is at the computer with the window in front, so what came from other devices is seen.
+        if self.window_focused && !self.main_hidden && platform::hands_off_seconds() < 60.0 && self.state.see_arrived(t) {
+            self.dirty = true;
+        }
         let archive_secs = (self.config.tabs.archive_after_hours * 3600.0) as u64;
         if archive_secs > 0 {
             let stale: Vec<TabId> = self
@@ -9033,6 +9142,8 @@ impl App {
                     let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(url));
                     return self.toast("Copied URL");
                 }
+                // It would send the page behind this one.
+                Command::SendTab { tab: None, .. } => return self.toast("Move this page to the main window to do that"),
                 // Going to another tab or space hides it with its tab (peek.stays_with_tab); they put it back.
                 Command::ActivateTab { .. } | Command::GoToTab { .. } | Command::NextTab | Command::PrevTab | Command::LastTab | Command::SwitchSpace { .. } | Command::NextSpace | Command::PrevSpace
                     if self.config.peek.stays_with_tab => {}
@@ -9147,6 +9258,7 @@ impl App {
                 | Command::ForgetCookieChoice
                 | Command::CapturePage
                 | Command::WatchPage { .. }
+                | Command::SendTab { tab: None, .. }
                 | Command::TranslatePage => return self.toast("Move this page to the main window to do that"),
                 _ => {}
             }
@@ -9498,6 +9610,10 @@ impl App {
                     let url = self.clean(&url);
                     self.copy(&url, "Copied URL");
                 }
+            }
+            Command::SendTab { tab, to, x, y } => {
+                self.close_bar();
+                self.send_tab(tab, to, x, y);
             }
             Command::ToggleSidebar => {
                 self.config.layout.sidebar_visible = !self.config.layout.sidebar_visible;
@@ -12056,6 +12172,7 @@ impl App {
                         }
                         self.state.reconcile_spaces(&self.config);
                         self.remote = out.devices;
+                        let came = if self.config.sync.encrypt && out.has_passphrase && !out.locked { self.tabs_came() } else { Vec::new() };
                         // Saving schedules a sync, so a sync that changed nothing must not ask for a save.
                         if serde_json::to_vec(&self.state).ok() != before {
                             self.dirty = true;
@@ -12065,6 +12182,7 @@ impl App {
                         }
                         self.layout();
                         self.render();
+                        self.tell_tabs_came(&came);
                         self.after_sync(out.held_plugins, out.held_programs, out.has_passphrase, out.locked, out.passwords_changed, out.chats_changed);
                         self.look_at_phone_requests();
                     }
@@ -12087,6 +12205,12 @@ impl App {
             }
             UserEvent::PhoneAnswer { ask, answer, again } => self.phone_answer(ask, answer, again),
             UserEvent::AskAnswered(a) => self.ask_answered(*a),
+            UserEvent::PhoneWatches(w) => self.phone_watches(w),
+            UserEvent::PhonePicture(p) => {
+                if self.phone_work.is_some() {
+                    self.phone_way().picture(&p.id, Some(&*p));
+                }
+            }
             UserEvent::PasskeyAsked { target, from, msg } => {
                 if let Ok(m) = serde_json::from_str(&msg) {
                     self.passkey_asked(target, &from, &m);
@@ -13967,7 +14091,7 @@ const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("View", &["toggle_sidebar", "toggle_tab_bar_position", "cycle_sidebar_size", "reload", "hard_reload", "stop", "zoom_in", "zoom_out", "zoom_reset", "reader_view", "toggle_dark_page", "translate_page", "split_view", "unsplit", "focus_next_pane", "focus_pane", "toggle_terminal", "new_terminal", "layout_gallery", "next_layout", "reset_layout", "duplicate_layout", "switch_layout", "dev_tools", "view_source", "hide_element", "show_hidden_elements", "forget_cookie_choice", "open_site_in_chromium", "open_site_in_webkit"]),
     ("History", &["back", "forward", "reopen_closed_tab", "history", "clear_site_data", "clear_cache", "clear_cache_and_cookies", "clear_everything"]),
     ("Bookmarks", &["toggle_favorite", "review_saved_tabs"]),
-    ("Tabs", &["duplicate_tab", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
+    ("Tabs", &["duplicate_tab", "send_tab", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
     ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "delete_space", "rename_space"]),
     ("Window", &["downloads", "show_downloads", "extensions", "task_manager", "show_agents"]),
     ("Help", &["welcome", "make_icon", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
@@ -19110,6 +19234,7 @@ mod tests {
         assert_eq!(super::cookie_base("www.bbc.co.uk"), "bbc.co.uk");
         assert_eq!(super::cookie_base("github.com"), "github.com");
         assert_eq!(super::cookie_base("localhost"), "localhost");
+        assert_eq!(super::cookie_base("alice.github.io"), "alice.github.io");
     }
 }
 

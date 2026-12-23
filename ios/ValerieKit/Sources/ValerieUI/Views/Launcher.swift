@@ -56,6 +56,14 @@ struct Launcher: View {
                         }
                     }
                     .opacity(order == nil ? 1 : 0)
+                    let jobs = browser.agents.shownJobs
+                    if !jobs.isEmpty {
+                        let from = Set(jobs.map(\.from))
+                        Shelf(title: from.count == 1 && from.first?.isEmpty == false ? "Working on \(from.first ?? "")" : "Working on your computers") {
+                            ScrollView(.horizontal) { HStack(spacing: 10) { ForEach(jobs) { WorkCard(job: $0) } }.padding(.horizontal, 20) }.scrollIndicators(.hidden)
+                        }
+                        .opacity(order == nil ? 1 : 0).transition(.scale(scale: 0.94, anchor: .bottom).combined(with: .opacity))
+                    }
                     OwnStart().opacity(order == nil ? 1 : 0)
                     let columns = type.isAccessibilitySize ? 2 : g.size.width > 560 ? 6 : 3
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
@@ -94,7 +102,9 @@ struct Launcher: View {
 
     private func devices() -> [(name: String, tabs: [SyncedTab])] {
         var out: [(name: String, tabs: [SyncedTab])] = []
-        for (device, tab) in browser.fromOtherDevices.prefix(24) {
+        // One that an agent works on has its card below.
+        let worked = Set(browser.agents.shownJobs.map(\.url))
+        for (device, tab) in browser.fromOtherDevices.prefix(24) where !worked.contains(tab.url) {
             if let i = out.firstIndex(where: { $0.name == device }) { out[i].tabs.append(tab) } else { out.append((device, [tab])) }
         }
         return Array(out.prefix(2))

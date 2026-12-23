@@ -790,7 +790,7 @@ pub fn seed(copy: &[Synced]) {
 
 pub fn save(vault: &str, origin: &str, username: &str, password: &str) -> Result<()> {
     store(vault, origin, username, password)?;
-    stamp(vault, origin, username, crate::state::now(), false);
+    stamp_now(vault, origin, username, false);
     Ok(())
 }
 
@@ -826,7 +826,7 @@ pub fn password_quiet(e: &Entry) -> Option<String> {
 pub fn delete(e: &Entry) -> Result<()> {
     keychain::delete(&service(&e.vault), &account(&e.origin, &e.username))?;
     known().remove(&id(&e.vault, &e.origin, &e.username));
-    stamp(&e.vault, &e.origin, &e.username, crate::state::now(), true);
+    stamp_now(&e.vault, &e.origin, &e.username, true);
     forget_code_key(e);
     Ok(())
 }
@@ -914,7 +914,7 @@ pub fn delete_code_key(e: &Entry) -> Result<()> {
     Ok(())
 }
 
-/// A login that's gone takes its key with it.
+/// A login you delete on this computer takes its key with it.
 fn forget_code_key(e: &Entry) {
     if let Err(err) = delete_code_key(e) {
         crate::log::line("passwords", format!("couldn't remove a deleted login's one-time-code key: {err}"));
@@ -973,6 +973,17 @@ fn stamp(vault: &str, origin: &str, username: &str, modified: u64, deleted: bool
     if let Ok(s) = serde_json::to_string(&all) {
         let _ = std::fs::write(p, s);
     }
+}
+
+/// The time of a change made here: later than the last one known, also when that came from a device whose clock runs ahead.
+fn later_than(last: u64, now: u64) -> u64 {
+    // The phone reads these as signed numbers.
+    now.max(last.min(i64::MAX as u64 - 1) + 1)
+}
+
+fn stamp_now(vault: &str, origin: &str, username: &str, deleted: bool) {
+    let last = stamps().get(&id(vault, origin, username)).map_or(0, |s| s.modified);
+    stamp(vault, origin, username, later_than(last, crate::state::now()), deleted);
 }
 
 /// Something that changes whenever a password is added, changed or removed here, without reading any secret
@@ -1045,12 +1056,11 @@ pub fn import(remote: &[Synced], vaults: &[String]) -> usize {
             continue;
         }
         let (ok, changed) = if e.deleted {
+            // Its one-time-code key stays: it isn't synced, so nothing could bring it back, and a phone renames a login by deleting
+            // the old name. Its codes still show, and "Remove One-Time Code" takes it away.
             let gone = !have || keychain::delete(&service(&e.vault), &account(&e.origin, &e.username)).is_ok();
             if gone {
                 known().remove(&k);
-                if have {
-                    forget_code_key(&Entry { vault: e.vault.clone(), origin: e.origin.clone(), username: e.username.clone() });
-                }
             }
             (gone, have)
         } else {
@@ -1076,6 +1086,14 @@ mod tests {
         assert_eq!(n, vec![e("new", 9, false)]);
         let n = newest(vec![vec![e("old", 5, false)], vec![e("", 7, true)]]);
         assert!(n[0].deleted);
+    }
+
+    #[test]
+    fn a_fast_clock_elsewhere_doesnt_undo_what_you_do_here() {
+        assert_eq!(later_than(0, 100), 100);
+        assert_eq!(later_than(100, 100), 101);
+        assert_eq!(later_than(9000, 100), 9001);
+        assert_eq!(later_than(u64::MAX, 100), i64::MAX as u64);
     }
 
     #[test]
@@ -1129,7 +1147,17 @@ mod tests {
         known_codes().clear();
         assert_eq!(code_key(&e).unwrap(), Some(key.clone()));
         assert_eq!(code_key_quiet(&e), Some(key));
+        // Renamed on a phone: the old name's deletion arrives, and the only copy of the key stays.
+        let ahead = crate::state::now() + 9000;
+        let gone = Synced { vault: vault.clone(), origin: e.origin.clone(), username: "me".into(), password: String::new(), modified: ahead, deleted: true };
+        assert_eq!(import(&[gone], &[vault.clone()]), 1);
+        assert!(list(&[vault.clone()]).is_empty());
+        assert_eq!(code_key(&e).unwrap(), Some(crate::otp::Secret::parse("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ").unwrap()));
+        // Saved and deleted here, both later than what came from that fast clock.
+        save(&vault, &e.origin, &e.username, "again").unwrap();
+        assert_eq!(export(&[vault.clone()], &[]).0[0].modified, ahead + 1);
         delete(&e).unwrap();
+        assert_eq!(export(&[vault.clone()], &[]).0[0].modified, ahead + 2);
         assert!(with_code_keys(&[vault]).is_empty());
         assert_eq!(code_key(&e).unwrap(), None);
     }

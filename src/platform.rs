@@ -959,6 +959,23 @@ mod mac {
         }
     }
 
+    /// A PNG as a JPEG, which is a fraction of its size for a page with photos.
+    pub fn jpeg(png: &[u8]) -> Option<Vec<u8>> {
+        use objc2::class;
+        unsafe {
+            let data: *mut AnyObject = msg_send![class!(NSData), dataWithBytes: png.as_ptr() as *const std::ffi::c_void, length: png.len()];
+            let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), imageRepWithData: data];
+            let props: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
+            // NSBitmapImageFileTypeJPEG = 3
+            let jpeg: *mut AnyObject = msg_send![rep, representationUsingType: 3usize, properties: props];
+            if jpeg.is_null() {
+                return None;
+            }
+            let (len, bytes): (usize, *const u8) = (msg_send![jpeg, length], msg_send![jpeg, bytes]);
+            Some(std::slice::from_raw_parts(bytes, len).to_vec())
+        }
+    }
+
     pub fn snapshot(wv: &impl PageView, width: f64, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
         use objc2::class;
         let v = ptr(wv);
@@ -4819,7 +4836,7 @@ pub fn local_timestamp() -> String {
 
 /// Make `alert()`, `confirm()` and `prompt()` in web pages show real dialogs (pass any webview Valerie made).
 #[cfg(target_os = "macos")]
-pub use mac::{forget_page_history, give_keys, hold_keys, leave_freely, may_close, mute, note_popup, page_history, page_sheet, passkey_panel, popup, popup_at, popup_window, restore_page_history, resubmitting, PasskeyPanel};
+pub use mac::{forget_page_history, give_keys, hold_keys, jpeg, leave_freely, may_close, mute, note_popup, page_history, page_sheet, passkey_panel, popup, popup_at, popup_window, restore_page_history, resubmitting, PasskeyPanel};
 #[cfg(not(target_os = "macos"))]
 pub fn page_history(_wv: &wry::WebView) -> Option<Vec<u8>> {
     None
@@ -4850,6 +4867,10 @@ pub fn mute(_wv: &wry::WebView, _on: bool) -> bool {
 pub fn hold_keys() {}
 #[cfg(not(target_os = "macos"))]
 pub fn give_keys(_drop_them: bool) {}
+#[cfg(not(target_os = "macos"))]
+pub fn jpeg(_png: &[u8]) -> Option<Vec<u8>> {
+    None
+}
 
 /// Show the windows of another running copy of Valerie.
 pub fn bring_forward(pid: u32) {

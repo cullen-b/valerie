@@ -4,30 +4,35 @@ import Network
 import ValerieCore
 import WebKit
 
-/// What every page shares: a data store per profile, the blocking rules and the web view settings.
+/// What every page shares: a data store per profile and the web view settings.
 final class Engine {
     let taps = LinkTaps()
-    private(set) var rules: WKContentRuleList?
     private var stores: [String: WKWebsiteDataStore] = [:]
     private var privateStore: WKWebsiteDataStore?
     /// The way to a tailnet, for every store: the ones there are and the ones still to come.
     var proxies: [ProxyConfiguration] = [] {
         didSet { for s in Array(stores.values) + [privateStore].compactMap(\.self) { s.proxyConfigurations = proxies } }
     }
-    /// Told when the rules are ready, so pages that opened before then get them too.
-    var rulesReady: () -> Void = {}
 
     static let userAgentName: String = {
         let v = UIDevice.current.systemVersion.split(separator: ".").prefix(2).joined(separator: ".")
-        return "Version/\(v) Mobile/15E148 Safari/604.1"
+        // As Safari has it: an iPad asks for the sites that a computer gets.
+        return UIDevice.current.userInterfaceIdiom == .pad ? "Version/\(v) Safari/605.1.15" : "Version/\(v) Mobile/15E148 Safari/604.1"
     }()
+
+    /// What a phone says when you ask for the desktop site. The word Mobile alone gets the phone's site from many.
+    static let desktopAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(UIDevice.current.systemVersion.split(separator: ".").prefix(2).joined(separator: ".")) Safari/605.1.15"
+
+    /// The same ID for the same words, always.
+    static func id(_ words: String) -> UUID {
+        let h = Array(SHA256.hash(data: Data(words.utf8)))
+        return UUID(uuid: (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], h[9], h[10], h[11], h[12], h[13], h[14], h[15]))
+    }
 
     /// Each profile keeps its own cookies and logins, under an ID made from its name.
     func store(profile: String) -> WKWebsiteDataStore {
         if let s = stores[profile] { return s }
-        let h = Array(SHA256.hash(data: Data("valerie-profile:\(profile)".utf8)))
-        let id = UUID(uuid: (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], h[9], h[10], h[11], h[12], h[13], h[14], h[15]))
-        let s = WKWebsiteDataStore(forIdentifier: id)
+        let s = WKWebsiteDataStore(forIdentifier: Self.id("valerie-profile:\(profile)"))
         if !proxies.isEmpty { s.proxyConfigurations = proxies }
         stores[profile] = s
         return s
@@ -44,8 +49,10 @@ final class Engine {
 
     func forgetPrivate() { privateStore = nil }
 
-    func configuration(store: WKWebsiteDataStore, passkeys: Bool) -> WKWebViewConfiguration {
+    /// `extensions`: what `ExtensionDesk.controller` gives, only for pages you browse with and never for Valerie's own.
+    func configuration(store: WKWebsiteDataStore, passkeys: Bool, extensions: AnyObject? = nil) -> WKWebViewConfiguration {
         let c = WKWebViewConfiguration()
+        if #available(iOS 18.4, *) { c.webExtensionController = extensions as? WKWebExtensionController }
         c.websiteDataStore = store
         c.applicationNameForUserAgent = Self.userAgentName
         c.allowsInlineMediaPlayback = true
@@ -54,37 +61,22 @@ final class Engine {
         c.ignoresViewportScaleLimits = true
         c.preferences.isElementFullscreenEnabled = true
         c.preferences.isFraudulentWebsiteWarningEnabled = true
-        if !passkeys { c.userContentController.addUserScript(Passkeys.hidden) }
+        c.userContentController = Self.controller(passkeys: passkeys)
         return c
     }
 
-    /// WebKit compiles the bundled list once per version of it and keeps the result.
-    func loadRules() async {
-        guard let url = Bundle.module.url(forResource: "blocklist.json", withExtension: "zlib"), let lists = WKContentRuleListStore.default() else { return }
-        let began = ContinuousClock.now
-        let packed = await Task.detached { try? Data(contentsOf: url) }.value
-        guard let packed else { return }
-        let id = "blocklist-" + SHA256.hash(data: packed).prefix(6).map { String(format: "%02x", $0) }.joined()
-        if let ready = try? await lists.contentRuleList(forIdentifier: id) {
-            rules = ready
-        } else {
-            let json = await Task.detached(priority: .utility) { (try? (packed as NSData).decompressed(using: .zlib)).map { String(decoding: $0 as Data, as: UTF8.self) } }.value
-            do { rules = try await lists.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json ?? "") } catch {
-                Log.line("blocking", "couldn't compile the block list: \(error.localizedDescription)")
-                return
-            }
-            for old in await lists.availableIdentifiers() ?? [] where old != id { try? await lists.removeContentRuleList(forIdentifier: old) }
-            Log.line("blocking", "compiled the block list in \(ContinuousClock.now - began)")
-        }
-        rulesReady()
+    static func controller(passkeys: Bool) -> WKUserContentController {
+        let c = WKUserContentController()
+        if !passkeys { c.addUserScript(Passkeys.hidden) }
+        return c
     }
 
-    func clearWebsiteData() async {
+    func clearWebsiteData(since: Date = .distantPast) async {
         let all = WKWebsiteDataStore.allWebsiteDataTypes()
         for id in await WKWebsiteDataStore.allDataStoreIdentifiers {
-            await WKWebsiteDataStore(forIdentifier: id).removeData(ofTypes: all, modifiedSince: .distantPast)
+            await WKWebsiteDataStore(forIdentifier: id).removeData(ofTypes: all, modifiedSince: since)
         }
-        await WKWebsiteDataStore.default().removeData(ofTypes: all, modifiedSince: .distantPast)
+        await WKWebsiteDataStore.default().removeData(ofTypes: all, modifiedSince: since)
     }
 }
 #endif

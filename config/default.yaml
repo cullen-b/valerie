@@ -1132,6 +1132,7 @@ passwords:
   one_time_codes: false    # one-time codes (the 6 to 8 digits sites ask for after the password): add a site's key to a
                            # saved login ("Add One-Time Code…"), see and copy the code in the command bar, and have it
                            # offered in the site's code box. true turns it on; false turns all of it off. true | false
+                           # (deleting or renaming the login on another device leaves its key here; "Remove One-Time Code" removes it)
   other_spaces: true       # at the bottom of a site's saved logins, an "Other spaces" row that opens the logins saved
                            # for that site in your other spaces' vaults, so you can use one here. true | false
   remember_choice: true    # remember the saved login you pick on a site and fill it in by itself the next time (and
@@ -1389,6 +1390,8 @@ sync:
                            # it, or starts over if it's forgotten everywhere). false = tabs and chats
                            # go up readable and passwords don't sync
   passwords: true          # sync saved passwords too (encrypted; needs `encrypt`). true | false
+  send_tabs: true          # "Send Tab to Another Device", on computers and phones. Tabs that your other devices send here open by
+                           # themselves, behind the page (encrypted; needs `encrypt`). true | false (in this-mac.yaml: only this computer)
   ask_before_plugins: true # plugins and AI programs that arrive from another machine wait until you allow them on
                            # this one ("Allow Plugins from Other Machines"). false = they run straight away
   repo_key: true           # each machine syncs with its own key that can reach only the sync repo (no GitHub
@@ -1600,6 +1603,9 @@ mobile:
                            # choose it once, after the first download) | valerie (Valerie's own folder in Files, without asking)
     menu: true             # "Downloads" and "Download This File" in the menu of the address, and "Download Linked File" in a link's.
                            # true | false (the list is in Settings on the phone either way)
+  agents_at_work: true     # show which tabs agents work on at your computer: on the start page, and above the bar after you've helped one.
+                           # Tap one to watch pictures of it. Your computer sends this, encrypted, through your iCloud, only while an
+                           # agent works; it needs what mcp.ask_on_phone needs. true | false
   from_other_devices: true # show tabs open on your other devices ("From your Mac") in the Mobile space and the command bar. true | false
   search_suggestions: true # suggest searches from your search engine as you type (never in private tabs). true | false
   search:                  # the search field on the phone
@@ -1613,6 +1619,8 @@ mobile:
     keyboard_on_open: false # have the keyboard up as soon as Valerie opens to the Mobile space's start page. true | false (false
                            # leaves room for its tiles; one tap on the field brings the keyboard)
   tour: true               # a short tour of the app after the first setup; Settings on the phone can always show it again. true | false
+  ask_notifications: true  # once sync is set up on the phone, ask to send notifications for when an agent on your computer needs you
+                           # (mcp.ask_on_phone). true | false (false doesn't ask then; Settings on the phone can always turn them on)
   ask_default_browser: true # ask whether Valerie should be the phone's default browser: once while setting up, and again the 8th time
                            # you open it. true | false (false never asks; Settings on the phone can always make it the default)
   customize:               # ask your computer's AI to change Valerie from the phone: type "!" and what you want in the search field ("!make the
@@ -1620,12 +1628,48 @@ mobile:
     enabled: true          # true | false
     hold_menu: true        # "Change This…" in the menus of buttons, the bar and tiles, to ask for a change to that thing. true | false
     in_tour: true          # the tour after the first setup ends by telling you that you can ask for changes like this. true | false
-  on_device_ai:            # two jobs for Apple's own model on the phone: filter the list on a page ("only with a washer", "hide AI news") and
-                           # compare what a few tabs say. It needs iOS 27 and Apple Intelligence. Nothing you read leaves the phone, and the
-                           # model isn't loaded until you use one of them
-    enabled: true          # true | false
+  on_device_ai:            # jobs for Apple's own model on the phone: filter the list on a page ("only with a washer", "hide AI news"),
+                           # compare what a few tabs say, and answer questions about a page (see ask_page). It needs iOS 27 and Apple
+                           # Intelligence. Nothing you read leaves the phone, and the model isn't loaded until you use one of them
+    enabled: true          # true | false (false turns off all of them)
     suggestions: true      # "Filter This Page" and "Compare Tabs" when you tap the address. true | false (false: type "filter" and what you
                            # want, or "compare", in the search field)
+  ask_page: true           # "Ask About This Page" in Page Tools: a chat with Apple's own model on the phone about the page that's open. It needs
+                           # on_device_ai. Nothing of it is kept or sent. true | false
+  text_size: 100           # how big websites are on the phone, in percent, from 50 to 300. Page Tools changes it for one site at a time
+  page_tools: [reader, read_later, translate, ask_page, send_tab, extensions, text_size, dark_page, ad_blocking, desktop_site, print, save_pdf]
+                           # what "Page Tools" offers, in this order (tap the address, then Tools). Leave out what you don't use; [] takes
+                           # Page Tools away. Dark pages everywhere, cookie banners and ad blocking follow pages.dark_mode, pages.dark_fallback,
+                           # privacy.cookie_banners and content_blocking, as on a computer
+  private_tabs:            # private tabs on the phone
+    lock: true             # ask for Face ID, Touch ID or the passcode to see them again after you leave Valerie. true | false
+    cover: true            # hide them in the list of apps you switch between. true | false
+  passwords:               # your saved logins on the phone (passwords.enabled: false turns them off there too). They come from your computers when
+                           # sync.encrypt and sync.passwords are on
+    fill: true             # tap a sign-in field to have a login saved for exactly that site offered above the keyboard. true | false
+    offer_to_save: true    # after you sign in, offer to save or update the login, never in a private tab. true | false
+    face_id: true          # ask for Face ID, Touch ID or the passcode before a password is filled in, and to see the list. true | false
+                           # (false starts on a phone once you agree there: Settings, Passwords, "Stop Asking on This Device")
+  ad_blocking_button: true # "Ad Blocking" in Settings: the lists of content_blocking.lists, when they were last refreshed, and lists of your own
+                           # for this phone. true | false (blocking itself is content_blocking.enabled)
+  ad_list_downloads: any   # how the phone gets new copies of those lists every content_blocking.refresh_days (about 6 MB). one of: any (Wi-Fi or
+                           # mobile data) | wifi | never (only when you tap "Refresh Now"; until then it uses the list that came with the app)
+  picture_menu: true       # hold a picture that is a link to also save, copy or share the picture. true | false (false: only the link; other
+                           # pictures have the system's menu either way)
+  link_preview: true       # hold a link to see its page above the menu; tap that to open it. true | false (false: only the menu)
+  history_button: true     # "History" in Settings and in the menu of the tab count. true | false (visits are kept either way)
+  icon_choice: true        # "App Icon" in Settings: other colors for Valerie's icon on the Home Screen. true | false
+  import_button: true      # "Import from Another Browser" in Settings: bookmarks, reading list, history and passwords from the .zip that Safari
+                           # exports, or from another browser's bookmarks (.html) and passwords (.csv). true | false
+  reading_list: true       # "Read Later" keeps a page's text on the phone, to read without internet. true | false
+  page_windows: true       # on an iPad, "Open in New Window" gives a tab a window of its own. true | false
+  extensions: true         # browser extensions on the phone (iOS 18.4 or later): added on the phone itself, from plugin_marketplace or a .zip
+                           # file, and only there. They're in Settings, and in Page Tools while one is on. true | false
+  handoff: true            # offer the page you're on to your other Apple devices nearby (Handoff), never a private tab. true | false
+  outside:                 # what Siri, the Shortcuts app and the buttons in Control Center may do in Valerie. Widgets and the share sheet are
+                           # added and taken away on the phone itself
+    shortcuts: true        # let them work: open a link, search, open a tab or a space, save to the reading list. true | false
+    current_page: true     # let them read the link and the title of the page you have open (never of a private tab). true | false
   buttons: []              # your own buttons, a list. Each has a name, an icon (an SF Symbol's name like sun.max, or an emoji), `in` (where it
                            # shows, any of: bar (the bar at the bottom; the first two) | menu (the address's menu) | start (the Mobile
                            # space's start page)) and `do` (what it does, or a list of things in order). You can also find each one by
@@ -1633,7 +1677,9 @@ mobile:
                            # reopen_closed_tab | new_private_window | copy_url | toggle_sidebar | toggle_pin | reload | back | forward | find_in_page |
                            # sync | open_config | downloads | next_tab | prev_tab | next_space | prev_space | unsplit | home | save_page |
                            # share | desktop_site | scan | speak | clear_today | scroll_top | scroll_bottom | customize |
-                           # filter_page | compare_tabs; or one of
+                           # filter_page | compare_tabs | page_tools | reader_view | read_later | reading_list | translate_page |
+                           # toggle_dark_page | print | save_pdf | zoom_in | zoom_out | zoom_reset | toggle_ad_blocking | history |
+                           # ask_page | send_tab | passwords | extensions; or one of
                            # { open: address, in: new_tab | this_tab | background } | { space: name } | { copy: text } | { script: JavaScript to run in
                            # the page }. Addresses and texts can hold {url}, {title} and {site} of the page (after a ? in an address
                            # they're written the way addresses need it). E.g.

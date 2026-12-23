@@ -9,6 +9,9 @@ import ValerieCore
     func fits(_ items: [String], topic: String) async throws -> [Int]
     func kind(of titles: [String], among kinds: [String]) async throws -> String
     func facts(_ names: [String], page: String) async throws -> [String]
+    func room() async -> Int
+    func tokens(in text: String) async throws -> Int
+    func answer(_ prompt: String, instructions: String, before: [String], most: Int, stop: Progress, heard: @escaping @Sendable (String) -> Void) async throws -> String
 }
 
 /// Apple's model as the app sees it. `couldRun` is all that the app asks before somebody uses it; everything else loads the framework
@@ -74,6 +77,59 @@ enum DeviceModel {
             return names.map { n in lines.first { $0.hasPrefix(n + ": ") }.map { String($0.dropFirst(n.count + 2)) } ?? "not stated" }
         }
         return try await open().facts(names, page: page)
+    }
+
+    // MARK: answers. Nothing here knows which model it is or how much it can hold.
+
+    /// Why there's no answer (`Door.answer`).
+    enum Trouble: Int, Error { case other, tooLong, refused, language }
+
+    /// Tokens that fit in one question with its answer, and how many each character of this text takes.
+    static func measure(_ sample: String) async -> (room: Int, perCharacter: Double) {
+        guard fake == nil, let door = try? await open() else { return (4096, 0.25) }
+        let room = await door.room(), n = sample.count > 200 ? (try? await door.tokens(in: sample)) ?? 0 : 0
+        return (room > 0 ? room : 4096, n > 0 ? Double(n) / Double(sample.count) : 0.3)
+    }
+
+    /// The answer so far, again and again until it's whole. Whoever stops listening stops the model.
+    static func answer(_ prompt: String, instructions: String, before: [String] = [], most: Int) -> AsyncThrowingStream<String, any Error> {
+        AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { out in
+            let stop = Progress(), fake = fake != nil
+            let work = Task.detached {
+                do {
+                    if fake { try await standIn(prompt, before) { _ = out.yield($0) } } else {
+                        out.yield(try await open().answer(prompt, instructions: instructions, before: before, most: most, stop: stop) { _ = out.yield($0) })
+                    }
+                    out.finish()
+                } catch {
+                    let e = error as NSError
+                    if !stop.isCancelled { Log.line("model", "no answer: \(e.domain) \(e.code) \(e.localizedDescription)") }
+                    out.finish(throwing: e.domain == "ValerieModel" ? Trouble(rawValue: e.code) ?? .other : Trouble.other)
+                }
+            }
+            out.onTermination = { _ in
+                stop.cancel()
+                work.cancel()
+            }
+        }
+    }
+
+    /// For tests: the page's line with most of the question's words, word by word, after the question before. "Everything" gets the whole page.
+    @concurrent private nonisolated static func standIn(_ prompt: String, _ before: [String], heard: (String) -> Void) async throws {
+        let split = prompt.components(separatedBy: " QUESTION: "), lines = split[0].split(separator: "\n").map(String.init)
+        let question = split.last?.components(separatedBy: "\n").first ?? ""
+        let wanted = Set(question.lowercased().split { !$0.isLetter }.filter { $0.count > 3 }.map(String.init))
+        let best = lines.max { a, b in
+            func score(_ l: String) -> Int { wanted.count { l.lowercased().contains($0) } }
+            return score(a) < score(b)
+        }
+        let said = wanted.contains("everything") ? split[0] : (before.isEmpty ? "" : "After “\(before[before.count - 2])”: ") + (best ?? "")
+        var all = ""
+        for w in said.split(separator: " ") {
+            try await Task.sleep(for: .milliseconds(60))
+            all += (all.isEmpty ? "" : " ") + w
+            heard(all)
+        }
     }
 }
 

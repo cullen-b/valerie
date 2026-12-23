@@ -4,14 +4,18 @@ import ValerieCore
 import WebKit
 
 extension Page {
-    /// Puts the scripts that you allowed into this page's list, from its next load on. Windows that a page opened share its list.
+    /// Puts the scripts that you allowed into this page's list, from its next load on.
     func setScripts() {
         guard let browser else { return }
         let own = browser.config.mobile.scripts.filter { browser.asks.allowed.contains($0.asCode.id) }.flatMap(\.sources)
+        let hides = SiteRule.script(browser.config.rules)
         let c = web.configuration.userContentController, all = c.userScripts
-        guard all.filter({ $0.source.hasPrefix(CustomScript.mark) }).map(\.source) != own.map(\.code) else { return }
+        let ours = browser.pageScript
+        guard all.filter({ $0.source.hasPrefix(CustomScript.mark) }).map(\.source) != [ours] + [hides].compactMap(\.self) + own.map(\.code) else { return }
         c.removeAllUserScripts()
         all.filter { !$0.source.hasPrefix(CustomScript.mark) }.forEach(c.addUserScript)
+        c.addUserScript(WKUserScript(source: ours, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+        if let hides { c.addUserScript(WKUserScript(source: hides, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: WKWebView.own)) }
         for s in own { c.addUserScript(WKUserScript(source: s.code, injectionTime: s.atStart ? .atDocumentStart : .atDocumentEnd, forMainFrameOnly: true, in: WKWebView.own)) }
     }
 }

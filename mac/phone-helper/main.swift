@@ -4,15 +4,20 @@
 // first, so what passes here (and lies in iCloud) can’t be read without the sync passphrase.
 //
 // One JSON object a line. In:  {"op":"ask","id":…,"data":base64} {"op":"withdraw","id":…}
+//                              {"op":"put","id":name,"data":base64} {"op":"remove","id":name}   (work-… and picture-…)
 //                         Out: {"event":"sent"|"failed"|"answer","id":…,"data":base64,"error":…}
+//                              {"event":"watch","id":…,"data":base64}   while the phone watches a tab of work-…
+//                              {"event":"unsaved","id":name,"error":…}
 // When the input ends (Valerie quit), everything still asked is taken back.
 import CloudKit
 import Foundation
 
 /// The same names as ios/ValerieKit/Sources/ValerieUI/AgentCloud.swift.
 let zone = CKRecordZone.ID(zoneName: "Agents")
-let askType = "AgentAsk", field = "sealed"
+// Work and pictures are of the answers' type: a new request makes iCloud send a notification, and these mustn't.
+let askType = "AgentAsk", quietType = "AgentAnswer", field = "sealed"
 func askID(_ id: String) -> CKRecord.ID { CKRecord.ID(recordName: "ask-" + id, zoneID: zone) }
+func named(_ name: String) -> CKRecord.ID { CKRecord.ID(recordName: name, zoneID: zone) }
 func answerID(_ id: String) -> CKRecord.ID { CKRecord.ID(recordName: "answer-" + id, zoneID: zone) }
 
 struct Line: Codable { var op: String; var id: String; var data: Data? }
@@ -34,15 +39,63 @@ actor Post {
     private var open: [String: Date] = [:]
     private var hasZone = false
     private var looking = false
+    private var kept: Set<String> = []
+    private var saving: Set<String> = []
+    private var watched = false
 
     init(_ db: CKDatabase) { self.db = db }
 
+    private func makeZone() async throws {
+        guard !hasZone else { return }
+        _ = try await db.modifyRecordZones(saving: [CKRecordZone(zoneID: zone)], deleting: [])
+        hasZone = true
+    }
+
+    /// Overwrites what's there by that name. One that comes while the last is still on its way is left out: another follows soon.
+    func put(_ name: String, _ data: Data) async {
+        guard saving.insert(name).inserted else { return }
+        defer { saving.remove(name) }
+        kept.insert(name)
+        do {
+            try await makeZone()
+            let r = CKRecord(recordType: quietType, recordID: named(name))
+            r[field] = data as NSData
+            let saved = try await db.modifyRecords(saving: [r], deleting: [], savePolicy: .allKeys)
+            for case .failure(let e) in saved.saveResults.values { throw e }
+        } catch { return say(Said(event: "unsaved", id: name, error: words(error))) }
+        // Removed while it was on its way.
+        guard kept.contains(name) else { return await drop([name]) }
+        if name.hasPrefix("work-"), !watched { watched = true; Task { await watch(String(name.dropFirst(5))) } }
+    }
+
+    func remove(_ name: String) async {
+        if kept.remove(name) != nil { await drop([name]) }
+    }
+
+    private func drop(_ names: [String]) async {
+        guard !names.isEmpty else { return }
+        _ = try? await db.modifyRecords(saving: [], deleting: names.map(named), atomically: false)
+    }
+
+    /// While agents work, looks whether the phone has one of their tabs open: often once it does.
+    private func watch(_ id: String) async {
+        var close = false
+        while kept.contains("work-" + id) {
+            try? await Task.sleep(for: .seconds(close ? 2 : 6))
+            guard let found = try? await db.records(for: [named("watch-" + id)]), case .success(let r)? = found[named("watch-" + id)],
+                  let data = r[field] as? Data, r.modificationDate.map({ $0.timeIntervalSinceNow > -40 }) == true else {
+                if close { close = false; await remove("picture-" + id) }
+                continue
+            }
+            close = true
+            say(Said(event: "watch", id: id, data: data))
+        }
+        watched = false
+    }
+
     func ask(_ id: String, _ data: Data) async {
         do {
-            if !hasZone {
-                _ = try await db.modifyRecordZones(saving: [CKRecordZone(zoneID: zone)], deleting: [])
-                hasZone = true
-            }
+            try await makeZone()
             let r = CKRecord(recordType: askType, recordID: askID(id))
             r[field] = data as NSData
             open[id] = Date()
@@ -64,8 +117,10 @@ actor Post {
 
     func leave() async {
         let ids = Array(open.keys)
-        open = [:]
+        let names = Array(kept)
+        (open, kept) = ([:], [])
         await remove(ids)
+        await drop(names)
     }
 
     private func remove(_ ids: [String]) async {
@@ -100,6 +155,9 @@ Task.detached {
             switch l.op {
             case "ask": if let d = l.data { await post.ask(l.id, d) }
             case "withdraw": await post.withdraw(l.id)
+            // Not waited for: a request mustn't stand behind a picture.
+            case "put": if let d = l.data { Task { await post.put(l.id, d) } }
+            case "remove": await post.remove(l.id)
             default: break
             }
         }

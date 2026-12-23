@@ -144,12 +144,31 @@ pub struct MobileConfig {
     pub live_tabs: u32,
     pub downloads: MobileDownloadsConfig,
     pub from_other_devices: bool,
+    pub agents_at_work: bool,
     pub search_suggestions: bool,
     pub search: MobileSearchConfig,
     pub tour: bool,
+    pub ask_notifications: bool,
     pub ask_default_browser: bool,
     pub customize: MobileCustomizeConfig,
     pub on_device_ai: MobileOnDeviceAiConfig,
+    pub ask_page: bool,
+    pub text_size: f64,
+    pub page_tools: Vec<String>,
+    pub private_tabs: MobilePrivateConfig,
+    pub passwords: MobilePasswordsConfig,
+    pub ad_blocking_button: bool,
+    pub ad_list_downloads: String,
+    pub picture_menu: bool,
+    pub link_preview: bool,
+    pub history_button: bool,
+    pub import_button: bool,
+    pub icon_choice: bool,
+    pub reading_list: bool,
+    pub page_windows: bool,
+    pub extensions: bool,
+    pub handoff: bool,
+    pub outside: MobileOutsideConfig,
     pub buttons: Vec<MobileButton>,
     pub gestures: MobileGesturesConfig,
     pub widgets: Vec<MobileWidget>,
@@ -167,6 +186,25 @@ pub struct MobileCustomizeConfig {
 pub struct MobileOnDeviceAiConfig {
     pub enabled: bool,
     pub suggestions: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileOutsideConfig {
+    pub shortcuts: bool,
+    pub current_page: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobilePrivateConfig {
+    pub lock: bool,
+    pub cover: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobilePasswordsConfig {
+    pub fill: bool,
+    pub offer_to_save: bool,
+    pub face_id: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1779,6 +1817,8 @@ pub struct SyncConfig {
     pub github_client_id: String,
     pub encrypt: bool,
     pub passwords: bool,
+    /// Send tabs to other devices, and open the ones they send here.
+    pub send_tabs: bool,
     pub ask_before_plugins: bool,
     pub repo_key: bool,
 }

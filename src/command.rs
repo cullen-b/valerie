@@ -183,6 +183,17 @@ pub enum Command {
         #[serde(default)]
         tab: Option<TabId>,
     },
+    /// Open a tab's page on another device of yours, through sync (sent_tabs.rs). `to`: its id or name.
+    SendTab {
+        #[serde(default)]
+        tab: Option<TabId>,
+        #[serde(default)]
+        to: Option<String>,
+        #[serde(default)]
+        x: Option<f64>,
+        #[serde(default)]
+        y: Option<f64>,
+    },
     ToggleSidebar,
     ToggleTabBarPosition,
     NextSpace,
@@ -1026,6 +1037,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("next_tab", "Next Tab"),
     ("prev_tab", "Previous Tab"),
     ("copy_url", "Copy URL"),
+    ("send_tab", "Send Tab to Another Device"),
     ("reload", "Reload Page"),
     ("hard_reload", "Hard Reload (skip the cache)"),
     ("back", "Back"),
@@ -1171,6 +1183,7 @@ pub const WITH_ARGS: &[(&str, &str)] = &[
     ("move_items", "{ ids: [tab or folder], section?: pinned | kept | today, space?, folder?, index?, favorite? }  (moves them together, in order; folders bring their tabs)"),
     ("toggle_keep", "{ tab? }"),
     ("copy_url", "{ tab? }"),
+    ("send_tab", "{ tab?, to?, x?, y? }  (opens the page on another device that syncs with this one; to: that device's name, the one heard from last if several have it; without it, the only one there is, or a menu asks. Needs sync with a passphrase)"),
     ("set_pinned_url", "{ tab? }  (a pinned/kept/favorite tab's home becomes its current page)"),
     ("reset_pinned_url", "{ tab? }  (go back to the tab's pinned page)"),
     ("rename_tab", "{ tab, title }"),

@@ -27,7 +27,8 @@ DEVICES = {
     "pad": ("iPad Pro 11-inch (M5)", None, None),
 }
 # Two at once on macOS 27.3 left 38% of mbp2's memory free, and each test took about 1.5 times as long.
-LANES = int(os.environ.get("VALERIE_TEST_LANES", "4"))  # simulators at once; each one more also needs ROOM free
+# One since 2026-12-23: mbp2 hung with more, and the owner asked for few.
+LANES = int(os.environ.get("VALERIE_TEST_LANES", "1"))  # simulators at once; each one more also needs ROOM free
 ROOM = 35  # free memory, in percent, that another simulator needs beside a running one
 SHARD = 10  # tests for one device that make it worth another simulator of the same kind
 EXPIRES = 12 * 3600  # seconds after which a request that never started is dropped
@@ -35,6 +36,7 @@ WAIT = 30 * 60  # seconds that a bigger request waits at most while quick ones g
 QUICK = 3  # a request with at most this many tests on one device goes before bigger ones
 HOME = pathlib.Path.home() / "Library/Caches/valerie-ui-tests"
 QUEUE, RUNS = HOME / "queue", HOME / "runs"
+PAUSED = HOME / "paused"  # while this file is there, nothing starts; what was asked keeps its place
 REPO = pathlib.Path(__file__).resolve().parents[2]
 
 
@@ -138,7 +140,7 @@ def remote(name, what, plan):
     while job.exists():  # two batches in one second
         job = job.with_name(job.name + "+")
     (job / "job").mkdir(parents=True)
-    tar = subprocess.Popen(["git", "-C", str(REPO), "archive", what, "ios", "config", "src/config.rs", ":(exclude)ios/screenshots"], stdout=subprocess.PIPE)
+    tar = subprocess.Popen(["git", "-C", str(REPO), "archive", what, "ios", "config", "src/config.rs", "ui/content.js", ":(exclude)ios/screenshots"], stdout=subprocess.PIPE)
     subprocess.run(["tar", "-x", "-C", str(job / "job")], stdin=tar.stdout, check=True)
     if tar.wait():
         raise RuntimeError("git archive failed")
@@ -326,7 +328,7 @@ def run_queue(lane):
     script = pathlib.Path(__file__).resolve()
     began = script.read_bytes()
     try:
-        while waiting := mine():
+        while not PAUSED.exists() and (waiting := mine()):
             if script.read_bytes() != began and compiles(script):
                 break  # the next batch gets a runner with the new script
             batch = waiting if lane else choose(waiting)
@@ -341,7 +343,7 @@ def run_queue(lane):
                 (HOME / f"running{lane}.json").unlink(missing_ok=True)
     finally:
         fcntl.flock(place, fcntl.LOCK_UN)
-    if mine():  # the script changed, or somebody asked while this one was ending
+    if mine() and not PAUSED.exists():  # the script changed, or somebody asked while this one was ending
         start_runner(lane)
     return 0
 
@@ -364,6 +366,8 @@ def start_runner(lane):
 
 def ensure_runner(folder):
     """Starts a runner when none runs. Core tests alone need no simulator, so they have a lane of their own."""
+    if PAUSED.exists():
+        return
     lane = "-core" if core_only(json.loads((folder / "request.json").read_text())) else ""
     with open(HOME / f"lock{lane}", "w") as place:
         try:
@@ -390,6 +394,8 @@ def wait_for(folder):
 
 def status():
     ids = []
+    if PAUSED.exists():
+        print("paused:", PAUSED.read_text().strip())
     for lane in ("", "-core"):
         running = HOME / f"running{lane}.json"
         now = json.loads(running.read_text()) if running.exists() else {"pid": 0}
@@ -623,6 +629,10 @@ def on_device(device, tests, products, unit=None):
     udid, stop, stub, tailnet = simulator(device, unit), threading.Event(), None, None
     hinge = lambda *a: simctl("spawn", udid, HERE / "hinge_helper", *a)
     try:
+        if "FirstRunTests/testAskingForNotifications" in tests:
+            # iOS remembers its answer about notifications even when the app is deleted, and then never asks again.
+            simctl("shutdown", udid)
+            simctl("erase", udid, timeout=300)
         stub = subprocess.Popen([sys.executable, str(HERE / "ios/ValerieUITests/github-stub.py"), str(github), str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         simctl("bootstatus", udid, "-b", timeout=600)
         say(unit, "started")
@@ -732,7 +742,7 @@ def worker():
             simctl("shutdown", udid)
     (BUILT / "src").mkdir(exist_ok=True)
     # By content, so that only changed files get a new time and the build compiles only those.
-    subprocess.run(["/usr/bin/rsync", "-a", "-c", "--delete", "--exclude", ".build", f"{HERE}/ios", f"{HERE}/config", f"{HERE}/src", f"{BUILT}/src/"], check=True)
+    subprocess.run(["/usr/bin/rsync", "-a", "-c", "--delete", "--exclude", ".build", f"{HERE}/ios", f"{HERE}/config", f"{HERE}/src", f"{HERE}/ui", f"{BUILT}/src/"], check=True)
     if (vpn := BUILT / "src/ios/scripts/build-vpn.sh").exists() and sh("sh", vpn, log=OUT / "vpn.log", timeout=1800):
         found["build"] = ["ios/scripts/build-vpn.sh failed: " + (OUT / "vpn.log").read_text(errors="replace").strip()[-400:]]
     devices = [d for d in plan if d != "core"]
@@ -740,7 +750,8 @@ def worker():
         began, log = time.time(), OUT / "build.log"
         shutil.rmtree(BUILT / "dd/Build/Products", ignore_errors=True) if not (BUILT / "dd/ok").exists() else None
         (BUILT / "dd/ok").unlink(missing_ok=True)
-        code = sh("xcodebuild", "build-for-testing", "-project", BUILT / "src/ios/Valerie.xcodeproj", "-scheme", "Valerie", "-destination", "generic/platform=iOS Simulator",
+        # Low priority and few jobs, because other builds share this Mac (owner, 2026-12-23).
+        code = sh("nice", "-n", "10", "xcodebuild", "build-for-testing", "-jobs", "4", "-project", BUILT / "src/ios/Valerie.xcodeproj", "-scheme", "Valerie", "-destination", "generic/platform=iOS Simulator",
                   "-derivedDataPath", BUILT / "dd", "COMPILER_INDEX_STORE_ENABLE=NO", "ARCHS=arm64", "COMPILATION_CACHE_ENABLE_CACHING=YES", log=log, timeout=3600)
         if code:
             found["build"] = sorted({l.strip()[:400] for l in log.read_text(errors="replace").splitlines() if "error:" in l})[:20] or ["see build.log"]

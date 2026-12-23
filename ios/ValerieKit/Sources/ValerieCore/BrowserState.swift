@@ -95,9 +95,13 @@ public struct BrowserState: Codable, Sendable, Equatable {
     public var order: [String] = []
     /// The Mobile space while `mobile.space.enabled` is off, so turning it back on brings its sites back.
     public var hiddenMobile: Space?
+    /// Tabs sent to other devices, and which ones came from them.
+    public var mail = Mail()
+    /// The file it was read from has no `mail` (`recoverMail`). Never saved.
+    var mailMissing = false
 
     enum CodingKeys: CodingKey {
-        case tabs, spaces, activeSpace, nextID, favorites, favoritesModified, favoritesHash, favoritesElsewhere, syncedWith, moved, heard, sentAt, closed, order, hiddenMobile
+        case tabs, spaces, activeSpace, nextID, favorites, favoritesModified, favoritesHash, favoritesElsewhere, syncedWith, moved, heard, sentAt, closed, order, hiddenMobile, mail
     }
 
     public init() {}
@@ -574,15 +578,17 @@ public struct BrowserState: Codable, Sendable, Equatable {
         return id
     }
 
-    /// Today tabs not used for this long close, except the one on screen and the one beside it. Returns what went away.
+    /// Today tabs not used for this long close, except the one on screen, the one beside it, and those that came from another
+    /// device without you being told yet. Returns what went away.
     public mutating func archiveOldTabs(config: AppConfig, now: Int = now()) -> [TabID] {
         var gone: [TabID] = []
+        let unseen = Set(mail.unseen.map(\.tab))
         for (i, s) in spaces.enumerated() where s.kind != .private {
             let hours = s.kind == .mobile ? config.mobile.spaceArchiveAfterHours : config.forSpace(s.name).archiveAfterHours
             guard hours > 0 else { continue }
             let shown = i == activeSpace ? s.active.map { a in s.splits.first { $0.contains(a) } ?? [a] } ?? [] : []
             gone += s.today.filter { id in
-                !shown.contains(id) && now - (tabs[id]?.lastActive ?? now) >= Int(hours * 3600)
+                !shown.contains(id) && !unseen.contains(id) && now - (tabs[id]?.lastActive ?? now) >= Int(hours * 3600)
             }
         }
         gone.forEach { close($0) }

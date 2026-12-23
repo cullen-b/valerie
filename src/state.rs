@@ -344,6 +344,9 @@ pub struct State {
     /// Browser extensions the user allowed (folder name → fingerprint of the manifest they allowed).
     #[serde(default)]
     pub extension_grants: BTreeMap<String, String>,
+    /// Tabs sent to other devices, and which of theirs came (sync.send_tabs).
+    #[serde(default = "crate::sent_tabs::Mail::missing", deserialize_with = "crate::sent_tabs::or_nothing")]
+    pub mail: crate::sent_tabs::Mail,
 }
 
 
@@ -516,6 +519,14 @@ fn backup_path(state: &Path) -> std::path::PathBuf {
 
 impl State {
     pub fn load(path: &Path) -> State {
+        let mut found = Self::load_file(path);
+        if found.mail.missing {
+            found.mail = crate::sent_tabs::Mail::read_copy(path);
+        }
+        found
+    }
+
+    fn load_file(path: &Path) -> State {
         let read = |p: &Path| -> Result<State> { Ok(serde_json::from_slice(&std::fs::read(p)?)?) };
         read(path).unwrap_or_else(|e| {
             if !path.exists() {
@@ -544,7 +555,7 @@ impl State {
             crate::log::line("state", "couldn't keep a copy of the last state");
         }
         std::fs::rename(tmp, path)?;
-        Ok(())
+        self.mail.save_copy(path)
     }
 
     /// With the favorites row off (sidebar.favorites), favorites become pinned tabs in the space you're in, at the
@@ -1511,7 +1522,7 @@ mod tests {
     }
 
     fn device(spaces: Vec<crate::sync::SyncedSpace>) -> DeviceTabs {
-        DeviceTabs { device: "other".into(), id: "other".into(), updated: 1, spaces, favorites: vec![], favorites_modified: 0, asks: vec![], answers: vec![], shortcuts: vec![], mobile: None }
+        DeviceTabs { device: "other".into(), id: "other".into(), updated: 1, spaces, favorites: vec![], favorites_modified: 0, asks: vec![], answers: vec![], shortcuts: vec![], ..Default::default() }
     }
 
     fn synced(name: &str, urls: &[&str], modified: u64) -> crate::sync::SyncedSpace {

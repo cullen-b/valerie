@@ -7,7 +7,7 @@ import WebKit
 /// The app's model: the tabs and spaces, the pages that are loaded, and what's open on top of them.
 @Observable public final class Browser {
     enum Sheet: Identifiable, Equatable {
-        case settings, sync, scanner, voice, downloads, defaultBrowser, customize, filter, compare
+        case settings, sync, scanner, voice, downloads, defaultBrowser, customize, filter, compare, askPage, pageTools, reader, readingList, history, passwords, extensions, sendTab, watching
         var id: Self { self }
     }
 
@@ -24,18 +24,32 @@ import WebKit
     private(set) var history = History()
     /// Other devices' tabs as last read, so they're there before the first sync of the day.
     private(set) var devices: [DeviceTabs] = []
-    var device = DeviceSettings() { didSet { if device != oldValue { store.save(device, "device.json") } } }
+    var device = DeviceSettings() { didSet { if device != oldValue { store.save(device, "device.json"); updateBlocking(); if device.welcomed, !oldValue.welcomed { tellCameSoon() } } } }
     /// What you asked your computer's AI to change, and the code that you let run here.
     var asks = Asks() { didSet { if asks != oldValue { store.save(asks, "asks.json") } } }
     /// What you held for "Change This…", in words.
     var askAbout = ""
     /// What the filter's sheet starts with.
     @ObservationIgnored var filterText = ""
+    /// The tab you're sending to another device.
+    var sendingTab: TabID?
+    @ObservationIgnored var isSending = false
+    /// What the copy of `state.mail` on disk says.
+    @ObservationIgnored private var mailCopied: Mail?
     /// The last tabs you compared, until you start over or the app closes.
     var comparison: Comparison?
+    /// The article in the reader.
+    var reading: Article?
+    var readingList = ReadingList() { didSet { if readingList != oldValue { store.save(readingList, "reading.json") } } }
+    var translating: TranslationJob?
+    /// You left Valerie with private tabs open; they show again once you've proved it's you.
+    var privateLocked = false { didSet { if oldValue, !privateLocked { tellCameSoon() } } }
+    @ObservationIgnored var unlocking = false
+    /// Sites that you opened although a filter list blocks them, until Valerie closes.
+    @ObservationIgnored var passed: Set<String> = []
 
-    var sheet: Sheet? { didSet { if sheet != nil { endWait() } } }
-    var commandBar: CommandBarMode? { didSet { if commandBar != nil { endWait() } } }
+    var sheet: Sheet? { didSet { if sheet != nil { endWait() } else { logins?.lock(); tellCameSoon() } } }
+    var commandBar: CommandBarMode? { didSet { if commandBar != nil { endWait() } else if oldValue != nil { tellCameSoon() } } }
     /// The control you just tapped, for a quick second tap.
     @ObservationIgnored var tapped: FirstTap?
     /// The tab you just tapped, while a second tap can still come; its row stays lit.
@@ -78,10 +92,10 @@ import WebKit
     @ObservationIgnored weak var dragSession: (any UIDragSession)?
     /// Who the system tells that it's over, kept until then: a tile or a list can go away in mid-drag.
     @ObservationIgnored var dragSource: AnyObject?
-    var preview: URL?
+    var preview: URL? { didSet { if preview == nil { tellCameSoon() } } }
     var renaming: TabID?
     /// The step of the tour on screen; nil when it isn't running.
-    var tour: TourStep.ID?
+    var tour: TourStep.ID? { didSet { if tour == nil { tellCameSoon() } } }
     /// The app isn't on screen: the next time it is counts as opening it.
     @ObservationIgnored var away = true
     private(set) var toast: Toast?
@@ -111,6 +125,7 @@ import WebKit
 
     @ObservationIgnored let store: Store
     @ObservationIgnored let engine = Engine()
+    @ObservationIgnored private(set) var blocker: Blocker!
     @ObservationIgnored let vpn = VPN()
     @ObservationIgnored let downloads: Downloads
     /// Goes up with each link that opens behind the page, so that the tab count can show it.
@@ -120,7 +135,19 @@ import WebKit
     @ObservationIgnored private(set) var sync: SyncController!
     /// Agents on your computer that wait for you.
     @ObservationIgnored private(set) var agents: AgentDesk!
+    /// Saved passwords.
+    @ObservationIgnored private(set) var logins: LoginDesk!
+    @ObservationIgnored private(set) var extensions: ExtensionDesk!
     @ObservationIgnored private var pages: [TabID: Page] = [:]
+    /// Goes up when pages are made again, so that the ones on screen come back.
+    private(set) var remakes = 0
+    /// Where those pages were.
+    @ObservationIgnored private var kept: [TabID: Data] = [:]
+    /// Pages in windows of their own, by numbers below zero.
+    @ObservationIgnored var loose: [TabID: Page] = [:]
+    /// The window with your tabs.
+    var mainWindow: UUID?
+    @ObservationIgnored weak var mainScene: UIWindowScene?
     /// Loaded tabs, the one used last at the end.
     @ObservationIgnored private var recent: [TabID] = []
     @ObservationIgnored private var saving: Task<Void, Never>?
@@ -134,13 +161,16 @@ import WebKit
         icons = IconStore(folder: folder.appending(path: "icons"))
         pictures = PictureStore(folder: folder.appending(path: "tabs"))
         downloads.browser = self
+        extensions = ExtensionDesk(self)
         readSaved()
+        logins = LoginDesk(self)
         vpn.begin(self)
         sync = SyncController(browser: self, folder: syncFolder, githubClientID: githubClientID)
         agents = AgentDesk(self)
         if let id = activeTab { pictures.loadNow(id) }
-        engine.rulesReady = { [weak self] in self?.pages.values.forEach { $0.setRules() } }
-        Task { await engine.loadRules() }
+        blocker = Blocker(store: store, settings: AdSettings(config, device))
+        blocker.changed = { [weak self] in self?.eachPage { $0.setRules(for: $0.web.url?.host()) } }
+        blocker.begin()
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.trimPages(to: 1) }
         }
@@ -148,6 +178,7 @@ import WebKit
             MainActor.assumeIsolated {
                 guard let self, self.store.waitsForUnlock else { return }
                 self.readSaved()
+                self.extensions.refresh()
                 self.sync.connectIfPossible()
             }
         }
@@ -156,11 +187,14 @@ import WebKit
     private func readSaved() {
         config = AppConfig(yaml: store.text("config.yaml") ?? "")
         downloads.load()
+        extensions.load()
         var s = store.load(BrowserState.self, "state.json") ?? BrowserState()
+        s.recoverMail(from: store.load(Mail.self, "sent-tabs.json"))
         history = store.load(History.self, "history.json") ?? History()
         devices = store.load([DeviceTabs].self, "devices.json") ?? []
         device = store.load(DeviceSettings.self, "device.json") ?? DeviceSettings()
         asks = store.load(Asks.self, "asks.json") ?? Asks()
+        readingList = store.load(ReadingList.self, "reading.json") ?? ReadingList()
         s.reconcile(with: config)
         _ = s.archiveOldTabs(config: config)
         s.trackChanges()
@@ -252,6 +286,7 @@ import WebKit
         state = s
         save()
         sync.changed()
+        extensions.tabsChanged()
     }
 
     private func save() {
@@ -265,6 +300,10 @@ import WebKit
     private func saveNow() {
         saving?.cancel()
         store.save(state.withoutPrivateTabs, "state.json")
+        if state.mail != mailCopied, !store.waitsForUnlock {
+            store.save(state.mail, "sent-tabs.json")
+            mailCopied = state.mail
+        }
         store.save(history, "history.json")
     }
 
@@ -274,7 +313,12 @@ import WebKit
             let next = AppConfig(yaml: yaml)
             if next != config {
                 config = next
+                // Turned off again later, it takes your yes again.
+                if next.logins.needsFaceID { device.opensLoginsOn = nil }
                 applyScripts()
+                extensions.refresh()
+                updateBlocking()
+                eachPage { $0.setLook(for: $0.web.url?.host(), live: true) }
                 withAnimation(Motion.move) { edit { $0.reconcile(with: next) } }
             }
         }
@@ -499,6 +543,9 @@ import WebKit
         feel(.snap)
     }
 
+    /// Out of a locked private space, which stays as it is.
+    func leavePrivate() { go(toSpace: state.spaces.firstIndex { $0.kind != .private } ?? 0) }
+
     func endPrivate() {
         feel(.heavy)
         dropPrivate()
@@ -513,7 +560,9 @@ import WebKit
             s.activeSpace = min(s.activeSpace, s.spaces.count - 1)
         }
         gone.forEach(forget)
+        privateLocked = false
         engine.forgetPrivate()
+        extensions.forgetPrivate()
         downloads.forgetPrivate()
     }
 
@@ -754,13 +803,51 @@ import WebKit
         case .customize: customize()
         case .filterPage: filterPage()
         case .compareTabs: compareTabs()
+        case .pageTools: if activePage != nil, !pageTools.isEmpty { sheet = .pageTools }
+        case .reader: openReader()
+        case .readLater: readLater()
+        case .readingList: sheet = .readingList
+        case .translate: translatePage()
+        case .darkPage: if let site = activePage?.site { setDark(!wantsDark(site)) }
+        case .printPage: printPage()
+        case .savePDF: savePDF()
+        case .biggerText: resizeText(1)
+        case .smallerText: resizeText(-1)
+        case .normalText: resizeText(0)
+        case .adBlocking: if let host = activePage?.web.url?.host() { setBlocking(!blocksAds(on: host)) }
+        case .history: sheet = .history
+        case .askPage: askPage()
+        case .sendTab: sendTab()
+        case .passwords: if config.logins.enabled { sheet = .passwords }
+        case .extensions:
+            if extensions.works { sheet = .extensions } else { say(ExtensionDesk.hasEngine ? "Extensions are off in your settings" : "Extensions need iOS 18.4 or later") }
         }
     }
 
     // MARK: pages
 
+    func eachPage(_ change: (Page) -> Void) { (Array(pages.values) + loose.values).forEach(change) }
+
+    /// What Page Tools offers for this page, in your order.
+    var pageTools: [MobileConfig.PageTool] {
+        let hidden = space.kind == .private, file = activePage?.isFile == true
+        return config.mobile.pageTools.filter { t in
+            switch t {
+            case .reader, .translate, .darkPage: !file
+            case .readLater: config.mobile.readingList && !hidden
+            case .askPage: canAskPage && !file
+            case .sendTab: canSendTab && !hidden
+            case .extensions: extensions.anyOn
+            default: true
+            }
+        }
+    }
+
     /// After the settings or your OK to them changed.
-    func applyScripts() { pages.values.forEach { $0.setScripts() } }
+    func applyScripts() { eachPage { $0.setScripts() } }
+
+    /// After a change to the settings or to this phone's own lists. Nil until the app has started.
+    private func updateBlocking() { blocker?.update(AdSettings(config, device)) }
 
     /// The loaded page for a tab, made (and filled from its saved state) if it isn't there.
     func page(_ id: TabID) -> Page {
@@ -773,19 +860,37 @@ import WebKit
         }
         let began = ContinuousClock.now
         let space = state.place(of: id).map { state.spaces[$0.space] } ?? self.space
-        let data = space.kind == .private ? engine.privateDataStore() : engine.store(profile: profile(of: space))
-        let p = Page(id: id, web: PageWebView(frame: .zero, configuration: engine.configuration(store: data, passkeys: offersPasskeys)), browser: self)
+        let hidden = space.kind == .private, profile = self.profile(of: space), data = hidden ? engine.privateDataStore() : engine.store(profile: profile)
+        let p = Page(id: id, web: PageWebView(frame: .zero, configuration: engine.configuration(store: data, passkeys: offersPasskeys, extensions: extensions.controller(profile: hidden ? nil : profile))), profile: profile, browser: self)
         add(p)
-        let file = store
-        p.start(state.tabs[id]?.url ?? "about:blank") { file.data("tabs/\(id).state") }
+        let file = store, was = kept.removeValue(forKey: id)
+        p.start(state.tabs[id]?.url ?? "about:blank") { was ?? file.data("tabs/\(id).state") }
         Log.line("speed", "made a page in \((ContinuousClock.now - began).milliseconds) ms")
         return p
     }
 
-    /// The Mobile space uses the first space's logins, so you don't sign in to the same sites twice.
-    func profile(of s: Space) -> String {
-        let c = config.spaces.first { $0.name == s.name && s.kind == .shared } ?? config.spaces.first
-        return c?.profile ?? c?.name ?? "Personal"
+    func profile(of s: Space) -> String { config.profile(of: s) }
+
+    /// A tab's page, or a window's, if it's loaded.
+    func loaded(_ id: TabID) -> Page? { id < 0 ? loose[id] : pages[id] }
+
+    /// Makes these pages again, each where it was: a web view can't take on extensions later. One that plays or downloads is left alone.
+    func remake(_ which: @escaping (Page) -> Bool) {
+        let some = pages.values.filter { which($0) && !downloads.uses($0.web) }
+        guard !some.isEmpty else { return }
+        Task {
+            for p in some {
+                // Half loaded, it would come back as an empty page.
+                for _ in 0..<75 where p.loading { try? await Task.sleep(for: .milliseconds(200)) }
+                if await p.web.requestMediaPlaybackState() == .playing { continue }
+                guard pages[p.id] === p else { continue }
+                if p.problem == nil, p.web.url != nil { kept[p.id] = p.web.interactionState as? Data }
+                p.save()
+                pages[p.id] = nil
+                recent.removeAll { $0 == p.id }
+            }
+            remakes += 1
+        }
     }
 
     private func add(_ p: Page) {
@@ -850,13 +955,16 @@ import WebKit
         recent.removeAll { $0 == id }
         store.write(nil, "tabs/\(id).state")
         pictures.drop(id)
+        kept[id] = nil
     }
 
     func openWindow(from opener: TabID, configuration: WKWebViewConfiguration, url: String) -> WKWebView {
         leave()
+        // It arrives with its opener's own controller, and what's blocked or scripted on one page mustn't change the other.
+        configuration.userContentController = Engine.controller(passkeys: offersPasskeys)
         var new = 0
         edit { s in new = s.open(url, in: s.place(of: opener)?.space ?? s.activeSpace, after: opener) }
-        let p = Page(id: new, web: PageWebView(frame: .zero, configuration: configuration), browser: self)
+        let p = Page(id: new, web: PageWebView(frame: .zero, configuration: configuration), profile: loaded(opener)?.profile ?? profile(of: space), browser: self)
         p.opener = opener
         add(p)
         return p.web
@@ -864,8 +972,7 @@ import WebKit
 
     /// A download goes on after its tab closes, and a tab that was only opened to download closes itself.
     func began(_ d: WKDownload, on p: Page) {
-        let from = state.place(of: p.id).map { state.spaces[$0.space] } ?? space
-        downloads.begin(d, web: p.web, profile: from.kind == .private ? nil : profile(of: from))
+        downloads.begin(d, web: p.web, profile: p.web.configuration.websiteDataStore.isPersistent ? p.profile : nil)
         let shown = p.web.backForwardList.currentItem?.url.absoluteString ?? "about:blank"
         if shown == "about:blank", !p.canGoBack, state.tabs[p.id] != nil { close(p.id, quietly: true) }
     }
@@ -877,6 +984,7 @@ import WebKit
     public func finishDownloads() async { await downloads.finish() }
 
     func pageChanged(_ id: TabID, url: String, title: String) {
+        if id < 0 { return history.visit(url, title: title) }
         guard pages[id] != nil, wait?.id != id || wait?.fresh != true, let t = state.tabs[id], t.url != url || (!title.isEmpty && t.title != title) else { return }
         edit { s in
             if s.tabs[id]?.url != url, title.isEmpty { s.tabs[id]?.title = "" }
@@ -898,6 +1006,7 @@ import WebKit
 
     func setDesktopSite(_ on: Bool, for id: TabID) {
         edit { $0.tabs[id]?.desktopSite = on }
+        pages[id]?.setAgent()
         pages[id]?.reload()
     }
 
@@ -918,6 +1027,8 @@ import WebKit
         cameOnScreen()
         vpn.cameBack()
         endLostDrag()
+        // Before anything old is archived.
+        tellCame()
         var gone: [TabID] = []
         edit { s in
             if let id = s.spaces[s.activeSpace].active { s.tabs[id]?.lastActive = BrowserState.now() }
@@ -927,6 +1038,8 @@ import WebKit
         store.dropPages(keeping: Set(state.tabs.keys))
         sync.soon(after: 0.3)
         agents.cameBack()
+        takeShared()
+        blocker.check()
     }
 
     /// Everything on disk before the system may stop the app.
@@ -954,8 +1067,32 @@ import WebKit
         saveEverything()
     }
 
+    /// Pages you visited in another browser. Returns how many are new here.
+    func addHistory(_ more: [HistoryEntry]) -> Int {
+        let known = Set(history.entries.map(\.url))
+        history.add(more)
+        save()
+        return history.entries.count { !known.contains($0.url) }
+    }
+
+    func forgetVisit(_ url: String) {
+        history.remove(url)
+        save()
+    }
+
+    /// What you visited since then, and what websites kept in that time.
+    func clear(since: Date) async {
+        history.clear(since: Int(since.timeIntervalSince1970))
+        saveNow()
+        await engine.clearWebsiteData(since: since)
+        feel(.done)
+        say("History and website data cleared")
+    }
+
     func clearEverything() async {
+        dropPrivate()
         pages.removeAll()
+        kept.removeAll()
         recent.removeAll()
         edit { s in
             s.closed = []
@@ -992,11 +1129,14 @@ import WebKit
         toastEnds?.cancel()
         toastEnds = Task {
             try? await Task.sleep(for: .seconds(action == nil ? 2.2 : undoStays))
-            if !Task.isCancelled { toast = nil }
+            if !Task.isCancelled { dismissToast() }
         }
     }
 
-    func dismissToast() { toast = nil }
+    func dismissToast() {
+        toast = nil
+        tellCameSoon()
+    }
 }
 
 enum CommandBarMode: Equatable { case thisTab, newTab }

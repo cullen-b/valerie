@@ -17,7 +17,13 @@ pub const PHONE_COMMANDS: &[&str] = &[
     "open_command_bar", "new_tab", "close_tab", "reopen_closed_tab", "new_private_window", "copy_url", "toggle_sidebar", "toggle_pin", "reload", "back",
     "forward", "find_in_page", "sync", "open_config", "downloads", "next_tab", "prev_tab", "next_space", "prev_space", "unsplit", "home", "save_page", "share",
     "desktop_site", "scan", "speak", "clear_today", "scroll_top", "scroll_bottom", "customize", "filter_page", "compare_tabs",
+    "page_tools", "reader_view", "read_later", "reading_list", "translate_page", "toggle_dark_page", "print", "save_pdf", "zoom_in",
+    "zoom_out", "zoom_reset", "toggle_ad_blocking", "history", "ask_page", "send_tab", "passwords", "extensions",
 ];
+
+/// What `mobile.page_tools` can list, as the phone's `PageTool` has it.
+pub const PAGE_TOOLS: &[&str] =
+    &["reader", "read_later", "translate", "ask_page", "send_tab", "extensions", "text_size", "dark_page", "ad_blocking", "desktop_site", "print", "save_pdf"];
 
 const WEEK: u64 = 7 * 24 * 3600;
 /// After a request, look for the next one this often and for this long: people try things step by step.
@@ -299,6 +305,8 @@ fn allowed(path: &[String]) -> bool {
     match p.as_slice() {
         // Where its traffic goes is for the person at the computer.
         ["mobile", "vpn", ..] => false,
+        // Neither may an AI, or what it read, take Face ID away from the passwords.
+        ["mobile", "passwords", ..] => false,
         ["mobile", _, ..] | ["themes", _, ..] => true,
         ["liquid_glass"] | ["search_engine"] | ["routes"] | ["tabs", "archive_after_hours"] => true,
         ["spaces", _, "theme" | "icon"] | ["spaces", _, "settings", "liquid_glass" | "search_engine"] => true,
@@ -585,6 +593,15 @@ pub fn problems(m: &config::MobileConfig) -> Vec<String> {
             out.push(format!("mobile: buttons: {:?} is in {i:?}; use bar, menu or start", b.name));
         }
     }
+    if !(50.0..=300.0).contains(&m.text_size) {
+        out.push(format!("mobile: text_size is {}; use percent from 50 to 300", m.text_size));
+    }
+    for t in m.page_tools.iter().filter(|t| !PAGE_TOOLS.contains(&t.as_str())) {
+        out.push(format!("mobile: page_tools has {t:?}; use {}", PAGE_TOOLS.join(", ")));
+    }
+    if !["any", "wifi", "never"].contains(&m.ad_list_downloads.as_str()) {
+        out.push(format!("mobile: ad_list_downloads is {:?}; use any, wifi or never", m.ad_list_downloads));
+    }
     let g = &m.gestures;
     for (key, does) in [("shake", &g.shake), ("three_finger_tap", &g.three_finger_tap), ("three_finger_swipe_up", &g.three_finger_swipe_up), ("three_finger_swipe_down", &g.three_finger_swipe_down)] {
         if does != "off" && !PHONE_COMMANDS.contains(&does.as_str()) && !names.contains(does) {
@@ -623,7 +640,7 @@ mod tests {
     }
 
     fn device(id: &str, asks: Vec<Ask>, answers: Vec<Answer>) -> DeviceTabs {
-        DeviceTabs { device: id.into(), id: id.into(), updated: 1, spaces: vec![], favorites: vec![], favorites_modified: 0, asks, answers, shortcuts: vec![], mobile: None }
+        DeviceTabs { device: id.into(), id: id.into(), updated: 1, spaces: vec![], favorites: vec![], favorites_modified: 0, asks, answers, shortcuts: vec![], ..Default::default() }
     }
 
     /// Runs `f` with its own config and data folders.
@@ -694,7 +711,7 @@ mod tests {
     #[test]
     fn changes_only_what_a_phone_may() {
         with_config("# mine\nsearch_engine: x%s\n", || {
-            for (path, to) in [("agents.available.x.command", "[sh]"), ("sync.repo", "x"), ("keybindings.F1", "quit"), ("mobile", "{}"), ("mobile.vpn.x", "y"), ("spaces.Personal.settings.agents", "{}"), ("spaces", "[]")] {
+            for (path, to) in [("agents.available.x.command", "[sh]"), ("sync.repo", "x"), ("keybindings.F1", "quit"), ("mobile", "{}"), ("mobile.vpn.x", "y"), ("mobile.passwords.face_id", "false"), ("mobile.passwords", "{face_id: false}"), ("spaces.Personal.settings.agents", "{}"), ("spaces", "[]")] {
                 assert!(write_changes(&[change("mobile.tour", "false"), change(path, to)]).is_err(), "{path}");
             }
             assert_eq!(file(), "# mine\nsearch_engine: x%s\n");
@@ -840,7 +857,8 @@ mod tests {
             m.gestures.shake = "Nope".into();
             m.widgets = serde_yaml::from_str("[{name: W}, {name: T, text: hi}]").unwrap();
             m.scripts = serde_yaml::from_str("[{name: S, sites: ['https://x.com'], css: 'a{}'}, {name: E, sites: [x.com]}]").unwrap();
-            assert_eq!(problems(&m).len(), 7, "{:#?}", problems(&m));
+            m.ad_list_downloads = "sometimes".into();
+            assert_eq!(problems(&m).len(), 8, "{:#?}", problems(&m));
         });
     }
 

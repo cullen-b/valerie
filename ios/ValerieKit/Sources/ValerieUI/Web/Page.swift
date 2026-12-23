@@ -10,7 +10,7 @@ struct PageProblem: Equatable {
     var detail: String
     var url: String
     /// A button that can help more than trying again.
-    enum Fix { case signIn, setUp }
+    enum Fix { case signIn, setUp, openAnyway }
     var fix: Fix?
 
     init(title: String, detail: String, url: String, fix: Fix? = nil) { (self.title, self.detail, self.url, self.fix) = (title, detail, url, fix) }
@@ -18,9 +18,13 @@ struct PageProblem: Equatable {
     init?(_ e: NSError, url: String) {
         // Stopped by the person, turned into a download, or handed to another app: not failures.
         if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return nil }
-        if e.domain == "WebKitErrorDomain", [102, 204, 104].contains(e.code) { return nil }
+        if e.domain == "WebKitErrorDomain", [102, 204].contains(e.code) { return nil }
         self.url = (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? (e.userInfo[NSURLErrorFailingURLStringErrorKey] as? String) ?? url
         let site = Routing.site(self.url).isEmpty ? self.url : Routing.site(self.url)
+        if e.domain == "WebKitErrorDomain", e.code == 104 {
+            (title, detail, fix) = ("\(site) is blocked", "It’s on the lists of ads and trackers that Valerie blocks. Links in emails and ads often pass through such a site on their way.", .openAnyway)
+            return
+        }
         switch e.code {
         case NSURLErrorNotConnectedToInternet, NSURLErrorDataNotAllowed, NSURLErrorInternationalRoamingOff:
             (title, detail) = ("You’re offline", "Connect to Wi‑Fi or turn on mobile data, then try again.")
@@ -46,22 +50,32 @@ struct PageProblem: Equatable {
 @Observable final class Page: NSObject {
     let id: TabID
     @ObservationIgnored let web: WKWebView
+    /// Whose cookies it has, and so whose saved logins, wherever its tab is by now.
+    @ObservationIgnored let profile: String
     @ObservationIgnored weak var browser: Browser?
     @ObservationIgnored private var watching: [NSKeyValueObservation] = []
     @ObservationIgnored private var scrolled: CGFloat = 0
     @ObservationIgnored private var lastY: CGFloat = 0
     @ObservationIgnored private var saving: Task<Void, Never>?
-    @ObservationIgnored private var rulesOn = false
+    @ObservationIgnored private var rules: [WKContentRuleList] = []
     @ObservationIgnored private var asked: URL?
     /// Where the page was last headed, for errors that don’t say which address failed.
     @ObservationIgnored private var headed: URL?
     /// Addresses that turned out to be a file which WebKit shows, such as a PDF, and not a web page.
     @ObservationIgnored private var files: Set<String> = []
     @ObservationIgnored let began = ContinuousClock.now
+    /// When the page's process ended lately, and how many messages the page has put up since you last went somewhere.
+    @ObservationIgnored private var crashes: [ContinuousClock.Instant] = []
+    @ObservationIgnored private var dialogs = 0
+    @ObservationIgnored private var silenced = false
+    /// The page shows its words in your language.
+    var translated = false
     @ObservationIgnored private var swipes: PageSwipes?
 
     private(set) var progress = 0.0
     private(set) var loading = false
+    /// The site, for a window of its own.
+    private(set) var address = ""
     private(set) var canGoBack = false
     private(set) var canGoForward = false
     private(set) var secure = true
@@ -85,8 +99,8 @@ struct PageProblem: Equatable {
         return RGB(r: r, g: g, b: b).luminance > 0.36 ? .light : .dark
     }
 
-    init(id: TabID, web: WKWebView, browser: Browser) {
-        (self.id, self.web, self.browser) = (id, web, browser)
+    init(id: TabID, web: WKWebView, profile: String, browser: Browser) {
+        (self.id, self.web, self.profile, self.browser) = (id, web, profile, browser)
         super.init()
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -100,11 +114,13 @@ struct PageProblem: Equatable {
             pull?.endRefreshing()
         }, for: .valueChanged)
         web.scrollView.refreshControl = pull
-        setRules()
+        setRules(for: browser.state.tabs[id].flatMap { URL(string: $0.url)?.host() })
         setScripts()
+        setAgent()
         watch()
         swipes = PageSwipes(self)
         browser.engine.taps.watch(self)
+        browser.logins.watch(self)
     }
 
     private func watch() {
@@ -114,7 +130,7 @@ struct PageProblem: Equatable {
             })
         }
         on(\.estimatedProgress) { $0.progress = $1.estimatedProgress }
-        on(\.isLoading) { $0.loading = $1.isLoading }
+        on(\.isLoading) { $0.loading = $1.isLoading; $0.browser?.extensions.tabsChanged() }
         on(\.canGoBack) { $0.canGoBack = $1.canGoBack }
         on(\.canGoForward) { $0.canGoForward = $1.canGoForward }
         on(\.hasOnlySecureContent) { $0.secure = $1.hasOnlySecureContent }
@@ -156,6 +172,7 @@ struct PageProblem: Equatable {
 
     func report() {
         guard let url = web.url?.absoluteString, url.hasPrefix("http") else { return }
+        if id < 0 { address = Routing.site(url) }
         // Until a new page arrives, the title is still the one before it's.
         let early = web.isLoading && web.backForwardList.currentItem.map { $0.url != web.url } ?? false
         browser?.pageChanged(id, url: url, title: early ? "" : web.title ?? "")
@@ -169,6 +186,7 @@ struct PageProblem: Equatable {
             let data = await Task.detached(operation: saved).value
             // It may be gone again already.
             guard let self else { return }
+            await browser?.extensions.ready(for: web)
             if let data {
                 web.interactionState = data
                 if web.url != nil { return }
@@ -177,7 +195,10 @@ struct PageProblem: Equatable {
         }
     }
 
+    func setAgent() { web.customUserAgent = browser?.state.tabs[id]?.desktopSite == true ? Engine.desktopAgent : nil }
+
     func load(_ url: String) {
+        guard !url.lowercased().hasPrefix("view-source:") else { browser?.say("Valerie shows a page’s source only on a computer"); return }
         guard let u = URL(string: url) ?? URL(string: url.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? "") else {
             Log.line("page", "an address couldn't be read")
             return
@@ -194,6 +215,37 @@ struct PageProblem: Equatable {
         if let p = problem { return load(p.url) }
         if web.url == nil, let url = browser?.state.tabs[id]?.url { return load(url) }
         web.reload()
+    }
+
+    /// Loads the page once more if nothing of it shows a while after it came. Apple's sign-in page did that right after a notification.
+    func reloadIfBlank() {
+        Task { [weak self] in
+            for _ in 0..<60 {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self else { return }
+                if painted, !loading { break }
+            }
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, painted, !loading, problem == nil, web.window != nil, await isBlank() else { return }
+            let found = await web.ask("return [document.readyState, String(document.body?.innerText.trim().length ?? -1), String(document.querySelectorAll('iframe').length)]")
+            Log.line("page", "a page stayed blank and is loaded again (state, letters, frames: \(found.joined(separator: ", ")))")
+            reload()
+        }
+    }
+
+    /// Every point of it has the same colour.
+    private func isBlank() async -> Bool {
+        let c = WKSnapshotConfiguration()
+        c.snapshotWidth = 160
+        let image: UIImage? = await withCheckedContinuation { done in web.takeSnapshot(with: c) { i, _ in done.resume(returning: i) } }
+        guard let g = image?.cgImage, g.width > 0, g.height > 0 else { return false }
+        var dots = [UInt8](repeating: 0, count: g.width * g.height * 4)
+        let drawn = dots.withUnsafeMutableBytes { b in
+            guard let x = CGContext(data: b.baseAddress, width: g.width, height: g.height, bitsPerComponent: 8, bytesPerRow: g.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            x.draw(g, in: CGRect(x: 0, y: 0, width: g.width, height: g.height))
+            return true
+        }
+        return drawn && dots.indices.allSatisfy { abs(Int(dots[$0]) - Int(dots[$0 % 4])) < 8 }
     }
 
     /// To one end of the page. The top is below what lies over it.
@@ -229,11 +281,12 @@ struct PageProblem: Equatable {
 
     func setRules(for host: String? = nil) {
         guard let browser else { return }
-        let allowed = browser.config.blockingAllowed.contains { a in host.map { $0 == a || $0.hasSuffix("." + a) } ?? false }
-        let want = browser.config.blockAds && !allowed
-        guard let rules = browser.engine.rules, want != rulesOn else { return }
-        rulesOn = want
-        if want { web.configuration.userContentController.add(rules) } else { web.configuration.userContentController.remove(rules) }
+        let want = browser.blocksAds(on: host) ? browser.blocker.rules : []
+        guard !want.elementsEqual(rules, by: ===) else { return }
+        let c = web.configuration.userContentController
+        rules.forEach(c.remove)
+        want.forEach(c.add)
+        rules = want
     }
 
     /// Saves where this tab is, so it can come back after it's put away or the app closes.
@@ -246,7 +299,7 @@ struct PageProblem: Equatable {
     }
 
     func save() {
-        guard let browser, !browser.isPrivate(id), problem == nil, web.url != nil else { return }
+        guard let browser, id >= 0, !browser.isPrivate(id), problem == nil, web.url != nil else { return }
         browser.store.write(web.interactionState as? Data, "tabs/\(id).state")
     }
 
@@ -285,6 +338,8 @@ extension Page: WKNavigationDelegate {
         if browser.state.tabs[id]?.desktopSite == true { preferences.preferredContentMode = .desktop }
         if action.shouldPerformDownload { return decisionHandler(.download, preferences) }
         let scheme = url.scheme?.lowercased() ?? ""
+        // A part of the page that an extension put there.
+        if scheme == "webkit-extension" { return decisionHandler(action.targetFrame?.isMainFrame == false ? .allow : .cancel, preferences) }
         guard ["http", "https", "about", "data", "blob", "file", "javascript"].contains(scheme) else {
             decisionHandler(.cancel, preferences)
             return openElsewhere(url, tapped: action.navigationType == .linkActivated)
@@ -301,6 +356,7 @@ extension Page: WKNavigationDelegate {
             }
         }
         setRules(for: url.host())
+        setLook(for: url.host())
         headed = url
         guard browser.vpn.wants(url) else { return decisionHandler(.allow, preferences) }
         Task {
@@ -336,6 +392,8 @@ extension Page: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         (problem, coversPage) = (nil, false)
+        browser?.logins.left(self)
+        (dialogs, silenced, translated) = (0, false, false)
         barHidden = false
         allowLinkDrags()
         paintedSoon()
@@ -369,7 +427,13 @@ extension Page: WKNavigationDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         Log.line("page", "the system closed a page to free memory")
-        if webView.window != nil { webView.reload() } else { browser?.putAway(id) }
+        browser?.logins.left(self)
+        guard webView.window != nil else { browser?.putAway(id); return }
+        crashes = crashes.filter { .now - $0 < .seconds(60) } + [.now]
+        // Loading a page again that can't stay up would never end.
+        guard crashes.count > 2 else { webView.reload(); return }
+        crashes = []
+        show(PageProblem(title: "This page keeps stopping", detail: "It may need more memory than this \(UIDevice.current.localizedModel) has. Closing other tabs can help.", url: webView.url?.absoluteString ?? browser?.state.tabs[id]?.url ?? ""))
     }
 
     func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
@@ -406,6 +470,18 @@ extension Page: WKNavigationDelegate {
 // MARK: - Windows, dialogs and menus
 
 extension Page: WKUIDelegate {
+    func offer(_ items: [Any]) { present(Page.shareSheet(items, from: web, browser)) }
+
+    /// A page that goes on putting up messages can be told to stop, from the third one on.
+    private func add(stopTo a: UIAlertController, _ done: @escaping () -> Void) {
+        dialogs += 1
+        guard dialogs > 2 else { return }
+        a.addAction(UIAlertAction(title: "Stop These Messages", style: .destructive) { [weak self] _ in
+            self?.silenced = true
+            done()
+        })
+    }
+
     @discardableResult private func present(_ c: UIViewController) -> Bool {
         guard var top = web.window?.rootViewController else { return false }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
@@ -420,23 +496,27 @@ extension Page: WKUIDelegate {
     }
 
     func webViewDidClose(_ webView: WKWebView) {
-        guard let browser else { return }
+        guard let browser, id >= 0 else { return }
         // Back to the page that opened it, such as one that signs you in.
         if browser.activeTab == id, let opener, browser.state.place(of: opener) != nil { browser.go(to: opener) }
         browser.close(id, quietly: true)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
+        guard !silenced else { return }
         let a = UIAlertController(title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
         await withCheckedContinuation { done in
             a.addAction(UIAlertAction(title: "OK", style: .default) { _ in done.resume() })
+            add(stopTo: a) { done.resume() }
             if !present(a) { done.resume() }
         }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
+        guard !silenced else { return false }
         let a = UIAlertController(title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
         return await withCheckedContinuation { done in
+            add(stopTo: a) { done.resume(returning: false) }
             a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done.resume(returning: false) })
             a.addAction(UIAlertAction(title: "OK", style: .default) { _ in done.resume(returning: true) })
             if !present(a) { done.resume(returning: false) }
@@ -444,18 +524,48 @@ extension Page: WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo) async -> String? {
+        guard !silenced else { return nil }
         let a = UIAlertController(title: frame.securityOrigin.host, message: prompt, preferredStyle: .alert)
         a.addTextField { $0.text = defaultText }
         return await withCheckedContinuation { done in
+            add(stopTo: a) { done.resume(returning: nil) }
             a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done.resume(returning: nil) })
             a.addAction(UIAlertAction(title: "OK", style: .default) { _ in done.resume(returning: a.textFields?.first?.text ?? "") })
             if !present(a) { done.resume(returning: nil) }
         }
     }
 
+    /// WebKit only asks about links. A picture that isn't one has the system's own menu, which saves, copies and shares it.
     func webView(_ webView: WKWebView, contextMenuConfigurationForElement element: WKContextMenuElementInfo, completionHandler: @escaping @MainActor (UIContextMenuConfiguration?) -> Void) {
-        guard let url = element.linkURL, url.scheme?.hasPrefix("http") == true, let browser else { return completionHandler(nil) }
-        completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in self?.linkMenu(url, browser) })
+        guard let browser, let url = element.linkURL, url.scheme?.hasPrefix("http") == true else { return completionHandler(nil) }
+        let finger = browser.touch.at
+        Task {
+            let picture = browser.config.mobile.pictureMenu ? await picture(under: finger) : nil
+            completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: browser.config.mobile.linkPreview ? { [weak self] in self?.preview(url) } : nil) { [weak self] _ in
+                guard let self else { return nil }
+                let menu = linkMenu(url, browser)
+                return UIMenu(title: menu.title, children: menu.children + (picture.map { [self.pictureMenu($0, browser)] } ?? []))
+            })
+        }
+    }
+
+    func webView(_ webView: WKWebView, contextMenuForElement element: WKContextMenuElementInfo, willCommitWithAnimator animator: any UIContextMenuInteractionCommitAnimating) {
+        guard let url = element.linkURL, url.scheme?.hasPrefix("http") == true else { return }
+        animator.addCompletion { [weak self] in self?.load(url.absoluteString) }
+    }
+
+    /// The page behind a link, with this tab's sign-ins and ad blocking. A tap on it opens the link.
+    private func preview(_ url: URL) -> UIViewController {
+        let c = WKWebViewConfiguration(), v = UIViewController()
+        c.websiteDataStore = web.configuration.websiteDataStore
+        c.applicationNameForUserAgent = Engine.userAgentName
+        c.mediaTypesRequiringUserActionForPlayback = .all
+        if let browser, browser.blocksAds(on: url.host()) { browser.blocker.rules.forEach(c.userContentController.add) }
+        let look = WKWebView(frame: .zero, configuration: c)
+        look.customUserAgent = web.customUserAgent
+        look.load(URLRequest(url: url))
+        v.view = look
+        return v
     }
 
     private func linkMenu(_ url: URL, _ browser: Browser) -> UIMenu {
@@ -473,19 +583,21 @@ extension Page: WKUIDelegate {
         if !others.isEmpty { top.append(UIMenu(title: "Open in Another Space", image: UIImage(systemName: "square.on.circle"), children: others)) }
         let share = [item("Copy Link", "doc.on.doc") { browser.copy(link) },
                      browser.config.mobile.downloadsMenu ? item("Download Linked File", "arrow.down.circle") { self.save(url) } : nil,
-                     item("Share…", "square.and.arrow.up") { self.present(Page.shareSheet([url], from: self.web)) }].compactMap(\.self)
+                     item("Share…", "square.and.arrow.up") { self.present(Page.shareSheet([url], from: self.web, self.browser)) }].compactMap(\.self)
         return UIMenu(title: Routing.site(link), children: [UIMenu(options: .displayInline, children: top), UIMenu(options: .displayInline, children: share)])
     }
 
-    static func shareSheet(_ items: [Any], from view: UIView) -> UIActivityViewController {
+    static func shareSheet(_ items: [Any], from view: UIView, _ browser: Browser?) -> UIActivityViewController {
         let c = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        // It may have been shared to Valerie itself.
+        c.completionWithItemsHandler = { [weak browser] _, _, _, _ in browser?.takeShared() }
         c.popoverPresentationController?.sourceView = view
         c.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 60, width: 1, height: 1)
         return c
     }
 
     func share() {
-        if let url = web.url { present(Page.shareSheet([url], from: web)) }
+        if let url = web.url { present(Page.shareSheet([url], from: web, browser)) }
     }
 }
 

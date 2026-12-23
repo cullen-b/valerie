@@ -41,7 +41,7 @@ pub struct SyncedSpace {
     pub modified: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DeviceTabs {
     /// The machine's name as people see it.
     pub device: String,
@@ -63,6 +63,11 @@ pub struct DeviceTabs {
     /// The names of this Mac's shortcuts, for a phone to pick from (`mobile.vpn.shortcut_list`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shortcuts: Vec<String>,
+    /// Tabs this device sends to others (`src/sent_tabs.rs`), and whether it opens what is sent to it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sent_tabs::each")]
+    pub sent: Vec<crate::sent_tabs::SentTab>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not", deserialize_with = "crate::sent_tabs::or_nothing")]
+    pub takes_tabs: bool,
     /// Only phones write it, so it tells a phone's file from a computer's.
     #[serde(default, skip_serializing)]
     pub mobile: Option<serde::de::IgnoredAny>,
@@ -381,6 +386,8 @@ fn read_theirs(dir: &Path, me: &DeviceTabs, opt: &Options, st: &mut State, chang
                 // Anyone who can write to the repo could have made this one, so nobody here acts on what it asks for.
                 d.asks.clear();
                 d.answers.clear();
+                d.sent.clear();
+                d.takes_tabs = false;
                 out.devices.push(d);
             }
         }
@@ -666,7 +673,7 @@ mod tests {
             asks: vec![],
             answers: vec![],
             shortcuts: vec![],
-            mobile: None,
+            ..Default::default()
         }
     }
 
@@ -839,11 +846,30 @@ mod tests {
         // What a phone asks for counts only from an encrypted file: anyone who can write to the repo can leave a readable one.
         let mut phone = tabs("cccc", "Phone", "https://c.example");
         phone.asks = vec![crate::phone_requests::Ask { id: "r1".into(), text: "smaller bar".into(), ..Default::default() }];
+        // The same goes for tabs it sends.
+        phone.sent = vec![crate::sent_tabs::SentTab { id: "t1".into(), to: "bbbb".into(), url: "https://sent.example".into(), title: "Sent".into(), at: 1 }];
+        phone.takes_tabs = true;
         std::fs::write(b.join("config/devices/dddd.json"), serde_json::to_vec(&DeviceTabs { id: "dddd".into(), device: "Stranger".into(), ..phone.clone() }).unwrap()).unwrap();
         std::fs::write(b.join("config/devices/cccc.json.enc"), crate::crypt::seal(&k3, &serde_json::to_vec(&phone).unwrap())).unwrap();
         let out = run(&b.join("config"), &me_b, &opt(&b, Some(k3), false)).unwrap();
         let asks = |name: &str| out.devices.iter().find(|d| d.device == name).unwrap().asks.len();
         assert_eq!((asks("Phone"), asks("Stranger")), (1, 0));
+        let mut state = crate::state::State::default();
+        state.spaces.push(crate::state::Space { name: "Personal".into(), ..Default::default() });
+        assert_eq!(crate::sent_tabs::places(&out.devices, "bbbb").iter().map(|p| (p.id.as_str(), p.label.as_str())).collect::<Vec<_>>(), [("cccc", "Phone")]);
+        assert_eq!(state.receive_tabs(&out.devices, "bbbb", &[], true).iter().map(|(from, _)| from.as_str()).collect::<Vec<_>>(), ["Phone"]);
+        // B's own goes up with its file, once, and another machine reads it.
+        state.mail.send("https://back.example/", "Back", "aaaa", 5).unwrap();
+        let mut me = me_b.clone();
+        me.sent = state.mail.outgoing(5);
+        run(&b.join("config"), &me, &opt(&b, Some(k3), false)).unwrap();
+        let before = git(&bare, &["rev-list", "--count", "main"]);
+        run(&b.join("config"), &me, &opt(&b, Some(k3), false)).unwrap();
+        assert_eq!(git(&bare, &["rev-list", "--count", "main"]), before, "a sent tab made a commit twice");
+        assert!(!git(&bare, &["log", "-p", "--all", "--text"]).contains("back.example"), "a sent tab went up readable");
+        on(&a);
+        let out = run(&a.join("config"), &me_a, &opt(&a, Some(k3), false)).unwrap();
+        assert_eq!(out.devices.iter().flat_map(|d| &d.sent).filter(|t| t.to == "aaaa").map(|t| t.url.as_str()).collect::<Vec<_>>(), ["https://back.example/"]);
 
         std::env::remove_var("VALERIE_CONFIG_DIR");
         std::env::remove_var("VALERIE_DATA_DIR");

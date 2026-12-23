@@ -14,6 +14,13 @@ import WebKit
     private(set) var hidden: Set<String> = []
     private(set) var sending = false
     private(set) var notifies: UNAuthorizationStatus?
+    /// The tabs that agents work on at your computers.
+    private(set) var jobs: [AgentWork.Job] = []
+    /// The request you answered last: what comes of it stays above the bar until it's over or you put it away.
+    private(set) var helped: (ask: AgentAsk, at: ContinuousClock.Instant)?
+    /// The one you watch.
+    private(set) var watched: AgentWork.Job?
+    private(set) var picture: (shown: AgentPicture, image: UIImage)?
 
     @ObservationIgnored private unowned let browser: Browser
     @ObservationIgnored private var post: (any AgentPost)?
@@ -34,6 +41,22 @@ import WebKit
     }
 
     var current: AgentAsk? { asks.first { !hidden.contains($0.id) } }
+    /// Whether its page is the one on screen: then the request is one line above the bar.
+    func isOnPage(_ a: AgentAsk) -> Bool { tabs[a.id] != nil && tabs[a.id] == browser.activeTab }
+    /// What the agent does that you just helped. The computer takes a moment to say so itself.
+    var goesOn: AgentWork.Job? {
+        guard let h = helped, browser.config.mobile.agentsAtWork else { return nil }
+        return AgentWork.job(after: h.ask, in: jobs) ?? (.now - h.at < .seconds(45) ? AgentWork.Job(h.ask) : nil)
+    }
+    /// The start page of the Mobile space lists every job, so there the one above the bar would be a second one.
+    var showsGoesOn: Bool { goesOn != nil && !(browser.activeTab == nil && browser.space.kind == .mobile) }
+    /// Something of an agent stands above the bar.
+    var isOverBar: Bool { current.map(isOnPage) ?? false || showsGoesOn }
+    /// For the start page: the one you just helped too, before its computer has said so.
+    var shownJobs: [AgentWork.Job] {
+        guard browser.config.mobile.agentsAtWork else { return [] }
+        return jobs + [goesOn].compactMap(\.self).filter { $0.tab == nil }
+    }
     private var plain: Bool {
         #if DEBUG
         folder != nil
@@ -41,6 +64,8 @@ import WebKit
         false
         #endif
     }
+    /// Whether to ask while setting up. Without sync no agent can reach you, so asking would be for nothing.
+    var asksAtSetup: Bool { isOn && browser.config.mobile.askNotifications && notifies == .notDetermined }
     /// It takes the sync key, so that only your own devices can ask and read.
     var isOn: Bool { plain || browser.sync.key != nil }
 
@@ -77,7 +102,7 @@ import WebKit
     private func lookAgain() {
         again?.cancel()
         guard UIApplication.shared.applicationState != .background else { return }
-        let wait = asks.isEmpty ? 60.0 : 10
+        let wait = helped != nil && goesOn?.tab == nil ? 4.0 : asks.isEmpty && jobs.isEmpty ? 60 : 10
         again = Task {
             try? await Task.sleep(for: .seconds(wait))
             if !Task.isCancelled, UIApplication.shared.applicationState != .background { look() }
@@ -85,8 +110,12 @@ import WebKit
     }
 
     private func read(_ post: any AgentPost) async {
-        let sealed: [String: Data]
-        do { sealed = try await post.asks() } catch { return Log.line("agents", "couldn't look for requests: \(error)") }
+        let pile: AgentPile
+        do { pile = try await post.look() } catch { return Log.line("agents", "couldn't look for requests: \(error)") }
+        let sealed = pile.asks
+        let work = browser.config.mobile.agentsAtWork ? AgentWork.jobs(pile.work.compactMap { id, d in open(d).flatMap { try? JSONDecoder().decode(AgentWork.self, from: $0) }.flatMap { $0.id == id ? $0 : nil } }) : []
+        if work != jobs { withAnimation(Motion.move) { jobs = work } }
+        if helped != nil, goesOn == nil { withAnimation(Motion.move) { helped = nil } }
         var found: [AgentAsk] = []
         for (id, data) in sealed where !answered.contains(id) {
             guard let words = open(data), let a = try? JSONDecoder().decode(AgentAsk.self, from: words), a.id == id else {
@@ -125,7 +154,46 @@ import WebKit
         if space != here { browser.go(toSpace: space) }
         let id = browser.open(a.url, title: a.title, in: space)
         withAnimation(Motion.move) { tabs[a.id] = id }
+        browser.page(id).reloadIfBlank()
     }
+
+    // MARK: what goes on
+
+    /// Puts away the line above the bar; the start page still has it.
+    func putAwayHelped() { withAnimation(Motion.move) { helped = nil } }
+
+    func watch(_ j: AgentWork.Job) {
+        (watched, picture) = (j, nil)
+        browser.sheet = .watching
+    }
+
+    /// Pictures of the tab, for as long as its sheet is there.
+    func keepWatching() async {
+        guard let post, let first = watched else { return }
+        var asked: ContinuousClock.Instant?, name: String?
+        while !Task.isCancelled {
+            // You may have opened it before the computer said which tab it is.
+            if let now = jobs.first(where: { $0.id == first.id }) ?? (first.tab == nil ? goesOn : nil), now != watched { watched = now }
+            if let j = watched, let tab = j.tab {
+                if asked.map({ .now - $0 > .seconds(12) }) ?? true,
+                   let words = try? JSONEncoder().encode(AgentWatch(id: j.computer, tab: tab, until: BrowserState.now() + 40)), let sealed = seal(words) {
+                    name = "watch-" + j.computer
+                    do { try await post.put("watch-" + j.computer, sealed) } catch { Log.line("agents", "couldn't ask for pictures: \(error)") }
+                    asked = .now
+                }
+                if let d = await post.get("picture-" + j.computer).flatMap(open), let p = try? JSONDecoder().decode(AgentPicture.self, from: d),
+                   p.id == j.computer, p.tab == tab, p.at > (picture?.shown.at ?? BrowserState.now() - 30), let image = UIImage(data: p.jpeg) {
+                    withAnimation(Motion.fade) { picture = (p, image) }
+                }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+        // This task is over already, and the network would refuse it.
+        if let name { Task { await post.remove(name) } }
+    }
+
+    /// Whether the agent still is on the tab you watch.
+    var stillWorks: Bool { watched.map { w in w.tab == nil ? goesOn != nil : jobs.contains { $0.id == w.id } } ?? false }
 
     /// Whether answering now takes the site's sign-in along.
     func sendsSignIn(_ a: AgentAsk) -> Bool { a.choices.isEmpty && a.site != nil && tabs[a.id].map { browser.state.tabs[$0] != nil } == true }
@@ -153,7 +221,11 @@ import WebKit
             forget(a.id)
             if let tab, browser.state.tabs[tab] != nil { browser.close(tab, quietly: true) }
             browser.feel(.done)
-            browser.say(a.from.isEmpty ? String(localized: "Sent to your computer") : String(localized: "Sent to \(a.from)"))
+            if done, browser.config.mobile.agentsAtWork, a.site != nil || !a.choices.isEmpty {
+                withAnimation(Motion.move) { helped = (a, .now) }
+                UIAccessibility.post(notification: .announcement, argument: String(localized: "Sent. \(a.who) goes on."))
+                lookAgain()
+            } else { browser.say(a.from.isEmpty ? String(localized: "Sent to your computer") : String(localized: "Sent to \(a.from)")) }
             // You've just seen what it's good for, and iOS asks this once.
             if notifies == .notDetermined, !plain { await askToNotify() }
         }
@@ -162,13 +234,19 @@ import WebKit
     // MARK: notifications
 
     func readNotifies() async {
-        notifies = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        await readStatus()
         await subscribe()
     }
 
+    private func readStatus() async { notifies = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus }
+
     func askToNotify() async {
-        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-        await readNotifies()
+        do { _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) } catch {
+            Log.line("agents", "couldn't ask to send notifications: \(error)")
+        }
+        await readStatus()
+        // Not waited for: it needs iCloud, and you go on meanwhile.
+        Task { await subscribe() }
     }
 
     /// On each start, so that it's there again after the app moved to a new device.
@@ -185,6 +263,7 @@ import WebKit
     /// Without sync nothing here can be read, so nothing should call you either.
     func stop() {
         (asks, tabs, hidden, subscribed) = ([], [:], [], false)
+        (jobs, helped, watched, picture) = ([], nil, nil, nil)
         again?.cancel()
         if !plain { UIApplication.shared.unregisterForRemoteNotifications() }
     }

@@ -216,7 +216,7 @@ import WebKit
     func share(_ id: UUID) {
         Task {
             guard let file = await file(id), let top = Self.top else { return }
-            top.present(Page.shareSheet([file], from: top.view), animated: true)
+            top.present(Page.shareSheet([file], from: top.view, browser), animated: true)
         }
     }
 

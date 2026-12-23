@@ -264,16 +264,14 @@ pub fn strip_tracking(url: &str, params: &[String]) -> String {
         return url.to_string();
     }
     let hit = |k: &str| params.iter().any(|p| p.strip_suffix('*').map_or(p.eq_ignore_ascii_case(k), |pre| k.to_ascii_lowercase().starts_with(&pre.to_ascii_lowercase())));
-    let pairs: Vec<(String, String)> = u.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
-    if !pairs.iter().any(|(k, _)| hit(k)) {
+    let query = u.query().unwrap_or_default().to_string();
+    // What stays is left exactly as it was: some sites sign their addresses.
+    let tracks = |pair: &str| url::form_urlencoded::parse(pair.as_bytes()).next().is_some_and(|(k, _)| hit(&k));
+    let keep: Vec<&str> = query.split('&').filter(|p| !tracks(p)).collect();
+    if keep.len() == query.split('&').count() {
         return url.to_string();
     }
-    let keep: Vec<_> = pairs.into_iter().filter(|(k, _)| !hit(k)).collect();
-    if keep.is_empty() {
-        u.set_query(None);
-    } else {
-        u.query_pairs_mut().clear().extend_pairs(keep);
-    }
+    u.set_query((!keep.is_empty()).then(|| keep.join("&")).as_deref());
     u.to_string()
 }
 
@@ -285,6 +283,7 @@ mod tracking_tests {
         assert_eq!(super::strip_tracking("https://a.com/x?utm_source=t&id=3&fbclid=9", &p), "https://a.com/x?id=3");
         assert_eq!(super::strip_tracking("https://a.com/x?utm_medium=e", &p), "https://a.com/x");
         assert_eq!(super::strip_tracking("https://a.com/x?q=a+b&page=2", &p), "https://a.com/x?q=a+b&page=2");
+        assert_eq!(super::strip_tracking("https://a.com/x?a&utm_source=t&b=c%20d", &p), "https://a.com/x?a&b=c%20d");
     }
 }
 
