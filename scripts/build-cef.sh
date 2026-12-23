@@ -65,6 +65,9 @@ export PATH="$DT:/usr/bin:/bin:/usr/sbin:/sbin"
 # How this build differs from the standard one: the two codec arguments, no debug symbols, and Apple's H.264 encoder in place of
 # OpenH264. "official" is the optimized build that the standard download is too.
 export GN_DEFINES="is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome media_use_openh264=false symbol_level=0 enable_dsyms=false treat_warnings_as_errors=false use_siso=false"
+# Apple's shader compiler, which Xcode no longer brings along: the Mac's own if it has it, else a copy in this folder.
+METAL="$ROOT/metal/Metal.xctoolchain/usr/bin"
+xcrun metal --version >/dev/null 2>&1 || GN_DEFINES+=" angle_metal_toolchain_dir=$METAL"
 export GN_OUT_CONFIGS=Release_GN_arm64
 
 say() { echo "[$(date '+%m-%d %H:%M:%S')] $*"; }
@@ -117,6 +120,19 @@ if ! finished tools; then
 fi
 export PATH="$DT/python-bin:$PATH"
 PY="$DT/python-bin/python3"
+
+if [[ "$GN_DEFINES" == *angle_metal_toolchain_dir* ]] && ! "$METAL/metal" --version >/dev/null 2>&1; then
+  stage "shader compiler"
+  rm -rf "$ROOT/metal"; mkdir -p "$ROOT/metal/mnt"
+  again xcodebuild -downloadComponent MetalToolchain -exportPath "$ROOT/metal"
+  # That installs it for the whole Mac too, which nobody asked for.
+  xcodebuild -deleteComponent MetalToolchain
+  hdiutil attach -nobrowse -readonly -mountpoint "$ROOT/metal/mnt" "$ROOT"/metal/*.exportedBundle/Restore/*.dmg
+  ditto "$ROOT/metal/mnt/Metal.xctoolchain" "$ROOT/metal/Metal.xctoolchain"
+  hdiutil detach "$ROOT/metal/mnt"
+  rm -rf "$ROOT"/metal/*.exportedBundle "$ROOT/metal/mnt"
+  "$METAL/metal" --version
+fi
 
 # ---- Chromium's source, without its history. A dropped connection only costs a retry. ----
 if ! finished source; then

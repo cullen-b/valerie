@@ -1625,6 +1625,9 @@ pub struct McpConfig {
     /// Most controls one snapshot lists before it keeps to what's on screen (0 = no limit).
     #[serde(default = "snapshot_max")]
     pub snapshot_max: usize,
+    /// List the controls of frames from other sites too (payment forms), so agents can work in them.
+    #[serde(default = "yes")]
+    pub snapshot_frames: bool,
     #[serde(default = "yes")]
     pub report_changes: bool,
     /// Go on as soon as the page has reacted to an action, instead of after a third of a second without a change.

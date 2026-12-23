@@ -493,21 +493,35 @@ struct Caller {
     tools: String,
     /// Which app connection this is (the stdio bridge's own, or the client's Mcp-Session-Id), so cancels reach its calls only.
     session: String,
+    /// The port a program on this computer calls from, when it names no connection (0 = it does, or it's elsewhere).
+    port: u16,
 }
 
 impl Caller {
+    /// Whose tab "the page" is: its connection's, or without one (MCP since 2026-07-28 has none) its process's.
+    fn seat(&self) -> String {
+        // "stream-…" is made up for one call (stream_call).
+        if !self.session.is_empty() && !self.session.starts_with("stream-") {
+            return self.session.clone();
+        }
+        Some(self.port).filter(|p| *p != 0).and_then(programs::at_port).map(|p| format!("process {p}")).unwrap_or_default()
+    }
+
     fn of(rq: &tiny_http::Request, machine: String, msg: &Value) -> Self {
         let query_tools = rq.url().split_once('?').and_then(|(_, q)| url::form_urlencoded::parse(q.as_bytes()).find(|(k, _)| k == "tools").map(|(_, v)| v.into_owned()));
         let tools = header(rq, "X-Valerie-Tools").map(str::to_string).or(query_tools).unwrap_or_default();
         let session = header(rq, "X-Valerie-Session").or(header(rq, "Mcp-Session-Id")).unwrap_or_default().to_string();
         if let Some(o) = header(rq, "X-Valerie-Key").filter(|_| machine.is_empty()).and_then(programs::own) {
-            return Caller { access: o.access, chat: o.chat, own: true, program: String::new(), machine, tools, session };
+            return Caller { access: o.access, chat: o.chat, own: true, program: String::new(), machine, tools, session, port: 0 };
         }
+        // Each `valerie call` is a process of its own, so there's nothing to remember it by.
+        let nameless = session.is_empty() && machine.is_empty() && header(rq, "X-Valerie-Program").is_none();
+        let port = rq.remote_addr().filter(|_| nameless).map_or(0, |a| a.port());
         let claimed = |v: &Value| v["clientInfo"]["name"].as_str().or(v["_meta"]["io.modelcontextprotocol/clientInfo"]["name"].as_str()).map(str::to_string);
         let program = programs::name_of_request(header(rq, "X-Valerie-Program"), claimed(&msg["params"]).as_deref(), Some(&session), header(rq, "User-Agent"));
         // Only a step down is taken on its word. A chat that asks first but has lost its key can't ask, so it only reads.
         let access = header(rq, "X-Valerie-Access").filter(|a| matches!(*a, "read" | "ask")).map_or("full", |_| "read").to_string();
-        Caller { access, chat: String::new(), own: false, program: programs::full_name(&program, &machine), machine, tools, session }
+        Caller { access, chat: String::new(), own: false, program: programs::full_name(&program, &machine), machine, tools, session, port }
     }
 
     /// The name in the log and on the Agents page.
@@ -609,6 +623,9 @@ fn risky_action(name: &str, args: &Value, proxy: &EventLoopProxy<UserEvent>) -> 
         let guarded = key == "mcp" || key == "mcp.ask_before_paying" || key == "mcp.paying_words";
         return Ok(guarded.then(|| format!("change the {key} setting to {}", args["value"])));
     }
+    let mut inside = args.clone();
+    let _in = enter_frame(name, &mut inside, proxy)?;
+    let args = &inside;
     if name == "use_page_tool" {
         // A page's own tool is judged by what it says it does (its name if it says nothing), what it's given, and its page.
         let tool = args["name"].as_str().unwrap_or("");
@@ -637,7 +654,13 @@ fn risky_action(name: &str, args: &Value, proxy: &EventLoopProxy<UserEvent>) -> 
     }
     let label = found["label"].as_str().unwrap_or("").trim();
     let action = if label.is_empty() { "click a button".to_string() } else { format!("click “{label}”") };
-    if let Some(sign) = found["sign"].as_str().filter(|s| !s.is_empty()) {
+    let mut sign = found["sign"].as_str().unwrap_or("").to_string();
+    if sign.is_empty() && FRAME.get().is_some() {
+        // A plain "Submit" in one frame, with the card fields in the page around it or the frame next to it.
+        let _page = enter(None);
+        sign = eval(proxy, args["tab"].as_i64(), &format!("{PAYING_JS}\nreturn paymentSign();"))?.as_str().unwrap_or("").to_string();
+    }
+    if !sign.is_empty() {
         return Ok(Some(format!("{action} on {site}, a page that takes payment ({sign})")));
     }
     Ok(paying_word(found["text"].as_str().unwrap_or(""), &config.mcp.paying_words).map(|word| {
@@ -877,6 +900,17 @@ fn sites_allowed(name: &str, args: &Value, proxy: &EventLoopProxy<UserEvent>) ->
         }
     }
     Ok(())
+}
+
+/// The sites that agents may not use hold for frames in other sites' pages too.
+fn frame_allowed(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, n: u64) -> Result<(), String> {
+    let mcp = cached_config().mcp.clone();
+    if mcp.blocked_sites.is_empty() && mcp.allowed_sites.is_empty() {
+        return Ok(());
+    }
+    let _in = enter(Some(n));
+    let at = eval(proxy, tab, "return location.href;")?;
+    at.as_str().and_then(|u| site_refused(u, &mcp)).map_or(Ok(()), Err)
 }
 
 /// An address as typed ("example.com/x") made whole, for checking its site.
@@ -1275,12 +1309,14 @@ fn task_result(id: &str) -> Result<Value, Value> {
 /// `valerie call` and scripts, which get JSON where agents get text.
 fn dispatch(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>, json_out: bool) -> Result<Value, String> {
     // Valerie's own chats talk about the page in front of you, so they aren't kept to theirs.
-    if who.own || who.session.is_empty() || !cached_config().mcp.stay_on_own_tab {
+    let on = on_a_tab(name, args) || matches!(name, "open_tab" | "activate_tab");
+    let seat = if on && !who.own && cached_config().mcp.stay_on_own_tab { who.seat() } else { String::new() };
+    if seat.is_empty() {
         return dispatch_on(name, args, who, proxy, json_out);
     }
     let mut args = std::borrow::Cow::Borrowed(args);
     if on_a_tab(name, &args) && args["tab"].is_null() {
-        let theirs = own_tab(&who.session, Instant::now());
+        let theirs = own_tab(&seat, Instant::now());
         // Closed in the meantime: the one in front, as for an agent that has none.
         if let Some(t) = theirs.filter(|t| call(proxy, "tab_url", json!({ "tab": t })).is_ok_and(|u| u.is_string())) {
             args.to_mut()["tab"] = json!(t);
@@ -1294,7 +1330,7 @@ fn dispatch(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserE
         _ => None,
     };
     if let Some(t) = used {
-        uses_tab(&who.session, t, Instant::now());
+        uses_tab(&seat, t, Instant::now());
     }
     out
 }
@@ -1882,14 +1918,14 @@ pub fn tools() -> Vec<Value> {
         tool("history", "Go back, forward or reload a tab.", json!({
             "action": { "type": "string", "enum": ["back", "forward", "reload"] }, "tab": tab_prop() }), &["action"]),
         tool("read_page", "Read an open tab's URL, title and content: visible text (default), clean Markdown or HTML. focus gives just the sections about a question, word for word; offset carries on a long page.", json!({
-            "tab": tab_prop(), "max_chars": { "type": "integer", "default": 20000 },
+            "tab": tab_prop(), "frame": { "type": "string", "description": "Look in this frame from another site instead (f1, as snapshot names it)" }, "max_chars": { "type": "integer", "default": 20000 },
             "format": { "type": "string", "enum": ["text", "markdown", "html"], "description": "Default text" },
             "focus": { "type": "string", "description": "A question or keywords (\"quoted phrases\" count most): only the sections about it" },
             "highlights": { "type": "boolean", "description": "With focus: only the sentences, table rows and code blocks that answer it" },
             "redact": { "type": "boolean", "description": "Hide emails, phone and card numbers and keys" },
             "selector": { "type": "string", "description": "Read only this part of the page (a CSS selector)" },
             "offset": { "type": "integer", "description": "Start this many characters in: the next_offset of the read before" } }), &[]),
-        tool("snapshot", "List the page's controls with refs for click and type, one line each (ref, kind, label, = value, → link, flags like checked, disabled or covered by), grouped by the part of the page they're in (an open dialog first). Shadow DOM and same-origin frames included; only what's shown. A ref stays with its control while it's on the page. click, type and press_key say what changed, so you rarely snapshot again.",
+        tool("snapshot", "List the page's controls with refs for click and type, one line each (ref, kind, label, = value, → link, flags like checked, disabled or covered by), grouped by the part of the page they're in (an open dialog first). Shadow DOM and frames included (a control in another site's frame, such as a card field, has a ref like f1.ab: use it the same way); only what's shown. A ref stays with its control while it's on the page. click, type and press_key say what changed, so you rarely snapshot again.",
              json!({ "tab": tab_prop(), "only_in_view": { "type": "boolean", "description": "Only what's on screen" },
                      "query": { "type": "string", "description": "Only controls whose line holds these words (or matches a /regex/), e.g. \"checkout\"" },
                      "within": { "type": "string", "description": "Only this part of the page, e.g. dialog, nav, form, or a region's name" } }), &[]),
@@ -1985,7 +2021,7 @@ pub fn tools() -> Vec<Value> {
         tool("scroll", "Scroll the page (or its main panel, in mail and chat apps), or with ref and a direction the panel that element is in; ref alone scrolls it into view. Says if it reached the end and if more loaded.", json!({
             "tab": tab_prop(), "direction": { "type": "string", "enum": ["up", "down", "top", "bottom"] }, "ref": { "type": "string" }, "selector": { "type": "string" } }), &[]),
         tool("wait_for", "Wait until a selector or text appears (and the page has loaded), inside shadow DOM and same-origin frames too. gone: true waits until it's no longer there (a spinner, \"Saving…\").", json!({
-            "tab": tab_prop(), "selector": { "type": "string" }, "text": { "type": "string" }, "gone": { "type": "boolean", "description": "Wait for it to go away instead" },
+            "tab": tab_prop(), "frame": { "type": "string", "description": "Look in this frame from another site instead (f1, as snapshot names it)" }, "selector": { "type": "string" }, "text": { "type": "string" }, "gone": { "type": "boolean", "description": "Wait for it to go away instead" },
             "timeout_ms": { "type": "integer", "default": 10000 } }), &[]),
         tool("wait_for_tab", "Wait until a tab whose title or address holds all of `query`'s words is open, and return it \
              ({ tab, url, title }). For a page another app or a link opens in Valerie: a desktop app's sign-in, an email \
@@ -2027,7 +2063,7 @@ pub fn tools() -> Vec<Value> {
              json!({ "command": { "type": "string", "description": "One line, as you'd type it" },
                      "folder": { "type": "string", "description": "Where to run it (default: your project folder)" } }), &["command"]),
         tool("eval_js", "Run JavaScript in the page as an async function body; `return` a JSON value. Its clicks are script clicks, which some sites ignore (use click). Anything that looks like paying is stopped.",
-             with_dialog(json!({ "tab": tab_prop(), "script": { "type": "string" } })), &["script"]),
+             with_dialog(json!({ "tab": tab_prop(), "frame": { "type": "string", "description": "Look in this frame from another site instead (f1, as snapshot names it)" }, "script": { "type": "string" } })), &["script"]),
         tool("run_script", "Code mode: run a JavaScript async function body that calls these tools and returns only what you `return`, so many \
              steps take one call and the results in between never fill your context. `await tools.<name>({…})` gives a tool's \
              JSON (snapshot: { elements }; read_page: { content }) and throws if it fails; console.log lines come back; sleep(ms) \
@@ -2197,14 +2233,138 @@ pub fn full_page(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) -> Result<
     unbase64(&b64).ok_or_else(|| "the picture came back damaged".to_string())
 }
 
-/// Evaluate a function body in a tab, awaiting promises.
+thread_local! {
+    /// The frame from another site that this call's scripts run in (page_frames.rs). None: the page itself.
+    static FRAME: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Scripts run in the frame that was entered until this goes; then where they ran before.
+struct InFrame(Option<u64>);
+
+fn enter(frame: Option<u64>) -> InFrame {
+    InFrame(FRAME.replace(frame))
+}
+
+impl Drop for InFrame {
+    fn drop(&mut self) {
+        FRAME.set(self.0);
+    }
+}
+
+/// Goes into the frame that a call's refs name ("f1.ab"), or its frame, and leaves plain refs in the call. Typing without
+/// saying where goes to the frame that has the cursor.
+fn enter_frame(name: &str, a: &mut Value, proxy: &EventLoopProxy<UserEvent>) -> Result<InFrame, String> {
+    let mut frame = match &a["frame"] {
+        Value::Null => None,
+        f => Some(f.as_u64().or_else(|| f.as_str()?.trim_start_matches('f').parse().ok()).ok_or("frame is a name from snapshot, such as \"f1\"")?),
+    };
+    for key in ["ref", "to_ref"] {
+        if let Some((n, plain)) = a[key].as_str().and_then(crate::page_frames::split_ref).map(|(n, r)| (n, r.to_string())) {
+            if frame.is_some_and(|f| f != n) {
+                return Err("those are in different frames: one action works within one frame".into());
+            }
+            frame = Some(n);
+            a[key] = json!(plain);
+        }
+    }
+    let nowhere = ["ref", "selector", "field", "fields", "x"].iter().all(|k| a[*k].is_null());
+    if frame.is_none() && FRAME.get().is_none() && nowhere && matches!(name, "type" | "press_key") && cached_config().mcp.snapshot_frames {
+        let tab = a["tab"].as_i64();
+        let at = eval(proxy, tab, &with_args(&json!({}), &format!("{FIND_JS}\nconst e = deepActive(); return e && shutFrame(e) ? shutFrames().indexOf(e) : -1;")));
+        frame = at.ok().and_then(|i| usize::try_from(i.as_i64()?).ok()).and_then(|i| frames_here(proxy, tab).get(i)?.0);
+    }
+    if let Some(n) = frame {
+        a["_frame"] = json!(format!("f{n}."));
+    }
+    Ok(enter(frame.or(FRAME.get())))
+}
+
+/// The other sites' frames that show in the page (or in the frame we're in): which frame each is, if that's known.
+fn frames_here(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) -> Vec<(Option<u64>, Value)> {
+    let boxes = eval(proxy, tab, &with_args(&json!({}), &format!("{FIND_JS}\nreturn shutFrames().slice(0, 30).map((e) => {{ \
+        const s = getComputedStyle(e), pad = (k) => parseFloat(s['padding' + k]) || 0, r = e.getBoundingClientRect(); \
+        return {{ src: e.src || 'about:srcdoc', w: e.clientWidth - pad('Left') - pad('Right'), h: e.clientHeight - pad('Top') - pad('Bottom'), \
+          in_view: r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth }}; }});")));
+    let Ok(Value::Array(boxes)) = boxes else { return vec![] };
+    if boxes.is_empty() {
+        return vec![];
+    }
+    let known = call(proxy, "frames", json!({ "tab": tab })).unwrap_or(Value::Null);
+    let inside: Vec<_> = known.as_array().into_iter().flatten().filter_map(|f| {
+        let n = f["n"].as_u64()?;
+        let _in = enter(Some(n));
+        let at = eval_for(proxy, tab, "return [innerWidth, innerHeight, location.href];", 2).ok()?;
+        Some(crate::page_frames::Inside { n, url: at[2].as_str()?.into(), w: at[0].as_f64()?, h: at[1].as_f64()? })
+    }).collect();
+    let shown: Vec<_> = boxes.iter().map(crate::page_frames::Shown::of).collect();
+    crate::page_frames::matched(&shown, &inside).into_iter().zip(boxes).collect()
+}
+
+/// The way from the page to frame `n`: at each step, the frame we're in and which of the ones shown there to go into.
+fn way_to(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, n: u64, depth: usize) -> Option<Vec<(Option<u64>, usize)>> {
+    let here = frames_here(proxy, tab);
+    if let Some(i) = here.iter().position(|(f, _)| *f == Some(n)) {
+        return Some(vec![(FRAME.get(), i)]);
+    }
+    here.iter().filter(|_| depth > 0).filter_map(|(f, _)| *f).find_map(|f| {
+        let at = FRAME.get();
+        let i = here.iter().position(|(x, _)| *x == Some(f))?;
+        let _in = enter(Some(f));
+        let mut rest = way_to(proxy, tab, n, depth - 1)?;
+        rest.insert(0, (at, i));
+        Some(rest)
+    })
+}
+
+/// Where a spot in the frame we're in is in the tab, for a real click: the frame is scrolled into view, and nothing may lie
+/// over that spot. Ok(None): it can't be told.
+fn spot_in_tab(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, spot: &Value, force: bool) -> Result<Option<Value>, String> {
+    let (Some(n), true) = (FRAME.get(), spot["x"].is_number()) else { return Ok(Some(spot.clone())) };
+    let _page = enter(None);
+    let Some(way) = way_to(proxy, tab, n, 3) else { return Ok(None) };
+    let mut spot = spot.clone();
+    for (frame, i) in way.into_iter().rev() {
+        let _in = enter(frame);
+        let at = eval(proxy, tab, &with_args(&json!({ "i": i, "px": spot["x"], "py": spot["y"], "force": force }), &format!("{FIND_JS}\n{FRAME_SPOT_JS}")))?;
+        if !at["x"].is_number() {
+            return Ok(None);
+        }
+        spot["x"] = at["x"].clone();
+        spot["y"] = at["y"].clone();
+    }
+    Ok(Some(spot))
+}
+
+const FRAME_SPOT_JS: &str = r#"
+const f = shutFrames()[A.i];
+if (!f) return {};
+const at = () => {
+  let e = f, x = A.px, y = A.py;
+  for (;;) {
+    const r = e.getBoundingClientRect(), w = e.ownerDocument.defaultView, s = w.getComputedStyle(e);
+    x += r.left + e.clientLeft + (parseFloat(s.paddingLeft) || 0); y += r.top + e.clientTop + (parseFloat(s.paddingTop) || 0);
+    if (w === window) return [x, y];
+    e = w.frameElement;
+  }
+};
+const seen = ([x, y]) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
+let p = at();
+if (!seen(p)) { f.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }); p = at(); }
+if (!seen(p)) { scrollBy({ left: 0, top: p[1] - innerHeight / 2, behavior: 'instant' }); p = at(); }
+if (!seen(p)) return {};
+const over = atPoint(p[0], p[1]);
+if (over !== f && !A.force) throw new Error('that frame is covered by ' + (over ? describe(over) : 'something') + ', so a person couldn\'t click in it. Deal with what\'s on top first (close it, or click that instead), or pass force: true if you\'re sure.');
+return { x: p[0], y: p[1] };
+"#;
+
+/// Evaluate a function body in a tab (or the frame we're in: FRAME), awaiting promises.
 pub(crate) fn eval(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, script: &str) -> Result<Value, String> {
     eval_for(proxy, tab, script, 30)
 }
 
 /// Like `eval`, letting a promise take up to `secs` (reading a long PDF).
 pub(crate) fn eval_for(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, script: &str, secs: u64) -> Result<Value, String> {
-    let r = call(proxy, "eval", json!({ "tab": tab, "script": script }))?;
+    let r = call(proxy, "eval", json!({ "tab": tab, "script": script, "frame": FRAME.get() }))?;
     if let Some(id) = r.get("pending").and_then(|p| p.as_str()) {
         let poll = format!("var a = window.__vres; if (!a || !('{id}' in a)) return {{gone: location.href}}; var r = a['{id}']; if (r) delete a['{id}']; return r || {{waiting: true}};");
         let start = Instant::now();
@@ -2213,7 +2373,7 @@ pub(crate) fn eval_for(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, scri
         loop {
             std::thread::sleep(Duration::from_millis(pause));
             pause = (pause * 3 / 2).min(100);
-            let v = call(proxy, "eval", json!({ "tab": tab, "script": poll }))?;
+            let v = call(proxy, "eval", json!({ "tab": tab, "script": poll, "frame": FRAME.get() }))?;
             let inner = v.get("ok").cloned().unwrap_or(Value::Null);
             if let Some(at) = inner.get("gone").and_then(Value::as_str) {
                 return Err(format!("the page went elsewhere before the script answered; it's at {at} now"));
@@ -2312,6 +2472,14 @@ fn act(proxy: &EventLoopProxy<UserEvent>, a: &Value, script: &str) -> Result<Val
     act_with(proxy, a, |tab| eval(proxy, tab, script))
 }
 
+/// How the report of changes starts when there's nothing in it.
+const NO_CHANGE: &str = "Nothing to click or type in changed";
+
+/// The same call as seen from the page around the frame it works in.
+fn around_frame(a: &Value) -> Value {
+    json!({ "_numbered": a["_numbered"] })
+}
+
 /// `act` with the action itself given as a step that can make several calls (a real click: aim, click, check).
 fn act_with(proxy: &EventLoopProxy<UserEvent>, a: &Value, action: impl Fn(Option<i64>) -> Result<Value, String>) -> Result<Value, String> {
     act_since(proxy, a, open_tabs(proxy), action)
@@ -2335,6 +2503,11 @@ fn act_since(proxy: &EventLoopProxy<UserEvent>, a: &Value, before: Option<Vec<Va
     let changes = a["changes"].as_bool() != Some(false)
         && cached_config().mcp.report_changes
         && eval(proxy, tab, &with_args(a, &format!("{FIND_JS}\n{CHANGES_BEFORE_JS}"))).is_ok();
+    // An action in a frame often changes the page around it ("Pay" is ready).
+    let around = changes && FRAME.get().is_some() && {
+        let _page = enter(None);
+        eval(proxy, tab, &with_args(&around_frame(a), &format!("{FIND_JS}\n{CHANGES_BEFORE_JS}"))).is_ok()
+    };
     let _ = eval(proxy, tab, WATCH_JS);
     let _ = call(proxy, "agent_acts", json!({ "tab": tab }));
     let requests = |step: &str| if quick { call(proxy, "requests", json!({ "tab": tab, "step": step })).unwrap_or(Value::Null) } else { Value::Null };
@@ -2414,6 +2587,12 @@ fn act_since(proxy: &EventLoopProxy<UserEvent>, a: &Value, before: Option<Vec<Va
             notes.extend((!said.is_empty()).then_some(said));
         }
     }
+    if around {
+        let _page = enter(None);
+        if let Ok(Value::String(said)) = eval(proxy, tab, &with_args(&around_frame(a), &format!("{FIND_JS}\n{CHANGES_AFTER_JS}"))) {
+            notes.extend((!said.is_empty() && !said.starts_with(NO_CHANGE)).then(|| format!("Around that frame, in the page itself:\n{said}")));
+        }
+    }
     let moved = last["fresh"] == true || (last["was"].is_string() && last["was"] != last["url"]);
     let done = match (done, moved && last["url"].is_string()) {
         (Value::String(text), true) => {
@@ -2447,6 +2626,69 @@ pub(crate) fn wait_ready(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) ->
         std::thread::sleep(Duration::from_millis(250));
     }
     Ok(tab)
+}
+
+fn snapshot(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, a: &Value) -> Result<Value, String> {
+    eval(proxy, tab, &with_args(a, &format!("{FINISH_ANIMATIONS_JS}\n{FIND_JS}\n{SNAPSHOT_JS}")))
+}
+
+/// How a snapshot's line about other sites' frames starts.
+const FRAMES_NOTE: &str = "Frames from other sites (open their address to work in them): ";
+/// Most controls listed for one of those frames.
+const FRAME_MAX: usize = 60;
+
+/// A snapshot with what's in other sites' frames added, refs starting with the frame's name. Frames that can't be read keep
+/// their address in it.
+fn with_frames(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, a: &Value, page: Value, depth: usize) -> Value {
+    let outline = page.as_str().map(str::to_string);
+    let has = outline.as_ref().map_or(page["other_site_frames"].is_array(), |t| t.lines().any(|l| l.starts_with(FRAMES_NOTE)));
+    if !has {
+        return page;
+    }
+    let (mut inside, mut unread) = (Vec::new(), Vec::new());
+    for (i, (n, shown)) in frames_here(proxy, tab).into_iter().enumerate() {
+        if a["only_in_view"].as_bool() == Some(true) && shown["in_view"] != true {
+            continue;
+        }
+        let read = n.filter(|n| i < 12 && frame_allowed(proxy, tab, *n).is_ok()).and_then(|n| {
+            let _in = enter(Some(n));
+            let mut b = a.clone();
+            b["_frame"] = json!(format!("f{n}."));
+            if b["_outline"] == true {
+                b["_max"] = json!(FRAME_MAX);
+            }
+            let got = snapshot(proxy, tab, &b).ok()?;
+            Some((n, if depth > 1 { with_frames(proxy, tab, &b, got, depth - 1) } else { got }))
+        });
+        match read {
+            Some(got) => inside.push(got),
+            None => unread.extend(shown["src"].as_str().map(str::to_string)),
+        }
+    }
+    unread.dedup();
+    let Some(text) = outline else {
+        let mut page = page;
+        page["frames"] = json!(inside.into_iter().map(|(n, mut f)| {
+            f["frame"] = json!(format!("f{n}"));
+            f
+        }).collect::<Vec<_>>());
+        page["other_site_frames"] = if unread.is_empty() { Value::Null } else { json!(unread) };
+        return page;
+    };
+    let mut lines: Vec<String> = text.lines().filter(|l| !l.starts_with(FRAMES_NOTE)).map(str::to_string).collect();
+    for (n, f) in inside {
+        let f = f.as_str().unwrap_or("");
+        if f.contains("\n(nothing matches)") && !f.contains("\nframe f") {
+            continue;
+        }
+        let mut of = f.lines();
+        lines.push(format!("frame f{n}, from another site: {}", of.next().unwrap_or("")));
+        lines.extend(of.map(|l| format!("  {l}")));
+    }
+    if !unread.is_empty() {
+        lines.push(format!("{FRAMES_NOTE}{}", unread.join(", ")));
+    }
+    json!(lines.join("\n"))
 }
 
 /// A file's type from its name, for upload_file (sites check it: an image uploader turns away "").
@@ -2483,6 +2725,9 @@ pub(crate) fn with_args(args: &Value, body: &str) -> String {
 }
 
 const FIND_JS: &str = r#"
+// form.children is the form's field named "children" when it has one (every travel site), so ask Element itself.
+const childrenOf = Object.getOwnPropertyDescriptor(Element.prototype, 'children').get;
+const kidsOf = (n) => n.nodeType === 1 ? childrenOf.call(n) : n.children;
 // The page, its open shadow roots and same-origin frames, in that order: sites built from web components or frames
 // keep their buttons there.
 function* roots(start) {
@@ -2530,6 +2775,15 @@ function realActive() {
     a = inner;
   }
 }
+// A frame from another site that a person can see: scripts here can't look into it (page_frames.rs can). Card fields are
+// frames only a line high.
+function shutFrame(e) {
+  if (!/^I?FRAME$/.test(e.tagName)) return false;
+  try { if (e.contentDocument) return false; } catch (err) {}
+  const r = e.getBoundingClientRect();
+  return r.width > 20 && r.height > 10 && rendered(e) && getComputedStyle(e).opacity !== '0' && !/^(chrome|about:blank|javascript:)/.test(e.src) && !!(e.src || e.srcdoc);
+}
+function shutFrames() { const out = []; for (const r of roots()) for (const e of r.querySelectorAll('iframe,frame')) if (shutFrame(e)) out.push(e); return out; }
 // What's at (x, y) in the page, through open shadow roots and same-origin frames (a frame from another site is itself).
 function atPoint(x, y) {
   let e = document.elementFromPoint(x, y), ox = 0, oy = 0;
@@ -2599,7 +2853,7 @@ function byText(text, area, fill) {
 function describe(e) {
   // A field by its name, not its options or what's typed in it.
   const field = /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) && !/^(submit|button|reset|image)$/.test(e.type);
-  const name = field ? e.getAttribute("aria-label") || (e.labels && e.labels[0] && e.labels[0].innerText) || e.placeholder || e.name || (/^(checkbox|radio)$/.test(e.type) && nameOf(e)) || (e.id ? '#' + e.id : '')
+  const name = field ? e.getAttribute("aria-label") || (e.labels && e.labels[0] && labelWords(e.labels[0])) || e.placeholder || e.name || (/^(checkbox|radio)$/.test(e.type) && nameOf(e)) || (e.id ? '#' + e.id : '')
     : e.innerText || e.value || e.getAttribute("aria-label");
   return (e.tagName.toLowerCase() + " " + String(name || "").trim().replace(/\s+/g, " ").slice(0, 80)).trim();
 }
@@ -2674,11 +2928,17 @@ function aim(e) {
 // ---------- the page's controls: for snapshot, clicking by text and saying what an action changed ----------
 const CLICKY = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=checkbox],[role=radio],[role=switch],[role=option],[role=treeitem],[role=textbox],[role=searchbox],[role=combobox],[role=slider],[role=spinbutton],[onclick],[tabindex]:not([tabindex="-1"])';
 const clean = (t) => String(t || '').trim().replace(/\s+/g, ' ');
+// A label's words, without what's in the field when it's wrapped around it (a dropdown's options).
+function labelWords(l) {
+  let t = l.innerText || l.textContent;
+  for (const f of l.querySelectorAll('select,textarea')) if (f.innerText) t = t.replace(f.innerText, ' ');
+  return t;
+}
 function nameOf(e) {
   const root = e.getRootNode(), byId = (id) => (root.getElementById ? root.getElementById(id) : e.ownerDocument.getElementById(id));
   let n = e.getAttribute('aria-label');
   if (!n && e.getAttribute('aria-labelledby')) n = e.getAttribute('aria-labelledby').split(/\s+/).map((id) => { const l = byId(id); return l ? l.innerText || l.textContent : ''; }).join(' ');
-  if (!n && e.labels && e.labels.length) n = [...e.labels].map((l) => l.innerText || l.textContent).join(' ');
+  if (!n && e.labels && e.labels.length) n = [...e.labels].map(labelWords).join(' ');
   const field = /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName);
   // A bare checkbox or radio is usually named by the words right after it ("<input type=checkbox> Remember me").
   if (!n && /^(checkbox|radio)$/.test(e.type)) { const t = (x) => x && x.nodeType === 3 ? x.data.trim() : x && x.nodeType === 1 && !x.matches('input,select,textarea,button') ? (x.innerText || '').trim() : ''; n = t(e.nextSibling) || t(e.previousSibling); }
@@ -2730,7 +2990,7 @@ function scan(opts) {
   const items = [], closedFrames = [], memo = new Map();
   let scanned = 0, capped = false;
   function visit(parent, ox, oy, inFrame) {
-    for (const e of parent.children) {
+    for (const e of kidsOf(parent)) {
       if (capped) return;
       if (++scanned > 40000) { capped = true; return; }
       const s = getComputedStyle(e);
@@ -2747,7 +3007,7 @@ function scan(opts) {
         // A frame that is all one editor (TinyMCE, old rich text boxes): the editor is its body.
         if (d && d.body && (d.body.isContentEditable || d.designMode === 'on')) add(d.body, ox + fr.left + e.clientLeft, oy + fr.top + e.clientTop, true, true, true);
         else if (d && d.body) visit(d.body, ox + fr.left + e.clientLeft, oy + fr.top + e.clientTop, true);
-        else if (fr.width > 60 && fr.height > 40 && e.src && /^https?:/.test(e.src)) closedFrames.push(e.src);
+        else if (shutFrame(e)) closedFrames.push(e.src || 'about:srcdoc');
       }
       visit(e, ox, oy, inFrame);
     }
@@ -2846,10 +3106,12 @@ function labelled(items, apply) {
   }
   return items;
 }
+// Refs in a frame from another site start with the frame's own name (f1.jk): page_frames.rs.
+const refOf = (o) => (A._frame || '') + o.ref;
 // One line per control, e.g. `jk button “Save” [disabled]`. bare leaves out where it sits (offscreen, covered).
 function lineOf(o, bare) {
   const t = o.type, kind = o.editor ? 'editor' : o.role || (o.tag === 'a' ? 'link' : o.tag === 'textarea' || (o.tag === 'input' && (!t || /^(text|email|search|url|tel|password|number)$/.test(t))) ? (t && t !== 'text' ? t + ' field' : 'textbox') : o.tag === 'input' ? t : o.tag);
-  let s = o.ref + ' ' + kind;
+  let s = refOf(o) + ' ' + kind;
   if (o.label) s += ' “' + o.label + '”';
   if (o.value !== undefined && o.value !== '') s += ' = ' + (Array.isArray(o.value) ? o.value.join(', ') : o.value);
   if (o.options) s += ' (options: ' + o.options.join(' | ') + ')';
@@ -2892,6 +3154,7 @@ function onScreen(e) {
   return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 }
 function paymentSign() {
+  if (window !== window.top && PAY_FRAME.test(location.hostname)) return 'a payment form';
   if (PAY_SITE.test(location.hostname)) return 'a payment site';
   if ([...document.querySelectorAll(CARD_FIELD)].some(onScreen)) return 'card fields';
   const payFrame = (f) => { try { return PAY_FRAME.test(new URL(f.src, location.href).hostname) && onScreen(f); } catch (e) { return false; } };
@@ -3375,7 +3638,13 @@ if (box) {
   how = e.checked === on ? (on ? 'ticked ' : 'unticked ') : 'tried to ' + (on ? 'tick ' : 'untick ');
   if (e.checked !== on) after = ', but the page kept it ' + (e.checked ? 'ticked' : 'unticked');
 } else if (tag(e) === 'SELECT') {
-  const o = [...e.options].find((o) => o.value === A.text || o.text.trim() === A.text.trim());
+  const all = [...e.options], want = clean(A.text).toLowerCase(), said = (o) => clean(o.text).toLowerCase();
+  let o = all.find((o) => o.value === A.text || clean(o.text) === clean(A.text));
+  // Else the only one that says it in other capitals, has it in brackets ("SFO" is "San Francisco, CA (SFO)") or starts with it.
+  for (const fits of [(o) => said(o) === want, (o) => clean(o.text).includes('(' + clean(A.text) + ')'), (o) => said(o).startsWith(want)]) {
+    const hits = o || !want ? [] : all.filter(fits);
+    if (hits.length === 1) o = hits[0];
+  }
   if (!o) throw new Error('no option ' + A.text + '; the options are: ' + [...e.options].map((o) => o.text.trim()).join(', '));
   // A multiple-choice list keeps what's chosen and adds this (clear starts over).
   if (e.multiple && A.clear) for (const x of e.options) x.selected = false;
@@ -3624,15 +3893,17 @@ const pageTools = window.__valerieWebMcp ? window.__valerieWebMcp.list().map((t)
 if (pageTools.length) result.page_tools = 'This page offers its own tools for agents (use_page_tool runs one; page_tools describes them): ' + pageTools.slice(0, 12).join(', ');
 if (A.within || A.query) result.matched = items.length + ' of ' + all.length + ' controls';
 if (out.some((o) => o.covered)) result.note = 'covered says what sits on top of an element (a dialog, menu, banner or another link): deal with that first';
-// Another site's frame (an embedded editor, a payment form, a video) can't be reached from here: open its address instead.
+// Another site's frame (an embedded editor, a payment form, a video): snapshot_frames adds what's in it.
 if (all.closedFrames.length) result.other_site_frames = [...new Set(all.closedFrames)].slice(0, 10);
+if (A._frame) for (const o of out) o.ref = refOf(o);
 if (all.capped) {
   result.truncated = true;
   result.note = (result.note ? result.note + '. ' : '') + 'There are more elements than this list holds: snapshot with only_in_view: true for what\'s on screen, or scroll and snapshot again';
 }
+const FRAMES_NOTE = 'Frames from other sites (open their address to work in them): ';
 if (A._outline) {
   const head = '“' + document.title + '” ' + location.href;
-  const tail = [result.matched && result.matched + ' match', result.more, result.page_tools, result.note, result.other_site_frames && 'Frames from other sites (open their address to work in them): ' + result.other_site_frames.join(', ')].filter(Boolean);
+  const tail = [result.matched && result.matched + ' match', result.more, result.page_tools, result.note, result.other_site_frames && FRAMES_NOTE + result.other_site_frames.join(', ')].filter(Boolean);
   return [head, out.length ? outline(items) : (A.within || A.query ? '(nothing matches)' : '(nothing to click or type in)'), ...tail].join('\n');
 }
 return result;
@@ -3908,7 +4179,7 @@ return A.kind === 'product' ? product() : A.kind === 'videos' ? videos() : A.kin
 /// Before an action: the page's controls, kept in the page so the after-check can say what changed.
 const CHANGES_BEFORE_JS: &str = r#"
 const items = labelled(scan({ noCover: true }), true);
-window.__vgBefore = Object.fromEntries(items.map((it) => [it.key, [it.ref, lineOf(it.o, true).slice(it.ref.length)]]));
+window.__vgBefore = Object.fromEntries(items.map((it) => [it.key, [it.ref, lineOf(it.o, true).slice(refOf(it.o).length)]]));
 window.__vgText = new Set(pageLines());
 // A form the browser won't send says why in an 'invalid' event per field.
 window.__vgInvalid = [];
@@ -3932,7 +4203,7 @@ if (!before) {
   const msg = said.length ? ' It says: ' + said.map((t) => '“' + t + '”').join(' / ') : '';
   return items.length ? 'It\'s a new page: ' + items.length + ' things to click or type in (snapshot lists them).' + msg : msg.trim();
 }
-const rest = (it) => lineOf(it.o, true).slice(it.ref.length);
+const rest = (it) => lineOf(it.o, true).slice(refOf(it.o).length);
 // A control keeps its place in `before` under what it was, if that changed while it kept its ref.
 const same = (it) => (it.key in before ? it.key : it.was && it.was in before ? it.was : null);
 const added = items.filter((it) => !same(it)), now = new Set(items.map(same).filter(Boolean));
@@ -4047,8 +4318,9 @@ if (A.selector) {
 }
 // A <slot> draws no box of its own; what's put in it is checked by itself.
 // A page parsed without being drawn (A.unrendered, for crawl) can only say it's hidden in its markup.
-const hidden = A.unrendered ? (e) => e.hidden || e.getAttribute('aria-hidden') === 'true' || /(^|;)\s*(display\s*:\s*none|visibility\s*:\s*hidden)/i.test(e.getAttribute('style') || '')
-  : (e) => e.tagName !== 'SLOT' && (e.hidden || e.getAttribute('aria-hidden') === 'true' || (e.checkVisibility ? !e.checkVisibility() && getComputedStyle(e).display !== 'contents' : getComputedStyle(e).display === 'none'));
+// "=== true": a form's field can be named "hidden".
+const hidden = A.unrendered ? (e) => e.hidden === true || e.getAttribute('aria-hidden') === 'true' || /(^|;)\s*(display\s*:\s*none|visibility\s*:\s*hidden)/i.test(e.getAttribute('style') || '')
+  : (e) => e.tagName !== 'SLOT' && (e.hidden === true || e.getAttribute('aria-hidden') === 'true' || (e.checkVisibility ? !e.checkVisibility() && getComputedStyle(e).display !== 'contents' : getComputedStyle(e).display === 'none'));
 const skip = (e) => SKIP.has(e.tagName) || hidden(e) || e.classList.contains('mw-editsection') || (A.main_only !== false && !A.selector && e !== root && (CHROME.has(e.tagName) && !e.closest('article') || CHROME_ROLES.test(e.getAttribute('role') || '')));
 const inline = (s) => s.replace(/\s*\n\s*/g, ' ').trim();
 // An element with an open shadow root shows that instead of its children (they appear where its <slot>s are).
@@ -5928,6 +6200,10 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
         a["find_text"] = a["text"].clone();
     }
     let _filmed = film_step(name, &a, proxy);
+    let _in = if TAB_TOOLS.contains(&name) { Some(enter_frame(name, &mut a, proxy)?) } else { None };
+    if let Some(n) = FRAME.get() {
+        frame_allowed(proxy, tab, n)?;
+    }
     match name {
         "list_tabs" => list_tabs(proxy, a),
         "wait_for_tab" => {
@@ -6300,7 +6576,11 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
         }
         "snapshot" => {
             let tab = wait_ready(proxy, tab)?;
-            eval(proxy, tab, &with_args(&a, &format!("{FINISH_ANIMATIONS_JS}\n{FIND_JS}\n{SNAPSHOT_JS}")))
+            let page = snapshot(proxy, tab, &a)?;
+            if !cached_config().mcp.snapshot_frames {
+                return Ok(page);
+            }
+            Ok(with_frames(proxy, tab, &a, page, 2))
         }
         "click" => {
             let script_click = with_args(&a, &format!("{END_SCRIPT_GUARDS_JS}\n{FIND_JS}\n{POINTER_JS}\nreturn clickOn(find());"));
@@ -6323,6 +6603,13 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
             }
             act_with(proxy, &a, |tab| {
                 let aim = eval(proxy, tab, &with_args(&a, &format!("{END_SCRIPT_GUARDS_JS}\n{FIND_JS}\n{POINTER_JS}\n{REAL_AIM_JS}")))?;
+                let aim = match spot_in_tab(proxy, tab, &aim, a["force"].as_bool() == Some(true)) {
+                    Ok(aim) => aim.unwrap_or(Value::Null),
+                    Err(e) => {
+                        let _ = eval(proxy, tab, REAL_DONE_JS);
+                        return Err(e);
+                    }
+                };
                 let clicks = if a["double"].as_bool() == Some(true) { 2 } else { 1 };
                 let sent = aim["x"].is_number()
                     && call(proxy, "real_click", json!({ "tab": tab, "x": aim["x"], "y": aim["y"], "right": a["button"] == "right", "clicks": clicks })).is_ok();
@@ -6355,6 +6642,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
         "type" => {
             let type_one = |a: &Value, before: Option<Vec<Value>>| {
                 let mut a = a.clone();
+                let _in = enter_frame("type", &mut a, proxy)?;
                 if a["submit"].as_bool() != Some(true) && a["_typing"].is_null() {
                     a["_typing"] = json!("one");
                 }
@@ -6372,7 +6660,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
             for (i, f) in fields.iter().enumerate() {
                 let last = i + 1 == fields.len();
                 // Only the last field says what changed on the page (the others would repeat it), and submits the form.
-                let mut one = json!({ "tab": a["tab"], "dialog": a["dialog"], "dialog_text": a["dialog_text"], "_numbered": a["_numbered"], "changes": last,
+                let mut one = json!({ "tab": a["tab"], "dialog": a["dialog"], "dialog_text": a["dialog_text"], "_numbered": a["_numbered"], "_frame": a["_frame"], "changes": last,
                     "submit": last && a["submit"].as_bool() == Some(true), "_typing": if last { Value::Null } else { json!("more") } });
                 for (k, v) in f.as_object().into_iter().flatten().filter(|(k, _)| k.as_str() != "submit") {
                     one[k.as_str()] = v.clone();
@@ -6402,6 +6690,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
                 }
                 if real {
                     let aim = eval(proxy, tab, &with_args(&a, &format!("{FIND_JS}\n{POINTER_JS}\n{HOVER_AIM_JS}")))?;
+                    let aim = spot_in_tab(proxy, tab, &aim, a["force"].as_bool() == Some(true))?.unwrap_or(Value::Null);
                     if aim["x"].is_number() && call(proxy, "real_click", json!({ "tab": tab, "x": aim["x"], "y": aim["y"], "clicks": 0 })).is_ok() {
                         let _ = eval(proxy, tab, &with_args(&a, &format!("{FIND_JS}\n{POINTER_JS}\nfakeHover(find()); return true;")));
                         return Ok(json!(format!("moved the mouse onto {}", aim["name"].as_str().unwrap_or("it"))));
@@ -6628,6 +6917,8 @@ mod tests {
         uses_tab("own-a", 8, t0);
         assert_eq!((own_tab("own-a", t0), own_tab("own-b", t0), own_tab("own-c", t0)), (Some(8), Some(9), None));
         assert_eq!(own_tab("own-a", t0 + OWN_TAB_FOR), None, "later it's the user's page again");
+        let seat = |session: &str| Caller { session: session.into(), ..Default::default() }.seat();
+        assert_eq!((seat("vg.1").as_str(), seat("stream-1").as_str(), seat("").as_str()), ("vg.1", "", ""));
         assert!(on_a_tab("click", &json!({})) && on_a_tab("navigate", &json!({ "url": "https://a.com" })));
         assert!(!on_a_tab("list_tabs", &json!({})) && !on_a_tab("record_video", &json!({ "action": "stop" })));
     }

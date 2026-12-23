@@ -2939,6 +2939,7 @@ impl App {
         let profile = self.view_profiles.get(&tab).cloned();
         if let Some(v) = self.views.remove(&tab) {
             platform::forget_page_history(&v);
+            crate::page_frames::forget(tab);
             platform::silence(&v);
             drop(v);
             // If other tabs share this profile's process pool, ask WebKit to collect freed JS objects/process cache.
@@ -13316,11 +13317,26 @@ impl App {
                 };
                 let script = args["script"].as_str().unwrap_or("");
                 let js = answering_script(script);
+                if let Some(n) = args["frame"].as_u64() {
+                    crate::page_frames::eval(v, t, n, &js, move |r| {
+                        let _ = reply.send(r.map(|s| decode_js(&s)));
+                    });
+                    return;
+                }
                 let r = reply.clone();
                 if let Err(e) = v.evaluate_script_with_callback(&js, move |s| {
                     let _ = r.send(Ok(decode_js(&s)));
                 }) {
                     let _ = reply.send(Err(e.to_string()));
+                }
+                return;
+            }
+            "frames" => {
+                match self.target_tab(tab_arg).and_then(|t| self.views.get(&t).map(|v| (t, v))) {
+                    Some((t, v)) => crate::page_frames::list(v, t, move |frames| {
+                        let _ = reply.send(Ok(json!(frames.into_iter().map(|(n, url)| json!({ "n": n, "url": url })).collect::<Vec<_>>())));
+                    }),
+                    None => drop(reply.send(Ok(json!([])))),
                 }
                 return;
             }

@@ -702,7 +702,9 @@ return once the page has reacted (`mcp.quick_actions: false` waits a fixed momen
 `screenshot` with `marks: true` draws each ref on its control. `run_script` ("code mode", off with `mcp.scripts: false`)
 runs an agent's JavaScript that calls `await tools.<name>({{…}})` for many steps and returns only its answer.
 `snapshot` takes `query` (words or a /regex/) and `within` (a part of the page) to list only some controls; past
-`mcp.snapshot_max` controls (200; 0 = no limit) it lists what's on screen and counts the rest. `click` and `hover` also
+`mcp.snapshot_max` controls (200; 0 = no limit) it lists what's on screen and counts the rest. Controls in another site's
+frame (a card field, an embedded editor) are listed under that frame with refs such as `f1.ab`, which click, type and the
+others take like any ref (`mcp.snapshot_frames`, macOS); `read_page`, `wait_for` and `eval_js` take `frame: "f1"`. `click` and `hover` also
 take `x` and `y` in page pixels (a tab's `screenshot` says how its pixels map), which reach canvases and frames from other
 sites. Pages can offer agents tools of their own (WebMCP: `navigator.modelContext`, or forms marked `toolname`):
 `page_tools` lists them and `use_page_tool` runs one (`mcp.page_tools: false` turns this off). `extract` pulls records

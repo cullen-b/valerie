@@ -733,6 +733,53 @@ pub fn caller() -> String {
     c.get_or_insert_with(|| name_from(None, &above(), std::env::var_os("CLAUDECODE").is_some())).clone()
 }
 
+/// The program at the other end of a connection from this computer, by the port it calls from: its process id.
+#[cfg(target_os = "macos")]
+pub fn at_port(port: u16) -> Option<i32> {
+    use std::ffi::{c_int, c_void};
+    unsafe extern "C" {
+        fn proc_listallpids(buffer: *mut c_void, size: c_int) -> c_int;
+        fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
+        fn proc_pidfdinfo(pid: c_int, fd: c_int, flavor: c_int, buffer: *mut c_void, size: c_int) -> c_int;
+    }
+    let holds = |pid: c_int| -> bool {
+        // PROC_PIDLISTFDS: pairs of a file descriptor and its kind (2 = a socket).
+        let len = unsafe { proc_pidinfo(pid, 1, 0, std::ptr::null_mut(), 0) };
+        if len <= 0 {
+            return false;
+        }
+        let mut fds = vec![[0i32; 2]; len as usize / 8 + 32];
+        let len = unsafe { proc_pidinfo(pid, 1, 0, fds.as_mut_ptr().cast(), (fds.len() * 8) as c_int) };
+        fds.truncate(len.max(0) as usize / 8);
+        fds.iter().filter(|f| f[1] == 2).any(|f| {
+            // PROC_PIDFDSOCKETINFO, a struct socket_fdinfo: the socket's kind (2 = TCP) is word 64, its own port word 67.
+            let mut info = [0i32; 198];
+            let n = unsafe { proc_pidfdinfo(pid, f[0], 3, info.as_mut_ptr().cast(), 792) };
+            n == 792 && info[64] == 2 && u16::from_be(info[67] as u16) == port
+        })
+    };
+    // Mostly the same few programs call, so those are looked at first.
+    static CALLED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+    let me = std::process::id() as i32;
+    let known = CALLED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let found = known.iter().copied().find(|p| holds(*p)).or_else(|| {
+        let mut all = vec![0i32; unsafe { proc_listallpids(std::ptr::null_mut(), 0) }.max(0) as usize + 256];
+        let n = unsafe { proc_listallpids(all.as_mut_ptr().cast(), (all.len() * 4) as c_int) };
+        all.truncate(n.max(0) as usize);
+        all.into_iter().find(|p| *p > 0 && *p != me && holds(*p))
+    })?;
+    let mut called = CALLED.lock().unwrap_or_else(|e| e.into_inner());
+    called.retain(|p| *p != found);
+    called.insert(0, found);
+    called.truncate(8);
+    Some(found)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn at_port(_port: u16) -> Option<i32> {
+    None
+}
+
 /// The name in a request that came straight over HTTP: our own command line says it in a header; an app says it when it
 /// connects (kept in the session id we gave it) or in every request, and the rest are known by their User-Agent.
 pub fn name_of_request(header: Option<&str>, client_info: Option<&str>, session: Option<&str>, agent: Option<&str>) -> String {
@@ -792,6 +839,20 @@ mod tests {
 
     fn p(exe: &str, args: &[&str]) -> Proc {
         Proc { exe: exe.into(), args: args.iter().map(|a| a.to_string()).collect() }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_caller_without_a_name_is_known_by_its_port() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = server.local_addr().unwrap().port().to_string();
+        let mut nc = std::process::Command::new("/usr/bin/nc").args(["127.0.0.1", &to]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let (_open, from) = server.accept().map(|(s, a)| (s, a.port())).unwrap();
+        let (first, again) = (at_port(from), at_port(from));
+        let _ = nc.kill();
+        let _ = nc.wait();
+        assert_eq!((first, again), (Some(nc.id() as i32), Some(nc.id() as i32)));
+        assert_eq!(at_port(from), None, "gone with the program");
     }
 
     #[test]

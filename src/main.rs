@@ -29,6 +29,7 @@ mod mcp;
 mod native_host;
 mod office;
 mod game_host;
+mod page_frames;
 mod page_history;
 mod passwords;
 mod phone_asks;

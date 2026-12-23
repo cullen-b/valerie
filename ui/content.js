@@ -1192,6 +1192,9 @@ function holdsBlocks(el) {
   for (let c = el.firstElementChild; c && n < 30; c = c.nextElementSibling, n++) if (!/^(inline|none|contents|ruby)/.test(getComputedStyle(c).display) || /^inline-(block|flex|grid|table)/.test(getComputedStyle(c).display) && c.getBoundingClientRect().width > innerWidth / 3) return true;
   return false;
 }
+// form.children is the form's field named "children" when it has one, so ask Element itself.
+const childrenOf = Object.getOwnPropertyDescriptor(Element.prototype, "children").get;
+const kidsOf = (n) => (n.nodeType === 1 ? childrenOf.call(n) : n.children);
 // What inside el shows text on screen, each with its box.
 function textKids(el) {
   const out = [];
@@ -1200,14 +1203,14 @@ function textKids(el) {
       if (SKIP_TAGS.has(c.tagName)) continue;
       if (c.tagName === "SLOT") { add(c.assignedElements({ flatten: true })); continue; }
       const r = c.getBoundingClientRect();
-      if (!r.width && !r.height) { if (getComputedStyle(c).display === "contents") add((c.shadowRoot || c).children); continue; }
+      if (!r.width && !r.height) { if (getComputedStyle(c).display === "contents") add(kidsOf(c.shadowRoot || c)); continue; }
       if (!onView(r) || !hasText(c)) continue;
       const s = getComputedStyle(c);
       if (s.visibility === "hidden" || +s.opacity < 0.05) continue;
       out.push({ el: c, r, inline: /^(inline|ruby)/.test(s.display) && !/^inline-/.test(s.display) && !holdsBlocks(c) });
     }
   };
-  add((el.shadowRoot || el).children);
+  add(kidsOf(el.shadowRoot || el));
   // A diff row's narrow line-number and +/- cells aren't stops.
   if (out.length > 1) { const real = out.filter((k) => k.r.width > 64 || !/^[\s\d+\-]*$/.test(k.el.textContent)); if (real.length) return real; }
   return out;

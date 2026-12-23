@@ -1246,6 +1246,8 @@ mcp:
                            # (the full details of each, as before). Scripts and `valerie call` always get json
   snapshot_max: 200        # most controls one list of a page's controls (snapshot) holds; past this it lists what's on
                            # screen and counts the rest, and agents ask for those by words or part of the page. 0 = no limit
+  snapshot_frames: true    # that list also has the controls in frames from other sites (payment forms, embedded editors),
+                           # so agents can fill those in as you would. macOS only. true | false (false: only the frame's address)
   stable_refs: true        # the names agents use for a page's controls are short letters that stay the same while the
                            # control is on the page, so they can keep using them as the page changes. false = numbered
                            # 1, 2, 3… afresh on every snapshot. true | false
