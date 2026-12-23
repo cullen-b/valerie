@@ -1180,7 +1180,7 @@ mcp:
   ask_on_phone: away       # ask on your iPhone too, with a notification: sign in or pick there, and the agent carries on. For
                            # a sign-in, that site's cookies come to this computer, encrypted, through your iCloud. It needs
                            # sync with a passphrase, and the same Apple Account on both. One of: away (once nobody has
-                           # touched this computer for a minute) | always (every time, at once) | never
+                           # typed, clicked or scrolled here for a minute) | always (every time, at once) | never
   network_log: when_asked  # keep a list of each page's requests (address, status, time) for agents debugging a page
                            # (read_network). Stays in the page; nothing is saved. One of: when_asked (a tab starts
                            # recording the first time an agent reads it, and keeps recording through reloads; other

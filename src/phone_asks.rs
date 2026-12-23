@@ -11,7 +11,7 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 
-/// Nobody has touched the keyboard or mouse for this many seconds: you're away (mcp.ask_on_phone: away).
+/// Nobody has typed, clicked or scrolled for this many seconds: you're away (mcp.ask_on_phone: away).
 pub const AWAY_SECONDS: f64 = 60.0;
 /// The phone doesn't show one older than this: its agent is long gone (this computer went to sleep, say).
 const LASTS: u64 = 24 * 3600;

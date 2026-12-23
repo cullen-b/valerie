@@ -3163,6 +3163,22 @@ pub fn idle_seconds() -> f64 {
     0.0
 }
 
+/// Seconds since a key, a mouse button or scrolling was last used. Not mouse movement: apps that keep a Mac awake (Amphetamine)
+/// move the pointer every minute, and you'd never count as away.
+pub fn hands_off_seconds() -> f64 {
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+        }
+        // Left, right and other button down, dragging, key down, modifier keys, scrolling.
+        [1, 3, 25, 6, 10, 12, 22].into_iter().map(|kind| unsafe { CGEventSourceSecondsSinceLastEventType(0, kind) }).fold(f64::INFINITY, f64::min)
+    }
+    #[cfg(not(target_os = "macos"))]
+    0.0
+}
+
 /// Whether ⌘ (Ctrl elsewhere) is down right now, asked of the system so it's right wherever focus is; None where that can't be known.
 pub fn primary_modifier_held() -> Option<bool> {
     #[cfg(target_os = "macos")]

@@ -5165,7 +5165,7 @@ impl App {
     fn asks_on_phone_now(&self) -> bool {
         self.config.sync.encrypt && match self.config.mcp.ask_on_phone.as_str() {
             "always" => true,
-            "away" => platform::idle_seconds() >= crate::phone_asks::AWAY_SECONDS,
+            "away" => platform::hands_off_seconds() >= crate::phone_asks::AWAY_SECONDS,
             _ => false,
         }
     }
