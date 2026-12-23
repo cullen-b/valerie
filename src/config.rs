@@ -148,6 +148,7 @@ pub struct MobileConfig {
     pub tour: bool,
     pub ask_default_browser: bool,
     pub customize: MobileCustomizeConfig,
+    pub on_device_ai: MobileOnDeviceAiConfig,
     pub buttons: Vec<MobileButton>,
     pub gestures: MobileGesturesConfig,
     pub widgets: Vec<MobileWidget>,
@@ -159,6 +160,12 @@ pub struct MobileCustomizeConfig {
     pub enabled: bool,
     pub hold_menu: bool,
     pub in_tour: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileOnDeviceAiConfig {
+    pub enabled: bool,
+    pub suggestions: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

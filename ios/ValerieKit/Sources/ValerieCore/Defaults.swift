@@ -178,6 +178,9 @@ enum Defaults {
         enabled: true
         hold_menu: true
         in_tour: true
+      on_device_ai:
+        enabled: true
+        suggestions: true
       buttons: []
       gestures:
         shake: off

@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		A10000000000000000000001 /* ValerieUI in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000002 /* ValerieUI */; };
+		A10000000000000000000006 /* ValerieModel.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000035 /* ValerieModel.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -18,7 +19,28 @@
 			remoteGlobalIDString = A10000000000000000000020;
 			remoteInfo = Valerie;
 		};
+		A10000000000000000000007 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000010 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000022;
+			remoteInfo = ValerieModel;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A10000000000000000000084 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				A10000000000000000000006 /* ValerieModel.framework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A10000000000000000000030 /* Valerie.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Valerie.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -26,11 +48,13 @@
 		A10000000000000000000032 /* Valerie.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Valerie.xcconfig; sourceTree = "<group>"; };
 		A10000000000000000000033 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000000000000000000034 /* Valerie.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Valerie.entitlements; sourceTree = "<group>"; };
+		A10000000000000000000035 /* ValerieModel.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = ValerieModel.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A10000000000000000000040 /* Valerie */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Valerie; sourceTree = "<group>"; };
 		A10000000000000000000041 /* ValerieUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ValerieUITests; sourceTree = "<group>"; };
+		A10000000000000000000042 /* ValerieModel */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ValerieModel; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -49,6 +73,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000052 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -57,6 +88,7 @@
 			children = (
 				A10000000000000000000040 /* Valerie */,
 				A10000000000000000000041 /* ValerieUITests */,
+				A10000000000000000000042 /* ValerieModel */,
 				A10000000000000000000061 /* Config */,
 				A10000000000000000000062 /* Products */,
 			);
@@ -77,6 +109,7 @@
 			children = (
 				A10000000000000000000030 /* Valerie.app */,
 				A10000000000000000000031 /* ValerieUITests.xctest */,
+				A10000000000000000000035 /* ValerieModel.framework */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -91,10 +124,12 @@
 				A10000000000000000000080 /* Sources */,
 				A10000000000000000000050 /* Frameworks */,
 				A10000000000000000000081 /* Resources */,
+				A10000000000000000000084 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A10000000000000000000008 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000040 /* Valerie */,
@@ -127,6 +162,26 @@
 			productName = ValerieUITests;
 			productReference = A10000000000000000000031 /* ValerieUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		A10000000000000000000022 /* ValerieModel */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000000000000000000073 /* Build configuration list for PBXNativeTarget "ValerieModel" */;
+			buildPhases = (
+				A10000000000000000000085 /* Sources */,
+				A10000000000000000000052 /* Frameworks */,
+				A10000000000000000000086 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A10000000000000000000042 /* ValerieModel */,
+			);
+			name = ValerieModel;
+			productName = ValerieModel;
+			productReference = A10000000000000000000035 /* ValerieModel.framework */;
+			productType = "com.apple.product-type.framework";
 		};
 /* End PBXNativeTarget section */
 
@@ -162,6 +217,7 @@
 			targets = (
 				A10000000000000000000020 /* Valerie */,
 				A10000000000000000000021 /* ValerieUITests */,
+				A10000000000000000000022 /* ValerieModel */,
 			);
 		};
 /* End PBXProject section */
@@ -175,6 +231,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A10000000000000000000083 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000086 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -198,6 +261,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000085 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -205,6 +275,11 @@
 			isa = PBXTargetDependency;
 			target = A10000000000000000000020 /* Valerie */;
 			targetProxy = A10000000000000000000003 /* PBXContainerItemProxy */;
+		};
+		A10000000000000000000008 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000022 /* ValerieModel */;
+			targetProxy = A10000000000000000000007 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -279,6 +354,48 @@
 			};
 			name = Release;
 		};
+		A10000000000000000000096 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 69JL3L3WVB;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				CURRENT_PROJECT_VERSION = 1;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.valerie.browser.model;
+				PRODUCT_NAME = ValerieModel;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A10000000000000000000097 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 69JL3L3WVB;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				CURRENT_PROJECT_VERSION = 1;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.valerie.browser.model;
+				PRODUCT_NAME = ValerieModel;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -305,6 +422,15 @@
 			buildConfigurations = (
 				A10000000000000000000090 /* Debug */,
 				A10000000000000000000091 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000000000000000000073 /* Build configuration list for PBXNativeTarget "ValerieModel" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000096 /* Debug */,
+				A10000000000000000000097 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

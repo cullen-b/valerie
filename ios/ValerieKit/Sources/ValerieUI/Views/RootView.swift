@@ -45,6 +45,8 @@ public struct RootView: View {
                 case .voice: VoiceSearch()
                 case .defaultBrowser: DefaultBrowserSheet()
                 case .customize: CustomizeSheet()
+                case .filter: FilterSheet()
+                case .compare: CompareSheet()
                 }
             }
             .environment(browser).environment(\.look, look).tint(look.accentText)
@@ -343,7 +345,8 @@ private struct Stage: View {
                     .modifier(Away(hidden: !l.sidebarShows && hidden(l), by: size.height - t.minY + 12))
             }
             SpaceSwipes(browser: browser, page: l.page).frame(width: 1, height: 1).accessibilityHidden(true)
-            ToastView(bottom: toastClearance(l, size)).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing).zIndex(3)
+            FilterPill(bottom: toastClearance(l, size)).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing)
+            ToastView(bottom: toastClearance(l, size) + (browser.activePage?.filter != nil && !hidden(l) ? 56 : 0)).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing).zIndex(3)
         }
         .frame(width: size.width, height: size.height)
         .ignoresSafeArea()

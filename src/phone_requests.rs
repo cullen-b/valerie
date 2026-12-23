@@ -16,7 +16,7 @@ use std::path::PathBuf;
 pub const PHONE_COMMANDS: &[&str] = &[
     "open_command_bar", "new_tab", "close_tab", "reopen_closed_tab", "new_private_window", "copy_url", "toggle_sidebar", "toggle_pin", "reload", "back",
     "forward", "find_in_page", "sync", "open_config", "downloads", "next_tab", "prev_tab", "next_space", "prev_space", "unsplit", "home", "save_page", "share",
-    "desktop_site", "scan", "speak", "clear_today", "scroll_top", "scroll_bottom", "customize",
+    "desktop_site", "scan", "speak", "clear_today", "scroll_top", "scroll_bottom", "customize", "filter_page", "compare_tabs",
 ];
 
 const WEEK: u64 = 7 * 24 * 3600;

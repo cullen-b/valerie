@@ -144,5 +144,7 @@ extension DeviceSettings {
         opens = try c.get(.opens, opens)
         askedDefaultAtSetup = try c.get(.askedDefaultAtSetup, askedDefaultAtSetup)
         askedDefaultLater = try c.get(.askedDefaultLater, askedDefaultLater)
+        aiOff = try c.get(.aiOff, aiOff)
+        noModelIn = try c.get(.noModelIn, noModelIn)
     }
 }

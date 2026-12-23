@@ -61,6 +61,15 @@ struct SettingsView: View {
                 }
                 .listRowBackground(look.tile)
 
+                if DeviceModel.couldRun, browser.config.mobile.onDeviceAI {
+                    Section {
+                        Toggle("On-Device AI", isOn: Binding(get: { !browser.device.aiOff }, set: { browser.device.aiOff = !$0 }))
+                    } footer: {
+                        Text("Filters the list on a page and compares tabs with Apple’s model. Nothing you read leaves this \(UIDevice.current.localizedModel). Tap the address to use it.")
+                    }
+                    .listRowBackground(look.tile)
+                }
+
                 if browser.agents.isOn { AgentRow().listRowBackground(look.tile) }
                 if Browser.canBeDefault { DefaultBrowserRow().listRowBackground(look.tile) }
 

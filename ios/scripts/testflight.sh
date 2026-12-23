@@ -30,6 +30,12 @@ archive() {
         echo "The archive failed. The whole log is in $BUILD/archive.log" >&2
         exit 1
     }
+    # Apple's model may not cost anything at launch: its framework is in the app, and the app itself links neither.
+    app="$ARCHIVE/Products/Applications/Valerie.app"
+    if xcrun otool -L "$app/Valerie" | grep -E "FoundationModels|ValerieModel" >&2 || [ ! -e "$app/Frameworks/ValerieModel.framework/ValerieModel" ]; then
+        echo "The app has to carry ValerieModel.framework without linking it or FoundationModels (see ios/README.md)." >&2
+        exit 1
+    fi
     echo "Archived build $number ($rev): $ARCHIVE"
 }
 

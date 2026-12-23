@@ -32,7 +32,7 @@ public struct History: Codable, Sendable, Equatable {
 
 /// One row of the command bar.
 public struct CommandItem: Sendable, Identifiable, Equatable {
-    public enum Kind: Sendable, Equatable { case go(isAddress: Bool), tab(TabID), saved(TabID), history, synced(device: String), suggestion, closed(TabID), button, customize }
+    public enum Kind: Sendable, Equatable { case go(isAddress: Bool), tab(TabID), saved(TabID), history, synced(device: String), suggestion, closed(TabID), button, customize, filter, compare }
     public var kind: Kind
     public var title: String
     public var url: String
@@ -49,6 +49,8 @@ public struct CommandItem: Sendable, Identifiable, Equatable {
         case .closed(let t): "closed\(t)"
         case .button: "button:" + title
         case .customize: "customize"
+        case .filter: "filter"
+        case .compare: "compare"
         }
     }
 
@@ -82,7 +84,7 @@ public struct CommandSearch: Sendable {
         case .synced: 6
         case .closed: 4
         case .button: 28
-        case .customize: 0
+        case .customize, .filter, .compare: 0
         case .suggestion: 0
         }
     }
@@ -140,9 +142,9 @@ public struct CommandSearch: Sendable {
 
     /// How many rows of saved sites fit by the empty field, with the list still showing some pages. `room` is what's free above
     /// the keyboard.
-    public static func tileRows(room: Double, actions: Bool) -> Int {
+    public static func tileRows(room: Double, actions: Bool, offers: Bool = false) -> Int {
         // The field and the margins around the panel, then the page's actions.
-        let left = room - 86 - (actions ? 68 : 0)
+        let left = room - 86 - (actions ? 68 : 0) - (offers ? 46 : 0)
         return left < 76 ? 0 : left < 340 ? 1 : 2
     }
 

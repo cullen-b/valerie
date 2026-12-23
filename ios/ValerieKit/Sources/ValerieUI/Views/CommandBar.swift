@@ -190,8 +190,17 @@ private struct CommandBar: View {
 
     private var showsActions: Bool { !edited && mode == .thisTab && browser.activeTab != nil }
 
+    /// What the model on this phone can do with the page, where there's room for it.
+    private var offers: Bool { showsActions && browser.config.mobile.suggestsOnDeviceAI && browser.offersModel && room > 330 }
+
     @ViewBuilder private var pageActions: some View {
-        if showsActions { PageActions().layoutPriority(1) }
+        if showsActions {
+            VStack(spacing: 0) {
+                PageActions()
+                if offers { ModelOffers() }
+            }
+            .layoutPriority(1)
+        }
     }
 
     private var line: some View { Rectangle().fill(look.line).frame(height: 1) }
@@ -224,7 +233,7 @@ private struct CommandBar: View {
     private var savedTiles: [TabID] {
         guard browser.config.mobile.searchSavedFirst, browser.space.kind == .mobile, query.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
         // The first ones, in your order; the others are in the list.
-        let rows = CommandSearch.tileRows(room: room, actions: showsActions)
+        let rows = CommandSearch.tileRows(room: room, actions: showsActions, offers: offers)
         return Array(browser.state.tiles(in: browser.state.activeSpace).filter { $0 != browser.activeTab }.prefix(5 * rows))
     }
 
@@ -247,6 +256,7 @@ private struct CommandBar: View {
         if browser.config.mobile.customizes, query.count > 2, "customize valerie".hasPrefix(query.lowercased()) {
             rows.insert(CommandItem(kind: .customize, title: "", url: ""), at: 1)
         }
+        if let job = modelJob { rows.insert(job, at: 1) }
         if let hit {
             rows.removeAll { $0.id == hit.id || $0.url == hit.url }
             rows.insert(hit, at: 0)
@@ -263,6 +273,17 @@ private struct CommandBar: View {
     private var wish: String? {
         let t = query.trimmingCharacters(in: .whitespaces)
         return browser.config.mobile.customizes && t.hasPrefix("!") ? t.dropFirst().trimmingCharacters(in: .whitespaces) : nil
+    }
+
+    /// "filter …" and "compare", for those who'd rather type.
+    private var modelJob: CommandItem? {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard q.count > 2, browser.offersModel else { return nil }
+        if browser.activePage != nil, q.hasPrefix("filter ") || "filter this page".hasPrefix(q) {
+            let more = q.hasPrefix("filter ") && !"filter this page".hasPrefix(q)
+            return CommandItem(kind: .filter, title: more ? query.trimmingCharacters(in: .whitespaces) : "", url: "")
+        }
+        return "compare tabs".hasPrefix(q) || "compare my tabs".hasPrefix(q) ? CommandItem(kind: .compare, title: "", url: "") : nil
     }
 
     /// Open tabs first, then saved ones, other devices and history. Private tabs only see themselves.
@@ -302,6 +323,10 @@ private struct CommandBar: View {
         let newTab = mode == .newTab || browser.activeTab == nil
         guard let item else { return browser.commandBar = nil }
         switch item.kind {
+        case .filter, .compare:
+            browser.commandBar = nil
+            browser.showTabs(false)
+            return item.kind == .filter ? browser.filterPage(item.title) : browser.compareTabs()
         case .customize, .button:
             browser.commandBar = nil
             if item.kind == .button { return browser.config.mobile.buttons.first { $0.name == item.title }.map(browser.run) ?? () }
@@ -346,6 +371,8 @@ private struct ResultRow: View {
         case .go(let address): Image(systemName: address ? "arrow.up.forward" : "magnifyingglass").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
         case .suggestion: Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(look.dim)
         case .customize: Image(systemName: "wand.and.stars").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
+        case .filter: Image(systemName: "line.3.horizontal.decrease").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
+        case .compare: Image(systemName: "tablecells").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
         case .button: OwnIcon(icon: browser.config.mobile.buttons.first { $0.name == item.title }?.icon ?? "", size: 16).foregroundStyle(look.accentText)
         default: SiteIcon(url: item.url, title: item.title, size: 24, fetches: fetches)
         }
@@ -364,6 +391,8 @@ private struct ResultRow: View {
         switch item.kind {
         case .go, .suggestion, .button: item.title
         case .customize: item.title.isEmpty ? String(localized: "Customize Valerie") : item.title
+        case .filter: item.title.isEmpty ? String(localized: "Filter This Page") : item.title
+        case .compare: String(localized: "Compare Tabs")
         default: [item.url, Routing.site(item.url)].contains(item.title) || item.title.isEmpty ? Routing.name(item.url) : item.title
         }
     }
@@ -374,6 +403,8 @@ private struct ResultRow: View {
         case .suggestion: nil
         case .customize: item.title.isEmpty ? String(localized: "Ask your computer’s AI for a change") : String(localized: "Customize Valerie")
         case .button: String(localized: "Your button")
+        case .filter: item.title.isEmpty ? String(localized: "Keep or hide what you describe") : String(localized: "Filter This Page")
+        case .compare: String(localized: "Prices and other facts side by side")
         default: Routing.site(item.url)
         }
     }
@@ -504,6 +535,29 @@ private struct PageActions: View {
             }
             .foregroundStyle(look.text).padding(.horizontal, 2).frame(maxWidth: .infinity, minHeight: 52)
             .background(look.tile, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.press)
+    }
+}
+
+/// The two jobs for the model on this phone, in the same style as the row above.
+private struct ModelOffers: View {
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if browser.activePage?.problem == nil { offer("Filter This Page", "line.3.horizontal.decrease") { browser.filterPage() } }
+            if browser.comparable.count > 1 { offer("Compare Tabs", "tablecells") { browser.compareTabs() } }
+        }
+        .padding(.horizontal, 8).padding(.bottom, 6)
+    }
+
+    private func offer(_ title: LocalizedStringKey, _ symbol: String, _ run: @escaping () -> Void) -> some View {
+        Button { browser.commandBar = nil; run() } label: {
+            Label(title, systemImage: symbol).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(look.text).padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 40)
+                .background(look.tile, in: RoundedRectangle(cornerRadius: 14, style: .continuous)).contentShape(Rectangle())
         }
         .buttonStyle(.press)
     }

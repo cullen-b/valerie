@@ -223,6 +223,13 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   travel as `asks` in the phone's own sealed file, and a computer replies with `answers` in its own. It writes a claim first and
   starts only when that claim is in the repo and no other computer has one. One request runs at a time, on all computers together.
   A claim stops counting after 25 minutes, and its computer uses no answer later than 15. Without a sync passphrase nothing is sent.
+- **Apple's model on the device** (`ios/ValerieModel/`, `ValerieUI/DeviceModel.swift`, `Web/PageFilter.swift`, `Comparison.swift`,
+  `Views/OnDevice.swift`) filters a page's list and compares tabs, on iOS 27 with Apple Intelligence. The framework brings hundreds of libraries,
+  so only `ValerieModel.framework` uses it. The app carries that framework but doesn't link it, and loads it when somebody uses one of the two.
+  (`-delay_framework` can't do this: the linker ignores it while the app supports iOS 17.) `scripts/testflight.sh` refuses an archive that
+  would load either at launch. Prices and which facts count are checked in code
+  (`ValerieCore/PageWish.swift`, `PageFacts.swift`). In tests, `VALERIE_MODEL=ready` puts a simple stand-in there, and `real` asks the model that
+  the simulator borrows from its Mac, if that has one.
 - **Agents' requests** (`ValerieCore/AgentAsks.swift`, `AgentDesk.swift`, `AgentCloud.swift`, `Views/AgentCard.swift`, on the computer
   `src/phone_asks.rs` and `mac/phone-helper`): when an agent calls `ask_user` and nobody is at the computer (`mcp.ask_on_phone`), the request
   also lies in your private iCloud database (zone `Agents`, types `AgentAsk` and `AgentAnswer`, one field `sealed`), sealed with the sync key. A

@@ -74,6 +74,8 @@ struct PageProblem: Equatable {
     /// The page has drawn something, so its saved picture can go.
     private(set) var painted = false
     var barHidden = false
+    /// What you asked this page's list to show, while it does.
+    var filter: PageFilter?
     /// The colour around the page, under the clock and past its ends: the one it asks for, or its own background.
     private(set) var tone = UIColor.white
     /// What reads well on that colour.
@@ -122,6 +124,7 @@ struct PageProblem: Equatable {
         on(\.url) { p, _ in
             p.report()
             p.browser?.engine.taps.moved(p)
+            p.filter?.moved()
         }
         watching.append(web.scrollView.observe(\.contentOffset) { [weak self] s, _ in
             MainActor.assumeIsolated { self?.scroll(s) }

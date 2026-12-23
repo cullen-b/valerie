@@ -7,7 +7,7 @@ import WebKit
 /// The app's model: the tabs and spaces, the pages that are loaded, and what's open on top of them.
 @Observable public final class Browser {
     enum Sheet: Identifiable, Equatable {
-        case settings, sync, scanner, voice, downloads, defaultBrowser, customize
+        case settings, sync, scanner, voice, downloads, defaultBrowser, customize, filter, compare
         var id: Self { self }
     }
 
@@ -29,6 +29,10 @@ import WebKit
     var asks = Asks() { didSet { if asks != oldValue { store.save(asks, "asks.json") } } }
     /// What you held for "Change This…", in words.
     var askAbout = ""
+    /// What the filter's sheet starts with.
+    @ObservationIgnored var filterText = ""
+    /// The last tabs you compared, until you start over or the app closes.
+    var comparison: Comparison?
 
     var sheet: Sheet? { didSet { if sheet != nil { endWait() } } }
     var commandBar: CommandBarMode? { didSet { if commandBar != nil { endWait() } } }
@@ -748,6 +752,8 @@ import WebKit
         case .scrollTop: activePage?.scroll(toTop: true)
         case .scrollBottom: activePage?.scroll(toTop: false)
         case .customize: customize()
+        case .filterPage: filterPage()
+        case .compareTabs: compareTabs()
         }
     }
 

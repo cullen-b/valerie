@@ -20,8 +20,12 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     /// Whether you were asked to make Valerie your default browser while setting up, and again later.
     public var askedDefaultAtSetup = false
     public var askedDefaultLater = false
+    /// You switched off the model on this phone.
+    public var aiOff = false
+    /// The iOS version that said it has no model for this phone, so that Valerie stops offering it; empty = none did.
+    public var noModelIn = ""
 
-    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater }
+    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater, aiOff, noModelIn }
     public init() {}
 
     /// The time you open the app on which you're asked once more.

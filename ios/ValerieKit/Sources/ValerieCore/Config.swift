@@ -177,6 +177,9 @@ public struct MobileConfig: Sendable, Equatable {
     public var customizes = true
     public var customizeInMenus = true
     public var customizeInTour = true
+    /// Apple's model on the phone may filter a page and compare tabs, and the address offers both.
+    public var onDeviceAI = true
+    public var suggestsOnDeviceAI = true
     public var buttons: [CustomButton] = []
     /// The command or the button's name for each gesture that does something.
     public var gestures: [PhoneGesture: String] = [:]
@@ -342,6 +345,8 @@ public struct AppConfig: Sendable, Equatable {
         m.customizes = pick(["mobile", "customize", "enabled"], \.bool) ?? m.customizes
         m.customizeInMenus = pick(["mobile", "customize", "hold_menu"], \.bool) ?? m.customizeInMenus
         m.customizeInTour = pick(["mobile", "customize", "in_tour"], \.bool) ?? m.customizeInTour
+        m.onDeviceAI = pick(["mobile", "on_device_ai", "enabled"], \.bool) ?? m.onDeviceAI
+        m.suggestsOnDeviceAI = pick(["mobile", "on_device_ai", "suggestions"], \.bool) ?? m.suggestsOnDeviceAI
         var names = Set<String>()
         m.buttons = (raw["mobile"]["buttons"].list ?? []).compactMap(CustomButton.init).filter { names.insert($0.name).inserted }
         for g in PhoneGesture.allCases {

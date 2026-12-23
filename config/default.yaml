@@ -1563,13 +1563,20 @@ mobile:
     enabled: true          # true | false
     hold_menu: true        # "Change This…" in the menus of buttons, the bar and tiles, to ask for a change to that thing. true | false
     in_tour: true          # the tour after the first setup ends by telling you that you can ask for changes like this. true | false
+  on_device_ai:            # two jobs for Apple's own model on the phone: filter the list on a page ("only with a washer", "hide AI news") and
+                           # compare what a few tabs say. It needs iOS 27 and Apple Intelligence. Nothing you read leaves the phone, and the
+                           # model isn't loaded until you use one of them
+    enabled: true          # true | false
+    suggestions: true      # "Filter This Page" and "Compare Tabs" when you tap the address. true | false (false: type "filter" and what you
+                           # want, or "compare", in the search field)
   buttons: []              # your own buttons, a list. Each has a name, an icon (an SF Symbol's name like sun.max, or an emoji), `in` (where it
                            # shows, any of: bar (the bar at the bottom; the first two) | menu (the address's menu) | start (the Mobile
                            # space's start page)) and `do` (what it does, or a list of things in order). You can also find each one by
                            # name in the search field. `do` takes: a command: open_command_bar | new_tab | close_tab |
                            # reopen_closed_tab | new_private_window | copy_url | toggle_sidebar | toggle_pin | reload | back | forward | find_in_page |
                            # sync | open_config | downloads | next_tab | prev_tab | next_space | prev_space | unsplit | home | save_page |
-                           # share | desktop_site | scan | speak | clear_today | scroll_top | scroll_bottom | customize; or one of
+                           # share | desktop_site | scan | speak | clear_today | scroll_top | scroll_bottom | customize |
+                           # filter_page | compare_tabs; or one of
                            # { open: address, in: new_tab | this_tab | background } | { space: name } | { copy: text } | { script: JavaScript to run in
                            # the page }. Addresses and texts can hold {url}, {title} and {site} of the page (after a ? in an address
                            # they're written the way addresses need it). E.g.
