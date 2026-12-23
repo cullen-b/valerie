@@ -304,6 +304,7 @@ impl MobileVpnConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MobileBarConfig {
+    pub bottom_gap: f64,
     pub position: String,
     pub hide_on_scroll: bool,
     pub strip_search_button: bool,

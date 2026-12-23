@@ -47,6 +47,8 @@ public struct StageLayout: Equatable, Sendable {
         public var underClock = false
         /// Open, with the clock in the top row: the page goes on under it, and the clock floats.
         public var underTopClock = false
+        /// The least between the bar and the bottom edge while the window is upright.
+        public var barGap: CGFloat = 0
 
         public init(size: CGSize, safe: Insets = Insets(), regular: Bool = false, sidebar: CGFloat = 0, sliding: Bool = false, barEdge: Edge = .bottom, fold: CGRect? = nil,
                     covered: [CGRect] = [], strip: CGRect? = nil, beside: Bool = false, edgeToEdge: Bool = true, sidebarEdge: Edge = .trailing) {
@@ -138,7 +140,7 @@ public struct StageLayout: Equatable, Sendable {
     public init(_ w: Window) {
         let gap = Self.gap, thick = Self.barThickness, full = w.edgeToEdge, size = w.size
         let top = max(w.safe.top, w.regular ? gap : 0)
-        let below = max(10, w.safe.bottom - 12), barY = size.height - below - thick
+        let below = max(10, w.safe.bottom - 12, size.height > size.width ? w.barGap : 0), barY = size.height - below - thick
         var left = w.safe.leading, right = size.width - w.safe.trailing
         var lo = full ? 0 : left, hi = full ? size.width : right
         barEdge = w.barEdge

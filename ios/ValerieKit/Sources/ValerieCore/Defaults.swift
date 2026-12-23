@@ -115,6 +115,7 @@ enum Defaults {
           name: ""
           control_url: ""
       bar:
+        bottom_gap: 36
         position: bottom
         hide_on_scroll: true
         strip_search_button: false

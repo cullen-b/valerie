@@ -96,6 +96,18 @@ struct LayoutTests {
         #expect(plain(book).bar!.minX > 481 && plain(book).sides.leading == 481 && plain(Self.with(book) { $0.sidebarEdge = .leading }).bar!.maxX < 470)
     }
 
+    /// Upright, the bar stays clear of the system's swipe that leaves the app; sideways it stays low, where height is scarce.
+    @Test func barClearsTheHomeSwipe() {
+        func gap(_ w: W, _ yaml: String = "") -> CGFloat {
+            let l = StageLayout(Self.with(w) { ($0.hasSidebar, $0.barEdge, $0.barGap) = (false, .bottom, AppConfig(yaml: yaml).mobile.barGap) })
+            #expect(l.covered == l.page.maxY - l.bar!.minY + StageLayout.gap, "pages know how much of them the bar covers")
+            return w.size.height - l.bar!.maxY
+        }
+        let sideways = W(size: CGSize(width: 874, height: 402), safe: .init(leading: 62, bottom: 20, trailing: 62))
+        #expect(gap(Self.phone) == 36 && gap(Self.duoClosed) == 36 && gap(Self.clockUpright) == 36 && gap(sideways) == 10)
+        #expect(gap(Self.phone, "mobile: {bar: {bottom_gap: 0}}") == 22 && gap(Self.phone, "mobile: {bar: {bottom_gap: 900}}") == 120)
+    }
+
     /// Folded, a page has the whole screen: the clock floats on a plate over it, and the sheet ends below that, or beside it in a low window.
     @Test func foldedPagesHaveTheWholeScreen() {
         let folded = Self.with(Self.duoClosed) { ($0.barEdge, $0.hasSidebar, $0.underClock) = (.bottom, false, true) }, l = StageLayout(folded), plate = l.clockPlate!

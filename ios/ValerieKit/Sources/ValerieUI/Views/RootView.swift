@@ -252,6 +252,7 @@ private struct Stage: View {
             (w.sliding, w.pulledByBar) = (browser.sidebarSlides, browser.barPulls)
             let m = browser.config.mobile
             w.curve = m.edgeToEdge ? SidebarShape.reach(m.sidebarCornerRadius) : 0
+            w.barGap = m.barGap
             // Only an iPhone Duo has its own bars at the side: open, or closed.
             let duo = w.barEdge != .bottom
             atSide = duo && w.regular && w.size.width > w.size.height && m.unfoldedAtTheSide

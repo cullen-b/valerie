@@ -1463,6 +1463,8 @@ mobile:
       name: ""             # the phone's name on your tailnet; "" = valerie-iphone or valerie-ipad
       control_url: ""      # the address of your own control server, such as Headscale; "" = Tailscale's
   bar:                     # the bar with reload, back, the site, save and your tabs
+    bottom_gap: 36         # points between the bar and the bottom edge while the screen is upright, 0 to 120. iOS takes swipes that start
+                           # in the lowest 34 or so for itself, to leave the app. 0 = as low as it goes (sideways it always is)
     position: bottom       # where it sits (unfolded_sideways decides for an open iPhone Duo held sideways). one of: bottom | auto (at the bottom, but on an iPhone Duo in the strip at the side with the
                            # clock and camera) | beside (as auto, but next to that strip instead of in it)
     hide_on_scroll: true   # slide it away while you scroll down a page, and back when you scroll up. true | false

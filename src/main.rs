@@ -230,6 +230,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if c.mobile.space.liquid_glass.as_bool().is_none() && c.mobile.space.liquid_glass.as_str() != Some("same") {
                 problems.push("mobile: space.liquid_glass has to be same, true or false".into());
             }
+            if !(0.0..=120.0).contains(&c.mobile.bar.bottom_gap) {
+                problems.push(format!("mobile: bar.bottom_gap is {}; use points from 0 to 120", c.mobile.bar.bottom_gap));
+            }
             if !(0.0..=60.0).contains(&c.mobile.sidebar_corner_radius) {
                 problems.push(format!("mobile: sidebar_corner_radius is {}; use points from 0 to 60", c.mobile.sidebar_corner_radius));
             }

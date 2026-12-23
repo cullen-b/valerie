@@ -123,6 +123,8 @@ public struct MobileConfig: Sendable, Equatable {
     public var doubleTapWait = 0.3
     public var haptics = HapticLevel.full
     public var liveTabs = 4
+    /// From the bar to the bottom edge of an upright screen, clear of the system's swipe that leaves the app.
+    public var barGap = 36.0
     /// Files go to the Downloads folder, which you choose once, and not to Valerie's own.
     public var downloadsFolder = true
     public var downloadsMenu = true
@@ -296,6 +298,7 @@ public struct AppConfig: Sendable, Equatable {
         m.spaceIcons = min(20, max(0, Int(pick(["mobile", "space_icons"], \.double) ?? Double(m.spaceIcons))))
         m.sideGrip = pick(["mobile", "side_grip"], \.bool) ?? m.sideGrip
         m.stripSwipe = pick(["mobile", "strip_space_swipe"]) { $0.string.flatMap(MobileConfig.StripSwipe.init) } ?? m.stripSwipe
+        m.barGap = min(120, max(0, pick(["mobile", "bar", "bottom_gap"], \.double) ?? m.barGap))
         m.unfoldedAtTheSide = pick(["mobile", "unfolded_sideways"]) { $0.string.flatMap { ["side": true, "as_upright": false][$0] } } ?? m.unfoldedAtTheSide
         m.clockGlass = pick(["mobile", "clock_glass"]) { $0.string.flatMap(MobileConfig.ClockGlass.init) } ?? m.clockGlass
         m.clockHidesForButtons = pick(["mobile", "clock_hides_for_buttons"], \.bool) ?? m.clockHidesForButtons

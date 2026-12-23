@@ -263,6 +263,7 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 - **Every device has the same layout**, except an open iPhone Duo held sideways: an iPhone, an iPad and an iPhone Duo, closed or open and upright. There is no sidebar and no button for one
   (`mobile.sidebar: never`), and nothing stands next to the clock, so a live activity there moves nothing. Other layouts build on this one.
 - **The bar** is centered at the bottom (`mobile.bar.position: bottom`). On a Duo that's half open like a book it's on one half. From left to right it has reload, back, the page, the save button and the tabs.
+  While the screen is upright it stands 36 points above the edge (`mobile.bar.bottom_gap`), because iOS takes swipes that start lower to leave the app.
   With no page open, all of it but the tabs is the search field. Back is always there with a page, dimmed when
   there's nothing to go back to (`mobile.bar.back_button: when_useful` hides it then). `mobile.bar.reload_button: false` takes reload out, and
   `mobile.bar.space_button: true` puts the space's icon at the left end. Without that icon, the bar's color and the name that
