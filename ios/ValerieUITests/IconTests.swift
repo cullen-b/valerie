@@ -12,9 +12,11 @@ import XCTest
         settle()
         func pick(_ name: String) {
             app.buttons["icon-\(name)"].tap()
-            for place in [XCUIApplication(bundleIdentifier: "com.apple.springboard"), app!] {
-                let ok = place.alerts.buttons["OK"]
-                if ok.waitForExistence(timeout: 4) { ok.tap(); break }
+            // The system's alert can take over 10 seconds on a new simulator, and it belongs to the Home Screen or to the app.
+            let places = [XCUIApplication(bundleIdentifier: "com.apple.springboard"), app!]
+            for i in 0..<24 {
+                let ok = places[i % 2].alerts.buttons["OK"]
+                if ok.waitForExistence(timeout: 1) { ok.tap(); break }
             }
             until("\(name) isn’t chosen") { self.app.buttons["icon-\(name)"].isSelected }
             settle()
