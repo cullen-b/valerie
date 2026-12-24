@@ -655,7 +655,7 @@ pub fn setup() -> Result<()> {
             Ok(())
         }
         crate::github::Step::Failed(e) => bail!(e),
-        crate::github::Step::Code { .. } => Ok(()),
+        crate::github::Step::Code { .. } | crate::github::Step::Replaced => Ok(()),
     }
 }
 

@@ -137,6 +137,7 @@ select:focus { border-color: color-mix(in srgb, var(--accent) 60%, transparent);
 .done-line { display: flex; align-items: center; gap: 10px; color: var(--ok); font-weight: 600; }
 h2.section { font-size: 22px; letter-spacing: -.4px; margin: 34px 0 6px; font-weight: 680; text-wrap: balance; }
 .err { color: var(--bad); font-size: 13.5px; margin-top: 8px; }
+.sync > div > .hint { margin: 12px 0 0; max-width: 52ch; color: var(--dim); font-size: 13.5px; line-height: 1.5; }
 .key { margin-top: 22px; } .key h3 { margin: 0 0 6px; font-size: 17px; } .key .hint { margin: 0 0 12px; color: var(--dim); font-size: 13.5px; line-height: 1.5; }
 .keyrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .keyrow input { flex: 1 1 100%; width: auto; min-width: 0; font: 15px ui-monospace, Menlo, monospace; }
 /* make it yours */
@@ -445,7 +446,8 @@ function syncStep(root) {
   left.append(el("p", "lead", "Settings, spaces, pinned tabs and folders follow you to every computer. They live in a private GitHub repo that only you can see, and change history comes free."));
   const s = S.sync || (W.sync ? { step: "done", repo: W.sync } : null);
   if (!s) {
-    left.append(btn("Sign in with GitHub", "primary", () => { S.sync = { step: "waiting" }; draw(); send({ t: "sync" }); }));
+    left.append(btn("Sign in with GitHub", "primary", () => { S.sync = { step: "waiting" }; draw(); send({ t: "sync" }); }),
+      el("p", "hint", "GitHub may say that Valerie gets access to all your repos, because it has no smaller choice. For sync, Valerie only uses the one that it makes."));
     const none = el("div", "noacct");
     none.append(el("b", null, "No GitHub account?"),
       el("p", "hint", "Making one is free and takes about a minute, and it's worth it: a new computer or a fresh install picks up right where you left off. Or skip sync for now and turn it on later with Set Up Sync in the command bar."));

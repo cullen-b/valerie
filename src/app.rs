@@ -12827,6 +12827,7 @@ impl App {
                     self.welcome_send(&json!({ "type": "sync", "step": "failed", "detail": e }));
                     self.toast(&format!("Sync setup: {e}"))
                 }
+                crate::github::Step::Replaced => {}
             },
             UserEvent::SyncDone(r) => {
                 self.syncing = false;

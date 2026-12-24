@@ -1,9 +1,10 @@
 //! GitHub sign-in and the private sync repo. Uses the GitHub CLI's sign-in when it's installed, or GitHub's device
-//! flow when `sync.github_client_id` is set. Talks to the API with curl, so there's no HTTP library to ship.
+//! flow with Valerie's own GitHub app (`sync.github_client_id`). Talks to the API with curl, so there's no HTTP library to ship.
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const KEYCHAIN: &str = "Valerie GitHub";
 
@@ -14,6 +15,8 @@ pub enum Step {
     Code { code: String, url: String },
     Done { login: String, repo: String },
     Failed(String),
+    /// A newer sign-in took over: nothing to show.
+    Replaced,
 }
 
 // Opened from the Dock, Valerie's PATH has no Homebrew folders: look where Homebrew and friends put `gh` too.
@@ -78,19 +81,38 @@ pub fn api(token: &str, method: &str, path: &str, body: Option<&Value>) -> Resul
     Ok((code.trim().parse().unwrap_or(0), serde_json::from_str(body).unwrap_or(Value::Null)))
 }
 
+/// The form goes to curl on stdin: a device code in the process list could be used to pick up the sign-in.
 fn post_form(url: &str, form: &[(&str, &str)]) -> Result<Value> {
+    let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
     let mut c = crate::platform::command("curl");
-    c.args(["-sS", "-X", "POST", "-H", "Accept: application/json"]);
-    for (k, v) in form {
-        c.args(["--data-urlencode", &format!("{k}={v}")]);
-    }
-    let out = c.arg(url).output().context("curl is needed for sync")?;
-    Ok(serde_json::from_slice(&out.stdout).unwrap_or(Value::Null))
+    c.args(["-sS", "--max-time", "30", "-X", "POST", "-H", "Accept: application/json", "--data", "@-", url]);
+    let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("curl is needed for sync")?;
+    child.stdin.take().context("curl stdin")?.write_all(body.as_bytes())?;
+    Ok(serde_json::from_slice(&child.wait_with_output()?.stdout).unwrap_or(Value::Null))
 }
 
+/// Another sign-in started while this one waited, so this one's code no longer matters.
+#[derive(Debug)]
+struct Replaced;
+
+impl std::fmt::Display for Replaced {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("you started another GitHub sign-in; use its code")
+    }
+}
+
+impl std::error::Error for Replaced {}
+
+/// Counts sign-ins, so only the newest one keeps waiting.
+static SIGN_INS: AtomicU64 = AtomicU64::new(0);
+
 /// GitHub's device flow: show a code, wait while the user approves Valerie in the browser.
-fn device_flow(client_id: &str, notify: &dyn Fn(Step)) -> Result<String> {
-    let start = post_form("https://github.com/login/device/code", &[("client_id", client_id), ("scope", "repo")])?;
+fn device_flow(site: &str, client_id: &str, notify: &dyn Fn(Step)) -> Result<String> {
+    let mine = SIGN_INS.fetch_add(1, Ordering::SeqCst) + 1;
+    let start = post_form(&format!("{site}/login/device/code"), &[("client_id", client_id), ("scope", "repo")])?;
+    if start.is_null() {
+        bail!("couldn't reach GitHub; check your connection and try again");
+    }
     let (Some(device), Some(code)) = (start["device_code"].as_str(), start["user_code"].as_str()) else {
         bail!("GitHub didn't start the sign-in: {}", start["error_description"].as_str().unwrap_or("check sync.github_client_id"));
     };
@@ -99,19 +121,23 @@ fn device_flow(client_id: &str, notify: &dyn Fn(Step)) -> Result<String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(start["expires_in"].as_u64().unwrap_or(900));
     while std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_secs(wait));
+        if SIGN_INS.load(Ordering::SeqCst) != mine {
+            return Err(Replaced.into());
+        }
         let r = post_form(
-            "https://github.com/login/oauth/access_token",
+            &format!("{site}/login/oauth/access_token"),
             &[("client_id", client_id), ("device_code", device), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")],
         )?;
         if let Some(t) = r["access_token"].as_str() {
-            store_token(t)?;
             return Ok(t.to_string());
         }
         match r["error"].as_str() {
-            Some("authorization_pending") => {}
+            // No answer at all is a lost connection: the code still works, so keep asking.
+            Some("authorization_pending") | None => {}
             Some("slow_down") => wait += 5,
-            Some(e) => bail!("GitHub sign-in failed: {e}"),
-            None => bail!("GitHub sign-in failed"),
+            Some("access_denied") => bail!("the sign-in was canceled on GitHub"),
+            Some("expired_token") => break,
+            Some(e) => bail!("GitHub sign-in failed: {}", r["error_description"].as_str().unwrap_or(e)),
         }
     }
     bail!("the GitHub code expired; try again")
@@ -148,7 +174,9 @@ pub fn sign_in(client_id: &str, notify: &dyn Fn(Step)) -> Result<String> {
         return Ok(t);
     }
     if !client_id.is_empty() {
-        return device_flow(client_id, notify);
+        let t = device_flow("https://github.com", client_id, notify)?;
+        store_token(&t)?;
+        return Ok(t);
     }
     if gh(&["--version"]).is_some() {
         return gh_login(notify);
@@ -190,6 +218,7 @@ pub fn set_up(client_id: &str, repo_name: &str, repo_key: bool, device: &str, no
     });
     match done {
         Ok((login, repo)) => Step::Done { login, repo },
+        Err(e) if e.is::<Replaced>() => Step::Replaced,
         Err(e) => Step::Failed(format!("{e:#}")),
     }
 }
@@ -319,6 +348,75 @@ mod tests {
         assert!(push.status.success() && delete.status.success(), "couldn't push: {}{}", String::from_utf8_lossy(&push.stderr), String::from_utf8_lossy(&delete.stderr));
         assert!(!elsewhere.status.success(), "the repo key could push to another repo");
         eprintln!("refused elsewhere: {}", String::from_utf8_lossy(&elsewhere.stderr).trim());
+    }
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+    use super::*;
+
+    /// A pretend GitHub that gives these answers in order ("" hangs up without one), and what it was asked.
+    fn github(answers: &'static [&'static str]) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::Read;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("http://{}", l.local_addr().unwrap());
+        let asked = std::thread::spawn(move || {
+            answers.iter().map(|a| {
+                let (mut s, _) = l.accept().unwrap();
+                let mut got = String::new();
+                let mut buf = [0; 2048];
+                loop {
+                    let n = s.read(&mut buf).unwrap();
+                    got.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    if n == 0 || got.split_once("\r\n\r\n").is_some_and(|(_, body)| body.starts_with("client_id=") && (body.contains("scope=") || body.contains("grant_type=urn"))) {
+                        break;
+                    }
+                }
+                if !a.is_empty() {
+                    write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{a}", a.len()).unwrap();
+                }
+                got
+            }).collect()
+        });
+        (site, asked)
+    }
+
+    const START: &str = r#"{"device_code":"dev1","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","expires_in":60,"interval":0}"#;
+    // SIGN_INS is shared, so these can't run side by side.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn waits_for_approval_through_a_lost_connection() {
+        let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let (site, asked) = github(&[START, r#"{"error":"authorization_pending"}"#, "", r#"{"access_token":"gho_test"}"#]);
+        let shown = std::cell::RefCell::new(vec![]);
+        let t = device_flow(&site, "id1", &|s| shown.borrow_mut().push(format!("{s:?}"))).unwrap();
+        assert_eq!(t, "gho_test");
+        assert!(shown.borrow().len() == 1 && shown.borrow()[0].contains("ABCD-1234"));
+        let asked = asked.join().unwrap();
+        assert!(asked[0].contains("client_id=id1&scope=repo"), "{}", asked[0]);
+        assert!(asked[3].contains("device_code=dev1"), "{}", asked[3]);
+    }
+
+    #[test]
+    fn says_why_it_ended() {
+        let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let end = |answers| device_flow(&github(answers).0, "id1", &|_| {}).unwrap_err();
+        assert!(end(&[START, r#"{"error":"access_denied"}"#]).to_string().contains("canceled"));
+        assert!(end(&[START, r#"{"error":"expired_token"}"#]).to_string().contains("expired"));
+        assert!(end(&[""]).to_string().contains("couldn't reach GitHub"));
+        // A second sign-in begins while the first waits.
+        let e = device_flow(&github(&[START]).0, "id1", &|_| { SIGN_INS.fetch_add(1, Ordering::SeqCst); }).unwrap_err();
+        assert!(e.is::<Replaced>());
+    }
+
+    /// The real GitHub gives out a code for the client ID that ships; nobody approves it.
+    #[test]
+    #[ignore]
+    fn github_knows_valerie() {
+        let id = crate::config::Config::defaults().sync.github_client_id;
+        let r = post_form("https://github.com/login/device/code", &[("client_id", &id), ("scope", "repo")]).unwrap();
+        assert!(r["user_code"].is_string(), "{r}");
     }
 }
 

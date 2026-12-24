@@ -303,8 +303,8 @@ browser command the keyboard can (except reading passwords).
 
 ## Sync
 
-Run **Set Up Sync** from the command bar (or `valerie sync-setup`). It signs you in to GitHub (through the GitHub
-CLI, or Valerie's own sign-in if `sync.github_client_id` is set), creates a private `<you>/valerie-sync` repo, and
+Run **Set Up Sync** from the command bar (or `valerie sync-setup`). It signs you in to GitHub (a short code
+on GitHub's own page, or the GitHub CLI's sign-in if you have one), creates a private `<you>/valerie-sync` repo, and
 from then on syncs a few seconds after every change. Your **config folder is the repo**: settings, boosts and plugins
 as readable files, and each machine's tabs, chats and saved passwords **encrypted with your sync passphrase**
 (XChaCha20-Poly1305, with a key made from the passphrase by Argon2id). You type the passphrase once on each machine;
