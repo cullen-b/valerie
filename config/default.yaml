@@ -383,10 +383,11 @@ tabs:
   archive_after_hours: 24  # Today tabs you haven't used for this long close (they're archived, searchable); 0 = never
   ask_to_keep_unused_days: 90   # ask whether to keep pinned, kept and favorite tabs you haven't opened in this many
                            # days (removed ones are archived, searchable); 0 = never ask
-  snooze: [hour, three_hours, evening, tomorrow, next_week, custom]
+  snooze: [checks, news, hour, three_hours, evening, tomorrow, next_week, custom]
                            # the choices of "Snooze…" on a Today tab (it leaves the sidebar and comes back then). Each is one of:
                            # hour | three_hours | evening (6pm) | tomorrow (9am) | next_week (Monday 9am) | a length of time (30m,
-                           # 2h, 3d, 1w) | custom (you type how long). [] leaves "Snooze…" out of the menu
+                           # 2h, 3d, 1w) | custom (you type how long) | and for a pull request on GitHub: checks (when its checks finish) |
+                           # news (a review, a comment, a push or a merge). [] leaves "Snooze…" out of the menu
   unload_after_minutes: 240 # free the memory of tabs unused this long (they reload on click); 0 = never
   unload_while_window_open: false # true also frees them while the window is open; false keeps every opened tab loaded
                            # until you close the window (true | false)

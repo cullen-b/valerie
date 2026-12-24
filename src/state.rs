@@ -150,6 +150,19 @@ pub struct Snoozed {
     #[serde(flatten)]
     pub closed: Closed,
     pub until: u64,
+    /// It waits for something on GitHub, and `until` is only the latest that it comes back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<Waits>,
+}
+
+/// A pull request's tab that's away until its checks finish, or until something happens on it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Waits {
+    pub url: String,
+    pub checks: bool,
+    /// When GitHub last saw a change, as it said the first time; empty = not asked yet.
+    #[serde(default)]
+    pub seen: String,
 }
 
 fn alone(n: &u64) -> bool {

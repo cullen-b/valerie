@@ -1312,7 +1312,7 @@ pub const WITH_ARGS: &[(&str, &str)] = &[
     ("reopen_chat", "{ chat }  (from the Closed list)"),
     ("rename_chat", "{ chat, title }"),
     ("set_chat_options", "{ chat, agent?, model?, effort?: low|medium|high|max, access?: read|ask|full, plan? }"),
-    ("snooze_tab", "{ tab?, until? }  (until: hour | three_hours | evening | tomorrow | next_week | a length of time like 45m, 2h30m, 3 days, 1w; without it a menu asks)"),
+    ("snooze_tab", "{ tab?, until? }  (until: checks | news (a pull request on GitHub: when its checks finish, or when something happens on it) | hour | three_hours | evening | tomorrow | next_week | a length of time like 45m, 2h30m, 3 days, 1w; without it a menu asks)"),
     ("page_size", "{ tab?, size? }  (size: a name from pages.sizes such as phone, a width like 600, 600x900, or full; without it a menu asks)"),
     ("wake_tab", "{ tab }  (bring a snoozed tab back now, by its id)"),
     ("snooze_chat", "{ chat?, until: hour | three_hours | evening | tomorrow | next_week | wake | a length of time like 45m, 2h30m, 3 days, 1w }"),

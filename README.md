@@ -120,7 +120,7 @@ the provider only knows `localhost:3000`. "Pull Requests" lists yours and the on
 and goes to the tab that has one open.
 
 **Snooze Tab** takes a tab out of the sidebar and brings it back this evening, tomorrow, next week or after any time you type
-(`tabs.snooze`). "Snoozed Tabs" lists the ones that are away.
+(`tabs.snooze`). A pull request can stay away until its checks finish or something happens on it. "Snoozed Tabs" lists the ones that are away.
 
 **Streaming Mode** covers email addresses, phone numbers, card numbers, API keys and your own words (`streaming.words`)
 everywhere in Valerie before they're painted: in pages, tabs, menus and sign-in boxes. It turns on by itself while OBS or

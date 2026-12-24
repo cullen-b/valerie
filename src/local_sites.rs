@@ -110,7 +110,7 @@ fn all() -> Vec<Site> {
 }
 
 /// `https://github.com/me/app/pull/7/files` → its repository's page, and the pull request's.
-fn on_github(url: &str) -> Option<(String, Option<String>)> {
+pub(super) fn on_github(url: &str) -> Option<(String, Option<String>)> {
     let u = url::Url::parse(url).ok().filter(|u| u.host_str() == Some("github.com"))?;
     let parts: Vec<&str> = u.path_segments()?.filter(|s| !s.is_empty()).collect();
     let [owner, name, rest @ ..] = parts.as_slice() else { return None };

@@ -323,7 +323,8 @@ pub fn config_problems() -> (Vec<String>, usize) {
                 problems.push(format!("pages: sizes has {s:?}; use a name and a size, like phone 390x844 or narrow 600"));
             }
             for (place, s) in c.chats.snooze.iter().map(|s| ("chats", s)).chain(c.tabs.snooze.iter().map(|s| ("tabs", s))) {
-                if s != "custom" && !crate::app::snooze_choice_ok(s) {
+                let waits = place == "tabs" && crate::app::pull_requests::SNOOZES.iter().any(|(n, _)| n == s);
+                if s != "custom" && !waits && !crate::app::snooze_choice_ok(s) {
                     problems.push(format!("{place}: snooze has {s:?}; use hour, three_hours, evening, tomorrow, next_week, custom or a length of time like 2h"));
                 }
             }

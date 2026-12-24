@@ -193,6 +193,8 @@ pub enum UserEvent {
     LocalSiteList(Vec<local_sites::Site>),
     /// GitHub's answer to the command pull_requests, if it gave one.
     PullRequests(Option<Vec<pull_requests::PullRequest>>),
+    /// What GitHub says about the pull requests whose tabs are snoozed until something happens.
+    WaitingPulls(Option<Vec<pull_requests::News>>),
     /// A localhost page went to a sign-in that comes back to another port (local_sign_in.rs), and one that came back.
     LeftLocalSite { target: Target, home: u16, other: u16, ports: std::sync::Arc<std::sync::Mutex<local_sign_in::Ports>> },
     BackFromSignIn { target: Target, url: String },
@@ -502,6 +504,8 @@ pub struct App {
     /// The projects behind the localhost tabs, by port.
     local_sites: std::collections::BTreeMap<u16, local_sites::Site>,
     local_look: local_sites::Look,
+    /// When GitHub was last asked about snoozed pull requests, and whether that is still going on.
+    pulls_asked: (Option<std::time::Instant>, bool),
     /// What's uncommitted in each coding chat's project folder, by folder.
     chat_changes: HashMap<String, Value>,
     /// Chats that were closed, for the Closed list in the Chats sidebar.
@@ -2063,6 +2067,7 @@ impl App {
             page_sizes: HashMap::new(),
             local_sites: Default::default(),
             local_look: Default::default(),
+            pulls_asked: (None, false),
             chat_changes: HashMap::new(),
             closed_chats: crate::ai::load_closed(&chats_dir(&config)),
             other_chats: Vec::new(),
@@ -8978,7 +8983,11 @@ impl App {
         let Some(until) = until else {
             let choices = if self.config.tabs.snooze.is_empty() { &self.config.chats.snooze } else { &self.config.tabs.snooze };
             let then = json!({ "cmd": "snooze_tab", "tab": id });
+            let pull = self.state.tabs.get(&id).is_some_and(|t| pull_requests::of(&t.url).is_some());
             let e = choices.iter().filter_map(|s| {
+                if let Some((_, l)) = pull_requests::SNOOZES.iter().find(|(n, _)| n == s) {
+                    return pull.then(|| Some((format!("Snooze until {l}"), json!({ "cmd": "snooze_tab", "tab": id, "until": s }))));
+                }
                 if s == "custom" {
                     return Some(Some(("Snooze for…".to_string(), json!({ "cmd": "prompt", "label": "Snooze for how long? (e.g. 45m, 2h, 3 days, 1w)", "value": "", "then": then, "field": "until" }))));
                 }
@@ -8988,7 +8997,13 @@ impl App {
             let (ax, ay, _, _) = self.content_area(z.width, z.height);
             return self.popup(e, x.unwrap_or(ax + 12.0), y.unwrap_or(ay + 12.0));
         };
-        let wake = snooze_until(&until);
+        let news = pull_requests::SNOOZES.iter().find(|(n, _)| *n == until);
+        let waits = match (news, self.state.tabs.get(&id).and_then(|t| pull_requests::of(&t.url))) {
+            (Some(_), None) => return self.toast("Only a pull request on GitHub can wait for that"),
+            (Some((n, _)), Some(url)) => Some(crate::state::Waits { url, checks: *n == "checks", seen: String::new() }),
+            _ => None,
+        };
+        let wake = if waits.is_some() { now() + pull_requests::LONGEST } else { snooze_until(&until) };
         if wake == 0 {
             return self.toast("Couldn't read that length of time. Try 45m, 2h or 3 days");
         }
@@ -8998,9 +9013,15 @@ impl App {
         self.close(id);
         if let Some(i) = self.state.closed.iter().rposition(|c| c.tab.id == id) {
             let closed = self.state.closed.remove(i);
-            self.state.snoozed.push(crate::state::Snoozed { closed, until: wake });
+            self.state.snoozed.push(crate::state::Snoozed { closed, until: wake, waits });
             self.dirty = true;
-            self.toast(&format!("Snoozed until {}", platform::local_time_of(wake)));
+            match news {
+                Some((_, what)) => {
+                    self.toast(&format!("Snoozed until {what}"));
+                    self.ask_about_waiting(true);
+                }
+                None => self.toast(&format!("Snoozed until {}", platform::local_time_of(wake))),
+            }
         }
     }
 
@@ -9012,7 +9033,8 @@ impl App {
         all.sort_by_key(|s| s.until);
         let e = all.iter().map(|s| {
             let title: String = self.covered(s.closed.tab.display_title()).chars().take(60).collect();
-            Some((format!("{title} ({})", platform::local_time_of(s.until)), json!({ "cmd": "wake_tab", "tab": s.closed.tab.id })))
+            let when = s.waits.as_ref().map_or_else(|| platform::local_time_of(s.until), |w| format!("until {}", pull_requests::waits_for(w)));
+            Some((format!("{title} ({when})"), json!({ "cmd": "wake_tab", "tab": s.closed.tab.id })))
         }).collect();
         let z = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
         let (ax, ay, _, _) = self.content_area(z.width, z.height);
@@ -9030,6 +9052,7 @@ impl App {
     }
 
     fn tend_snoozed(&mut self) {
+        self.ask_about_waiting(false);
         let mut back = Vec::new();
         while let Some(i) = self.state.snoozed.iter().position(|s| s.until <= now()) {
             let id = self.wake_tab(i);
@@ -13411,6 +13434,7 @@ impl App {
             UserEvent::LocalSites { sites, asked } => self.local_sites_found(sites, &asked),
             UserEvent::LocalSiteList(sites) => self.show_local_sites(sites),
             UserEvent::PullRequests(found) => self.show_pull_requests(found),
+            UserEvent::WaitingPulls(news) => self.waiting_pulls_answered(news),
             UserEvent::LeftLocalSite { target, home, other, ports } => self.left_local_site(target, home, other, ports),
             UserEvent::BackFromSignIn { target, url } => self.back_from_sign_in(target, &url),
             UserEvent::OtherSide(found) => self.go_to_other_side(found, elwt),
