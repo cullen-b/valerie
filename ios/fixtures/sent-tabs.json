@@ -53,7 +53,7 @@
   "refused": ["", "https://", "http:", "example.com", " https://example.com", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "about:blank", "valerie://page/history", "httpsx://example.com", "tel:123", "view-source:https://example.com"]
 }
 {
-  "about": "Tabs sent from one device to another. `phone` is a file as the phone writes it, `mac` as a computer does, `later` one of a version to come. `came` says what each opens of the others' files, as [from, title, address].",
+  "about": "Tabs sent from one device to another. `phone` is a file as the phone writes it, `mac` as a computer does, `later` one of a version to come, with entries that can't be read. `came` says what each opens of the others' files, as [from, title, address].",
   "phone": {
     "device": "Test iPhone",
     "id": "ba9876543210",
@@ -87,13 +87,20 @@
       { "id": "c2", "to": "ba9876543210", "url": "https://example.com/y", "at": 1 },
       { "id": "c3", "to": "0123456789ab", "url": "javascript:alert(1)", "title": "No", "at": 1 },
       { "id": "c4", "to": "ba9876543210", "url": "file:///etc/passwd", "title": "No", "at": 1 },
-      { "to": "ba9876543210", "url": "https://example.com/no-id", "title": "No", "at": 1 }
+      { "to": "ba9876543210", "url": "https://example.com/no-id", "title": "No", "at": 1 },
+      7,
+      null,
+      "https://example.com/word",
+      ["c5", "0123456789ab", "https://example.com/list", "No", 1],
+      { "id": 6, "to": "0123456789ab", "url": "https://example.com/number", "title": "No", "at": 1 },
+      { "id": "c7", "to": "0123456789ab", "url": null, "title": "No", "at": 1 },
+      { "id": "c8", "to": "0123456789ab", "url": "https://example.com/z", "title": 7, "at": "soon" }
     ],
     "takes_tabs": true,
     "something_new": true
   },
   "came": {
-    "0123456789ab": [["Test iPhone", "Ünïcode — ☕", "https://mill.example.com/a?q=a+b#c"], ["", "For the Mac", "HTTPS://Example.com/x"]],
+    "0123456789ab": [["Test iPhone", "Ünïcode — ☕", "https://mill.example.com/a?q=a+b#c"], ["", "For the Mac", "HTTPS://Example.com/x"], ["", "", "https://example.com/z"]],
     "ba9876543210": [["Test Mac", "", "http://192.168.1.4:8080/"], ["", "", "https://example.com/y"]]
   },
   "opens": ["https://example.com", "HTTP://example.com/a", "http://localhost:3000/", "https://user@example.com/", "https://[::1]/", "https://xn--bcher-kva.example/ü?ö"],

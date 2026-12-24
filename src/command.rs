@@ -1184,7 +1184,7 @@ pub const WITH_ARGS: &[(&str, &str)] = &[
     ("toggle_keep", "{ tab? }"),
     ("copy_url", "{ tab? }"),
     ("send_tab", "{ tab?, to?, x?, y? }  (opens the page on another device that syncs with this one; to: that device's name, the one heard from last if several have it; without it, the only one there is, or a menu asks. Needs sync with a passphrase)"),
-    ("send_tab", "{ tab?, to?, x?, y? }  (opens the page on another device that syncs with this one; to: that device's name; without it, the only one there is, or a menu asks. Needs sync with a passphrase)"),
+    ("send_tab", "{ tab?, to?, x?, y? }  (opens the page on another device that syncs with this one; to: that device's name, the one heard from last if several have it; without it, the only one there is, or a menu asks. Needs sync with a passphrase)"),
     ("set_pinned_url", "{ tab? }  (a pinned/kept/favorite tab's home becomes its current page)"),
     ("reset_pinned_url", "{ tab? }  (go back to the tab's pinned page)"),
     ("rename_tab", "{ tab, title }"),

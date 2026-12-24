@@ -106,7 +106,7 @@ public struct DeviceTabs: Codable, Sendable, Equatable {
         shortcuts = (try? c.decodeIfPresent([String].self, forKey: .shortcuts)) ?? nil
         sent = (try? c.decodeIfPresent(Each<SentTab>.self, forKey: .sent))?.all
         takes_tabs = (try? c.decodeIfPresent(Bool.self, forKey: .takes_tabs)) ?? nil
-        sent = (try? c.decodeIfPresent([SentTab].self, forKey: .sent)) ?? nil
+        sent = (try? c.decodeIfPresent(Each<SentTab>.self, forKey: .sent))?.all
         takes_tabs = (try? c.decodeIfPresent(Bool.self, forKey: .takes_tabs)) ?? nil
     }
 }

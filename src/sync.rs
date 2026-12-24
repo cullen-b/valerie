@@ -69,7 +69,7 @@ pub struct DeviceTabs {
     #[serde(default, skip_serializing_if = "std::ops::Not::not", deserialize_with = "crate::sent_tabs::or_nothing")]
     pub takes_tabs: bool,
     /// Tabs this device sends to others (`src/sent_tabs.rs`), and whether it opens what is sent to it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sent_tabs::or_nothing")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sent_tabs::each")]
     pub sent: Vec<crate::sent_tabs::SentTab>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not", deserialize_with = "crate::sent_tabs::or_nothing")]
     pub takes_tabs: bool,
@@ -877,10 +877,10 @@ mod tests {
         assert_eq!(out.devices.iter().flat_map(|d| &d.sent).filter(|t| t.to == "aaaa").map(|t| t.url.as_str()).collect::<Vec<_>>(), ["https://back.example/"]);
         let mut state = crate::state::State::default();
         state.spaces.push(crate::state::Space { name: "Personal".into(), ..Default::default() });
-        assert_eq!(crate::sent_tabs::places(&out.devices, "bbbb"), [("cccc".to_string(), "Phone".to_string())]);
+        assert_eq!(crate::sent_tabs::places(&out.devices, "bbbb").iter().map(|p| (p.id.as_str(), p.label.as_str())).collect::<Vec<_>>(), [("cccc", "Phone")]);
         assert_eq!(state.receive_tabs(&out.devices, "bbbb", &[], true).iter().map(|(from, _)| from.as_str()).collect::<Vec<_>>(), ["Phone"]);
         // B's own goes up with its file, once, and another machine reads it.
-        assert!(state.mail.send("https://back.example/", "Back", "aaaa", 5));
+        state.mail.send("https://back.example/", "Back", "aaaa", 5).unwrap();
         let mut me = me_b.clone();
         me.sent = state.mail.outgoing(5);
         run(&b.join("config"), &me, &opt(&b, Some(k3), false)).unwrap();

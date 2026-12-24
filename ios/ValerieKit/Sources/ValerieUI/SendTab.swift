@@ -187,9 +187,13 @@ extension Browser {
     }
 
     func send(_ id: TabID, to d: DeviceTabs) async {
-        var ok = false
-        edit { ok = $0.send(id, to: d.id) }
-        guard ok else { return say("This page can’t be sent") }
+        var sending = Mail.Sending.never
+        edit { sending = $0.send(id, to: d.id) }
+        switch sending {
+        case .goes: break
+        case .full: return say("300 sent tabs are waiting already, which is the most. Each makes room after a week")
+        case .never: return say("This page can’t be sent")
+        }
         saveEverything()
         feel(.snap)
         say("Sending to \(d.name)…")
@@ -199,16 +203,17 @@ extension Browser {
         if !state.mail.waits { feel(.done) }
     }
 
-    /// Opens what other devices sent here. In the background there's nobody to tell, so that waits until you're back.
+    /// Opens what other devices sent here. While the app isn't in front there's nobody to tell, so that waits until you're back.
     func receive(_ devices: [DeviceTabs]) {
-        edit { came += $0.receive(devices, me: device.id, config: config) }
-        if UIApplication.shared.applicationState != .background { tellCame() }
+        edit { $0.receive(devices, me: device.id, config: config) }
+        if UIApplication.shared.applicationState == .active { tellCame() }
     }
 
     func tellCame() {
-        let there = came.filter { state.tabs[$0.id] != nil }
-        came = []
-        guard let last = there.last, let text = state.news(there) else { return }
+        guard state.mail.hasNews else { return }
+        var came: [(from: String, id: TabID)] = []
+        edit { came = $0.tellArrived() }
+        guard let last = came.last, let text = state.news(came) else { return }
         feel(.snap)
         say(text, action: ("Open", { [weak self] in self?.go(to: last.id) }))
     }

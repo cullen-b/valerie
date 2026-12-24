@@ -226,7 +226,12 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   encrypted file, in `sent`, with the id of the device they're for. Nobody writes another device's file. A device says with `takes_tabs` that it opens
   what comes, so one with an older version, or with the setting off, can't be picked. The receiver keeps the ids of what came in the same file as its
   tabs: after a restart both are there, or neither is and the tab comes once more. A tab stays in the sender's file for a week from when it first
-  went up (at most 50), and nobody compares two devices' clocks. A device that's off for longer than that week doesn't get it. Only http and https
+  went up, and nobody compares two devices' clocks. A device that's off for longer than that week doesn't get it. At most 300 wait at a time: the
+  next one is refused with a message, and none is dropped to make room. What came isn't archived until you've been told (on a computer: until its
+  space was on screen with somebody there), also when the app was stopped in between. A copy of these notes, `sent-tabs.json`, is written after the
+  state and only read when the state has none, because an older version drops them when it saves. An entry that can't be read is skipped, and the
+  others still come. Logs and web pages only get to see "Tab from" and the device's name. Devices with the same name are all offered, with when each was
+  last heard from, because a phone that was installed again leaves its old self behind. Only http and https
   addresses travel, never private tabs, and only sealed files count. `fixtures/sent-tabs.json` holds both sides to the same format.
 - **Handoff** (`HandsOff` in `ValerieUI/SendTab.swift`, `mobile.handoff`) offers the address of the page on screen to your other Apple devices nearby, never a private one.
 - **A sync that fails is tried again** while the app is in front: after 15 seconds, then each time twice as long, up to 5
