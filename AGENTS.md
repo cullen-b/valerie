@@ -2,6 +2,17 @@
 
 Notes for every agent (Claude Code, Codex, OpenCode, …) working in this repo.
 
+## Sign in yourself, and ask as soon as you are blocked (owner, 2026-12-21)
+
+When a site needs a login, sign in. That is the point of Valerie.
+
+- Open the page in a visible tab. Hidden tabs skip password fill.
+- Click the username or password field so Valerie can offer a saved login, then click that saved account.
+  Don't read, print, copy or type the password.
+- If Valerie fills it, submit and carry on.
+- If you are blocked, call `ask_user` at once so the owner is notified: no saved login, fill failed, 2FA,
+  CAPTCHA, passkey, or a Keychain prompt. Don't sit waiting without asking. Don't read login codes from email.
+
 ## The owner's standing rule: every add/remove becomes a setting
 
 When the owner asks to **remove** something (a label, a button, a behaviour) or **add** something, do it, **and**
