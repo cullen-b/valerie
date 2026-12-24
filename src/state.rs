@@ -347,6 +347,9 @@ pub struct State {
     /// Tabs sent to other devices, and which of theirs came (sync.send_tabs).
     #[serde(default = "crate::sent_tabs::Mail::missing", deserialize_with = "crate::sent_tabs::or_nothing")]
     pub mail: crate::sent_tabs::Mail,
+    /// Tabs sent to other devices, and which of theirs came (sync.send_tabs).
+    #[serde(default, deserialize_with = "crate::sent_tabs::or_nothing")]
+    pub mail: crate::sent_tabs::Mail,
 }
 
 

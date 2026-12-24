@@ -222,6 +222,13 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   last heard from, because a phone that was installed again leaves its old self behind. Only http and https
   addresses travel, never private tabs, and only sealed files count. `fixtures/sent-tabs.json` holds both sides to the same format.
 - **Handoff** (`HandsOff` in `ValerieUI/SendTab.swift`, `mobile.handoff`) offers the address of the page on screen to your other Apple devices nearby, never a private one.
+- **Sent tabs** (`ValerieCore/SentTabs.swift`, `ValerieUI/SendTab.swift`, on the computer `src/sent_tabs.rs`; `sync.send_tabs`) are in the sender's own
+  encrypted file, in `sent`, with the id of the device they're for. Nobody writes another device's file. A device says with `takes_tabs` that it opens
+  what comes, so one with an older version, or with the setting off, can't be picked. The receiver keeps the ids of what came in the same file as its
+  tabs: after a restart both are there, or neither is and the tab comes once more. A tab stays in the sender's file for a week from when it first
+  went up (at most 50), and nobody compares two devices' clocks. A device that's off for longer than that week doesn't get it. Only http and https
+  addresses travel, never private tabs, and only sealed files count. `fixtures/sent-tabs.json` holds both sides to the same format.
+- **Handoff** (`HandsOff` in `ValerieUI/SendTab.swift`, `mobile.handoff`) offers the address of the page on screen to your other Apple devices nearby, never a private one.
 - **A sync that fails is tried again** while the app is in front: after 15 seconds, then each time twice as long, up to 5
   minutes. When only you can fix it (a token that's refused or can't save), it waits for you.
 - **Closing and removing** are different things, as on the computer. Closing a pinned, kept or favorite tab (also when a page

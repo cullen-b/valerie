@@ -190,3 +190,134 @@ extension BrowserState {
         return "\(came.count) tabs from \(came.allSatisfy { $0.from == last.from } ? name : "your other devices")"
     }
 }
+import Foundation
+
+/// A tab that one device sends to another (src/sent_tabs.rs). It's in the sender's own encrypted file, and the device it's for
+/// opens it once. `ios/fixtures/sent-tabs.json` holds the cases both sides are tested with.
+public struct SentTab: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    /// The id of the device it's for.
+    public var to: String
+    public var url: String
+    public var title: String
+    /// When it was sent, by the sender's clock. Nobody compares it with their own.
+    public var at: Int
+
+    public init(id: String = Crypt.hex(Crypt.random(8)), to: String, url: String, title: String, at: Int) {
+        (self.id, self.to, self.url, self.title, self.at) = (id, to, url, String(title.prefix(300)), at)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        to = try c.decodeIfPresent(String.self, forKey: .to) ?? ""
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        at = try c.decodeIfPresent(Int.self, forKey: .at) ?? 0
+    }
+
+    /// Only web pages travel.
+    public static func opens(_ url: String) -> Bool {
+        let l = url.lowercased()
+        return (l.hasPrefix("http://") || l.hasPrefix("https://")) && URLComponents(string: url)?.host?.isEmpty == false
+    }
+}
+
+/// What this phone sent and what it got. It's saved with the tabs, so a tab that came and the note that it did are on disk
+/// together, or neither is and it comes again.
+public struct Mail: Codable, Sendable, Equatable {
+    struct Outgoing: Codable, Sendable, Equatable {
+        var tab: SentTab
+        /// When it first was in the sync repo. The week counts from then, so nothing expires before it went up.
+        var up: Int?
+    }
+
+    private(set) var out: [Outgoing] = []
+    private(set) var got: [String] = []
+    static let week = 7 * 24 * 3600, most = 50
+    /// How many ids of tabs that came are remembered. Those that are still in somebody's file never go.
+    static let remembered = 1000
+
+    public init() {}
+
+    /// Puts a page in the next file. The same page to the same device within ten seconds is a second tap, not a second tab.
+    public mutating func send(_ url: String, title: String, to: String, now: Int = BrowserState.now()) -> Bool {
+        guard SentTab.opens(url), !to.isEmpty else { return false }
+        if out.contains(where: { $0.tab.to == to && $0.tab.url == url && abs(now - $0.tab.at) < 10 }) { return true }
+        out.append(Outgoing(tab: SentTab(to: to, url: url, title: title, at: now)))
+        out.removeFirst(max(0, out.count - Self.most))
+        return true
+    }
+
+    private static func isIn(_ o: Outgoing, _ now: Int) -> Bool { o.up.map { now - $0 < week } ?? true }
+
+    /// What this phone's file says.
+    public func outgoing(now: Int = BrowserState.now()) -> [SentTab] { out.filter { Self.isIn($0, now) }.map(\.tab) }
+
+    /// Whether something still has to go up.
+    public var waits: Bool { out.contains { $0.up == nil } }
+
+    /// These are in the repo now. What has been there for a week goes.
+    public mutating func uploaded(_ sent: [SentTab], now: Int = BrowserState.now()) {
+        let ids = Set(sent.map(\.id))
+        for i in out.indices where out[i].up == nil && ids.contains(out[i].tab.id) { out[i].up = now }
+        out.removeAll { !Self.isIn($0, now) }
+    }
+
+    /// What's for this phone and hasn't come before, with the sender's name.
+    mutating func take(_ devices: [DeviceTabs], me: String) -> [(from: String, tab: SentTab)] {
+        let here = devices.filter { $0.id != me }.flatMap { d in (d.sent ?? []).map { (from: d.device, tab: $0) } }
+            .filter { $0.tab.to == me && !$0.tab.id.isEmpty && SentTab.opens($0.tab.url) }
+        var new: [(from: String, tab: SentTab)] = []
+        for t in here where !got.contains(t.tab.id) {
+            got.append(t.tab.id)
+            new.append(t)
+        }
+        var extra = got.count - Self.remembered
+        if extra > 0 {
+            let there = Set(here.map(\.tab.id))
+            got.removeAll { id in
+                guard extra > 0, !there.contains(id) else { return false }
+                extra -= 1
+                return true
+            }
+        }
+        return new
+    }
+
+    /// Sync was turned off, or goes on with another repo: what hadn't gone up has nowhere to go. What came stays known.
+    mutating func forgetSync() { out = [] }
+
+    /// The other devices, each once, the one heard from last first. Those without `takes_tabs` don't open what you send them.
+    public static func places(_ devices: [DeviceTabs], me: String) -> [DeviceTabs] {
+        devices.filter { !$0.id.isEmpty && $0.id != me }.sorted { $0.updated > $1.updated }
+            .reduce(into: []) { out, d in if !out.contains(where: { $0.id == d.id }) { out.append(d) } }
+    }
+}
+
+extension BrowserState {
+    /// Sends the page of a tab, never a private one.
+    public mutating func send(_ id: TabID, to device: String, now: Int = now()) -> Bool {
+        guard let tab = tabs[id], let p = place(of: id), spaces[p.space].kind != .private else { return false }
+        return mail.send(tab.url, title: tab.displayTitle, to: device, now: now)
+    }
+
+    /// Opens what other devices sent here, behind the page: in the space that `routes` name for it, or the one you're in, never a
+    /// private one. Nothing loads until you go to it.
+    public mutating func receive(_ devices: [DeviceTabs], me: String, config: AppConfig) -> [(from: String, id: TabID)] {
+        guard spaces.indices.contains(activeSpace),
+              let here = spaces[activeSpace].kind != .private ? activeSpace : spaces.firstIndex(where: { $0.kind != .private }) else { return [] }
+        return mail.take(devices, me: me).map { from, t in
+            let space = Routing.route(config.routes, url: t.url).flatMap { sharedSpace(named: $0) } ?? here
+            return (from, open(t.url, title: String(t.title.prefix(300)), in: space, onTop: config.newTabsOnTop, activate: false))
+        }
+    }
+
+    /// What to say about tabs that came: "From MacBook: The Mill".
+    public func news(_ came: [(from: String, id: TabID)]) -> String? {
+        guard let last = came.last, let tab = tabs[last.id] else { return nil }
+        let name = last.from.isEmpty ? "another device" : last.from
+        if came.count == 1 { return "From \(name): \(tab.displayTitle)" }
+        return "\(came.count) tabs from \(came.allSatisfy { $0.from == last.from } ? name : "your other devices")"
+    }
+}

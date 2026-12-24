@@ -52,3 +52,50 @@
   "opens": ["https://example.com", "HTTP://example.com/a", "http://localhost:3000/", "https://user@example.com/", "https://[::1]/", "https://xn--bcher-kva.example/ü?ö"],
   "refused": ["", "https://", "http:", "example.com", " https://example.com", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "about:blank", "valerie://page/history", "httpsx://example.com", "tel:123", "view-source:https://example.com"]
 }
+{
+  "about": "Tabs sent from one device to another. `phone` is a file as the phone writes it, `mac` as a computer does, `later` one of a version to come. `came` says what each opens of the others' files, as [from, title, address].",
+  "phone": {
+    "device": "Test iPhone",
+    "id": "ba9876543210",
+    "updated": 1766300000,
+    "spaces": [{ "name": "Personal", "pinned": [], "tabs": [{ "title": "The Mill", "url": "https://mill.example.com/a?q=a+b#c" }], "tree": [], "kept": [], "modified": 0 }],
+    "favorites": [],
+    "favorites_modified": 0,
+    "sent": [
+      { "id": "a1a1a1a1a1a1a1a1", "to": "0123456789ab", "url": "https://mill.example.com/a?q=a+b#c", "title": "Ünïcode — ☕", "at": 1766299990 },
+      { "id": "a2a2a2a2a2a2a2a2", "to": "ffffffffffff", "url": "https://other.example.com/", "title": "Not for the Mac", "at": 1766299991 }
+    ],
+    "takes_tabs": true
+  },
+  "mac": {
+    "device": "Test Mac",
+    "id": "0123456789ab",
+    "updated": 1766300100,
+    "spaces": [{ "name": "Personal", "pinned": [], "tabs": [], "tree": [], "kept": [], "modified": 0 }],
+    "favorites": [],
+    "favorites_modified": 0,
+    "sent": [{ "id": "b1b1b1b1b1b1b1b1", "to": "ba9876543210", "url": "http://192.168.1.4:8080/", "title": "", "at": 1766300050 }],
+    "takes_tabs": true
+  },
+  "later": {
+    "device": "",
+    "id": "cccccccccccc",
+    "updated": 1766300200,
+    "spaces": [],
+    "sent": [
+      { "id": "c1", "to": "0123456789ab", "url": "HTTPS://Example.com/x", "title": "For the Mac", "at": 1, "note": { "new": [1, 2] } },
+      { "id": "c2", "to": "ba9876543210", "url": "https://example.com/y", "at": 1 },
+      { "id": "c3", "to": "0123456789ab", "url": "javascript:alert(1)", "title": "No", "at": 1 },
+      { "id": "c4", "to": "ba9876543210", "url": "file:///etc/passwd", "title": "No", "at": 1 },
+      { "to": "ba9876543210", "url": "https://example.com/no-id", "title": "No", "at": 1 }
+    ],
+    "takes_tabs": true,
+    "something_new": true
+  },
+  "came": {
+    "0123456789ab": [["Test iPhone", "Ünïcode — ☕", "https://mill.example.com/a?q=a+b#c"], ["", "For the Mac", "HTTPS://Example.com/x"]],
+    "ba9876543210": [["Test Mac", "", "http://192.168.1.4:8080/"], ["", "", "https://example.com/y"]]
+  },
+  "opens": ["https://example.com", "HTTP://example.com/a", "http://localhost:3000/", "https://user@example.com/", "https://[::1]/", "https://xn--bcher-kva.example/ü?ö"],
+  "refused": ["", "https://", "http:", "example.com", " https://example.com", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "about:blank", "valerie://page/history", "httpsx://example.com", "tel:123", "view-source:https://example.com"]
+}
