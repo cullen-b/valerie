@@ -423,6 +423,20 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 - **A new version gets a new address** (`place`), so nothing that WebKit kept of the old one's pages can run (a Mac did that with workers on macOS 26).
 - **Not there**: messages to other apps, items in menus, keyboard shortcuts, side panels, and what only Chrome has. The question and the detail page name what an extension misses.
 
+## Extensions
+
+- **Web extensions** (Settings → Extensions, `mobile.extensions`) run in WebKit's own `WKWebExtension`, so they need iOS 18.4. On older systems nothing of it shows.
+  `ValerieUI/Web/Extensions.swift` has all of it. Call WebKit there by the names that start with two underscores where there are such (`__extension(withResourceBaseURL:)`): their
+  Swift versions need a library that iOS 18 and older don't have, and the app wouldn't open there.
+- **Adding one**: from the marketplace's `index.json` (each file's checksum must be right) or a .zip file. `ZipArchive` and `ExtensionManifest` in `ValerieCore` look at
+  everything before a file is written, the question lists what it can read, and nothing runs before the answer. They're on this device only, in `extensions/` beside `extensions.json`.
+- **One controller for each profile**, made with the first page after an extension is on, so without extensions nothing of it loads. Pages from before that are made
+  again where they were. Private tabs have a controller of their own, only for extensions that you let in there, and it goes with the last private tab.
+- **No service workers**: WebKit runs them only in apps with Apple's `com.apple.developer.web-browser` entitlement, and otherwise an extension waits for its own forever. So
+  `ExtensionManifest.prepare` makes them scripts of a background page, which Safari's extensions have too. `importScripts` doesn't exist there.
+- **A new version gets a new address** (`place`), so nothing that WebKit kept of the old one's pages can run (a Mac did that with workers on macOS 26).
+- **Not there**: messages to other apps, items in menus, keyboard shortcuts, side panels, and what only Chrome has. The question and the detail page name what an extension misses.
+
 ## Tools for a page
 
 - **Page Tools** (hold the address, or the Tools button above the search field; `mobile.page_tools` picks and orders them) has the reader, Read Later, Translate, text
