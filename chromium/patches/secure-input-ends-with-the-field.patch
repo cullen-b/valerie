@@ -1,0 +1,15 @@
+diff --git a/content/browser/renderer_host/render_widget_host_view_mac.mm b/content/browser/renderer_host/render_widget_host_view_mac.mm
+index f995126..df1f5ae 100644
+--- a/content/browser/renderer_host/render_widget_host_view_mac.mm
++++ b/content/browser/renderer_host/render_widget_host_view_mac.mm
+@@ -816,6 +816,10 @@ void SendVisibleTimeRequestToDelegatedFrameHost(
+     } else {
+       [NSApp updateWindows];
+     }
++  } else if (!text_input_manager->GetActiveWidget()) {
++    // Valerie: no field has the focus any more, so typing isn't secret. Else a
++    // password field that goes away leaves the whole Mac in secure input.
++    password_input_enabler_.reset();
+   }
+ }
+ 

@@ -212,6 +212,8 @@ pub enum Command {
     LocalSites,
     /// Your open pull requests on GitHub and the ones that wait for your review, with their checks.
     PullRequests,
+    /// The page you're on in the project's other places: its other copies here, the previews of its branches, production.
+    SamePage,
     /// From a localhost page to its branch's pull request, and from a pull request to the site that runs its branch here.
     SwitchSiteAndPullRequest,
     WakeTab {
@@ -1079,7 +1081,7 @@ impl Command {
 
 /// Whether a command works on this computer: some use parts only macOS has (Safari, its share sheet, its location service).
 pub fn on_this_system(name: &str) -> bool {
-    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "forget_site_camera" | "share_page" | "copy_image" | "open_site_in_chromium" | "open_site_in_webkit" | "download_chromium" | "remove_chromium" | "local_sites" | "switch_site_and_pull_request")
+    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "forget_site_camera" | "share_page" | "copy_image" | "open_site_in_chromium" | "open_site_in_webkit" | "download_chromium" | "remove_chromium" | "local_sites" | "same_page" | "switch_site_and_pull_request")
 }
 
 /// Whether agents are refused the command called `name` (`Command::agent_forbidden`), tried with and without options.
@@ -1124,6 +1126,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("open_project", "Open Project in a Space…"),
     ("local_sites", "Local Sites… (what runs on this computer, by project and branch)"),
     ("pull_requests", "Pull Requests… (yours and the ones waiting for your review, with their checks)"),
+    ("same_page", "This Page on Localhost, Preview or Production…"),
     ("switch_site_and_pull_request", "Switch Between Local Site and Pull Request"),
     ("delete_space", "Remove Space (archives its tabs)"),
     ("split_view", "Split View"),

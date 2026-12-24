@@ -1,0 +1,27 @@
+diff --git a/cef/libcef/browser/browser_info_manager.cc b/cef/libcef/browser/browser_info_manager.cc
+index 0ad39d1e5..9aa055809 100644
+--- a/cef/libcef/browser/browser_info_manager.cc
++++ b/cef/libcef/browser/browser_info_manager.cc
+@@ -26,6 +26,8 @@
+ #include "content/public/browser/web_ui.h"
+ #include "content/public/browser/web_ui_controller.h"
+ #include "content/public/common/url_constants.h"
++#include "extensions/browser/view_type_utils.h"
++#include "extensions/common/mojom/view_type.mojom.h"
+ 
+ namespace {
+ 
+@@ -642,6 +644,13 @@ bool CefBrowserInfoManager::IsExcludedFrameHost(content::RenderFrameHost* rfh) {
+     return true;
+   }
+ 
++  if (extensions::GetViewType(web_contents) ==
++          extensions::mojom::ViewType::kExtensionPopup &&
++      !CefBrowserHostBase::GetBrowserForHost(rfh)) {
++    // Chrome owns extension action popups without creating a CefBrowser.
++    return true;
++  }
++
+   const bool is_browser_process_guest = IsBrowserPluginGuest(web_contents);
+   if (is_browser_process_guest) {
+     return true;

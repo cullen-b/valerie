@@ -1,0 +1,87 @@
+diff --git a/cef/libcef/browser/browser_message_loop.cc b/cef/libcef/browser/browser_message_loop.cc
+index 0fdd1e8..134a12a 100644
+--- a/cef/libcef/browser/browser_message_loop.cc
++++ b/cef/libcef/browser/browser_message_loop.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "cef/libcef/browser/browser_message_loop.h"
+ 
++#include <algorithm>
++
+ #include "base/memory/ptr_util.h"
+ #include "base/message_loop/message_pump.h"
+ #include "base/message_loop/message_pump_for_ui.h"
+@@ -26,24 +28,29 @@ class MessagePumpExternal : public base::MessagePumpForUI {
+                       CefRefPtr<CefBrowserProcessHandler> handler)
+       : max_time_slice_(max_time_slice), handler_(handler) {}
+ 
++  // Valerie: does what is due now and names the time of the next task. CEF's own
++  // loop spins for the whole time slice while a task is due within it, and
++  // forgets to ask for another turn when work is left.
+   void Run(Delegate* delegate) override {
+-    base::TimeTicks start = base::TimeTicks::Now();
++    const base::TimeTicks start = base::TimeTicks::Now();
+     while (true) {
+ #if BUILDFLAG(IS_MAC)
+       base::apple::ScopedNSAutoreleasePool autorelease_pool;
+ #endif
+ 
+-      base::TimeTicks next_run_time;  // is_null()
+-      DirectRunWork(delegate, &next_run_time);
+-
+-      if (next_run_time.is_null()) {
+-        // We have more work that should run immediately.
+-        next_run_time = base::TimeTicks::Now();
++      const Delegate::NextWorkInfo next = delegate->DoWork();
++      if (!next.is_immediate()) {
++        // Asks for another turn by itself if it makes more immediate work.
++        delegate->DoIdleWork();
++        if (!next.delayed_run_time.is_max()) {
++          handler_->OnScheduleMessagePumpWork(std::max<int64_t>(
++              next.remaining_delay().InMillisecondsRoundedUp(), 0));
++        }
++        return;
+       }
+-
+-      const base::TimeDelta& delta = next_run_time - start;
+-      if (delta.InSecondsF() > max_time_slice_) {
+-        break;
++      if ((base::TimeTicks::Now() - start).InSecondsF() > max_time_slice_) {
++        ScheduleWork();
++        return;
+       }
+     }
+   }
+@@ -60,32 +67,6 @@ class MessagePumpExternal : public base::MessagePumpForUI {
+   }
+ 
+  private:
+-  static void DirectRunWork(Delegate* delegate,
+-                            base::TimeTicks* next_run_time) {
+-    bool more_immediate_work = false;
+-    bool more_delayed_work = false;
+-
+-    Delegate::NextWorkInfo next_work_info = delegate->DoWork();
+-
+-    // is_immediate() returns true if the next task is ready right away.
+-    more_immediate_work = next_work_info.is_immediate();
+-    if (!more_immediate_work) {
+-      // Check the next PendingTask's |delayed_run_time|.
+-      // is_max() returns true if there are no more immediate nor delayed tasks.
+-      more_delayed_work = !next_work_info.delayed_run_time.is_max();
+-      if (more_delayed_work) {
+-        // The only remaining work that we know about is the PendingTask.
+-        // Consider the run time for that task in the time slice calculation.
+-        *next_run_time = next_work_info.delayed_run_time;
+-      }
+-    }
+-
+-    // Future delayed tasks do not prevent the thread from being idle.
+-    if (!more_immediate_work) {
+-      delegate->DoIdleWork();
+-    }
+-  }
+-
+   const float max_time_slice_;
+   CefRefPtr<CefBrowserProcessHandler> handler_;
+ };

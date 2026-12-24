@@ -191,6 +191,8 @@ pub enum UserEvent {
     /// Who answers on the ports of the localhost tabs (local_sites.rs).
     LocalSites { sites: std::collections::BTreeMap<u16, local_sites::Site>, asked: Vec<u16> },
     LocalSiteList(Vec<local_sites::Site>),
+    /// Where else the page is (same_page), or why nowhere.
+    SamePage(Result<Vec<same_page::Place>, String>),
     /// GitHub's answer to the command pull_requests, if it gave one.
     PullRequests(Option<Vec<pull_requests::PullRequest>>),
     /// What GitHub says about the pull requests whose tabs are snoozed until something happens.
@@ -962,6 +964,8 @@ mod local_sites;
 mod local_sign_in;
 #[path = "pull_requests.rs"]
 pub(crate) mod pull_requests;
+#[path = "same_page.rs"]
+pub(crate) mod same_page;
 #[path = "space_colors.rs"]
 mod space_colors;
 #[path = "logins_ui.rs"]
@@ -10159,6 +10163,10 @@ impl App {
                 self.close_bar();
                 self.list_pull_requests();
             }
+            Command::SamePage => {
+                self.close_bar();
+                self.look_for_same_page();
+            }
             Command::SwitchSiteAndPullRequest => {
                 self.close_bar();
                 self.look_for_other_side();
@@ -13436,6 +13444,7 @@ impl App {
             UserEvent::LocalSites { sites, asked } => self.local_sites_found(sites, &asked),
             UserEvent::LocalSiteList(sites) => self.show_local_sites(sites),
             UserEvent::PullRequests(found) => self.show_pull_requests(found),
+            UserEvent::SamePage(found) => self.show_same_page(found),
             UserEvent::WaitingPulls(news) => self.waiting_pulls_answered(news),
             UserEvent::LeftLocalSite { target, home, other, ports } => self.left_local_site(target, home, other, ports),
             UserEvent::BackFromSignIn { target, url } => self.back_from_sign_in(target, &url),
@@ -14775,7 +14784,7 @@ const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("History", &["back", "forward", "reopen_closed_tab", "history", "clear_site_data", "clear_cache", "clear_cache_and_cookies", "clear_everything"]),
     ("Bookmarks", &["toggle_favorite", "review_saved_tabs"]),
     ("Tabs", &["duplicate_tab", "send_tab", "snooze_tab", "snoozed_tabs", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
-    ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "local_sites", "pull_requests", "switch_site_and_pull_request", "delete_space", "rename_space", "space_colors"]),
+    ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "local_sites", "pull_requests", "same_page", "switch_site_and_pull_request", "delete_space", "rename_space", "space_colors"]),
     ("Window", &["downloads", "show_downloads", "extensions", "task_manager", "show_agents"]),
     ("Help", &["welcome", "make_icon", "usage_numbers", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
 ];

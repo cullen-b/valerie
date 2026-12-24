@@ -118,7 +118,8 @@ it. Agents open tabs at a size too.
 is down opens by itself when the server starts. "Local Sites" lists all that runs on your Mac, and ⌥⌘G goes from
 a localhost page to its branch's pull request and back. A sign-in that starts on `localhost:3012` comes back there, also when
 the provider only knows `localhost:3000`. "Pull Requests" lists yours and the ones waiting for your review, with their checks,
-and goes to the tab that has one open.
+and goes to the tab that has one open. "This Page on Localhost, Preview or Production" opens the page you're on in the project's
+other copies, its branches' previews or production, beside the first one if you hold Shift.
 
 **Snooze Tab** takes a tab out of the sidebar and brings it back this evening, tomorrow, next week or after any time you type
 (`tabs.snooze`). A pull request can stay away until its checks finish or something happens on it. "Snoozed Tabs" lists the ones that are away.

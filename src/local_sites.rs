@@ -102,7 +102,7 @@ pub(super) fn look(ports: &[u16]) -> BTreeMap<u16, Site> {
 }
 
 /// Every site on this computer that answers with a page.
-fn all() -> Vec<Site> {
+pub(super) fn all() -> Vec<Site> {
     let asks: Vec<_> = look(&[]).into_values().map(|s| std::thread::spawn(move || projects::serves_pages(s.port).then_some(s))).collect();
     let mut out: Vec<Site> = asks.into_iter().filter_map(|t| t.join().ok().flatten()).collect();
     out.sort_by_key(|s| (s.folder.is_none(), s.name().to_lowercase(), s.port));

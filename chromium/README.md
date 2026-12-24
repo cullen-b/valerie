@@ -19,8 +19,15 @@ extensions, pages open in the small browser as before.
 
 CEF's standard download plays no H.264, HEVC or AAC, which x.com, Twitch, Reddit and most news sites use. So we build CEF ourselves
 (`scripts/build-cef.sh`), from the same commit as the standard download, with `proprietary_codecs=true` and `ffmpeg_branding=Chrome`.
-The archive is a release of its own (`cef-<version>`), and holds the `args.gn` that it was built with. `patches/` has our only change to
-Chromium's source.
+The archive is a release of its own (`cef-<version>`), and holds the `args.gn` that it was built with. `patches/` has our changes to the
+source. In 156.0.35: who decodes H.264 and AAC. Waiting for the next build, so not compiled yet:
+
+- `cef-extension-popups-at-once.patch`: CEF's own fix 19deb21, without which an extension's popup stays empty for its first two seconds.
+  CEF has it from Chromium 160 on; take our copy out then.
+- `cef-pump-sleeps-between-tasks.patch`: CEF's loop spins for 10 ms whenever a task is due within that time, and doesn't say when it has
+  more to do. With this one a new tab is usable about 15 ms sooner, and 50 ms with extensions (tried by swapping the function in memory).
+- `secure-input-ends-with-the-field.patch`: a password field that goes away while you're in it leaves the Mac in secure input, which stops
+  text expanders and shortcuts in other apps. Chrome has this too.
 
 After a new version: put it in `version.json` (`version`, `cef`, and the `url` and `sha256` of the archive), run
 `scripts/build-cef.sh start` on a Mac with 100 GB free, wait some hours, upload the archive, then run the workflow.

@@ -141,7 +141,7 @@ if ! finished source; then
     rm -rf "$SRC" "$ROOT/chromium/.gclient"*
     cat > "$ROOT/chromium/.gclient" <<GCLIENT
 solutions = [{'managed': False, 'name': 'src', 'url': 'https://chromium.googlesource.com/chromium/src.git@$CHROMIUM',
-  'custom_vars': {'checkout_pgo_profiles': True}, 'custom_deps': {}, 'deps_file': 'DEPS', 'safesync_url': ''}]
+  'custom_vars': {'checkout_pgo_profiles': True}, 'custom_deps': {'src/third_party/pdfium': None}, 'deps_file': 'DEPS', 'safesync_url': ''}]
 GCLIENT
     echo "$CHROMIUM" > "$ROOT/chromium/for"
   fi
@@ -151,11 +151,18 @@ GCLIENT
     [ "$try" = 30 ] && { say "couldn't get the source"; exit 1; }
     say "trying again in 2 minutes ($try)"; sleep 120
   done
+  # PDFium comes without its test files, which nothing here builds: some imitate attacks, so malware scanners raise an alarm.
+  PDFIUM="$SRC/third_party/pdfium"
+  pdfium() {
+    rm -rf "$PDFIUM"
+    git clone -q --no-checkout --filter=blob:none https://pdfium.googlesource.com/pdfium.git "$PDFIUM" &&
+      git -C "$PDFIUM" sparse-checkout set --no-cone '/*' '!/testing/resources/' &&
+      git -C "$PDFIUM" checkout -q "$(sed -n "s/.*'pdfium_revision': '\(.*\)'.*/\1/p" "$SRC/DEPS")"
+  }
+  again pdfium
+  [ ! -e "$PDFIUM/testing/resources" ] || { say "PDFium's test files are here after all"; exit 1; }
   finish source
 fi
-
-# PDFium's test files, which nothing here builds: some imitate attacks, so malware scanners raise an alarm about them.
-rm -rf "$SRC/third_party/pdfium/testing/resources"
 
 # ---- CEF's changes to it, Chromium's own set-up steps, and ours ----
 if ! finished prepared; then

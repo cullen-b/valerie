@@ -286,7 +286,9 @@ If a wish needs something no setting covers, a boost (CSS for one site) or a plu
   A localhost tab says which branch or project it runs from (`sidebar.local_site_label: branch | folder | none`), and
   `list_tabs` gives agents its `project` folder and `branch`. The `local_sites` command lists all that runs on this
   computer. `pull_requests` lists your open pull requests and the ones waiting for your review, with their checks and reviews
-  (`projects.pull_requests` picks which; it asks the `gh` command). `switch_site_and_pull_request`
+  (`projects.pull_requests` picks which; it asks the `gh` command). `same_page` lists where else the page you're on is, with the
+  same path: the project's other copies on this computer, the previews of their branches and production (what GitHub knows of
+  its deployments, and the website in its About box); Shift+Enter shows both side by side. `switch_site_and_pull_request`
   (`CmdOrCtrl+Alt+G`) goes from a localhost page to its branch's pull request, and from a pull request to the localhost page
   that runs its branch (it asks the `gh` command). A localhost page whose server is down opens by itself when it starts (`pages.wait_for_local_server`).
 - **Send a site to a space**: an entry in `routes` (this list replaces the default list, so copy the existing routes).

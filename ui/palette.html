@@ -455,7 +455,7 @@ function foot() {
   const cmd = agent && o.cmd_enter_keeps_browsing !== false, ask = agent && (cmd || o.shift_enter_to_chats !== false);
   document.getElementById("foot-enter").textContent = agent ? "ask here" : "open";
   document.getElementById("foot-shift-key").textContent = cmd ? (mac ? "⌘↵" : "Ctrl+Enter") : (mac ? "⇧↵" : "Shift+Enter");
-  document.getElementById("foot-shift").textContent = ask ? (cmd ? "send, keep browsing" : "send to Chats, keep browsing") : "open in new tab";
+  document.getElementById("foot-shift").textContent = ask ? (cmd ? "send, keep browsing" : "send to Chats, keep browsing") : results[sel]?.shift_cmd ? "show side by side" : "open in new tab";
 }
 
 function choose(r, newTab, mod) {
@@ -468,7 +468,7 @@ function choose(r, newTab, mod) {
   else if (r.kind === "agent" && mod && newTab && (D.options || {}).cmd_shift_enter_goes_to_chat !== false) c = { ...r.cmd, go_to_tab: true };
   else if (r.kind === "agent" && mod && !newTab && (D.options || {}).cmd_enter_keeps_browsing !== false) c = { ...r.cmd, background: true };
   else if (r.kind === "agent" && newTab && !mod && (D.options || {}).shift_enter_to_chats !== false) c = { ...r.cmd, background: true };
-  else if (r.cmd) c = r.cmd;
+  else if (r.cmd) c = (newTab && r.shift_cmd) || r.cmd;
   else if (r.tab != null) c = { cmd: "activate_tab", tab: r.tab };
   else if (r.url) c = { cmd: "go", input: r.url, new_tab: nt };
   if (c) send({ t: "cmd", cmd: c });
