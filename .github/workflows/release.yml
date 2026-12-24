@@ -157,9 +157,11 @@ jobs:
           cd target
           ditto -c -k --keepParent Valerie.app Valerie-macos.zip
           mkdir -p dmg && cp -R Valerie.app dmg/ && ln -s /Applications dmg/Applications
+          # hdiutil's own guess at the size was too small once ("No space left on device", 2026-12-24).
+          size=$(find dmg -type f -exec stat -f %z {} + | awk '{ s += $1 } END { print int(s / 1048576 * 1.2) + 50 }')
           # Now and then the runner is still reading the new files: "Resource busy". It passes by itself.
           for try in 1 2 3 4 5; do
-            hdiutil create -volname Valerie -srcfolder dmg -ov -format UDZO Valerie.dmg && break
+            hdiutil create -volname Valerie -srcfolder dmg -size "${size}m" -ov -format UDZO Valerie.dmg && break
             [ $try -lt 5 ] || exit 1
             sleep 15
           done
