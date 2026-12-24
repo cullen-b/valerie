@@ -341,6 +341,15 @@ extern "C" fn event(id: u64, text: *const c_char) {
             let names: Vec<String> = v["names"].as_array().into_iter().flatten().map(|n| n.as_str().unwrap_or("Certificate").to_string()).collect();
             unsafe { crate::client_certs::choose(p.view, &at("host"), names, answer) }
         }
+        "certificate" => {
+            let question = v["id"].clone();
+            let answer = move |n: Option<usize>| tell(id, json!({ "do": "answer", "id": question, "yes": n.is_some(), "pick": n }));
+            if !crate::platform::CLIENT_CERTIFICATES.load(std::sync::atomic::Ordering::Relaxed) {
+                return answer(None);
+            }
+            let names: Vec<String> = v["names"].as_array().into_iter().flatten().map(|n| n.as_str().unwrap_or("Certificate").to_string()).collect();
+            unsafe { crate::client_certs::choose(p.view, &at("host"), names, answer) }
+        }
         "crashed" => {
             crate::log::line("chromium", format!("a page's process ended ({})", at("text")));
             if !delegate.is_null() {
