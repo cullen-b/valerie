@@ -1638,6 +1638,8 @@ pub struct McpConfig {
     /// Go on as soon as the page has reacted to an action, instead of after a third of a second without a change.
     #[serde(default = "yes")]
     pub quick_actions: bool,
+    #[serde(default = "yes")]
+    pub quick_actions: bool,
     /// An agent's page tools act on the tab it used last, not on the one in front of you.
     #[serde(default = "yes")]
     pub stay_on_own_tab: bool,

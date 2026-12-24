@@ -104,6 +104,17 @@ again() {
 }
 copy_of() { git -C "$2" rev-parse -q --verify HEAD >/dev/null 2>&1 || { rm -rf "$2" "$2.part" && git clone -q "$1" "$2.part" && mv "$2.part" "$2"; }; }
 
+# Runs a download until it works: a dropped connection only costs a retry.
+again() {
+  local try
+  for try in $(seq 1 30); do
+    "$@" && return 0
+    say "trying again in 2 minutes ($try): $1 $2"; sleep 120 & wait $! || true
+  done
+  say "gave up: $*"; return 1
+}
+copy_of() { [ -d "$2/.git" ] || { rm -rf "$2.part" && git clone -q "$1" "$2.part" && mv "$2.part" "$2"; }; }
+
 # ---- Tools, at the versions that this CEF names ----
 if ! finished tools; then
   stage tools
