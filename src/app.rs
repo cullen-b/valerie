@@ -1878,6 +1878,7 @@ impl App {
         if config.extensions.enabled && std::fs::read_dir(crate::extensions::dir(&config.extensions)).ok().and_then(|mut d| d.next()).is_some() {
             crate::extensions::forget_saved_backgrounds();
         }
+        crate::extensions::use_logins_of(config.extensions_profile().map(platform::profile_id));
         trace("  window");
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         let full = rect(0.0, 0.0, size.width, size.height);
@@ -10742,7 +10743,11 @@ impl App {
                 if request.trim().is_empty() {
                     return;
                 }
-                let short: String = request.chars().take(40).collect();
+                let mut short: String = request.trim().chars().take(40).collect();
+                if short.len() < request.trim().len() {
+                    // Whole words only.
+                    short = format!("{}…", short.rsplit_once(' ').map_or(short.as_str(), |(words, _)| words));
+                }
                 self.start_agent_with(format!("Customize: {short}"), request, None, None, true);
             }
             Command::OpenSiteInChromium | Command::OpenSiteInWebkit | Command::DownloadChromium | Command::RemoveChromium => self.chromium_command(cmd),
@@ -17952,7 +17957,7 @@ impl App {
                 });
                 #[cfg(not(target_os = "macos"))]
                 let view = None;
-                Some(crate::extensions::Seen { id: *id, url: &t.url, title: &t.title, loading: t.loading, view })
+                Some(crate::extensions::Seen { id: *id, url: &t.url, title: &t.title, loading: t.loading, view, opener: t.opener })
             })
             .collect();
         crate::extensions::sync(&seen, self.state.active_tab());

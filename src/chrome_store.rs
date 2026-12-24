@@ -16,6 +16,12 @@ const START: &str = "/* Valerie: Chrome behaviour WebKit lacks (ui/extension-shi
 const END: &str = "/* Valerie: end of shim */";
 /// Mirrors `ext_more::SIGN_IN_PAGE` (that module is Mac-only).
 const SIGN_IN_PAGE: &str = "valerie-sign-in.html";
+/// Put first in the scripts that a store extension runs in pages. Until its background has started and opened
+/// `storage.session` to them, WebKit has no such object there, and Vimium's scripts stop in the pages open at launch.
+const PAGE_SHIM: &str = r#"(() => { for (const a of [globalThis.chrome, globalThis.browser]) { const s = a && a.storage; if (!s || s.session) continue;
+  const none = (v) => (...x) => { const f = x.find((y) => typeof y === "function"); if (f) f(v); else return Promise.resolve(v); };
+  try { Object.defineProperty(s, "session", { value: { get: none({}), set: none(), remove: none(), clear: none(), getBytesInUse: none(0), setAccessLevel: none(), onChanged: s.onChanged }, configurable: true, enumerable: true });
+    (globalThis.__valerieKept = globalThis.__valerieKept || []).push(s); } catch (_) {} } })();"#;
 const TAG: &str = "<script src=\"/valerie-shim.js\"></script>";
 
 /// The extension's ID from a store link or a bare ID.
@@ -168,7 +174,7 @@ pub fn prepare(dir: &Path, log_pages: bool) -> Result<()> {
         return Ok(());
     }
     let script = SHIM.replace("__VALERIE_CHROME__", CHROME).replace("__VALERIE_LOG_PAGES__", if log_pages { "true" } else { "false" });
-    let version = crate::blocking::hash(&script);
+    let version = crate::blocking::hash(&format!("{script}{PAGE_SHIM}"));
     if std::fs::read_to_string(dir.join(STAMP)).ok().as_deref() == Some(version.as_str()) {
         return Ok(());
     }
@@ -182,6 +188,16 @@ pub fn prepare(dir: &Path, log_pages: bool) -> Result<()> {
         let rest = without_shim(&source);
         let out = if module && bg["service_worker"].is_string() { format!("import \"/{SHIM_FILE}\";\n{rest}") } else { format!("{START}\n{script}\n{END}\n{rest}") };
         std::fs::write(&path, out)?;
+    }
+    if manifest["permissions"].as_array().is_some_and(|a| a.iter().any(|p| p == "storage")) {
+        let firsts: std::collections::BTreeSet<&str> = manifest["content_scripts"].as_array().into_iter().flatten()
+            .filter(|c| c["world"].as_str() != Some("MAIN")).filter_map(|c| c["js"][0].as_str()).filter(|f| Some(*f) != first).collect();
+        for path in firsts.into_iter().filter_map(|f| inside(dir, f)) {
+            // Some are data that isn't UTF-8 text; those stay as they are.
+            if let Ok(source) = std::fs::read_to_string(&path) {
+                std::fs::write(&path, format!("{START}\n{PAGE_SHIM}\n{END}\n{}", without_shim(&source)))?;
+            }
+        }
     }
     // A page of its own for Valerie to reach the background through (src/ext_more.rs, `sign_in`).
     std::fs::write(dir.join(SIGN_IN_PAGE), "<!doctype html><html><head><meta charset=\"utf-8\"></head></html>\n")?;
@@ -202,7 +218,7 @@ pub fn ready_copy(dir: &Path, ready: &Path, log_pages: bool) -> Result<std::path
     let Ok(installed) = std::fs::metadata(dir.join(MARKER)).and_then(|m| m.modified()) else { return Ok(dir.to_path_buf()) };
     let manifest = std::fs::read_to_string(dir.join("manifest.json"))?;
     let secs = installed.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let key = crate::blocking::hash(&format!("{SHIM}{log_pages}{manifest}{secs}"));
+    let key = crate::blocking::hash(&format!("{SHIM}{PAGE_SHIM}{log_pages}{manifest}{secs}"));
     let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let target = ready.join(format!("{name}-{key}"));
     if !target.join(STAMP).is_file() {
@@ -310,6 +326,28 @@ mod tests {
         assert_ne!(other, copy, "a different shim gets its own copy, so the first one's user keeps theirs");
         assert!(copy.join(STAMP).is_file() && other.join(STAMP).is_file());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn scripts_for_pages_get_their_own_small_shim() {
+        let dir = std::env::temp_dir().join(format!("valerie-cws-pages-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), r#"{"manifest_version":3,"permissions":["storage"],"background":{"service_worker":"bg.js"},
+            "content_scripts":[{"js":["a.js","b.js"]},{"js":["bg.js"]},{"js":["main.js"],"world":"MAIN"}]}"#).unwrap();
+        for f in ["a.js", "b.js", "bg.js", "main.js"] {
+            std::fs::write(dir.join(f), "start();\n").unwrap();
+        }
+        std::fs::write(dir.join(MARKER), ID).unwrap();
+        prepare(&dir, true).unwrap();
+        std::fs::remove_file(dir.join(STAMP)).unwrap();
+        prepare(&dir, true).unwrap();
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        assert_eq!(read("a.js"), format!("{START}\n{PAGE_SHIM}\n{END}\nstart();\n"), "once, however often it's prepared");
+        assert_eq!(read("b.js"), "start();\n", "the first script of a group is enough");
+        assert!(!read("bg.js").contains(PAGE_SHIM), "the background's shim is the bigger one");
+        assert_eq!(read("main.js"), "start();\n", "the page's own world has no extension features");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

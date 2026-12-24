@@ -86,6 +86,8 @@
     if (typeof cb !== "function") return p;
     p.then(cb, (e) => { setTimeout(() => { throw e; }); cb(); });
   };
+  // A listener on one of WebKit's own events; it refuses ones that are added after the background script has started.
+  const listen = (ev, f) => { try { ev.addListener(f); } catch (_) {} };
   const event = (watch) => {
     const fns = new Set();
     return {
@@ -96,6 +98,114 @@
       fire: (...a) => fns.forEach((f) => { try { f(...a); } catch (e) { setTimeout(() => { throw e; }); } }),
     };
   };
+
+  // webNavigation events that WebKit lacks. An extension that listens to one of them at the top of its background script
+  // stops right there (1Password, Vimium), so they're worked out from what WebKit does say.
+  if (wants.has("webNavigation") && api.webNavigation && api.tabs) {
+    const seen = new Map(); // tab -> { url, at }: the last address that WebKit said is a page load
+    const known = new Map(); // tab -> its last address
+    const bare = (u) => String(u || "").split("#")[0];
+    let watching = false;
+    const watch = () => {
+      if (watching) return;
+      watching = true;
+      const load = (d) => { if (d && d.frameId === 0) { seen.set(d.tabId, { url: d.url, at: Date.now() }); known.set(d.tabId, d.url); } };
+      listen(api.webNavigation.onBeforeNavigate, load);
+      listen(api.webNavigation.onCommitted, load);
+      try { api.tabs.query({}, (tabs) => (tabs || []).forEach((t) => { if (t.url && !known.has(t.id)) known.set(t.id, t.url); })); } catch (_) {}
+      listen(api.tabs.onUpdated, (tabId, change) => {
+        const url = change && change.url;
+        // A load may be told right after the address: wait for it.
+        if (url) setTimeout(() => {
+          const was = known.get(tabId), load = seen.get(tabId);
+          known.set(tabId, url);
+          if (was === url || !was || (load && load.url === url && Date.now() - load.at < 3000)) return;
+          const details = { tabId, url, frameId: 0, parentFrameId: -1, processId: 0, documentLifecycle: "active", frameType: "outermost_frame", timeStamp: Date.now(), transitionType: "link", transitionQualifiers: [] };
+          (bare(was) === bare(url) && was !== url ? more.onReferenceFragmentUpdated : more.onHistoryStateUpdated).fire(details);
+        }, 150);
+      });
+      listen(api.tabs.onRemoved, (tabId) => { seen.delete(tabId); known.delete(tabId); });
+      listen(api.tabs.onCreated, (t) => {
+        if (t && t.openerTabId !== undefined) more.onCreatedNavigationTarget.fire({ sourceTabId: t.openerTabId, sourceFrameId: 0, sourceProcessId: 0, tabId: t.id, url: t.pendingUrl || t.url || "", timeStamp: Date.now() });
+      });
+    };
+    const more = { onHistoryStateUpdated: event(watch), onReferenceFragmentUpdated: event(watch), onCreatedNavigationTarget: event(watch), onTabReplaced: event() };
+    for (const a of spaces) for (const k in more) add(a.webNavigation, k, more[k]);
+  }
+
+  // WebKit says that some cookie changed but not which one, and extensions that read the details fail (Grammarly): find
+  // out what changed. WebKit's event can't be replaced, but its methods can.
+  const cookieEvent = api && api.cookies && api.cookies.onChanged;
+  if (cookieEvent && typeof cookieEvent.addListener === "function") {
+    const native = cookieEvent.addListener.bind(cookieEvent);
+    const name = (c) => [c.storeId, c.domain, c.path, c.name].join("\n");
+    let before = null, timer = null, started = false;
+    const all = () => Promise.resolve(api.cookies.getAll({})).then((list) => new Map((list || []).map((c) => [name(c), c])));
+    const changed = event(() => {
+      if (started) return;
+      started = true;
+      all().then((now) => { before = before || now; }, () => {});
+      try { native((details) => {
+        if (details && details.cookie) return changed.fire(details);
+        // Pages set cookies in bursts.
+        timer = timer || setTimeout(() => {
+          all().then((now) => {
+            const was = before;
+            before = now;
+            if (was) {
+              for (const [k, c] of was) if (!now.has(k)) changed.fire({ removed: true, cause: "explicit", cookie: c });
+              for (const [k, c] of now) { const old = was.get(k); if (!old || old.value !== c.value || old.expirationDate !== c.expirationDate) changed.fire({ removed: false, cause: "explicit", cookie: c }); }
+            }
+          }, () => {}).then(() => { timer = null; });
+        }, 500);
+      }); } catch (_) {}
+    });
+    for (const k of ["addListener", "removeListener", "hasListener", "hasListeners"]) try { Object.defineProperty(cookieEvent, k, { value: changed[k], configurable: true }); } catch (_) {}
+    kept.push(api.cookies, cookieEvent);
+  }
+
+  // Chrome takes site patterns with a port (http://localhost:3000/*) and WebKit refuses them: its patterns cover every port.
+  const allowed = api && api.permissions;
+  if (allowed) {
+    for (const k of ["contains", "request", "remove"]) {
+      const native = typeof allowed[k] === "function" ? allowed[k].bind(allowed) : null;
+      const plain = (p) => p && Array.isArray(p.origins) ? Object.assign({}, p, { origins: p.origins.map((o) => String(o).replace(/^([a-z*]+:\/\/[^/:]+):[\d*]+(?=\/)/i, "$1")) }) : p;
+      if (native) try { Object.defineProperty(allowed, k, { value: (p, ...more) => native(plain(p), ...more), configurable: true }); } catch (_) {}
+    }
+    kept.push(allowed);
+  }
+
+  // Settings that a company's Mac hands an extension: there are none here.
+  const nothing = (value) => (...a) => both(Promise.resolve(value()), a.find((x) => typeof x === "function"));
+  for (const a of spaces) if (a.storage) add(a.storage, "managed", { get: nothing(() => ({})), getBytesInUse: nothing(() => 0), onChanged: event() });
+
+  // Chrome-only features that extensions expect to find because their manifest names them. They answer as a Chrome with
+  // nothing in it would, so the rest of the extension starts; Valerie says when it's added that these don't work here.
+  const quiet = (name, methods, events, more) => {
+    if (!wants.has(name)) return;
+    const o = Object.assign({}, more);
+    for (const k in methods) o[k] = nothing(methods[k]);
+    for (const k of events) o[k] = event();
+    for (const a of spaces) add(a, name, o);
+  };
+  const list = () => [];
+  quiet("history", { search: list, getVisits: list, addUrl: () => undefined, deleteUrl: () => undefined }, ["onVisited", "onVisitRemoved"]);
+  quiet("bookmarks", { getTree: list, get: list, getChildren: list, getRecent: list, getSubTree: list, search: list }, ["onCreated", "onRemoved", "onChanged", "onMoved", "onChildrenReordered", "onImportBegan", "onImportEnded"]);
+  quiet("sessions", { getRecentlyClosed: list, getDevices: list }, ["onChanged"], { MAX_SESSION_RESULTS: 25 });
+  quiet("topSites", { get: list }, []);
+  const self = () => ({ id: api.runtime.id, name: manifest.name, shortName: manifest.short_name || manifest.name, description: manifest.description || "", version: manifest.version,
+    enabled: true, mayDisable: true, installType: "normal", type: "extension", isApp: false, offlineEnabled: false, optionsUrl: "", permissions: [...wants], hostPermissions: manifest.host_permissions || [] });
+  if (!wants.has("management")) for (const a of spaces) add(a, "management", { getSelf: nothing(self) }); // needs no permission in Chrome
+  quiet("management", { getSelf: self, getAll: () => [self()], get: self }, ["onInstalled", "onUninstalled", "onEnabled", "onDisabled"]);
+  if (wants.has("privacy")) {
+    // Chrome's own password saving and autofill, which a password manager turns off: they aren't here to begin with.
+    const setting = (v) => { let value = v; const onChange = event(); return { get: nothing(() => ({ value, levelOfControl: "controllable_by_this_extension" })), onChange, clear: nothing(() => { value = v; }),
+      set: (d, cb) => { value = d && d.value; return both(Promise.resolve(), cb); } }; };
+    const group = (names) => Object.fromEntries(names.map((n) => [n, setting(false)]));
+    const privacy = { services: group(["passwordSavingEnabled", "autofillEnabled", "autofillAddressEnabled", "autofillCreditCardEnabled", "searchSuggestEnabled", "translationServiceEnabled", "spellingServiceEnabled", "safeBrowsingEnabled", "alternateErrorPagesEnabled"]),
+      network: group(["networkPredictionEnabled", "webRTCIPHandlingPolicy"]), websites: group(["thirdPartyCookiesAllowed", "hyperlinkAuditingEnabled", "referrersEnabled", "doNotTrackEnabled"]) };
+    for (const a of spaces) add(a, "privacy", privacy);
+  }
 
   if (create && wants.has("idle")) {
     let interval = 60, last = null, timer = null;

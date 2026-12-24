@@ -1008,7 +1008,7 @@ extern "C-unwind" fn snapshot(this: This, _: Sel, config: This, done: *mut Done)
         let n: This = if config.is_null() { config } else { msg_send![config, snapshotWidth] };
         (if n.is_null() { 0.0 } else { msg_send![n, doubleValue] }, msg_send![this, bounds])
     };
-    call(&p, "Page.captureScreenshot", json!({ "format": "png" }), move |r| {
+    call(&p, "Page.captureScreenshot", json!({ "format": "png", "optimizeForSpeed": true }), move |r| {
         let image = data(r).and_then(|png| unsafe {
             let image: This = msg_send![class!(NSImage), alloc];
             let image: This = msg_send![image, initWithData: &*png];

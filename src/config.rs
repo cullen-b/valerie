@@ -559,6 +559,8 @@ pub struct ExtensionsConfig {
     pub native_apps: bool,
     #[serde(default = "yes")]
     pub log_page_problems: bool,
+    #[serde(default)]
+    pub logins_from: String,
     #[serde(default = "default_ext_memory_limit_mb")]
     pub memory_limit_mb: u64,
 }
@@ -2568,6 +2570,16 @@ impl Config {
     }
 
     /// Vaults a profile can use: its own first, then shared vaults that include it.
+    /// The profile whose cookies extensions read (extensions.logins_from); None: they have their own.
+    pub fn extensions_profile(&self) -> Option<&str> {
+        let wanted = self.extensions.logins_from.trim();
+        if wanted.eq_ignore_ascii_case("none") {
+            return None;
+        }
+        let named = self.profiles.iter().find(|p| p.name.eq_ignore_ascii_case(wanted));
+        named.or(self.profiles.first()).map(|p| p.name.as_str())
+    }
+
     pub fn vaults_for(&self, profile: &str) -> Vec<String> {
         let mut v = vec![profile.to_string()];
         v.extend(self.passwords.shared.iter().filter(|s| s.profiles.iter().any(|p| p == profile)).map(|s| s.name.clone()));

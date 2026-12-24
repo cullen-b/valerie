@@ -234,6 +234,8 @@ pub struct Seen<'a> {
     pub loading: bool,
     /// Its WKWebView, when the page is loaded.
     pub view: Option<*mut std::ffi::c_void>,
+    /// The tab whose link opened it.
+    pub opener: Option<u64>,
 }
 
 #[cfg(target_os = "macos")]
@@ -260,10 +262,16 @@ mod mac {
     thread_local! {
         static ORIGINS: RefCell<std::collections::HashMap<String, Origin>> = RefCell::new(std::collections::HashMap::new());
         static CONTROLLER: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+        static LOGINS: std::cell::Cell<Option<[u8; 16]>> = const { std::cell::Cell::new(None) };
         /// Loaded extensions: (folder name, its WKWebExtensionContext).
         static LOADED: RefCell<Vec<(String, Retained<AnyObject>)>> = const { RefCell::new(Vec::new()) };
         /// Weak handle to the most recently shown action popover, so memory watchdogs never interrupt an open popup.
         static LAST_POPOVER: RefCell<Weak<AnyObject>> = RefCell::new(Weak::default());
+    }
+
+    /// extensions.logins_from: the profile whose cookies and site data extensions use. Set before the first one loads.
+    pub fn use_logins_of(profile: Option<[u8; 16]>) {
+        LOGINS.set(profile);
     }
 
     /// Whether this macOS can run web extensions.
@@ -288,9 +296,11 @@ mod mac {
         };
         let folder = id.or_else(|| std::env::current_exe().ok()?.file_name().map(|n| n.to_string_lossy().into_owned()));
         let (Some(home), Some(folder)) = (dirs::home_dir(), folder) else { return };
-        let root = home.join("Library/WebKit").join(folder).join("WebsiteData/Default");
+        let root = home.join("Library/WebKit").join(folder);
         let mut dropped = 0;
-        for top in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        // Theirs are in WebKit's own store, or in a profile's since extensions.logins_from.
+        let stores = std::fs::read_dir(root.join("WebsiteDataStore")).into_iter().flatten().flatten().map(|s| s.path().join("Origins"));
+        for top in stores.chain([root.join("WebsiteData/Default")]).filter_map(|s| std::fs::read_dir(s).ok()).flatten().flatten() {
             for d in std::fs::read_dir(top.path()).into_iter().flatten().flatten() {
                 let (origin, workers) = (d.path().join("origin"), d.path().join("ServiceWorkers"));
                 let extension = std::fs::read(&origin).is_ok_and(|b| b.windows(16).any(|w| w == b"webkit-extension"));
@@ -319,6 +329,9 @@ mod mac {
                     let pages: *mut AnyObject = msg_send![config, webViewConfiguration];
                     let _: () = msg_send![pages, setApplicationNameForUserAgent: &*name];
                     let _: () = msg_send![config, setWebViewConfiguration: pages];
+                    if let Some(store) = LOGINS.get().and_then(|id| data_store(id)) {
+                        let _: () = msg_send![config, setDefaultWebsiteDataStore: &*store];
+                    }
                     let this: objc2::rc::Allocated<AnyObject> = msg_send![cls, alloc];
                     msg_send![this, initWithConfiguration: config]
                 };
@@ -399,6 +412,7 @@ mod mac {
             title: RefCell<String>,
             loading: Cell<bool>,
             view: RefCell<Weak<AnyObject>>,
+            opener: Option<u64>,
         }
 
         type Done = Block<dyn Fn(*mut AnyObject)>;
@@ -565,6 +579,7 @@ mod mac {
                             title: RefCell::new(s.title.to_string()),
                             loading: Cell::new(s.loading),
                             view: RefCell::new(view.as_ref().map(|v| Weak::from_retained(v)).unwrap_or_default()),
+                            opener: s.opener,
                         };
                         let this = ExtTab::alloc(mtm).set_ivars(iv);
                         let t: Retained<ExtTab> = unsafe { msg_send![super(this), init] };
@@ -633,6 +648,11 @@ mod mac {
                 #[unsafe(method_id(webViewForWebExtensionContext:))]
                 fn web_view(&self, _ctx: *mut AnyObject) -> Option<Retained<AnyObject>> {
                     self.ivars().view.borrow().load()
+                }
+
+                #[unsafe(method_id(parentTabForWebExtensionContext:))]
+                fn parent(&self, _ctx: *mut AnyObject) -> Option<Retained<ExtTab>> {
+                    self.ivars().opener.and_then(|id| TABS.with_borrow(|t| t.iter().find(|x| x.ivars().id == id).cloned()))
                 }
 
                 #[unsafe(method_id(titleForWebExtensionContext:))]
@@ -951,6 +971,17 @@ mod mac {
         if d.is_null() { "it couldn't be loaded".into() } else { (*d).to_string() }
     }
 
+    /// A profile's cookies and site data.
+    fn data_store(profile_id: [u8; 16]) -> Option<Retained<AnyObject>> {
+        unsafe {
+            let uuid: *mut AnyObject = msg_send![objc2::class!(NSUUID), alloc];
+            let uuid: *mut AnyObject = msg_send![uuid, initWithUUIDBytes: profile_id.as_ptr()];
+            let store: *mut AnyObject = msg_send![objc2::class!(WKWebsiteDataStore), dataStoreForIdentifier: uuid];
+            let _: () = msg_send![uuid, release];
+            Retained::retain(store)
+        }
+    }
+
     /// A configuration for a new page that has the extensions in it, using the profile's storage. None when no
     /// extension is loaded (pages are then built the usual way).
     pub fn page_configuration(profile_id: [u8; 16]) -> Option<Retained<AnyObject>> {
@@ -960,14 +991,8 @@ mod mac {
         let ctrl = controller()?;
         unsafe {
             let config: Retained<AnyObject> = msg_send![objc2::class!(WKWebViewConfiguration), new];
-            let uuid_alloc: *mut AnyObject = msg_send![objc2::class!(NSUUID), alloc];
-            let uuid: *mut AnyObject = msg_send![uuid_alloc, initWithUUIDBytes: profile_id.as_ptr()];
-            let store: *mut AnyObject = msg_send![objc2::class!(WKWebsiteDataStore), dataStoreForIdentifier: uuid];
-            let _: () = msg_send![uuid, release];
-            if store.is_null() {
-                return None;
-            }
-            let _: () = msg_send![&*config, setWebsiteDataStore: store];
+            let store = data_store(profile_id)?;
+            let _: () = msg_send![&*config, setWebsiteDataStore: &*store];
             let _: () = msg_send![&*config, setWebExtensionController: &*ctrl];
             Some(config)
         }
@@ -1086,6 +1111,7 @@ mod other {
     pub fn log_errors() {}
     pub fn permission_answer(_reply: u64, _allowed: bool) {}
     pub fn forget_saved_backgrounds() {}
+    pub fn use_logins_of(_profile: Option<[u8; 16]>) {}
     pub fn any_popup_open() -> bool {
         false
     }

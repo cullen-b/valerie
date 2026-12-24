@@ -820,7 +820,8 @@ shortcuts win a clash), and permissions they ask for later (Valerie asks the use
 Chrome's `idle`, `notifications` (shown as Valerie notices), `offscreen`, `sidePanel` (a panel at the right of the page),
 `clipboardRead` and `webRequestAuthProvider` (a site's name-and-password prompt asks the extension first), done by Valerie
 (`ui/extension-shim.js`, `src/ext_more.rs`). With `extensions.log_page_problems`, an extension page that can't load a
-file or stays on its loading screen says why in Valerie's log (area `extensions`). `extensions.memory_limit_mb` restarts a
+file or stays on its loading screen says why in Valerie's log (area `extensions`). Extensions that read cookies get one profile's
+(`extensions.logins_from`; empty = the first). `extensions.memory_limit_mb` restarts a
 runaway extension background process when its memory passes that limit in MB (`0` disables it).
 **What doesn't:** other Chrome-only APIs such as `identity`, `downloads`, `bookmarks`, `history`, `privacy` and
 `debugger`; clicks on an extension's notification; badges on a toolbar button (Valerie has no per-extension

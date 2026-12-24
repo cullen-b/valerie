@@ -1763,6 +1763,9 @@ extensions:
                            # 1Password, …) and `valerie extensions` lists them. true | false
   native_apps: true        # Chrome Web Store extensions may talk to the desktop app they belong to (1Password unlocking with
                            # the app, KeePassXC …), if that app names them. true | false
+  logins_from: ""          # whose cookies extensions with permission for them read, to see where you're signed in: a profile's
+                           # name; empty = the first of your profiles; none = an empty set of their own. Takes effect when
+                           # Valerie next starts
   in_command_bar: true     # type a running extension's name in the command bar to open its popup. true | false
   switches_in_command_bar: false # "Extensions" in the command bar also lists Turn On / Turn Off for each one; false keeps
                            # those in "Manage Extensions". true | false
