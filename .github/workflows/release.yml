@@ -2,7 +2,8 @@ name: Release
 # Every push to main is tested, built for macOS (signed with Valerie's release key), opened on macOS 26 and 15 to check
 # it stays up (scripts/smoke-macos.sh), and published. Mac first (owner, 2026-12-06): Linux and Windows builds are
 # paused until the Mac release is final; to bring them back, restore the linux and windows jobs from git history.
-# with latest.json. PUBLISH_TO below decides who gets it:
+# with latest.json. GitHub often has no Apple silicon Mac to lend, so everything that can runs on its Intel Macs.
+# PUBLISH_TO below decides who gets it:
 #   stable: every build is the stable release everyone gets (and the edge feed too).
 #   edge:   a pre-release only copies on the edge channel get; everyone else waits until it's promoted (promote.yml).
 on:
@@ -16,9 +17,13 @@ on:
         type: boolean
         default: false
       packaging_runner:
-        description: "Runner that signs and packages the app (macos-15-intel when arm64 Macs are scarce)"
+        description: "Runner that signs and packages the app"
         type: string
-        default: macos-latest
+        default: macos-26-intel
+      check_only:
+        description: "Test, build, package and open the app, but publish nothing"
+        type: boolean
+        default: false
       prebuilt:
         description: "Use the binaries that scripts/release-on-mbp2.sh tested, built and uploaded for this commit"
         type: boolean
@@ -53,7 +58,7 @@ jobs:
   # Tests run beside the builds; publish waits for both.
   test:
     if: ${{ !inputs.prebuilt }}
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -67,7 +72,7 @@ jobs:
     strategy:
       matrix:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     env:
       VALERIE_VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -83,7 +88,7 @@ jobs:
   macos:
     needs: [version, build]
     if: ${{ !cancelled() && needs.version.result == 'success' && (inputs.prebuilt || needs.build.result == 'success') }}
-    runs-on: ${{ inputs.packaging_runner || 'macos-latest' }}
+    runs-on: ${{ inputs.packaging_runner || 'macos-26-intel' }}
     env:
       VALERIE_VERSION: ${{ needs.version.outputs.version }}
       # Notarization (developer-id only): an App Store Connect API key, or an Apple ID with an app-specific password.
@@ -169,13 +174,66 @@ jobs:
 
   # Opens the built app on each macOS version GitHub offers for free (standard runners; the repo is public) and fails
   # the release if it doesn't stay up with tabs open. 0.1.486 crashed at launch on macOS 26 only.
+  # These need Apple silicon, so a job that never got a Mac doesn't end the run: smoke_check asks for another one.
   smoke:
     needs: macos
     if: ${{ !cancelled() && needs.macos.result == 'success' }}
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.skip_macos26_smoke && '["macos-15"]' || '["macos-26", "macos-15"]') }}
+    runs-on: ${{ matrix.os }}
+    outputs:
+      ran-macos-26: ${{ steps.got.outputs.ran-macos-26 }}
+      ran-macos-15: ${{ steps.got.outputs.ran-macos-15 }}
+      passed-macos-26: ${{ steps.passed.outputs.passed-macos-26 }}
+      passed-macos-15: ${{ steps.passed.outputs.passed-macos-15 }}
+    steps:
+      - id: got
+        run: echo "ran-${{ matrix.os }}=1" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: macos, path: dist }
+      - run: ditto -x -k dist/Valerie-macos.zip "$RUNNER_TEMP/app"
+      - run: scripts/smoke-macos.sh "$RUNNER_TEMP/app/Valerie.app"
+      - id: passed
+        run: echo "passed-${{ matrix.os }}=1" >> "$GITHUB_OUTPUT"
+
+  # Fails if the app didn't stay up; otherwise lists the macOS versions that no Mac has tried yet.
+  smoke_check:
+    needs: [macos, smoke]
+    if: ${{ !cancelled() && needs.macos.result == 'success' }}
+    runs-on: ubuntu-latest
+    outputs:
+      again: ${{ steps.again.outputs.list }}
+    steps:
+      - id: again
+        env:
+          WANTED: ${{ inputs.skip_macos26_smoke && 'macos-15' || 'macos-26 macos-15' }}
+          SMOKE: ${{ toJSON(needs.smoke.outputs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          out, again = json.loads(os.environ["SMOKE"] or "{}") or {}, []
+          for system in os.environ["WANTED"].split():
+              if out.get(f"passed-{system}"):
+                  print(f"{system}: passed")
+              elif out.get(f"ran-{system}"):
+                  sys.exit(f"::error::the app didn't stay up on {system}: see the smoke job")
+              else:
+                  print(f"{system}: GitHub had no Mac, asking again")
+                  again.append(system)
+          open(os.environ["GITHUB_OUTPUT"], "a").write(f"list={json.dumps(again)}\n")
+          PY
+
+  smoke_again:
+    needs: smoke_check
+    if: ${{ !cancelled() && needs.smoke_check.result == 'success' && needs.smoke_check.outputs.again != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.smoke_check.outputs.again) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -185,8 +243,8 @@ jobs:
       - run: scripts/smoke-macos.sh "$RUNNER_TEMP/app/Valerie.app"
 
   publish:
-    needs: [version, test, macos, smoke]
-    if: ${{ !cancelled() && needs.macos.result == 'success' && needs.smoke.result == 'success' && (inputs.prebuilt || needs.test.result == 'success') }}
+    needs: [version, test, macos, smoke_check, smoke_again]
+    if: ${{ !cancelled() && !inputs.check_only && needs.macos.result == 'success' && needs.smoke_check.result == 'success' && (needs.smoke_check.outputs.again == '[]' || needs.smoke_again.result == 'success') && (inputs.prebuilt || needs.test.result == 'success') }}
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}

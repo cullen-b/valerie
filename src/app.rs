@@ -1612,6 +1612,7 @@ pub fn ui(name: &str) -> String {
         "custom.js" => include_str!("../ui/custom.js"),
         "hide-passkeys.js" => include_str!("../ui/hide-passkeys.js"),
         "phone-passkeys.js" => include_str!("../ui/phone-passkeys.js"),
+        "frame-media.js" => include_str!("../ui/frame-media.js"),
         "filters.js" => include_str!("../ui/filters.js"),
         "youtube-ads.js" => include_str!("../ui/youtube-ads.js"),
         "pages/downloads.html" => include_str!("../ui/pages/downloads.html"),
@@ -2331,6 +2332,14 @@ impl App {
         (matches!(ext.as_str(), "md" | "markdown" | "mdown" | "mkdn" | "mkd" | "mdwn") && file.is_file()).then_some(file)
     }
 
+    /// Players in frames keep to `tabs.autoplay_in_background` and `tabs.picture_in_picture_on_leave` too.
+    fn frame_media_script(&self) -> String {
+        let tabs = &self.config.tabs;
+        let sites: Vec<_> = self.config.sites.iter().filter_map(|(site, s)| Some((site, s.as_ref()?.autoplay?))).collect();
+        let cfg = json!({ "autoplay_in_background": tabs.autoplay_in_background, "picture_in_picture_on_leave": tabs.picture_in_picture_on_leave, "sites": sites });
+        format!("(function (CFG) {{\n{}\n}})({cfg});", ui("frame-media.js"))
+    }
+
     fn content_script(&self, target: Target) -> String {
         format!("(function (CFG) {{\n{}\n}})({});", ui("content.js"), self.page_config_for(target, &self.page_config()))
     }
@@ -2621,6 +2630,7 @@ impl App {
             .with_accept_first_mouse(true)
             .with_initialization_script_for_main_only(if self.offer_passkeys() { String::new() } else { ui("hide-passkeys.js") }, false)
             .with_initialization_script_for_main_only(if self.phone_passkeys() { ui("phone-passkeys.js") } else { String::new() }, true)
+            .with_initialization_script_for_main_only(self.frame_media_script(), false)
             .with_initialization_script(self.content_script(target))
             .with_ipc_handler(move |r| {
                 // A pop-up this page opened shares its handler.

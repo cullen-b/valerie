@@ -347,6 +347,13 @@ extern "C" fn event(id: u64, text: *const c_char) {
                 let _: () = unsafe { msg_send![delegate, webViewWebContentProcessDidTerminate: p.view] };
             }
         }
+        // Chromium takes a new page for visible and only hears of changes, so one made in the background is hidden again.
+        "created" => unsafe {
+            if msg_send![p.view, isHidden] {
+                let _: () = msg_send![p.view, setHidden: false];
+                let _: () = msg_send![p.view, setHidden: true];
+            }
+        },
         "failed" => crate::log::line("chromium", "a page couldn't be made"),
         "script-error" => crate::log::verbose("chromium", format!("a page script failed: {}", at("msg"))),
         _ => {}

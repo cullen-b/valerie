@@ -457,9 +457,14 @@ const locationHooks = { fix() {} };
 let releaseHeld = null;
 (() => {
   const C0 = withSite(CFG);
-  if (C0.tabs && C0.tabs.autoplay_in_background) return;
   if (document.visibilityState === "visible") return;
   const realPlay = HTMLMediaElement.prototype.play;
+  // WebKit doesn't start a video with sound in a hidden page, and doesn't try again once the page shows.
+  const unstarted = () => [...document.querySelectorAll("video[autoplay], audio[autoplay]")].filter((m) => m.paused && !m.ended && !m.played.length);
+  if (C0.tabs && C0.tabs.autoplay_in_background) {
+    document.addEventListener("visibilitychange", () => { for (const m of unstarted()) realPlay.call(m).catch(() => {}); }, { once: true });
+    return;
+  }
   const waiting = new Map(); // element -> the [resolve, reject] of each promise play() returned while held
   HTMLMediaElement.prototype.play = function () {
     if (document.visibilityState === "visible" || !releaseHeld) return realPlay.call(this);
@@ -479,6 +484,7 @@ let releaseHeld = null;
     releaseHeld = null;
     document.removeEventListener("play", onPlay, true);
     HTMLMediaElement.prototype.play = realPlay;
+    for (const m of unstarted()) if (!waiting.has(m)) waiting.set(m, []);
     const held = [...waiting.keys()];
     for (const [m, ps] of waiting) {
       const r = realPlay.call(m);
@@ -1626,41 +1632,127 @@ const fnd = { bar: null, input: null, count: null, items: [], cur: -1, map: null
 const canHighlight = typeof Highlight !== "undefined" && typeof CSS !== "undefined" && CSS.highlights;
 function findScroller() { const s = scroller(); return s === document.body ? document.scrollingElement : s; }
 function docY(rect, s) { return s === document.scrollingElement ? rect.top + s.scrollTop : rect.top - s.getBoundingClientRect().top + s.scrollTop; }
-function ensureFindStyle() {
-  if (hasPageStyle("__valerie_find_style")) return;
-  const f = cfg.find || {};
-  setPageStyle("__valerie_find_style", `::highlight(valerie-find){background-color:${f.highlight_color || "rgba(255,206,64,.55)"};color:inherit}::highlight(valerie-find-current){background-color:${f.current_color || "#ff9632"};color:#000}`, true);
-}
+function ensureFindStyle() { if (!hasPageStyle("__valerie_find_style")) setPageStyle("__valerie_find_style", findCss(), true); }
 // find.match_case / find.whole_words: the bar's Aa and W, also Alt+C and Alt+W while typing.
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
-function searchPage(q) {
-  const out = [], exact = !!fnd.matchCase, whole = !!fnd.wholeWords, needle = exact ? q : q.toLowerCase(), s = findScroller();
-  if (!needle || !document.body) return out;
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, { acceptNode(n) {
-    const t = n.parentElement && n.parentElement.tagName;
-    return !t || t === "SCRIPT" || t === "STYLE" || t === "NOSCRIPT" || t === "TEXTAREA" ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
-  } });
-  for (let n = walker.nextNode(); n && out.length < 3000; n = walker.nextNode()) {
-    const text = exact ? n.data : n.data.toLowerCase();
-    for (let i = text.indexOf(needle); i !== -1 && out.length < 3000; i = text.indexOf(needle, i + needle.length)) {
-      if (whole && (WORD_CHAR.test(n.data[i - 1] || "") || WORD_CHAR.test(n.data[i + needle.length] || ""))) continue;
-      const range = document.createRange(); range.setStart(n, i); range.setEnd(n, i + needle.length);
-      const r = range.getBoundingClientRect();
-      if (r.width || r.height) out.push({ range, y: docY(r, s), h: r.height });
+const FIND_SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "TEMPLATE", "VALERIE-UI"]);
+const FIND_INLINE = new Set("A ABBR ACRONYM B BDI BDO BIG CITE CODE DATA DEL DFN EM FONT I INS KBD LABEL MARK NOBR Q RUBY S SAMP SLOT SMALL SPAN STRIKE STRONG SUB SUP TIME TT U VAR WBR".split(" "));
+// Letters that people type one way and pages write another (the same length, so places in the text still fit).
+const findFold = (t, exact) => { t = t.replace(/[\u2018\u2019\u201b\u02bc]/g, "'").replace(/[\u201c\u201d\u201f]/g, '"'); const low = exact ? t : t.toLowerCase(); return low.length === t.length ? low : t.replace(/[^\u0130]/g, (c) => c.toLowerCase()); };
+// The page's text in reading order, in stretches that no paragraph, cell or box breaks up: [{ text, parts: [{ at, node, map }] }].
+// White space counts once, as it looks on screen; `map` says where each letter was when that moved them.
+function findRuns(root) {
+  const runs = [];
+  let text = "", parts = [];
+  const cut = () => { if (text.trim()) runs.push({ text, parts }); text = ""; parts = []; };
+  const add = (node) => {
+    const d = node.data;
+    if (!/[\s\u00ad\u200b]{2}|[\t\n\r\f\u00a0\u00ad\u200b]/.test(d) && !(d[0] === " " && (!text || text.endsWith(" ")))) { if (d) { parts.push({ at: text.length, node, map: null }); text += d; } return; }
+    const map = [];
+    let t = "", space = !text || text.endsWith(" ");
+    for (let i = 0; i < d.length; i++) {
+      const c = d[i];
+      if (c === "\u00ad" || c === "\u200b") continue;
+      if (/\s/.test(c)) { if (space) continue; space = true; t += " "; } else { space = false; t += c; }
+      map.push(i);
     }
+    if (t) { parts.push({ at: text.length, node, map }); text += t; }
+  };
+  const walk = (top) => {
+    let n = top.firstChild;
+    while (n) {
+      let into = null;
+      if (n.nodeType === 3) add(n);
+      else if (n.nodeType === 1 && !FIND_SKIP.has(n.nodeName)) {
+        const flows = FIND_INLINE.has(n.nodeName) || n.nodeName.includes("-");
+        if (!flows) cut();
+        if (n.shadowRoot) { cut(); walk(n.shadowRoot); cut(); }
+        if (n.nodeName === "IFRAME" || n.nodeName === "FRAME") { try { if (n.contentDocument && n.contentDocument.body) walk(n.contentDocument.body); } catch (_) {} cut(); }
+        else into = n.firstChild;
+      }
+      if (into) { n = into; continue; }
+      while (n && !n.nextSibling) { n = n.parentNode; if (n === top || !n) { n = null; break; } if (!FIND_INLINE.has(n.nodeName) && !n.nodeName.includes("-")) cut(); }
+      if (n) { n = n.nextSibling; }
+    }
+  };
+  walk(root); cut();
+  return runs;
+}
+// Text that belongs together in the page's source can still be two boxes on screen (the items of a flex row).
+function findFlows(range, nodes) {
+  const top = range.commonAncestorContainer;
+  for (const n of nodes) for (let e = n.parentElement; e && e !== top; e = e.parentElement) if (!/^(inline|contents|ruby)/.test(getComputedStyle(e).display)) return false;
+  return true;
+}
+// How far a frame's own page sits from the corner of the window.
+function frameTop(node) {
+  let y = 0;
+  for (let w = node.ownerDocument.defaultView; w && w !== window && w.frameElement; w = w.parent) y += w.frameElement.getBoundingClientRect().top + w.frameElement.clientTop;
+  return y;
+}
+function searchPage(q) {
+  const out = [], exact = !!fnd.matchCase, whole = !!fnd.wholeWords, s = findScroller();
+  const needle = findFold(q.replace(/[\u00ad\u200b]/g, "").replace(/\s+/g, " "), exact);
+  if (!needle || !document.body) return out;
+  for (const run of findRuns(document.body)) {
+    const text = findFold(run.text, exact);
+    let p = 0;
+    for (let i = text.indexOf(needle); i !== -1 && out.length < 3000; i = text.indexOf(needle, i + needle.length)) {
+      const end = i + needle.length - 1;
+      if (whole && (WORD_CHAR.test(text[i - 1] || "") || WORD_CHAR.test(text[end + 1] || ""))) continue;
+      while (p + 1 < run.parts.length && run.parts[p + 1].at <= i) p++;
+      let l = p;
+      while (l + 1 < run.parts.length && run.parts[l + 1].at <= end) l++;
+      const a = run.parts[p], b = run.parts[l], place = (x, k) => x.map ? x.map[k - x.at] : k - x.at;
+      const range = a.node.ownerDocument.createRange(); range.setStart(a.node, place(a, i)); range.setEnd(b.node, place(b, end) + 1);
+      if (l > p && !findFlows(range, run.parts.slice(p, l + 1).map((x) => x.node))) continue;
+      const r = range.getBoundingClientRect();
+      if (!r.width && !r.height) continue;
+      const dy = a.node.ownerDocument === document ? 0 : frameTop(a.node);
+      out.push({ range, y: docY({ top: r.top + dy }, s), h: r.height });
+    }
+    if (out.length >= 3000) break;
   }
   return out;
 }
+// Marks are kept per page (a frame has its own), and a web component needs the marks' colours inside it too.
+const findMarked = new Set();
+function clearHighlights() {
+  for (const w of findMarked) try { w.CSS.highlights.delete("valerie-find"); w.CSS.highlights.delete("valerie-find-current"); } catch (_) {}
+  findMarked.clear();
+}
+function findCss() {
+  const f = cfg.find || {};
+  return `::highlight(valerie-find){background-color:${f.highlight_color || "rgba(255,206,64,.55)"};color:inherit}::highlight(valerie-find-current){background-color:${f.current_color || "#ff9632"};color:#000}`;
+}
+const findStyled = new WeakSet();
+function styleMarksIn(range) {
+  const root = range.startContainer.getRootNode();
+  if (root === document || findStyled.has(root)) return;
+  findStyled.add(root);
+  try { const sheet = new (range.startContainer.ownerDocument.defaultView.CSSStyleSheet)(); sheet.replaceSync(findCss()); root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet]; } catch (_) {}
+}
+function selectMatch(range) {
+  try { const sel = range.startContainer.ownerDocument.defaultView.getSelection(); sel.removeAllRanges(); sel.addRange(range); } catch (_) {}
+}
 function paintHighlights() {
-  if (!canHighlight) {
-    const cur = fnd.items[fnd.cur];
-    const sel = window.getSelection(); sel.removeAllRanges(); if (cur) sel.addRange(cur.range);
-    return;
-  }
-  if (cfg.find && cfg.find.highlight_all === false) CSS.highlights.delete("valerie-find");
-  else CSS.highlights.set("valerie-find", new Highlight(...fnd.items.map((m) => m.range)));
   const cur = fnd.items[fnd.cur];
-  if (cur) CSS.highlights.set("valerie-find-current", new Highlight(cur.range)); else CSS.highlights.delete("valerie-find-current");
+  if (!canHighlight) { window.getSelection().removeAllRanges(); if (cur) selectMatch(cur.range); return; }
+  clearHighlights();
+  const mark = (name, items) => {
+    const by = new Map();
+    for (const m of items) { const w = m.range.startContainer.ownerDocument.defaultView; if (!w) continue; styleMarksIn(m.range); by.has(w) ? by.get(w).push(m.range) : by.set(w, [m.range]); }
+    for (const [w, ranges] of by) { findMarked.add(w); const h = new w.Highlight(); for (const r of ranges) h.add(r); w.CSS.highlights.set(name, h); }
+  };
+  if (!(cfg.find && cfg.find.highlight_all === false)) mark("valerie-find", fnd.items);
+  if (cur) mark("valerie-find-current", [cur]);
+}
+// A match in a box or frame that scrolls by itself, or null when only the page has to scroll.
+function innerBoxOf(node, s) {
+  if (node.ownerDocument !== document) return node.parentElement;
+  for (let e = node.parentElement || node.getRootNode().host; e && e !== s && e !== document.body && e !== document.documentElement; e = e.parentElement || (e.getRootNode && e.getRootNode().host))
+    if (e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)) return node.parentElement || node.getRootNode().host;
+  return null;
 }
 function goToMatch(i) {
   const n = fnd.items.length;
@@ -1668,8 +1760,9 @@ function goToMatch(i) {
   if (!n) { fnd.cur = -1; fnd.count.textContent = fnd.input.value ? "No results" : ""; paintHighlights(); drawMinimap(); return; }
   fnd.cur = ((i % n) + n) % n;
   const m = fnd.items[fnd.cur], s = findScroller();
-  const view = s === document.scrollingElement ? innerHeight : s.clientHeight;
-  if (m.y < s.scrollTop + 40 || m.y + m.h > s.scrollTop + view - 40) {
+  const view = s === document.scrollingElement ? innerHeight : s.clientHeight, box = innerBoxOf(m.range.startContainer, s);
+  if (box) box.scrollIntoView({ block: "center", behavior: "instant" });
+  else if (m.y < s.scrollTop + 40 || m.y + m.h > s.scrollTop + view - 40) {
     s.scrollTo({ top: Math.max(0, m.y - view / 2), behavior: cfg.vim.smooth_scroll === false ? "instant" : "smooth" });
   }
   fnd.count.textContent = (fnd.cur + 1) + " of " + n;
@@ -1830,10 +1923,10 @@ function closeFind() {
   if (fnd.onUp) removeEventListener("mouseup", fnd.onUp, true);
   if (fnd.onResize) removeEventListener("resize", fnd.onResize);
   cancelAnimationFrame(fnd.raf);
-  if (canHighlight) { CSS.highlights.delete("valerie-find"); CSS.highlights.delete("valerie-find-current"); }
+  clearHighlights();
   // Leave the current match selected so ⌘C copies it, like other browsers.
   const cur = fnd.items[fnd.cur];
-  if (cur) { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(cur.range); }
+  if (cur) selectMatch(cur.range);
   Object.assign(fnd, { bar: null, input: null, count: null, items: [], cur: -1, map: null, sil: null, query: "", onMove: null, onUp: null, onResize: null });
 }
 
