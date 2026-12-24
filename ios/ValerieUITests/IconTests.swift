@@ -1,6 +1,6 @@
 import XCTest
 
-/// Another color for the app's icon. The system says that it changed; the tap on its OK belongs to the test.
+/// Another color or drawing for the app's icon. The system says that it changed; the tap on its OK belongs to the test.
 @MainActor final class IconTests: Walk {
     func testPicksAnotherIcon() throws {
         try launch("icon", synced: false)
@@ -23,6 +23,8 @@ import XCTest
         shot("icon-list")
         pick("Paper")
         shot("icon-paper")
+        pick("Space")
+        shot("icon-space")
         pick("Night")
         check(!app.buttons["icon-Paper"].isSelected, "two are chosen")
     }

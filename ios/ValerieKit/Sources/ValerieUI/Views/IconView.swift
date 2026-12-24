@@ -2,38 +2,48 @@
 import SwiftUI
 import ValerieCore
 
-/// The colors of the app's icon on the Home Screen. `ios/scripts/make-icon.sh` draws them.
+/// The app's icon on the Home Screen: Valerie's own drawing in other colors, and a few just for fun. `ios/scripts/make-icon.sh` draws them.
 struct IconView: View {
-    static let names = ["Night", "Paper", "Ink", "Coral", "Moss"]
+    static let colors = ["Night", "Paper", "Ink", "Coral", "Moss", "Sky", "Butter", "Grape", "Cherry", "Bubblegum"]
+    static let fun = ["Compass", "Wheel", "Swoop", "Space", "Pixel", "Groovy"]
 
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
+    @ScaledMetric(relativeTo: .footnote) private var width = 76.0
     @State private var now = UIApplication.shared.alternateIconName
 
     var body: some View {
         Form {
-            Section {
-                ForEach(Self.names, id: \.self) { n in
-                    let id = n == "Night" ? nil : "AppIcon-\(n)", chosen = now == id
-                    Button { pick(id) } label: {
-                        HStack(spacing: 14) {
-                            Image("Icon-\(n)", bundle: .main).resizable().scaledToFit().frame(width: 52, height: 52)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(look.text.opacity(0.1)) }
-                                .accessibilityHidden(true)
-                            Text(LocalizedStringKey(n)).foregroundStyle(look.text)
-                            Spacer()
-                            if chosen { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(look.accentText).accessibilityHidden(true) }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityAddTraits(chosen ? .isSelected : []).accessibilityIdentifier("icon-\(n)")
-                }
-            }
-            .listRowBackground(look.tile)
+            Section("Colors") { grid(Self.colors) }.listRowBackground(look.tile)
+            Section("Just for Fun") { grid(Self.fun) }.listRowBackground(look.tile)
         }
         .scrollContentBackground(.hidden).background(Backdrop().ignoresSafeArea())
         .navigationTitle("App Icon").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func grid(_ names: [String]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: 12, alignment: .top)], spacing: 16) {
+            ForEach(names, id: \.self) { tile($0) }
+        }
+        .padding(.vertical, 8)
+    }
+
+    private func tile(_ n: String) -> some View {
+        let id = n == "Night" ? nil : "AppIcon-\(n)", chosen = now == id
+        return Button { pick(id) } label: {
+            VStack(spacing: 8) {
+                Image("Icon-\(n)", bundle: .main).resizable().scaledToFit().frame(width: 60, height: 60)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(look.text.opacity(0.1)) }
+                    .padding(5)
+                    .overlay { if chosen { RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(look.accentText, lineWidth: 2.5) } }
+                    .accessibilityHidden(true)
+                Text(LocalizedStringKey(n)).font(.footnote).fontWeight(chosen ? .semibold : .regular).foregroundStyle(look.text).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : []).accessibilityIdentifier("icon-\(n)")
     }
 
     private func pick(_ id: String?) {

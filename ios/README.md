@@ -252,8 +252,9 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   the app, never by the page, only for exactly that origin over https (or on this device), in the page itself or a frame of the same origin.
   After your tap and Face ID, one password goes into that frame, and the script takes it only with that key. Copies stay on this device's
   clipboard for a minute. In tests, `VALERIE_LOCK=1` stands for a Face ID that says yes, `no` for one that doesn't, and `yes,no` for one after the other.
-- **The app's icon** comes in five colors (`Views/IconView.swift`, `mobile.icon_choice`). `scripts/make-icon.sh` draws them all from `assets/icon.svg`;
-  a new color is one more line there and its name in `IconView.names`.
+- **The app's icon** comes in ten colors and six fun drawings (`Views/IconView.swift`, `mobile.icon_choice`). `scripts/make-icon.sh` makes them all: the
+  colors from `assets/icon.svg`, where a new one is one more line and its name in `IconView.colors`; the fun ones from `icons/<name>.svg`, where a
+  new one is one more file (1024×1024, no blur or blend modes, because `sips` skips them) and its name in `IconView.fun`.
 - **Importing** (`ValerieCore/Importing.swift`, `Views/ImportView.swift`; `mobile.import_button`) reads the .zip that Safari exports (Settings, Apps,
   Safari, Export; from iOS 26 on a button opens that), or another browser's bookmarks (.html) and passwords (.csv). Safari names its files in your
   language, so a file's contents say what it is; payment cards are skipped. Bookmarks go in a folder among the kept tabs of a space you pick, at most
