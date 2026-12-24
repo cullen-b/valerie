@@ -1714,7 +1714,13 @@ mobile:
     close_button: true     # an x at the left of the field that closes the search. true | false (a tap beside the panel closes it too)
     keyboard_on_open: false # have the keyboard up as soon as Valerie opens to the Mobile space's start page. true | false (false
                            # leaves room for its tiles; one tap on the field brings the keyboard)
-  tour: true               # a short tour of the app after the first setup; Settings on the phone can always show it again. true | false
+  setup:                   # the steps when the phone opens Valerie for the first time; each can also be skipped there
+    clean_page: true       # a page full of ads that you clean with one tap. true | false
+    bookmarks: true        # offer to bring bookmarks, history and passwords from another browser. true | false
+    sync: true             # offer to sync with Valerie on a computer. true | false (Settings on the phone can always set it up)
+    ends_in_search: true   # finish with the search field open and the keyboard up. true | false
+  tour: true               # a tour of the app after the first setup; Settings on the phone can always show all of it. true | false
+  first_tour: short        # how much of it comes after the first setup. one of: short (the two swipes you need most) | full
   ask_notifications: true  # once sync is set up on the phone, ask to send notifications for when an agent on your computer needs you
                            # (mcp.ask_on_phone). true | false (false doesn't ask then; Settings on the phone can always turn them on)
   ask_default_browser: true # ask whether Valerie should be the phone's default browser: once while setting up, and again the 8th time
@@ -1759,6 +1765,14 @@ mobile:
   history_button: true     # "History" in Settings and in the menu of the tab count. true | false (visits are kept either way)
   icon_choice: true        # "App Icon" in Settings: other colors and fun drawings for Valerie's icon on the Home Screen. true | false
   website_link: true       # a link to Valerie's website at the very bottom of Settings. true | false
+  tips:                    # "Support Valerie" in Settings: a tip, once or every month or year, through the App Store
+    enabled: true          # true | false
+    messages:              # what the top of that page says, in plain text: another one each time. [] = nothing
+      - "Valerie is free forever. A tip goes a long way towards my AI subscriptions."
+      - "No ads, no paid plan, no catch. If Valerie earned a spot in your day, this is how to say so."
+      - "Valerie is made by one person and a pile of AI subscriptions. This helps with the pile."
+      - "Free today, free tomorrow, free forever. My AI bill isn't."
+      - "You never have to pay for Valerie. If you want to anyway, you make my day."
   import_button: true      # "Import from Another Browser" in Settings: bookmarks, reading list, history and passwords from the .zip that Safari
                            # exports, or from another browser's bookmarks (.html) and passwords (.csv). true | false
   report_button: true      # "Report a Bug" in Settings, and in the search field when you type "bug" or "report": it goes to triage.repo on GitHub, or

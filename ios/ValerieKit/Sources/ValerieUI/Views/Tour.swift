@@ -39,7 +39,22 @@ extension Browser {
         withAnimation(Motion.move.delay(0.35)) { tour = TourStep.ID.allCases.first }
     }
 
-    func endTour() { withAnimation(Motion.fade) { tour = nil } }
+    /// After the first setup: the two swipes you need most, or all of it (`mobile.first_tour`), and then you can type.
+    func startFirstTour() {
+        settingUp = true
+        guard config.mobile.tour else { return endTour() }
+        guard config.mobile.firstTourShort else { return startTour() }
+        showTabs(false)
+        withAnimation(Motion.move.delay(0.35)) { tour = state.spaces.count > 1 ? .spaces : .tabs }
+    }
+
+    func endTour() {
+        withAnimation(Motion.fade) { tour = nil }
+        guard settingUp else { return }
+        settingUp = false
+        showTabs(false)
+        if config.mobile.setupEndsInSearch { commandBar = .newTab }
+    }
 }
 
 private struct TourLayer: View {
@@ -63,6 +78,7 @@ private struct TourLayer: View {
                          mobile: m.spaceEnabled ? m.spaceName : nil, swipes: m.swipeCloses && m.swipeKeeps)
         (place.customizes, place.synced) = (m.customizes && m.customizeInTour, browser.sync.isOn)
         place.doubleTap = m.doubleTapPage == .commandBar
+        place.short = browser.settingUp && m.firstTourShort
         place.sidebarSwipes = browser.hasSidebar && (controls == .right || controls == .left) && (m.sidebar == .never || (m.sidebarSide == .right) == (controls == .right))
         place.iconsSideways = m.iconsSwipeSideways(besideSidebar: place.sidebarSwipes)
         return place
@@ -85,8 +101,12 @@ private struct TourLayer: View {
                     .frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY).allowsHitTesting(false).accessibilityHidden(true)
                 if let move = now.move, !did { Finger(move: move, in: spot).id(step).allowsHitTesting(false).accessibilityHidden(true) }
             }
-            TourCard(step: now, at: at, of: steps.count, did: did, reading: $reading) {
-                if at + 1 < steps.count { go(to: steps[at + 1].id) } else { browser.endTour() }
+            TourCard(step: now, at: at, of: steps.count, did: did, short: place.short, reading: $reading) { next(after: at, in: steps) }
+            // You did it, so there's nothing left to read. VoiceOver goes on when you say so.
+            .task(id: did) {
+                guard did, place.short, !UIAccessibility.isVoiceOverRunning else { return }
+                try? await Task.sleep(for: .seconds(1.3))
+                if !Task.isCancelled { next(after: at, in: steps) }
             }
             .frame(width: width)
             .onGeometryChange(for: CGSize.self, of: \.size) { card = $0 }
@@ -121,6 +141,10 @@ private struct TourLayer: View {
         withAnimation(Motion.move) { did = true }
     }
 
+    private func next(after at: Int, in steps: [TourStep]) {
+        if at + 1 < steps.count { go(to: steps[at + 1].id) } else { browser.endTour() }
+    }
+
     private func go(to next: TourStep.ID) {
         browser.showTabs(false)
         withAnimation(Motion.move) { (browser.tour, did) = (next, false) }
@@ -133,6 +157,7 @@ private struct TourCard: View {
     var at: Int
     var of: Int
     var did: Bool
+    var short: Bool
     var reading: AccessibilityFocusState<Bool>.Binding
     var next: () -> Void
     @Environment(Browser.self) private var browser
@@ -147,7 +172,7 @@ private struct TourCard: View {
                 if did { Image(systemName: "checkmark.circle.fill").foregroundStyle(look.accentText).transition(.scale(scale: 0.25).combined(with: .opacity)).accessibilityLabel("Done") }
             }
             Text(verbatim: step.text).font(.subheadline).foregroundStyle(look.dim)
-            if last { Text("Take this tour again any time in Settings.").font(.footnote).foregroundStyle(look.dim).padding(.top, 2) }
+            if last { Text(short ? "There’s more to see: Take the Tour, in Settings." : "Take this tour again any time in Settings.").font(.footnote).foregroundStyle(look.dim).padding(.top, 2) }
             HStack(spacing: 0) {
                 Text("\(at + 1) of \(of)").font(.footnote).monospacedDigit().foregroundStyle(look.dim)
                 Spacer(minLength: 8)

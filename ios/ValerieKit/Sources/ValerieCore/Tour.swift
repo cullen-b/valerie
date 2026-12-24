@@ -42,6 +42,8 @@ public struct TourPlace: Sendable, Equatable {
     /// Whether you can ask a computer's AI to change the app, and whether there's sync to do it with.
     public var customizes = false
     public var synced = false
+    /// Right after the first setup: only what you do yourself.
+    public var short = false
 
     public init(controls: Controls = .bottom, sidebar: Bool = false, device: String? = nil, saveButton: Bool = true, spaces: Int = 2, mobile: String? = "Mobile", swipes: Bool = true) {
         (self.controls, self.sidebar, self.device, self.saveButton, self.spaces, self.mobile, self.swipes) = (controls, sidebar, device, saveButton, spaces, mobile, swipes)
@@ -86,7 +88,9 @@ extension TourStep {
                 : "Sync with Valerie on your computer, type ! and your wish here, and the AI there changes this app."
             out.append(TourStep(id: .customize, title: "Make a wish", text: "A Translate button? YouTube without Shorts? \(how)", spot: .search, move: .tap, symbol: "wand.and.stars"))
         }
-        return out
+        guard p.short else { return out }
+        // Without a computer to sync with, there's nobody yet who could grant a wish.
+        return out.filter { $0.id == .spaces || $0.id == .tabs || $0.id == .customize && p.synced }
     }
 
     /// Where the card goes: beside the spot and never over it when there's room, toward the middle of the screen.

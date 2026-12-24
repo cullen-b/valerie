@@ -249,6 +249,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["side", "as_upright"].contains(&c.mobile.unfolded_sideways.as_str()) {
                 problems.push(format!("mobile: unfolded_sideways is {:?}; use side or as_upright", c.mobile.unfolded_sideways));
             }
+            if !["short", "full"].contains(&c.mobile.first_tour.as_str()) {
+                problems.push(format!("mobile: first_tour is {:?}; use short or full", c.mobile.first_tour));
+            }
             if !["both", "sidebar", "space"].contains(&c.mobile.unfolded_blank_swipe.as_str()) {
                 problems.push(format!("mobile: unfolded_blank_swipe is {:?}; use both, sidebar or space", c.mobile.unfolded_blank_swipe));
             }

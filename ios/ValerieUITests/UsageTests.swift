@@ -8,7 +8,6 @@ import XCTest
         // Nobody is there, so nothing counts a test.
         more = ["VALERIE_USAGE_COUNTER": "https://127.0.0.1:9/"]
         try launch("usage", welcomed: false, synced: false, settings: "mobile: { tour: false, ask_notifications: false }")
-        wait(app.buttons["Start Without Sync"], 40)
         startWithoutSync()
         wait(choice("nothing"))
         settle()
@@ -25,6 +24,7 @@ import XCTest
         until("the choice didn’t take") { self.choice("without_id").isSelected && !self.choice("nothing").isSelected }
         for _ in 0..<4 where !app.buttons["Finish Setup"].isHittable { app.swipeUp(); settle() }
         app.buttons["Finish Setup"].tap()
+        wait(app.textFields["address"])
         openAllSettings()
         let row = app.buttons["Usage Numbers"]
         for _ in 0..<5 where !(row.exists && row.isHittable) { app.swipeUp(); settle() }

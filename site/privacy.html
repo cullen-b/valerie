@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy in Valerie</title>
+<meta name="description" content="What Valerie sends, to whom, and how to turn it off.">
+<meta name="theme-color" content="#171a2b">
+<link rel="icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anybody:wdth,wght@50..150,100..900&family=Hanken+Grotesk:wght@400;500;600&display=swap">
+<style>
+:root { color-scheme: dark; --ink: #ecebf5; --accent: #b3a6ff; }
+* { box-sizing: border-box; }
+html { background: #171a2b; }
+body { margin: 0; min-height: 100vh; background: linear-gradient(160deg, #171a2b, #2a1f3d); color: var(--ink); font: 17px/1.6 "Hanken Grotesk", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+main { max-width: 640px; margin: 0 auto; padding: 48px 24px 72px; }
+h1, h2 { font-family: "Anybody", "Arial Black", system-ui, sans-serif; line-height: 1.12; text-wrap: balance; }
+h1 { font-size: clamp(34px, 8vw, 52px); font-weight: 800; margin: 28px 0 16px; }
+h2 { font-size: 21px; font-weight: 700; margin: 40px 0 8px; }
+p, li { text-wrap: pretty; } p { margin: 0 0 12px; } ul { margin: 0; padding-left: 20px; } li { margin-bottom: 8px; }
+.lead { font-size: 20px; } .dim { opacity: .72; font-size: 15px; margin-top: 44px; }
+a { color: var(--accent); text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+<a href="./">Valerie</a>
+<h1>Privacy in Valerie</h1>
+<p class="lead">Valerie has no accounts and no ads. We don’t get your tabs, history, searches, bookmarks or passwords. This is everything that Valerie sends by itself, and to whom.</p>
+
+<h2>To us</h2>
+<p>Nothing, unless you opt in to usage numbers. Then, at most once on a day that you use Valerie, it sends which kind of device it is, how many days it has been since the last time, and, only if you picked that, a random number that stands for you. Usage Numbers in Settings shows the exact message and turns it off again. The counter keeps daily totals, and the last day of each random number for 31 days at most. It doesn’t save internet addresses. Cloudflare hosts it, and sees them as any host does.</p>
+
+<h2>To GitHub</h2>
+<ul>
+<li>If you set up sync, it goes through a private repository in your own GitHub account. Your tabs, chats and saved passwords are encrypted with a passphrase that only you know. On Apple devices, iCloud Keychain can carry the key to your other ones. Your settings are readable in the repository.</li>
+<li>If you report a bug, you see the report before you send it. It’s public on GitHub, or an email if you choose that.</li>
+<li>Updates for the Mac, extensions from the marketplace and some of the lists that block ads are downloaded from GitHub.</li>
+</ul>
+
+<h2>To Apple</h2>
+<ul>
+<li>On an iPhone or iPad, your agents’ requests travel through your own iCloud, in a part that we can’t read.</li>
+<li>If you leave a tip or become a supporter, Apple handles the payment. Valerie only learns that something was bought on your Apple account, never your name or your card. We see totals in Apple’s sales reports.</li>
+</ul>
+
+<h2>To others</h2>
+<ul>
+<li>Your search engine gets your searches, and what you type in the search field so that it can suggest something. Private tabs never ask it for suggestions, and the setting <code>search_suggestions</code> turns them off everywhere.</li>
+<li>The websites that you open get what every browser sends. Valerie blocks ads and trackers with public lists, which it downloads from the people who make them.</li>
+<li>If you use an AI other than the one on your device, what you ask goes to the AI service that you chose, under its own terms.</li>
+</ul>
+
+<h2>On your device</h2>
+<p>History, cookies, open tabs and saved passwords stay there, apart from what sync carries.</p>
+
+<h2>Questions, or a mistake on this page?</h2>
+<p><a href="https://github.com/cullen-b/valerie/issues">Tell us on GitHub</a>. The code is there as well, so you or your own AI can check all of this.</p>
+
+<p class="dim">Last changed December 24, 2026.</p>
+</main>
+</body>
+</html>

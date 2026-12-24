@@ -53,6 +53,55 @@ struct FirstRunTests {
         #expect(duo(.tabs, sideways: true)?.spot == .search && duo(.tabs, sideways: false)?.spot == .bar && duo(.tabs, sideways: true)?.move == .left)
     }
 
+    @Test func theFirstTourIsShort() {
+        func ids(synced: Bool, spaces: Int = 2) -> [TourStep.ID] {
+            var p = TourPlace(sidebar: true, device: "Test Mac", spaces: spaces)
+            (p.customizes, p.synced, p.short) = (true, synced, true)
+            return TourStep.steps(in: p).map(\.id)
+        }
+        #expect(ids(synced: false) == [.spaces, .tabs] && ids(synced: false, spaces: 1) == [.tabs])
+        #expect(ids(synced: true) == [.spaces, .tabs, .customize])
+    }
+
+    @Test func setupGoesThroughItsSteps() {
+        func all(_ p: SetupPlace) -> [SetupStep] {
+            var out: [SetupStep] = []
+            while let next = SetupStep.after(out.last, in: p) { out.append(next) }
+            return out
+        }
+        var p = SetupPlace()
+        #expect(all(p) == [.cleanPage, .bookmarks, .colors, .sync])
+        #expect(SetupStep.colors.progress(in: p) == (2, 4))
+        (p.synced, p.notify, p.defaultBrowser, p.usage) = (true, true, true, true)
+        #expect(all(p) == SetupStep.allCases)
+        // Sync turned on during its own step, which is gone from the list then.
+        p.sync = false
+        #expect(SetupStep.after(.sync, in: p) == .spaces)
+        (p.cleanPage, p.bookmarks, p.colors, p.synced, p.notify, p.defaultBrowser, p.usage) = (false, false, false, false, false, false, false)
+        #expect(all(p).isEmpty)
+    }
+
+    @Test func setupAndTipsHaveSettings() {
+        let m = AppConfig.standard.mobile
+        #expect(m.setupCleanPage && m.setupBookmarks && m.setupSync && m.setupEndsInSearch && m.firstTourShort && m.tips && !m.tipMessages.isEmpty)
+        let off = AppConfig(yaml: "mobile:\n  first_tour: full\n  setup: { clean_page: false, bookmarks: false, sync: false, ends_in_search: false }\n  tips: { enabled: false, messages: [Hi] }\n").mobile
+        #expect(!off.setupCleanPage && !off.setupBookmarks && !off.setupSync && !off.setupEndsInSearch && !off.firstTourShort && !off.tips && off.tipMessages == ["Hi"])
+    }
+
+    @Test func yourOwnAmountIsAFewOfOneTip() {
+        let all = Tip.amounts([(Tip.large, 25), (Tip.small, 1), (Tip.medium, 5)])
+        #expect(all.map(\.total) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 35, 40, 45, 50, 75, 100, 125, 150, 175, 200, 225, 250])
+        #expect(all.allSatisfy { (1...Tip.most).contains($0.times) } && all.first { $0.total == 15 }?.tip == Tip.medium)
+        #expect(Tip.amounts([]).isEmpty && Tip.amounts([(Tip.small, 0)]).isEmpty)
+    }
+
+    @Test func supportersStaySupporters() throws {
+        var d = DeviceSettings()
+        d.supporter = true
+        #expect(try JSONDecoder().decode(DeviceSettings.self, from: JSONEncoder().encode(d)).supporter)
+        #expect(try !JSONDecoder().decode(DeviceSettings.self, from: Data(#"{"welcomed": true}"#.utf8)).supporter)
+    }
+
     @Test func tourCardStaysClearOfWhatItShows() {
         let card = CGSize(width: 340, height: 170)
         func rect(_ spot: CGRect?, _ area: CGRect) -> CGRect { CGRect(origin: TourStep.card(card, beside: spot, in: area), size: card) }

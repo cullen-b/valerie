@@ -176,6 +176,13 @@ public struct MobileConfig: Sendable, Equatable {
     /// On an open iPhone Duo.
     public var clockInSidebar = true
     public var tour = true
+    /// After the first setup only the steps that you do yourself.
+    public var firstTourShort = true
+    /// Which steps the first setup has, and whether it ends in the search field.
+    public var setupCleanPage = true
+    public var setupBookmarks = true
+    public var setupSync = true
+    public var setupEndsInSearch = true
     /// Ask while setting up whether agents may notify you.
     public var askNotifications = true
     /// Ask once while setting up, and once more later, whether Valerie should be the default browser.
@@ -215,6 +222,9 @@ public struct MobileConfig: Sendable, Equatable {
     public var reportButton = true
     public var iconChoice = true
     public var websiteLink = true
+    /// "Support Valerie" in Settings.
+    public var tips = true
+    public var tipMessages: [String] = []
     public var readingList = true
     public var pageWindows = true
     public var extensions = true
@@ -413,6 +423,11 @@ public struct AppConfig: Sendable, Equatable {
         m.sidebarCornerRadius = min(60, max(0, pick(["mobile", "sidebar_corner_radius"], \.double) ?? m.sidebarCornerRadius))
         m.clockInSidebar = pick(["mobile", "clock_in_sidebar"], \.bool) ?? m.clockInSidebar
         m.tour = pick(["mobile", "tour"], \.bool) ?? m.tour
+        m.firstTourShort = pick(["mobile", "first_tour"], \.string).map { $0 != "full" } ?? m.firstTourShort
+        m.setupCleanPage = pick(["mobile", "setup", "clean_page"], \.bool) ?? m.setupCleanPage
+        m.setupBookmarks = pick(["mobile", "setup", "bookmarks"], \.bool) ?? m.setupBookmarks
+        m.setupSync = pick(["mobile", "setup", "sync"], \.bool) ?? m.setupSync
+        m.setupEndsInSearch = pick(["mobile", "setup", "ends_in_search"], \.bool) ?? m.setupEndsInSearch
         m.askNotifications = pick(["mobile", "ask_notifications"], \.bool) ?? m.askNotifications
         m.askDefaultBrowser = pick(["mobile", "ask_default_browser"], \.bool) ?? m.askDefaultBrowser
         m.spaceColors = pick(["mobile", "space_colors"], \.bool) ?? m.spaceColors
@@ -434,6 +449,8 @@ public struct AppConfig: Sendable, Equatable {
         m.historyButton = pick(["mobile", "history_button"], \.bool) ?? m.historyButton
         m.iconChoice = pick(["mobile", "icon_choice"], \.bool) ?? m.iconChoice
         m.websiteLink = pick(["mobile", "website_link"], \.bool) ?? m.websiteLink
+        m.tips = pick(["mobile", "tips", "enabled"], \.bool) ?? m.tips
+        m.tipMessages = pick(["mobile", "tips", "messages"], \.strings) ?? m.tipMessages
         m.importButton = pick(["mobile", "import_button"], \.bool) ?? m.importButton
         m.reportButton = pick(["mobile", "report_button"], \.bool) ?? m.reportButton
         m.readingList = pick(["mobile", "reading_list"], \.bool) ?? m.readingList

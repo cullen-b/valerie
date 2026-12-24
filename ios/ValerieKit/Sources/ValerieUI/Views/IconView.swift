@@ -7,6 +7,8 @@ import ValerieCore
 struct IconView: View {
     static let colors = ["Night", "Paper", "Ink", "Coral", "Moss", "Sky", "Butter", "Grape", "Cherry", "Bubblegum"]
     static let fun = ["Compass", "Wheel", "Swoop", "Space", "Pixel", "Groovy"]
+    /// For people who gave something (TipsView.swift). The others stay free.
+    static let supporters = ["Heart", "Gold", "Aurora", "Neon"]
 
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
@@ -17,6 +19,11 @@ struct IconView: View {
         Form {
             Section("Colors") { grid(Self.colors) }.listRowBackground(look.tile)
             Section("Just for Fun") { grid(Self.fun) }.listRowBackground(look.tile)
+            if browser.device.supporter {
+                Section("For Supporters") { grid(Self.supporters) }.listRowBackground(look.tile)
+            } else if browser.config.mobile.tips, browser.tips.isOpen {
+                Section { grid(Self.supporters).disabled(true).opacity(0.55) } header: { Text("For Supporters") } footer: { Text("Any tip unlocks these for good: Settings, Support Valerie.") }.listRowBackground(look.tile)
+            }
         }
         .scrollContentBackground(.hidden).background(Backdrop().ignoresSafeArea())
         .navigationTitle("App Icon").navigationBarTitleDisplayMode(.inline)

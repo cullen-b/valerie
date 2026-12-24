@@ -24,7 +24,7 @@ runs on iOS 17 and later. It's built with the iOS 27.1 SDK, and everything newer
 5. With a token, tap **Paste**. If the phone asks for your sync passphrase, type the one from your computer, once. It does not ask when the
    key has already arrived through iCloud Keychain.
 
-Without a computer or a GitHub account, tap **Start Without Sync**. Sync can be set up later: Settings, **Set Up Sync**.
+Without a computer or a GitHub account, tap **Not Now** when Valerie asks about your computer. Sync can be set up later: Settings, **Set Up Sync**.
 
 To get a newer version later, do step 3 again. Your tabs and sign-in stay.
 

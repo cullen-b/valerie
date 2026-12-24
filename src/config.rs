@@ -155,7 +155,9 @@ pub struct MobileConfig {
     pub agents_at_work: bool,
     pub search_suggestions: bool,
     pub search: MobileSearchConfig,
+    pub setup: MobileSetupConfig,
     pub tour: bool,
+    pub first_tour: String,
     pub ask_notifications: bool,
     pub ask_default_browser: bool,
     pub space_colors: bool,
@@ -173,6 +175,7 @@ pub struct MobileConfig {
     pub link_preview: bool,
     pub history_button: bool,
     pub website_link: bool,
+    pub tips: MobileTipsConfig,
     pub import_button: bool,
     pub report_button: bool,
     pub icon_choice: bool,
@@ -198,6 +201,20 @@ pub struct MobileCustomizeConfig {
 pub struct MobileOnDeviceAiConfig {
     pub enabled: bool,
     pub suggestions: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileSetupConfig {
+    pub clean_page: bool,
+    pub bookmarks: bool,
+    pub sync: bool,
+    pub ends_in_search: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileTipsConfig {
+    pub enabled: bool,
+    pub messages: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

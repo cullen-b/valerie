@@ -16,12 +16,22 @@ import XCTest
         for f in phoneFiles { try? FileManager.default.removeItem(at: f) }
     }
 
-    /// From the first screen, or the one for sync, past the colors.
-    func startWithoutSync() {
-        app.buttons["Start Without Sync"].tap()
-        wait(app.buttons["Start Browsing"])
-        app.buttons["Start Browsing"].tap()
+    /// Through the first setup's steps, taking the shortest way past each, until `there` or until what comes next is a question of its own.
+    func setUp(until there: XCUIElement? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        let clean = app.buttons["clean-up"], skip = app.buttons["setup-skip"], next = app.buttons["setup-next"]
+        until("the setup never came", 40, file: file, line: line) { clean.exists || skip.exists || next.exists || there?.exists == true }
+        for _ in 0..<12 {
+            // One step fades out while the next one comes.
+            settle(0.8)
+            if there?.exists == true { return }
+            guard let b = [clean, skip, next].first(where: \.exists) else { break }
+            if b.isHittable { b.tap() } else { app.swipeUp() }
+        }
+        if let there { wait(there, file: file, line: line) }
     }
+
+    /// From any step of the first setup to the tour, or into the app.
+    func startWithoutSync(file: StaticString = #filePath, line: UInt = #line) { setUp(file: file, line: line) }
 
     /// What phones wrote to the demo sync folder (its computer's file starts with 0123).
     var phoneFiles: [URL] {
@@ -177,6 +187,8 @@ import XCTest
 
     func openTabs() {
         if sidebarShown || sheetOpen { return }
+        // The first setup ends in the search field.
+        if app.buttons["close-search"].exists { app.buttons["close-search"].tap(); settle() }
         if toggle.exists {
             toggle.tap()
             until("the sidebar didn’t come") { self.sidebarShown }

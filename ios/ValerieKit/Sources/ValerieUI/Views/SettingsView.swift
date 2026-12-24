@@ -106,6 +106,8 @@ struct SettingsView: View {
                 }
                 .listRowBackground(look.tile)
 
+                if browser.config.mobile.tips { TipsRow() }
+
                 if browser.config.mobile.websiteLink {
                     Section {} footer: {
                         Button {
@@ -119,6 +121,7 @@ struct SettingsView: View {
                 }
             }
             .scrollContentBackground(.hidden).background(Backdrop().ignoresSafeArea())
+            .task { if browser.config.mobile.tips { await browser.tips.look() } }
             .navigationDestination(isPresented: $setup) { SyncPage { dismiss() } }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

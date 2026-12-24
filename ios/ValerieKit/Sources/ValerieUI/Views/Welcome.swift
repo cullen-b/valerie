@@ -2,64 +2,132 @@
 import SwiftUI
 import ValerieCore
 
-/// First launch: choose a way to sync or none, pick your spaces' colors, with sync say whether agents may notify you, say whether Valerie is your
-/// default browser, and you're in. Then the tour.
+/// First launch: clean up a page, bring your bookmarks, pick your spaces' colors, sync with a computer if you like, and then the few things
+/// that only you can say. `SetupStep` has the order. Then two swipes to try, and the search field.
 struct Welcome: View {
-    private enum Step: Equatable { case choose, sync(SyncRoute), colors, ready, notify, defaultBrowser, usage }
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
-    @State private var step = Step.choose
+    @State private var step: SetupStep?
+    /// The way to sync whose own steps show.
+    @State private var route: SyncRoute?
     @State private var space: Int?
+    @State private var importing = false
+    @State private var imported = false
+
+    private var place: SetupPlace {
+        let m = browser.config.mobile
+        var p = SetupPlace()
+        (p.cleanPage, p.bookmarks, p.colors) = (m.setupCleanPage, m.setupBookmarks && m.importButton, m.spaceColors && m.asksSpaceColors)
+        // Not again when the setup starts over after sync is on already.
+        (p.sync, p.synced) = (m.setupSync && (!browser.sync.isOn || step == .sync), browser.sync.isOn)
+        (p.notify, p.defaultBrowser, p.usage) = (browser.agents.asksAtSetup, browser.asksDefaultAtSetup, browser.asksUsageAtSetup)
+        return p
+    }
 
     var body: some View {
+        let now = step ?? SetupStep.after(nil, in: place)
         ZStack {
             Backdrop().ignoresSafeArea()
             // From the bottom up, where your thumb is; taller than the screen, it scrolls.
             GeometryReader { g in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        switch step {
-                        case .choose: choose
-                        case .sync(let route): sync(route)
+                        switch now {
+                        case .cleanPage: CleanPage { go(on: .cleanPage) }
+                        case .bookmarks: bookmarks
                         case .colors: colors
-                        case .ready: ready
-                        case .notify: NotifyAsk { afterNotify() }
+                        case .sync: if let route { sync(route) } else { chooseSync }
+                        case .spaces: ready
+                        case .notify: NotifyAsk { go(on: .notify) }
                         case .defaultBrowser: DefaultBrowserAsk {
                                 browser.device.askedDefaultAtSetup = true
-                                afterDefault()
+                                go(on: .defaultBrowser)
                             }
-                        case .usage: UsageAsk { done() }
+                        case .usage: UsageAsk { go(on: .usage) }
+                        case nil: Color.clear.frame(height: 1).onAppear { done() }
                         }
                     }
-                    .frame(maxWidth: 460).padding(.horizontal, 26).padding(.top, 20).padding(.bottom, 18)
+                    .frame(maxWidth: 460).padding(.horizontal, 26).padding(.top, 34).padding(.bottom, 18)
                     .frame(maxWidth: .infinity, minHeight: g.size.height, alignment: .bottom)
                 }
                 .scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
             }
-            .id(step == .choose ? 0 : step == .ready ? 2 : step == .colors ? 5 : step == .defaultBrowser ? 3 : step == .notify ? 4 : step == .usage ? 6 : 1)
+            .id(route == nil ? now?.rawValue ?? -1 : -2)
             .transition(.opacity)
         }
+        .overlay(alignment: .top) { if let now { Progress(now.progress(in: place)).padding(.top, 10) } }
         .foregroundStyle(look.text)
-        .animation(Motion.move, value: step)
+        .animation(Motion.move, value: now)
+        .animation(Motion.move, value: route)
     }
 
-    @ViewBuilder private var choose: some View {
-        Mark(size: 170, ink: look.text, dot: look.tint, draws: true).padding(.leading, -48).padding(.bottom, -6)
-        Wordmark()
-        Text("How do you want to start?").font(.title3).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 26)
-        Choices {
-            ForEach(SyncRoute.available) { r in Choice(r.title, r.detail, symbol: r.symbol) { step = .sync(r) } }
-            Choice("Start Without Sync", "Nothing to set up. Sync is in Settings if you ever want it.", symbol: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone") { alone() }
+    private func go(on from: SetupStep) {
+        route = nil
+        if let next = SetupStep.after(from, in: place) { step = next } else { done() }
+    }
+
+    private func head(_ title: LocalizedStringKey, _ text: LocalizedStringKey) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
+            Text(text).font(.body).foregroundStyle(look.dim)
+        }
+        .fixedSize(horizontal: false, vertical: true).padding(.bottom, 24)
+    }
+
+    private func symbol(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 34, weight: .medium)).foregroundStyle(look.accentText)
+            .frame(width: 64, height: 64).background(look.tile, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.bottom, 20).accessibilityHidden(true)
+    }
+
+    private func skip(_ title: LocalizedStringKey, _ action: @escaping () -> Void) -> some View {
+        Button(title, action: action).font(.body.weight(.medium)).foregroundStyle(look.dim).frame(maxWidth: .infinity, minHeight: 48).buttonStyle(.press).padding(.top, 6)
+    }
+
+    private func onward(_ from: SetupStep) -> some View {
+        WideButton(SetupStep.after(from, in: place) == nil ? "Start Browsing" : "Continue", prominent: true) { go(on: from) }.accessibilityIdentifier("setup-next")
+    }
+
+    // MARK: what you bring
+
+    @ViewBuilder private var bookmarks: some View {
+        symbol(imported ? "checkmark" : "bookmark")
+        if imported {
+            head("Your things are here", "You can bring more from another browser any time, in Settings.")
+            onward(.bookmarks)
+        } else {
+            head("Bring your bookmarks", "From Safari, or from a file that Chrome, Firefox, Edge or another browser saved. History and passwords can come too. All of it is read on this \(UIDevice.current.localizedModel).")
+            WideButton("Choose What to Bring", prominent: true) { importing = true }
+            skip("Not Now") { go(on: .bookmarks) }.accessibilityIdentifier("setup-skip")
+                .sheet(isPresented: $importing) {
+                    NavigationStack {
+                        ImportView { imported = true }.toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { importing = false } } }
+                    }
+                    .environment(browser).environment(\.look, look).tint(look.accentText).preferredColorScheme(look.scheme)
+                }
         }
     }
 
-    @ViewBuilder private func sync(_ route: SyncRoute) -> some View {
-        Button { step = .choose } label: { Label("Back", systemImage: "chevron.backward").font(.body.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle()) }
-            .foregroundStyle(look.dim).buttonStyle(.press)
-        Text(route.title).font(.title.weight(.bold)).accessibilityAddTraits(.isHeader).padding(.top, 2).padding(.bottom, 10)
-        route.form { step = .ready }
-        Button("Start Without Sync") { alone() }.font(.body.weight(.medium)).foregroundStyle(look.dim).frame(maxWidth: .infinity, minHeight: 48).buttonStyle(.press).padding(.top, 6)
+    // MARK: sync
+
+    @ViewBuilder private var chooseSync: some View {
+        symbol("laptopcomputer.and.iphone")
+        head("Valerie on your computer, too?", "Sync your spaces, saved tabs and colors, and pick up here what you left open there. What’s on this \(UIDevice.current.localizedModel) stays.")
+        Choices {
+            ForEach(SyncRoute.available) { r in Choice(r.title, r.detail, symbol: r.symbol) { route = r } }
+        }
+        skip("Not Now") { go(on: .sync) }.accessibilityIdentifier("setup-skip")
     }
+
+    @ViewBuilder private func sync(_ way: SyncRoute) -> some View {
+        Button { route = nil } label: { Label("Back", systemImage: "chevron.backward").font(.body.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle()) }
+            .foregroundStyle(look.dim).buttonStyle(.press)
+        Text(way.title).font(.title.weight(.bold)).accessibilityAddTraits(.isHeader).padding(.top, 2).padding(.bottom, 10)
+        way.form { go(on: .sync) }
+        skip("Not Now") { go(on: .sync) }.accessibilityIdentifier("setup-skip")
+    }
+
+    // MARK: your spaces
 
     private var picksColors: Bool { browser.config.mobile.spaceColors && browser.config.mobile.asksSpaceColors }
     private var picker: some View {
@@ -67,20 +135,16 @@ struct Welcome: View {
     }
 
     @ViewBuilder private var colors: some View {
-        Text("Pick your colors").font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
-        Text("Each space keeps its own tabs. Tap one, then the color you want for it.").font(.body).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 24)
-            .fixedSize(horizontal: false, vertical: true)
+        head("Make it yours", "Each space keeps its own tabs. Tap one, then the color you want for it.")
         picker
-        WideButton("Start Browsing", prominent: true) { finish() }
+        onward(.colors)
     }
 
     @ViewBuilder private var ready: some View {
         if picksColors {
-            Text("Your spaces are here").font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
-            Text("They stay the same here and on your computer from now on. Tap one to change its color.").font(.body).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 24)
-                .fixedSize(horizontal: false, vertical: true)
+            head("Your spaces are here", "They stay the same here and on your computer from now on. Tap one to change its color.")
             picker
-            WideButton("Start Browsing", prominent: true) { finish() }
+            onward(.spaces)
         } else { icons }
     }
 
@@ -94,33 +158,31 @@ struct Welcome: View {
             }
         }
         .padding(.bottom, 22).accessibilityHidden(true)
-        Text("Your spaces are here").font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
-        Text("They stay the same here and on your computer from now on.").font(.body).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 30)
-            .fixedSize(horizontal: false, vertical: true)
-        WideButton("Start Browsing", prominent: true) { finish() }
-    }
-
-    /// Without sync.
-    private func alone() { if picksColors { step = .colors } else { finish() } }
-
-    private func finish() {
-        if browser.agents.asksAtSetup { step = .notify } else { afterNotify() }
-    }
-
-    /// Asks about the default browser, once, where it can be.
-    private func afterNotify() {
-        if browser.asksDefaultAtSetup { step = .defaultBrowser } else { afterDefault() }
-    }
-
-    /// The very last question: whether Valerie may count you.
-    private func afterDefault() {
-        if browser.asksUsageAtSetup { step = .usage } else { done() }
+        head("Your spaces are here", "They stay the same here and on your computer from now on.")
+        onward(.spaces)
     }
 
     private func done() {
+        guard !browser.device.welcomed else { return }
         withAnimation(Motion.move) { browser.device.welcomed = true }
         browser.countUse()
-        if browser.config.mobile.tour { browser.startTour() }
+        browser.startFirstTour()
+    }
+}
+
+/// How far you are.
+private struct Progress: View {
+    var at: Int, of: Int
+    @Environment(\.look) private var look
+
+    init(_ p: (at: Int, of: Int)) { (at, of) = p }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<of, id: \.self) { i in Capsule().fill(i == at ? look.tint : look.text.opacity(i < at ? 0.4 : 0.16)).frame(width: i == at ? 22 : 7, height: 7) }
+        }
+        .animation(Motion.move, value: at)
+        .accessibilityElement(children: .ignore).accessibilityLabel("Step \(at + 1) of \(of)")
     }
 }
 

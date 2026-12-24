@@ -4,9 +4,12 @@ import XCTest
 @MainActor final class TourTests: Walk {
     func testWelcome() throws {
         try launch("welcome", welcomed: false, synced: false)
-        wait(app.buttons["Sync Through GitHub"])
+        wait(app.buttons["clean-up"], 40)
         settle()
         shot("welcome")
+        setUp(until: app.buttons["Sync Through GitHub"])
+        settle()
+        shot("welcome-choose-sync")
         app.buttons["Sync Through GitHub"].tap()
         wait(app.buttons["Sign In With GitHub"])
         settle(0.6)
@@ -14,7 +17,7 @@ import XCTest
         startWithoutSync()
         wait(app.buttons["Skip"])
         app.buttons["Skip"].tap()
-        wait(app.buttons["Search or go to a site"].firstMatch)
+        wait(app.textFields["address"])
         settle()
         shot("start")
     }

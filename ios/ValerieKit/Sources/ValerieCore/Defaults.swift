@@ -189,7 +189,13 @@ enum Defaults {
         buttons: true
         close_button: true
         keyboard_on_open: false
+      setup:
+        clean_page: true
+        bookmarks: true
+        sync: true
+        ends_in_search: true
       tour: true
+      first_tour: short
       ask_notifications: true
       ask_default_browser: true
       space_colors: true
@@ -218,6 +224,14 @@ enum Defaults {
       history_button: true
       icon_choice: true
       website_link: true
+      tips:
+        enabled: true
+        messages:
+          - "Valerie is free forever. A tip goes a long way towards my AI subscriptions."
+          - "No ads, no paid plan, no catch. If Valerie earned a spot in your day, this is how to say so."
+          - "Valerie is made by one person and a pile of AI subscriptions. This helps with the pile."
+          - "Free today, free tomorrow, free forever. My AI bill isn't."
+          - "You never have to pay for Valerie. If you want to anyway, you make my day."
       import_button: true
       report_button: true
       reading_list: true

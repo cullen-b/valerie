@@ -9,6 +9,7 @@ pictures in ios/Valerie/Assets.xcassets/AppIcon-<name>.appiconset (default, dark
   assets/Assets.car                                  the Mac's usual icon, which follows the Mac's icon style by itself
   assets/icons/<name>[-dark|-clear|-clear-dark].png  the other Mac icons, which src/app_icons.rs shows in the Mac's icon style (the
                                                      ones that differ only in color share V-clear.png and V-clear-dark.png)
+The four for people who gave something are drawings as they are, and only on the phone: `make-icons.py supporters` makes just those.
 Needs Xcode 26 or later and ImageMagick. A new icon also goes in IconView.swift and src/app_icons.rs.
 """
 import json, pathlib, shutil, subprocess, sys, tempfile
@@ -162,6 +163,8 @@ def groovy():
     return looks("fill", fill("#4a1f33"), fill("#260f1b", "#160810")), [group(layer("dot", dot, **dim(0.7))), group(*reversed(each), shadow=0.2)]
 
 
+SUPPORTERS = {"Heart": 60, "Gold": 100, "Aurora": 85, "Neon": 100}
+SMALL = '{\n  "images" : [ { "filename" : "icon.png", "idiom" : "universal" } ],\n  "info" : { "author" : "xcode", "version" : 1 }\n}\n'
 ICONS = {n: colored(*c) for n, c in COLORS.items()} | {"Compass": compass(), "Wheel": wheel(), "Swoop": swoop(), "Space": space(), "Pixel": pixel(), "Groovy": groovy()}
 
 
@@ -216,6 +219,27 @@ def icon_set(name, background, groups, work):
     (out / "Contents.json").write_text(json.dumps({"images": images, "info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
 
 
+def supporter(name, work):
+    """A flat drawing, with the bare V for tinted Home Screens. How bright it is on a dark one comes from SUPPORTERS."""
+    out, small = CATALOG / f"AppIcon-{name}.appiconset", CATALOG / f"Icon-{name}.imageset"
+    out.mkdir(exist_ok=True)
+    small.mkdir(exist_ok=True)
+    plain = work / f"{name}.svg"
+    plain.write_text(f'<svg xmlns="{SVG}" width="1024" height="1024" viewBox="0 0 1024 1024"><rect width="1024" height="1024"/>{V}<g opacity="0.7">{DOT}</g></svg>')
+    images = []
+    for look, file, art, more in ((None, "icon.png", ROOT / f"ios/icons/{name}.svg", []),
+                                  ("dark", "dark.png", ROOT / f"ios/icons/{name}.svg", ["-modulate", SUPPORTERS[name]]),
+                                  ("tinted", "tinted.png", plain, ["-colorspace", "Gray"])):
+        png = work / f"{name}-{file}"
+        run("sips", "-s", "format", "png", art, "--out", png)
+        run("magick", png, *more, "-alpha", "off", "-depth", "8", "-strip", out / file)
+        kind = {"appearances": [{"appearance": "luminosity", "value": look}]} if look else {}
+        images.append({**kind, "filename": file, "idiom": "universal", "platform": "ios", "size": "1024x1024"})
+    (out / "Contents.json").write_text(json.dumps({"images": images, "info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
+    run("magick", out / "icon.png", "-resize", "192x192", "-strip", small / "icon.png")
+    (small / "Contents.json").write_text(SMALL)
+
+
 def write(name, background, groups, folder):
     out = folder / f"AppIcon{'' if name == 'Night' else '-' + name}.icon"
     shutil.rmtree(out, ignore_errors=True)
@@ -253,6 +277,10 @@ def main():
     pictures.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
+        for name in SUPPORTERS:
+            supporter(name, work)
+        if sys.argv[1:] == ["supporters"]:
+            return
 
         def make(name):
             background, groups = ICONS[name]
@@ -262,7 +290,7 @@ def main():
             small = CATALOG / f"Icon-{name}.imageset"
             small.mkdir(exist_ok=True)
             render(icon, small / "icon.png", "Default", 192, "iOS")
-            (small / "Contents.json").write_text('{\n  "images" : [ { "filename" : "icon.png", "idiom" : "universal" } ],\n  "info" : { "author" : "xcode", "version" : 1 }\n}\n')
+            (small / "Contents.json").write_text(SMALL)
             for look, end in (("Default", ""), ("Dark", "-dark"), ("ClearLight", "-clear"), ("ClearDark", "-clear-dark")):
                 base = "V" if name in COLORS and "clear" in end else name
                 if name != "Night" and (base != "V" or name == "Paper"):

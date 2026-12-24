@@ -68,6 +68,9 @@ import WebKit
     var drawerOpen = false
     /// Goes up when the sheet or the sidebar has stopped moving.
     var listsStopped = 0
+    @ObservationIgnored private(set) lazy var tips = TipJar(self)
+    /// The setup just ended, and its tour is still on.
+    @ObservationIgnored var settingUp = false
     /// Tabs are being closed one after another: the list keeps its height, so the next one comes to your finger.
     private(set) var closingTabs = false
     @ObservationIgnored private var closingEnds: Task<Void, Never>?

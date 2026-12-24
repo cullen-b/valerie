@@ -38,6 +38,8 @@ extension Browser {
 
 /// The three choices, and what we think of them.
 struct UsageChoices: View {
+    /// Without which one we prefer.
+    var brief = false
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @State private var explained: Usage.Share?
@@ -47,8 +49,7 @@ struct UsageChoices: View {
             choice(.withoutID, "Opt in, without a user ID", "At most once on a day you use Valerie, it sends “ios” and how many days it’s been since the last time.")
             choice(.withID, "Opt in, with a random user ID", "The same message plus a random number. Your Mac shares it if you sync, so we count one person instead of two.")
             choice(.nothing, "Don’t opt in", "Valerie sends nothing. It stays this way until you choose something else.")
-            Text("**Which one do we prefer?** The ID, a little, because it can tell that your Mac and \(UIDevice.current.localizedModel) are one person. But we really don’t care which you pick, and not opting in is just as fine.")
-                .padding(.top, 8)
+            if !brief { UsagePreference().padding(.top, 8) }
         }
         .font(.subheadline).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
         .sheet(item: $explained) { UsageDetails(share: $0) }
@@ -77,6 +78,12 @@ struct UsageChoices: View {
         }
         .background(look.tile, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay { if on { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(look.accentText, lineWidth: 2) } }
+    }
+}
+
+private struct UsagePreference: View {
+    var body: some View {
+        Text("**Which one do we prefer?** The ID, a little, because it can tell that your Mac and \(UIDevice.current.localizedModel) are one person. But we really don’t care which you pick, and not opting in is just as fine.")
     }
 }
 
@@ -197,11 +204,14 @@ struct UsageAsk: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("May we count you?").font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
-            Text("We’d like to know how many people use Valerie. It’s off unless you opt in, and Valerie works the same whatever you choose.")
+            Text("It’s off unless you opt in, and Valerie works the same whatever you choose.")
                 .font(.body).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 24).fixedSize(horizontal: false, vertical: true)
-            UsageChoices().padding(.bottom, 18)
-            WideButton("Finish Setup", prominent: true, action: done).padding(.bottom, 22)
-            UsageTrust()
+            UsageChoices(brief: true).padding(.bottom, 18)
+            WideButton("Finish Setup", prominent: true, action: done).padding(.bottom, 10)
+            DisclosureGroup("What we never send, and which one we’d pick") {
+                VStack(alignment: .leading, spacing: 10) { UsagePreference(); UsageTrust() }.padding(.top, 10)
+            }
+            .font(.subheadline).foregroundStyle(look.dim).tint(look.accentText)
         }
         .foregroundStyle(look.text)
     }

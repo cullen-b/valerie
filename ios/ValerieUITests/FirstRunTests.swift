@@ -34,7 +34,7 @@ import XCTest
         app = XCUIApplication()
         app.launchEnvironment = ["VALERIE_PROFILE": profile, "VALERIE_FRESH": "1", "VALERIE_GITHUB_API": address, "VALERIE_GITHUB_SITE": address]
         app.launch()
-        wait(app.buttons["Sync Through GitHub"], 40)
+        setUp(until: app.buttons["Sync Through GitHub"])
         app.buttons["Sync Through GitHub"].tap()
         wait(app.buttons["Sign In With GitHub"])
         if byToken {
@@ -75,10 +75,10 @@ import XCTest
         says("not the passphrase")
         field.tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + "correct horse battery staple\n")
-        wait(app.buttons["Start Browsing"], 40)
+        wait(app.buttons["setup-next"], 40)
         settle()
         shot("first-ready")
-        app.buttons["Start Browsing"].tap()
+        app.buttons["setup-next"].tap()
         allowNotifications()
         wait(tourNext)
         app.buttons["Skip"].tap()
@@ -109,7 +109,7 @@ import XCTest
         shot("first-code-page")
         allow.tap()
         // The phone remembers the passphrase's key if another test unlocked this repo before.
-        until("the sign-in never arrived", 30) { self.app.secureTextFields["Passphrase"].exists || self.app.buttons["Start Browsing"].exists }
+        until("the sign-in never arrived", 30) { self.app.secureTextFields["Passphrase"].exists || self.app.buttons["setup-next"].exists }
         until("GitHub's page stayed open") { !self.app.webViews.firstMatch.exists }
         settle()
         shot("first-signed-in")
@@ -145,7 +145,7 @@ import XCTest
         }
         says("Valerie tries again later")
         shot("first-failed")
-        until("it never tried again", 40) { !self.app.buttons["Use Another Token"].exists && (self.app.buttons["Start Browsing"].exists || self.app.buttons["Done"].exists) }
+        until("it never tried again", 40) { !self.app.buttons["Use Another Token"].exists && (self.app.buttons["setup-next"].exists || self.app.buttons["Done"].exists) }
         shot("first-tried-again")
     }
 
@@ -197,7 +197,7 @@ import XCTest
         shot("guide-4-copy")
         pasteInGuide()
         // The phone remembers the passphrase's key if another test unlocked this repo before.
-        until("the token didn’t sign in", 20) { self.app.secureTextFields["Passphrase"].exists || self.app.buttons["Start Browsing"].exists }
+        until("the token didn’t sign in", 20) { self.app.secureTextFields["Passphrase"].exists || self.app.buttons["setup-next"].exists }
         check(!UIPasteboard.general.hasStrings, "the token is still on the clipboard")
     }
 
@@ -209,7 +209,7 @@ import XCTest
         app.buttons["Close"].tap()
         wait(app.buttons["Open GitHub"])
         app.buttons["Back"].tap()
-        wait(app.buttons["Start Without Sync"])
+        wait(app.buttons["Sync Through GitHub"])
         startWithoutSync()
         wait(tourNext)
     }
@@ -240,18 +240,43 @@ import XCTest
         return b
     }
 
-    /// One tap and you're in, the tour runs once, and sync can be set up later the same way.
+    /// Each step in its order, the short tour once, then the search field. Sync can be set up later the same way.
     func testWithoutSync() throws {
         try launch("alone", welcomed: false, synced: false, space: nil)
-        wait(app.buttons["Start Without Sync"], 40)
+        wait(app.buttons["clean-up"], 40)
         settle()
-        shot("first-choose")
+        shot("setup-1-page")
+        app.buttons["clean-up"].tap()
+        wait(app.buttons["setup-next"])
+        settle()
+        shot("setup-2-clean")
+        app.buttons["setup-next"].tap()
+        wait(app.buttons["Choose What to Bring"])
+        settle()
+        shot("setup-3-bookmarks")
+        app.buttons["Choose What to Bring"].tap()
+        wait(app.buttons["Done"])
+        settle()
+        shot("setup-3-choose")
+        app.buttons["Done"].tap()
+        until("the bookmarks stayed") { self.app.buttons["setup-skip"].isHittable }
+        app.buttons["setup-skip"].tap()
+        wait(app.buttons["color-rose"])
+        settle()
+        shot("setup-4-colors")
+        app.buttons["setup-next"].tap()
+        wait(app.buttons["Sync Through GitHub"])
+        settle()
+        shot("setup-5-sync")
         startWithoutSync()
-        check(walkTheTour("tour").last == "Make a wish", "the tour doesn’t end with asking for changes")
+        check(walkTheTour("tour", atLeast: 2).count == 2, "the first tour isn’t the short one")
+        wait(app.textFields["address"])
+        settle()
+        shot("setup-6-search")
         app.terminate()
         try launch("alone", fresh: false, welcomed: false, synced: false, space: nil)
         settle(3)
-        check(!tourNext.exists && !app.buttons["Start Without Sync"].exists, "it started over")
+        check(!tourNext.exists && !app.buttons["clean-up"].exists, "it started over")
         openSettings()
         shot("first-settings")
         reveal("Set Up Sync", down: false).tap()
@@ -285,12 +310,10 @@ import XCTest
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         more["VALERIE_AGENT_FOLDER"] = folder.path
         try launch("notify-off", welcomed: false, synced: false, settings: "mobile: { ask_notifications: false }")
-        wait(app.buttons["Start Without Sync"], 40)
         startWithoutSync()
         wait(tourNext)
         app.terminate()
         try launch("notify", welcomed: false, synced: false)
-        wait(app.buttons["Start Without Sync"], 40)
         startWithoutSync()
         let asked = allowNotifications()
         wait(tourNext)
@@ -309,13 +332,11 @@ import XCTest
     func testPickingColors() throws {
         func color(_ name: String) -> XCUIElement { app.buttons["color-" + name] }
         try launch("colors", welcomed: false, synced: false, space: nil, settings: "mobile: { tour: false }")
-        wait(app.buttons["Start Without Sync"], 40)
-        app.buttons["Start Without Sync"].tap()
-        wait(color("rose"))
+        setUp(until: color("rose"))
         check(color("rose").isSelected && app.buttons["color-space-Mobile"].isSelected, "it doesn’t start with the Mobile space")
         settle()
         shot("first-colors")
-        check(app.buttons["Start Browsing"].isHittable, "the way on is off the screen")
+        check(app.buttons["setup-next"].isHittable, "the way on is off the screen")
         color("ocean").tap()
         until("Ocean wasn’t picked") { color("ocean").isSelected && !color("rose").isSelected }
         app.buttons["color-space-Work"].tap()
@@ -323,7 +344,7 @@ import XCTest
         until("Sand wasn’t picked") { color("sand").isSelected }
         settle()
         shot("first-colors-picked")
-        app.buttons["Start Browsing"].tap()
+        startWithoutSync()
         openSettings()
         shot("first-colors-settings")
         app.terminate()
@@ -342,29 +363,38 @@ import XCTest
 
     /// With `mobile.ask_space_colors: false` there's no step for it.
     func testNoColorStep() throws {
-        try launch("plain", welcomed: false, synced: false, settings: "mobile: { ask_space_colors: false }")
-        wait(app.buttons["Start Without Sync"], 40)
-        app.buttons["Start Without Sync"].tap()
+        try launch("plain", welcomed: false, synced: false, settings: "mobile: { ask_space_colors: false, setup: { clean_page: false, bookmarks: false } }")
+        wait(app.buttons["Sync Through GitHub"], 40)
+        startWithoutSync()
         wait(tourNext)
+    }
+
+    /// Without any step there's only the app.
+    func testNoSetup() throws {
+        try launch("bare", welcomed: false, synced: false, settings: "usage_numbers: { ask_at_setup: false }\nmobile: { tour: false, ask_space_colors: false, ask_notifications: false, ask_default_browser: false, setup: { clean_page: false, bookmarks: false, sync: false, ends_in_search: false } }")
+        wait(app.buttons["Search or go to a site"].firstMatch, 40)
+        check(!app.textFields["address"].exists, "it searches anyway")
     }
 
     /// With `mobile.tour: false` you're in right away.
     func testNoTour() throws {
         try launch("quiet", welcomed: false, synced: false, settings: "mobile: { tour: false }")
-        wait(app.buttons["Start Without Sync"], 40)
         startWithoutSync()
-        until("the first screen stayed") { !self.app.buttons["Start Without Sync"].exists }
+        wait(app.textFields["address"])
         settle(3)
         check(!tourNext.exists, "it took the tour anyway")
     }
 
     func testLargeText() throws {
         try launch("large", welcomed: false, synced: false, arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
-        wait(app.buttons["Start Without Sync"], 40)
+        wait(app.buttons["clean-up"], 40)
         settle()
-        shot("large-choose")
+        shot("large-page")
+        setUp(until: app.buttons["Sync Through GitHub"])
+        settle()
+        shot("large-sync")
         startWithoutSync()
-        walkTheTour("large")
+        walkTheTour("large", atLeast: 2)
     }
 
     /// With another device's tabs there's a step about them. This space is a light one.
@@ -375,7 +405,7 @@ import XCTest
         check(walkTheTour("tour-synced").contains { $0.hasPrefix("Open on ") }, "nothing about the other device")
     }
 
-    @discardableResult private func walkTheTour(_ name: String) -> [String] {
+    @discardableResult private func walkTheTour(_ name: String, atLeast: Int = 4) -> [String] {
         var titles: [String] = []
         wait(tourNext)
         for i in 1...9 {
@@ -389,7 +419,7 @@ import XCTest
             if last { break }
         }
         until("the tour stayed") { !self.tourNext.exists }
-        XCTAssertGreaterThanOrEqual(titles.count, 4)
+        XCTAssertGreaterThanOrEqual(titles.count, atLeast)
         XCTAssertEqual(Set(titles).count, titles.count)
         return titles
     }

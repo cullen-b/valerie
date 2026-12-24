@@ -1,0 +1,20 @@
+{
+  "identifier" : "5A1E51E5",
+  "nonRenewingSubscriptions" : [],
+  "products" : [
+    { "displayPrice" : "1.00", "familyShareable" : false, "internalID" : "70000001", "localizations" : [ { "description" : "A small thank-you", "displayName" : "A Cookie", "locale" : "en_US" } ], "productID" : "dev.valerie.browser.tip.small", "referenceName" : "Tip small", "type" : "Consumable" },
+    { "displayPrice" : "5.00", "familyShareable" : false, "internalID" : "70000002", "localizations" : [ { "description" : "A bigger thank-you", "displayName" : "A Coffee", "locale" : "en_US" } ], "productID" : "dev.valerie.browser.tip.medium", "referenceName" : "Tip medium", "type" : "Consumable" },
+    { "displayPrice" : "25.00", "familyShareable" : false, "internalID" : "70000003", "localizations" : [ { "description" : "A huge thank-you", "displayName" : "A Pile of AI", "locale" : "en_US" } ], "productID" : "dev.valerie.browser.tip.large", "referenceName" : "Tip large", "type" : "Consumable" }
+  ],
+  "settings" : { "_locale" : "en_US", "_storefront" : "USA" },
+  "subscriptionGroups" : [
+    {
+      "id" : "71000000", "localizations" : [], "name" : "Supporter",
+      "subscriptions" : [
+        { "adHocOffers" : [], "codeOffers" : [], "displayPrice" : "5.00", "familyShareable" : false, "groupNumber" : 1, "internalID" : "71000001", "introductoryOffer" : null, "localizations" : [ { "description" : "Keeps Valerie going", "displayName" : "Yearly Supporter", "locale" : "en_US" } ], "productID" : "dev.valerie.browser.supporter.yearly", "recurringSubscriptionPeriod" : "P1Y", "referenceName" : "Supporter yearly", "subscriptionGroupID" : "71000000", "type" : "RecurringSubscription" },
+        { "adHocOffers" : [], "codeOffers" : [], "displayPrice" : "1.00", "familyShareable" : false, "groupNumber" : 2, "internalID" : "71000002", "introductoryOffer" : null, "localizations" : [ { "description" : "Keeps Valerie going", "displayName" : "Monthly Supporter", "locale" : "en_US" } ], "productID" : "dev.valerie.browser.supporter.monthly", "recurringSubscriptionPeriod" : "P1M", "referenceName" : "Supporter monthly", "subscriptionGroupID" : "71000000", "type" : "RecurringSubscription" }
+      ]
+    }
+  ],
+  "version" : { "major" : 4, "minor" : 0 }
+}

@@ -19,6 +19,8 @@ struct ImportView: View {
     @State private var space = ""
     @State private var vault = ""
     @State private var done: Done?
+    /// Something came in.
+    var imported: () -> Void = {}
 
     var body: some View {
         Form {
@@ -160,6 +162,7 @@ struct ImportView: View {
         out.added = Part.allCases.compactMap { p in out.added.first { $0.part == p } }
         browser.feel(.done)
         withAnimation(Motion.move) { done = out }
+        if out.added.contains(where: { $0.count > 0 }) { imported() }
     }
 
     // MARK: what came of it

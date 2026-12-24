@@ -2333,8 +2333,13 @@ mod mac {
             let code: isize = msg_send![alert, runModal];
             finish(code);
         } else {
-            let block = block2::RcBlock::new(move |code: isize| finish(code));
-            let _: () = msg_send![alert, beginSheetModalForWindow: window, completionHandler: &*block];
+            // Not from here: the event loop's lock is held while Valerie handles an event, and a window that redraws while the
+            // sheet slides in waits for that lock forever.
+            let window = objc2::rc::Retained::retain(window).expect("a window");
+            later(0, move || {
+                let block = block2::RcBlock::new(move |code: isize| finish(code));
+                let _: () = msg_send![alert, beginSheetModalForWindow: &*window, completionHandler: &*block];
+            });
         }
     }
 
