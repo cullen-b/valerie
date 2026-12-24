@@ -14460,6 +14460,8 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
     #[cfg(target_os = "macos")]
     blocking::mac::look_up_early();
     #[cfg(target_os = "macos")]
+    blocking::mac::look_up_early();
+    #[cfg(target_os = "macos")]
     blocking::mac::listen();
     std::thread::spawn(blocking::load_pages);
     // After App::new, which installs the bundled plugins: those aren't a change anyone made.
@@ -16645,6 +16647,14 @@ impl App {
                     self.set_layout(&name);
                     self.welcome_send(&json!({ "type": "layout", "name": name }));
                 }
+            }
+            "shortcuts_like" => {
+                let Some(name) = m["name"].as_str().filter(|n| config::SHORTCUTS_LIKE.contains(n)) else { return };
+                match config::set_setting(&["shortcuts_like"], name) {
+                    Ok(()) => self.reload_config(),
+                    Err(e) => self.toast(&format!("Couldn't save that: {e:#}")),
+                }
+                self.welcome_send(&json!({ "type": "keys", "keys": self.keys_by_command(), "like": self.config.shortcuts_like }));
             }
             "shortcuts_like" => {
                 let Some(name) = m["name"].as_str().filter(|n| config::SHORTCUTS_LIKE.contains(n)) else { return };

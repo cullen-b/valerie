@@ -1434,6 +1434,27 @@ mod tests {
     }
 
     #[test]
+    fn many_tabs_closed_at_once_count_as_one_closing() {
+        let mut s = state();
+        s.limits.closed = 2;
+        let tab = |s: &mut State, n: u64| {
+            s.tabs.insert(n, Tab { id: n, ..Default::default() });
+            s.spaces[0].today.push(n);
+        };
+        (1..=9).for_each(|n| tab(&mut s, n));
+        s.close_tab(1, |_| false);
+        s.close_tab(2, |_| false);
+        s.close_together();
+        (3..=7).for_each(|n| drop(s.close_tab(n, |_| false)));
+        s.done_closing_together();
+        assert_eq!((s.closed.len(), s.last_closing()), (6, 5));
+        s.close_tab(8, |_| false);
+        assert_eq!((s.closed.len(), s.last_closing()), (6, 1));
+        s.close_tab(9, |_| false);
+        assert_eq!(s.closed.iter().map(|c| c.tab.id).collect::<Vec<_>>(), [8, 9]);
+    }
+
+    #[test]
     fn pins_that_another_device_replaced_are_in_the_archive() {
         let mut s = state();
         let i = s.space_index("Home").unwrap_or(0);

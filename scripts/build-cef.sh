@@ -113,7 +113,7 @@ again() {
   done
   say "gave up: $*"; return 1
 }
-copy_of() { [ -d "$2/.git" ] || { rm -rf "$2.part" && git clone -q "$1" "$2.part" && mv "$2.part" "$2"; }; }
+copy_of() { git -C "$2" rev-parse -q --verify HEAD >/dev/null 2>&1 || { rm -rf "$2" "$2.part" && git clone -q "$1" "$2.part" && mv "$2.part" "$2"; }; }
 
 # ---- Tools, at the versions that this CEF names ----
 if ! finished tools; then

@@ -1520,6 +1520,13 @@ pub struct ProjectsConfig {
     pub open: Vec<String>,
 }
 
+/// Spaces for projects (projects.rs).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectsConfig {
+    pub own_localhost: bool,
+    pub open: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RememberAccountConfig {
     pub enabled: bool,
@@ -1664,6 +1671,17 @@ pub struct McpConfig {
     /// Go on as soon as the page has reacted to an action, instead of after a third of a second without a change.
     #[serde(default = "yes")]
     pub quick_actions: bool,
+    /// An agent's page tools act on the tab it used last, not on the one in front of you.
+    #[serde(default = "yes")]
+    pub stay_on_own_tab: bool,
+    /// Agents may film a tab they're working in (record_video).
+    #[serde(default = "yes")]
+    pub record_video: bool,
+    /// Those videos show the address, each step in words and the pointer.
+    #[serde(default = "yes")]
+    pub video_captions: bool,
+    #[serde(default = "video_minutes")]
+    pub video_minutes: u64,
     #[serde(default = "yes")]
     pub quick_actions: bool,
     /// An agent's page tools act on the tab it used last, not on the one in front of you.
@@ -1717,6 +1735,10 @@ pub struct McpConfig {
 
 fn crawl_pages_at_once() -> usize {
     8
+}
+
+fn video_minutes() -> u64 {
+    5
 }
 
 fn video_minutes() -> u64 {

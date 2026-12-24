@@ -765,6 +765,30 @@ mod mac {
                     }
                 }
 
+                // WebKit connects an app's own extension to its app by itself, but only while nobody here offers to do it.
+                #[unsafe(method(respondsToSelector:))]
+                fn responds(&self, what: Sel) -> bool {
+                    let native = what == sel!(webExtensionController:sendMessage:toApplicationWithIdentifier:forExtensionContext:replyHandler:)
+                        || what == sel!(webExtensionController:connectUsingMessagePort:forExtensionContext:completionHandler:);
+                    let app_does = native && ORIGINS.with_borrow(|o| o.values().any(|o| matches!(o, Origin::App)));
+                    !app_does && unsafe { msg_send![super(self), respondsToSelector: what] }
+                }
+
+                #[unsafe(method(webExtensionController:connectUsingMessagePort:forExtensionContext:completionHandler:))]
+                fn connect_app(&self, _c: *mut AnyObject, port: *mut AnyObject, ctx: *mut AnyObject, done: &Done) {
+                    let r = store_id(ctx).map_err(crate::native_host::error).and_then(|(name, id)| crate::native_host::connect(&name, &id, port));
+                    done.call((r.as_ref().err().map_or(std::ptr::null_mut(), |e| Retained::as_ptr(e) as *mut AnyObject),));
+                }
+
+                #[unsafe(method(webExtensionController:sendMessage:toApplicationWithIdentifier:forExtensionContext:replyHandler:))]
+                fn message_app(&self, _c: *mut AnyObject, message: *mut AnyObject, app: *mut NSString, ctx: *mut AnyObject, reply: &DoneWith) {
+                    let app = unsafe { app.as_ref() }.map(|a| a.to_string()).unwrap_or_default();
+                    match store_id(ctx) {
+                        Ok((name, id)) => crate::native_host::send_once(&name, &id, &app, message, reply.copy()),
+                        Err(why) => reply.call((std::ptr::null_mut(), Retained::as_ptr(&crate::native_host::error(why)) as *mut AnyObject)),
+                    }
+                }
+
                 #[unsafe(method_id(webExtensionController:openWindowsForExtensionContext:))]
                 fn windows(&self, _c: *mut AnyObject, _ctx: *mut AnyObject) -> Retained<NSArray<ExtWindow>> {
                     NSArray::from_retained_slice(&[window()])
