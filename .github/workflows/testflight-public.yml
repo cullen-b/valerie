@@ -1,0 +1,37 @@
+name: Public TestFlight
+# Every night the public TestFlight link gets the newest uploaded iPhone build (ios/scripts/publish-testflight.py). Nothing is
+# built here: builds come from ios/scripts/testflight.sh.
+#   gh workflow run testflight-public.yml                    now instead of tonight
+#   gh workflow run testflight-public.yml -f dry_run=true    only says what it would do
+#   gh workflow disable testflight-public.yml                stops it
+on:
+  schedule:
+    - cron: "17 9 * * *" # UTC: 3:17 in the morning in Texas in winter, 4:17 in summer
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only say what it would do"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-public
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository_owner == 'cullen-b'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Give the public link the newest build
+        env:
+          ASC_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          ASC_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          ASC_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+          DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: ios/scripts/publish-testflight.py $DRY

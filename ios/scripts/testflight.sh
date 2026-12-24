@@ -3,7 +3,7 @@
 #   ios/scripts/testflight.sh archive [commit]             a Release archive of that commit (default: HEAD); nothing is uploaded
 #   ios/scripts/testflight.sh upload --yes-upload          signs that archive for the App Store and uploads it to App Store Connect
 #   ios/scripts/testflight.sh ship --yes-upload [commit]   both, and says how long each took
-# TESTFLIGHT_EXTERNAL=1 before upload or ship makes a build that external groups and the public link can get too (after Beta App Review).
+# Every night the public link gets the newest build (publish-testflight.py). TESTFLIGHT_INTERNAL=1 before upload or ship keeps a build on the team.
 # Uploading needs an app record for dev.valerie.browser in App Store Connect first (see "TestFlight" in ios/README.md).
 set -eu
 BUILD="$HOME/Library/Caches/valerie-ios-phone"
@@ -41,9 +41,9 @@ archive() {
 
 upload() {
     [ -d "$ARCHIVE" ] || { echo "There is no archive yet. Run: $0 archive" >&2; exit 1; }
-    # Internal only: people on the team can test it at once, without Apple reviewing it, and it can never go to the App Store.
-    internal=true
-    [ "${TESTFLIGHT_EXTERNAL:-}" = 1 ] && internal=false
+    # The team can test every build at once. An internal one can never go to the public link or the App Store.
+    internal=false
+    [ "${TESTFLIGHT_INTERNAL:-}" = 1 ] && internal=true
     cat >"$BUILD/upload.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

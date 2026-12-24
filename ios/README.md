@@ -39,9 +39,10 @@ Steps 1, 4 and 5 are done once and are here for reference.
 2. **Archive**: `ios/scripts/testflight.sh archive [commit]`. It builds a clean copy of that commit (HEAD if you name none),
    not the folder, so unfinished edits stay out. The build number is the number of commits, so it goes up by itself.
    Xcode's compile cache makes a build after a small change take seconds, not a minute.
-3. **Upload**: `ios/scripts/testflight.sh upload --yes-upload`. The build is for testers on your own team only
-   (`testFlightInternalTestingOnly`), so Apple doesn't review it first. With `TESTFLIGHT_EXTERNAL=1` in front, the build can
-   also go to the external group "Public" and its public link, once Beta App Review approves it. The first time, Xcode asks Apple for a distribution
+3. **Upload**: `ios/scripts/testflight.sh upload --yes-upload`. Your own team can test the build a few minutes later.
+   Every night the newest build also goes to the external group "Public" and its [public link](https://testflight.apple.com/join/kdwHpMn2),
+   once Beta App Review approves it (`.github/workflows/testflight-public.yml`; `gh workflow run testflight-public.yml` does it now).
+   With `TESTFLIGHT_INTERNAL=1` in front, a build stays on the team (`testFlightInternalTestingOnly`). The first time, Xcode asks Apple for a distribution
    certificate that Apple keeps ("cloud-managed"), because this Mac has none of its own.
    `ios/scripts/testflight.sh ship --yes-upload [commit]` does steps 2 and 3 in one go and says how long each took.
 4. **The encryption question.** Valerie encrypts synced tabs with libsodium's XChaCha20-Poly1305 and Argon2id, which are
@@ -101,7 +102,7 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 | `Valerie`, `Config` | The app target: launch, background refresh, actions for Shortcuts, icon, Info.plist, build settings |
 | `ValerieWidgets`, `ValerieShare`, `Shared` | The widgets, the share sheet, and the actions that the widgets and the app both have |
 | `fixtures` | Files that both the phone's tests and `src/ios_compat.rs` read, so neither side can change a format alone |
-| `scripts` | `install-on-phone.sh`, `testflight.sh`, `generate-defaults.py`, `build-blocklist.sh`, `make-shortcut.sh`, `make-icons.py` |
+| `scripts` | `install-on-phone.sh`, `testflight.sh`, `publish-testflight.py`, `generate-defaults.py`, `build-blocklist.sh`, `make-shortcut.sh`, `make-icons.py` |
 | `screenshots` | What the app looks like on each device |
 
 - **Settings** come from the synced `config.yaml` on top of `config/default.yaml`. After changing a default that the

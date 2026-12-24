@@ -119,6 +119,8 @@ may boot, open or use an iOS simulator there: not for tests, not for screenshots
 - Only the TestFlight archive and upload may run on supahmac; they need no simulator.
 - **Never ask before you upload a TestFlight build** (owner, 2026-12-22: "just push it if it passes your approval"). Once a change
   is committed and passes the checks above, run `ios/scripts/testflight.sh ship --yes-upload <commit>` and say that it's uploaded.
+- **Every night the newest build goes to the public TestFlight link** (owner, 2026-12-24), so an upload reaches strangers. Put
+  `TESTFLIGHT_INTERNAL=1` in front of `ship` for a build that only the owner should try.
 - Put this rule in the brief of every agent that you start for the app.
 
 ## Building and checking
