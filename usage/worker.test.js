@@ -55,15 +55,16 @@ test("a shared ID makes a Mac and an iPhone one person", async () => {
 });
 
 test("answers", async () => {
-  const env = { DB: database(), PAGE_PASSWORD: "p:w" };
+  const env = { DB: database(), PAGE_LOGIN: "me:p:w" };
   crypto.subtle.timingSafeEqual ??= (a, b) => Buffer.from(a).equals(Buffer.from(b));
   const ask = (method, body, headers = {}) => worker.fetch(new Request("https://x/", { method, body, headers: { ...(body && { "content-length": String(body.length) }), ...headers } }), env);
   assert.equal((await ask("POST", '{"app":"mac","days":0}')).status, 204);
   assert.equal((await ask("POST", "{}")).status, 400);
   assert.equal((await ask("POST", " ".repeat(300))).status, 413);
   assert.equal((await ask("GET")).status, 401);
-  assert.equal((await ask("GET", undefined, { authorization: "Basic " + btoa("x:no") })).status, 401);
-  const page = await ask("GET", undefined, { authorization: "Basic " + btoa("x:p:w") });
+  assert.equal((await ask("GET", undefined, { authorization: "Basic " + btoa("me:no") })).status, 401);
+  assert.equal((await ask("GET", undefined, { authorization: "Basic " + btoa("x:p:w") })).status, 401);
+  const page = await ask("GET", undefined, { authorization: "Basic " + btoa("me:p:w") });
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Monthly users/);
 });

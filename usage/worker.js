@@ -62,9 +62,10 @@ async function same(a, b) {
 /** The owner's page with the totals. */
 async function show(request, env) {
   const [kind, given] = (request.headers.get("authorization") || "").split(" ");
-  let password = "";
-  try { password = kind === "Basic" ? atob(given || "").split(":").slice(1).join(":") : ""; } catch { /* not base64 */ }
-  if (!env.PAGE_PASSWORD || !(await same(password, env.PAGE_PASSWORD))) {
+  let login = "";
+  try { login = kind === "Basic" ? atob(given || "") : ""; } catch { /* not base64 */ }
+  // PAGE_LOGIN is a secret: "name:password".
+  if (!env.PAGE_LOGIN || !(await same(login, env.PAGE_LOGIN))) {
     return new Response("This is where Valerie counts its usage numbers: https://github.com/cullen-b/valerie/tree/main/usage\n", {
       status: 401, headers: { "www-authenticate": 'Basic realm="Valerie usage numbers"', "cache-control": "no-store" },
     });

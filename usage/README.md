@@ -8,5 +8,5 @@ People can opt in to being counted (off by default). This folder is everything t
 - How users of a month are counted without knowing who is who: `active` in `worker.js`. Each message says how long ago the last one
   was, so a person counts on the first of their days in the month, and not again.
 
-For the owner: open the address in a browser (any name, the password is in `~/.config/valerie-usage-password`). Test with
+For the owner: open the address in a browser (the name and password are in `~/.config/valerie-usage-login`). Test with
 `node --test`, deploy with `npx wrangler deploy` (Node 22 or 24).
