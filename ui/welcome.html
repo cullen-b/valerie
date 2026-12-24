@@ -176,6 +176,18 @@ kbd { font: 600 11.5px ui-monospace, Menlo, monospace; padding: 3px 7px; border-
 .dialog p { color: var(--dim); margin: 0 0 10px; font-size: 14.5px; }
 .dialog ul { color: var(--dim); font-size: 14px; margin: 0 0 18px; padding-left: 18px; } .dialog li { margin: 3px 0; }
 .dialog .row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+/* usage numbers */
+.options { display: grid; gap: 8px; margin: -8px 0 16px; }
+.option { display: flex; align-items: center; gap: 6px; padding-right: 10px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); }
+.option.on { border-color: var(--accent); }
+.option .choose { flex: 1; min-width: 0; justify-content: flex-start; text-align: left; gap: 14px; padding: 12px 8px 12px 18px; border-radius: 15px; background: none; font-weight: 400; }
+.option .choose:hover { background: none; } .option:has(.choose:hover) { background: var(--card2); } .option .choose:active { transform: none; }
+.option b { display: block; font-size: 15.5px; font-weight: 650; } .option small { display: block; color: var(--dim); font-size: 14px; line-height: 1.45; text-wrap: pretty; }
+.option .ring { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--faint); } .option.on .ring { border: 6px solid var(--accent); }
+.option .info { flex: none; width: 40px; height: 40px; padding: 0; border-radius: 50%; background: none; color: var(--dim); } .option .info:hover { color: var(--fg); background: var(--card2); }
+.dialog.wide { width: min(600px, 92vw); max-height: 86vh; overflow-y: auto; overscroll-behavior: contain; } .dialog h3 { font-size: 14px; margin: 16px 0 4px; } .dialog.wide p { margin: 0 0 8px; } .dialog.wide .row { margin-top: 18px; } .dialog:focus { outline: none; }
+.dialog pre { margin: 6px 0 10px; padding: 12px 14px; border-radius: 12px; background: rgba(0,0,0,.35); font: 13px/1.6 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.plainlist { color: var(--dim); font-size: 14.5px; max-width: 640px; margin: 0 0 7px; text-wrap: pretty; } .plainlist b { color: var(--fg); font-weight: 600; }
 /* less motion: steps and the dialog only fade; the drifting glow, floating mark and flowing sync line hold still */
 @media (prefers-reduced-motion: reduce) {
   #glow, .mark, .mark::after, .macs .wire { animation: none; }
@@ -198,7 +210,7 @@ function btn(text, cls, on) { const b = el("button", cls, text); b.onclick = on;
 
 let W = null;                      // data from Valerie
 const S = { step: 0, dir: 1, agents: {}, setup: {}, chosen: "", free: null, sync: null, key: null, only: "", imported: {}, qi: 0, answers: {}, request: "", custom: null, model: {}, effort: "" };
-const STEPS = ["hello", "permissions", "import", "ai", "sync", "yours", "window", "colors", "tour", "icon"];
+const STEPS = ["hello", "permissions", "import", "ai", "sync", "yours", "window", "colors", "tour", "icon", "usage"];
 const IS_MAC = /Mac/.test(navigator.platform);
 
 // ---------- shortcut labels from the user's keybindings ----------
@@ -828,8 +840,67 @@ function iconStep(root) {
   setTimeout(() => !ic.drawn && t.focus(), 50);
 }
 
+// ---------- usage numbers: off unless you opt in ----------
+const USAGE = [
+  ["without_id", "Opt in, without a user ID", "At most once on a day you use Valerie, it sends “mac” and how many days it's been since the last time."],
+  ["with_id", "Opt in, with a random user ID", "The same message plus a random number. Your iPhone shares it if you sync, so we count one person instead of two."],
+  ["nothing", "Don't opt in", "Valerie sends nothing. It stays this way until you choose something else."],
+];
+const AUDIT = `Check what the Valerie browser sends its makers as usage numbers, and tell me plainly whether its claims are true.
+The code is at https://github.com/cullen-b/valerie. Read src/usage.rs and where src/app.rs calls it (Mac), ios/ValerieKit/Sources/ValerieCore/Usage.swift and ios/ValerieKit/Sources/ValerieUI/Views/UsageNumbers.swift (iPhone and iPad), and the usage folder (the counter that gets the messages).
+The claims:
+1. Nothing is sent unless I opted in on that device.
+2. It's at most one message on a day that I use Valerie, with only: "mac" or "ios", how many days since the last one, and, only if I chose it, a random ID.
+3. The ID is random. It isn't made from my name, my accounts or my hardware, and it only goes to my other devices in the encrypted sync file.
+4. The counter keeps daily totals, and for an ID only the last day it was used, deleted after 31 days without use. It doesn't read or save internet addresses.
+5. Opting out deletes the ID here and asks the counter to delete it.
+Then look for anything else in the repository that sends data to Valerie's makers without me asking for it.`;
+function usageStep(root) {
+  root.append(el("h1", null, "May we count you?"),
+    el("p", "lead", "We'd like to know how many people use Valerie. It's off unless you opt in, and Valerie works the same whatever you choose."));
+  const list = el("div", "options"); list.setAttribute("role", "group"); list.setAttribute("aria-label", "Usage numbers");
+  for (const [key, title, what] of USAGE) {
+    const on = W.usage.share === key, c = el("div", "option" + (on ? " on" : "")), b = el("button", "choose"), t = el("span");
+    t.append(el("b", null, title), el("small", null, what)); b.append(el("span", "ring"), t);
+    b.setAttribute("aria-pressed", String(on)); b.dataset.share = key;
+    b.onclick = () => { W.usage.share = key; send({ t: "share_usage", share: key }); draw(); document.querySelector(`[data-share="${key}"]`).focus(); };
+    c.append(b);
+    if (key !== "nothing") { const i = btn("ⓘ", "info", () => usageInfo(key)); i.setAttribute("aria-label", "Exactly what is sent: " + title); i.title = "Exactly what is sent"; c.append(i); }
+    list.append(c);
+  }
+  root.append(list);
+  const p = el("p", "plainlist"); p.append(el("b", null, "Which one do we prefer? "), "The ID, a little, because it can tell that your Mac and iPhone are one person. But we really don't care which you pick, and not opting in is just as fine.");
+  const q = el("p", "plainlist"); q.append(el("b", null, "Never sent: "), "sites, searches, tabs, settings, your name or your location. Change your mind any time with Usage Numbers in the command bar.");
+  const r = el("p", "plainlist"); r.append(el("b", null, "Don't take our word for it. "), "Valerie's code is public, so have your own agent check it.");
+  const row = el("div", "row"); row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"; row.append(...auditButtons());
+  root.append(p, q, r, row);
+}
+function auditButtons() {
+  const copy = btn("Copy a prompt for your agent", "small", () => { send({ t: "copy", text: AUDIT }); copy.textContent = "Copied"; setTimeout(() => (copy.textContent = "Copy a prompt for your agent"), 2000); });
+  return [copy, btn("Read the code", "small ghost", () => send({ t: "open", url: "https://github.com/cullen-b/valerie/tree/main/usage" }))];
+}
+function usageInfo(key) {
+  if ($("#modal")) return;
+  const u = W.usage, id = key === "with_id", back = document.activeElement;
+  const m = el("div"), d = el("div", "dialog wide"), close = () => { m.remove(); if (back) back.focus(); };
+  m.id = "modal"; d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-label", "Exactly what is sent");
+  const say = (h, ...ps) => d.append(el("h3", null, h), ...ps.map((p) => el("p", null, p)));
+  d.append(el("h2", null, id ? "With a random user ID" : "Without a user ID"), el("p", null, "This is the whole message, as an example:"),
+    el("pre", null, `POST ${u.counter}\n${id ? u.with_id : u.without_id}`),
+    el("p", null, "“days” is how many days ago this Mac last sent it: 0 the first time, and 30 for 30 or more."));
+  if (id) say("The ID", (u.own_id ? "The one above is yours. " : "The one above is an example: yours is made once you opt in. ") + "It's 32 random characters, not made from your name, accounts or hardware. If you sync with a passphrase, your devices share it through your encrypted sync file, and count as one person.");
+  say("When", "At most once on a day that you use Valerie. A day starts at midnight UTC. If the message doesn't get through, Valerie tries again later.");
+  say("What we keep", "Totals for each day, such as “12 Macs whose last use was 3 days before”." + (id ? " For your ID, only the last day it was used, deleted after 31 days without use." : " Nothing in them can be traced to you."));
+  if (id) { say("When you opt out", "Valerie deletes the ID here and sends one last message, so the counter deletes it too:"); d.append(el("pre", null, u.forget)); }
+  say("What we can't avoid", "As with any website, your internet address reaches the company that hosts the counter (Cloudflare). Our counter doesn't read it or save it, and its request logs are off.");
+  const row = el("div", "row"); row.append(...auditButtons(), btn("Done", "primary small", close));
+  d.append(row); m.append(d);
+  m.addEventListener("mousedown", (e) => { if (e.target === m) close(); });
+  document.body.append(m); d.tabIndex = -1; d.focus();
+}
+
 // ---------- frame ----------
-function visibleSteps() { return S.only ? [S.only] : STEPS.filter((s) => (s !== "import" || (W && W.imports && W.imports.length)) && (s !== "permissions" || S.askAccess) && (s !== "icon" || W.icon_step) && (s !== "colors" || (W.colors && W.colors.step))); }
+function visibleSteps() { return S.only ? [S.only] : STEPS.filter((s) => (s !== "import" || (W && W.imports && W.imports.length)) && (s !== "permissions" || S.askAccess) && (s !== "icon" || W.icon_step) && (s !== "usage" || W.usage.ask) && (s !== "colors" || (W.colors && W.colors.step))); }
 function go(i) {
   const vs = visibleSteps();
   if (vs[S.step] === "ai" && i > S.step && !chosenWorks() && !S.skippedAi) return confirmSkipAi();
@@ -848,7 +919,7 @@ function draw() {
   const stage = $("#stage"), keep = stage.scrollTop, same = stage.dataset.step === name;
   const root = el("section", "step" + (S.dir < 0 ? " back" : ""));
   if (same) root.style.animation = "none";
-  ({ hello, permissions: permissionsStep, import: importStep, ai: aiStep, sync: syncStep, yours: yoursStep, window: windowStep, colors: colorsStep, tour: tourStep, icon: iconStep, connect: (r) => connectSection(r, true) })[name](root);
+  ({ hello, permissions: permissionsStep, import: importStep, ai: aiStep, sync: syncStep, yours: yoursStep, window: windowStep, colors: colorsStep, tour: tourStep, icon: iconStep, usage: usageStep, connect: (r) => connectSection(r, true) })[name](root);
   stage.replaceChildren(root); stage.dataset.step = name; if (same) stage.scrollTop = keep;
   const foot = $("#foot"); foot.replaceChildren();
   const last = S.step === vs.length - 1;
@@ -917,6 +988,7 @@ window.welcome = {
     }
     else if (ev.type === "colors") { W.colors = ev.colors; if (S.coloring) return; }
     else if (ev.type === "only") { S.only = ev.step; S.step = 0; if (ev.step === "colors") S.space = ev.space || null; }
+    else if (ev.type === "usage") W.usage = ev.usage;
     else if (ev.type === "ai_apps") { W.ai_apps = ev.apps; S.connectError = ev.failed && ev.failed.length ? ev.failed.join("; ") : ""; }
     else if (ev.type === "customized") S.custom = { state: "done", ok: ev.ok, summary: ev.summary };
     else if (ev.type === "icon") { const ic = S.icon || (S.icon = { pick: "make", text: "" }); ic.state = ""; if (ev.ok) { ic.drawn = ev.icon; ic.about = ev.about; if (ic.pick === "new") ic.pick = "make"; } else ic.why = ev.why || "That didn't work."; }

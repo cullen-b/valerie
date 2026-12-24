@@ -1,0 +1,13 @@
+// The counter behind Valerie's opt-in usage numbers. Deploy: `npx wrangler deploy` in this folder.
+{
+  "name": "valerie-usage",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  // Off on purpose: Cloudflare's request logs would hold people's internet addresses.
+  "observability": { "enabled": false },
+  "routes": [{ "pattern": "valerie-usage.cullenbaker.com", "custom_domain": true }],
+  "d1_databases": [{ "binding": "DB", "database_name": "valerie-usage", "database_id": "aa9e724e-1d7b-4ada-997b-63c4700b026e" }],
+  "triggers": { "crons": ["17 */6 * * *"] }
+}
