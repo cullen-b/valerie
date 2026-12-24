@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>What's New</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="valerie-tools" content="whats_new whats_new_seen whats_new_usage">
+<style>
+:root { --bg: var(--v-bg, #16151c); --fg: var(--v-fg, #ecebf5); --line: var(--v-line, rgba(255,255,255,.12)); --card: var(--v-card, rgba(255,255,255,.045)); --accent: var(--v-accent, #9d8cff);
+  /* --v-dim is too faint for a paragraph in some themes */
+  --soft: color-mix(in srgb, var(--fg) 78%, var(--bg)); --ring: color-mix(in srgb, var(--accent) 60%, var(--fg));
+  /* the accent's hue and strength, which the script fills in: every ink on the page is mixed from them */
+  --h: 288; --c: .16;
+  --round: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --gutter: max(20px, env(safe-area-inset-left), env(safe-area-inset-right)); }
+@supports (font: -apple-system-body) { @media (hover: none) and (pointer: coarse) { html { font: -apple-system-body; } } }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); }
+html { -webkit-text-size-adjust: 100%; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; font-size: 1rem; line-height: 1.5; -webkit-font-smoothing: antialiased; overflow-x: clip; }
+main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+@media (hover: none) { main { padding-bottom: calc(150px + env(safe-area-inset-bottom)); } }
+.wrap { max-width: calc(1080px + 2 * var(--gutter)); margin: 0 auto; padding: 0 var(--gutter); }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { font-family: var(--round); text-wrap: balance; overflow-wrap: anywhere; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.defs { position: absolute; width: 0; height: 0; }
+[hidden] { display: none !important; }
+
+/* the road: the V of Valerie's icon, laid across the page */
+header { position: relative; padding-top: calc(env(safe-area-inset-top) + 26px); }
+h1 { font-size: clamp(2.9rem, 13.5vw, 4.4rem); font-weight: 800; line-height: 1; letter-spacing: -.035em; }
+.stage { position: relative; overflow-x: clip; height: 226px; margin-top: 4px; }
+.stage svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+.stage path { fill: none; }
+.bus { position: absolute; left: 0; top: 0; }
+.stage .bus svg { position: static; display: block; }
+.stage .bus path { fill: var(--f, none); }
+.about { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 10px; }
+.plate { flex: none; display: inline-block; padding: 5px 18px 6px; border: 2px solid var(--fg); border-radius: 9px; text-align: center; font-family: var(--round); line-height: 1.15; position: relative; }
+.plate::before, .plate::after { content: ""; position: absolute; top: 8px; width: 4px; height: 4px; border-radius: 50%; background: var(--fg); }
+.plate::before { left: 7px; } .plate::after { right: 7px; }
+.plate span { display: block; font-size: .75rem; font-weight: 600; color: var(--soft); }
+.plate b { display: block; font-size: 1.3rem; font-weight: 800; letter-spacing: .03em; font-variant-numeric: tabular-nums; }
+.lead { flex: 1 1 11rem; color: var(--soft); max-width: 34ch; text-wrap: pretty; }
+@media (min-width: 900px) {
+  header { padding-top: 46px; min-height: 448px; }
+  .stage { position: absolute; inset: 46px 0 auto; height: 400px; margin: 0; }
+  header .wrap { position: relative; z-index: 1; pointer-events: none; } header .wrap > * { pointer-events: auto; }
+  h1 { font-size: 92px; height: 190px; padding-top: 88px; width: max-content; }
+  .about { margin-top: 74px; width: 500px; gap: 22px; }
+}
+
+/* usage numbers */
+.ask { margin-top: 34px; padding: 20px; border: 1px solid var(--line); border-radius: 22px; background: var(--card); display: flex; flex-wrap: wrap; align-items: center; gap: 18px 32px; }
+.ask > div:first-child { flex: 1 1 20rem; min-width: 0; }
+.ask h2 { font-size: 1.15rem; font-weight: 700; margin-bottom: 4px; }
+.ask p { color: var(--soft); max-width: 68ch; text-wrap: pretty; }
+.ask .oops { color: var(--fg); margin-top: 8px; font-weight: 600; } .oops:empty { display: none; }
+.picks { display: flex; flex-wrap: wrap; gap: 10px; flex: 0 1 auto; }
+button { font: inherit; font-weight: 600; color: var(--fg); background: var(--bg); border: 1.5px solid color-mix(in srgb, var(--fg) 45%, var(--bg)); border-radius: 12px; min-height: 44px; min-width: 9.5rem; padding: 8px 18px; cursor: default; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background-color .15s, scale .12s; }
+@media (hover: hover) { button:hover { background: color-mix(in srgb, var(--fg) 9%, var(--bg)); } }
+button:active { scale: .96; }
+button:disabled { opacity: .6; }
+:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+h2:focus { outline: none; }
+@media (max-width: 480px) { .picks { flex: 1 1 100%; } .picks button { flex: 1 1 8rem; min-width: 0; padding: 8px 6px; } }
+
+/* a day, and the stretch of road after its name */
+.day { margin-top: 56px; }
+.day > h2 { display: flex; align-items: center; gap: 18px; font-size: 1.5rem; font-weight: 800; letter-spacing: -.015em; line-height: 1.2; margin-bottom: 28px; }
+.day > h2::after { content: ""; flex: 1 1 24px; min-width: 24px; margin-left: -12px; height: 4px; background: linear-gradient(90deg, transparent 40%, color-mix(in srgb, var(--fg) 26%, var(--bg)) 40%) 0 0 / 44px 100% round; }
+@media (max-width: 359px) { .day > h2::after { display: none; } }
+.notes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px 44px; margin-top: 34px; }
+.day > h2 + .notes { margin-top: 0; }
+.note { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 18px; min-width: 0; }
+.note > div { flex: 1 1 10rem; min-width: 0; }
+.note h3 { font-size: 1.06rem; font-weight: 700; line-height: 1.25; margin-bottom: 4px; }
+.note p { color: var(--soft); max-width: 62ch; overflow-wrap: anywhere; text-wrap: pretty; }
+.sticker { flex: none; width: 5.2rem; height: 5.2rem; overflow: visible; rotate: var(--tilt); transition: rotate .35s cubic-bezier(.3, 1.6, .5, 1), scale .35s cubic-bezier(.3, 1.6, .5, 1); }
+.new .sticker { width: 6.4rem; height: 6.4rem; }
+.new h3 { font-size: 1.28rem; font-weight: 800; letter-spacing: -.01em; }
+@media (hover: hover) { .note:hover .sticker { rotate: 0deg; scale: 1.07; } }
+@media (min-width: 720px) {
+  .notes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .new.notes { row-gap: 40px; }
+  .new .sticker { width: 8.6rem; height: 8.6rem; } .new .note { column-gap: 26px; } .new .note > div { padding-top: 14px; } .old .sticker { width: 5.8rem; height: 5.8rem; }
+  .new h3 { font-size: 1.35rem; }
+  .odd > .note:first-child { grid-column: 1 / -1; column-gap: 40px; align-items: center; }
+  .odd > .note:first-child .sticker { width: 13rem; height: 13rem; }
+  .odd > .note:first-child h3 { font-size: 2.1rem; letter-spacing: -.02em; line-height: 1.12; margin-bottom: 8px; }
+  .odd > .note:first-child p { font-size: 1.13rem; max-width: 54ch; }
+}
+.trouble { margin-top: 44px; } .trouble h2 { font-size: 1.4rem; } .trouble p { color: var(--soft); margin: 4px 0 18px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<svg class="defs" aria-hidden="true"><defs id="cuts"></defs></svg>
+<main>
+  <header>
+    <div class="wrap"><h1>What’s New</h1></div>
+    <div class="stage" id="stage" aria-hidden="true"><svg id="road"></svg><div class="bus" id="bus"></div></div>
+    <div class="wrap"><div class="about" id="about" hidden><p class="plate"><span id="which"></span><b id="version"></b></p><p class="lead" id="lead"></p></div></div>
+  </header>
+  <div class="wrap">
+    <section class="ask" id="ask" aria-labelledby="ask-title" hidden>
+      <div>
+        <h2 id="ask-title">Help count Valerie’s users?</h2>
+        <p>It’s off unless you say yes. All it would send is “Mac” or “iPhone” and how many days it’s been since the last time, and nothing about what you do. One of the choices adds a random number, so that all your devices count as one person.</p>
+        <p class="oops" id="oops" role="alert"></p>
+      </div>
+      <div class="picks"><button type="button" data-answer="choices">See the choices</button><button type="button" data-answer="no">No thanks</button></div>
+    </section>
+    <div id="days"></div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const svg = (tag, attrs, ...kids) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) k === "fill" || k === "stroke" ? e.style.setProperty(k, attrs[k]) : e.setAttribute(k, attrs[k]); e.append(...kids); return e; };
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+const n1 = (x) => Math.round(x * 10) / 10;
+
+// ---------- inks: a lightness, the most colour it may have, and how far its hue is from the accent's ----------
+const ink = (l, c, turn = 0) => `oklch(${l} ${c < .05 ? c : `clamp(.05, var(--c), ${c})`} calc(var(--h) + ${turn}))`;
+function mix() {
+  const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true }), probe = $("stage");
+  probe.style.color = "var(--accent)";
+  c.fillStyle = getComputedStyle(probe).color;
+  probe.style.color = "";
+  c.fillRect(0, 0, 1, 1);
+  const [r, g, b] = [...c.getImageData(0, 0, 1, 1).data].map((v) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+  const L = Math.cbrt(.4122214708 * r + .5363325363 * g + .0514459929 * b), M = Math.cbrt(.2119034982 * r + .6806995451 * g + .1073969566 * b), S = Math.cbrt(.0883024619 * r + .2817188376 * g + .6299787005 * b);
+  const x = 1.9779984951 * L - 2.428592205 * M + .4505937099 * S, y = .0259040371 * L + .7827717662 * M - .808675766 * S;
+  const root = document.documentElement.style;
+  root.setProperty("--c", Math.max(.09, Math.hypot(x, y)).toFixed(3));
+  root.setProperty("--h", Math.hypot(x, y) < .02 ? 60 : Math.round((Math.atan2(y, x) * 180 / Math.PI + 360) % 360));
+}
+
+// ---------- stickers: each note's id draws its own view of a valley, a V with a dot like Valerie's icon ----------
+function dice(id) {
+  let h = 2166136261;
+  for (const ch of String(id)) h = Math.imul(h ^ ch.codePointAt(0), 16777619);
+  const next = () => { h = (h + 0x6D2B79F5) | 0; let t = Math.imul(h ^ (h >>> 15), 1 | h); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  next();
+  return { num: (a, b) => a + next() * (b - a), one: (list) => list[Math.floor(next() * list.length)], chance: (p) => next() < p };
+}
+const turnedBy = (n, f) => Array.from({ length: n }, (_, i) => f(i * 2 * Math.PI / n, i));
+const CUTS = [
+  "M50 4A46 46 0 1 1 50 96A46 46 0 1 1 50 4Z",
+  "M10 45A40 40 0 0 1 90 45V86Q90 95 81 95H19Q10 95 10 86Z",
+  "M50 5Q58 13 70 12Q78 11 82 6L94 21Q88 32 92 46Q97 66 82 79Q70 87 50 96Q30 87 18 79Q3 66 8 46Q12 32 6 21L18 6Q22 11 30 12Q42 13 50 5Z",
+  "M44 6Q50 3 56 6L85 22Q91 26 91 32V68Q91 74 85 78L56 94Q50 97 44 94L15 78Q9 74 9 68V32Q9 26 15 22Z",
+  "M43 6Q50 -1 57 6L94 43Q101 50 94 57L57 94Q50 101 43 94L6 57Q-1 50 6 43Z",
+  "M" + turnedBy(14, (a, i) => { const p = (r, t) => `${n1(50 + r * Math.sin(t))} ${n1(50 - r * Math.cos(t))}`; return (i ? "" : p(42, -Math.PI / 14)) + `Q${p(52, a)} ${p(42, a + Math.PI / 14)}`; }).join("") + "Z",
+  "M20 14H80Q96 14 96 30V70Q96 86 80 86H20Q4 86 4 70V30Q4 14 20 14Z",
+];
+CUTS.forEach((d, i) => $("cuts").append(svg("clipPath", { id: "cut" + i }, svg("path", { d }))));
+const SEAL = "M" + turnedBy(24, (a, i) => `${n1((i % 2 ? 13.6 : 16.8) * Math.sin(a))} ${n1(-(i % 2 ? 13.6 : 16.8) * Math.cos(a))}`).join("L") + "Z";
+
+// Skies: [the sky from top to bottom, the hills from far to near, the dot]
+function light(d) {
+  const a = d.one([0, 0, 35, -35, 75, -75, 130, 180, -120]), b = a + d.one([0, -30, 40, 150, 180, -150, 90]), o = b + d.one([180, 150, -120, 100]);
+  return d.one([
+    () => ({ sky: [ink(.8, .1, a), ink(.86, .08, a), ink(.92, .05, a)], hill: [ink(.7, .13, b), ink(.55, .13, b), ink(.38, .1, b)], dot: ink(.72, .19, o), pale: ink(.96, .03, a) }),
+    () => ({ sky: [ink(.58, .17, a), ink(.68, .17, a + 22), ink(.79, .15, a + 44)], hill: [ink(.5, .15, a - 30), ink(.38, .12, a - 40), ink(.26, .08, a - 40)], dot: ink(.93, .11, a + 80), pale: ink(.94, .05, a + 60) }),
+    () => ({ sky: [ink(.24, .07, a), ink(.3, .09, a), ink(.38, .11, a)], hill: [ink(.62, .14, b), ink(.48, .13, b), ink(.2, .05, a)], dot: ink(.93, .09, a + 150), pale: ink(.92, .04, a), night: true }),
+    () => ({ sky: [ink(.93, .045, b), ink(.93, .045, b), ink(.93, .045, b)], hill: [ink(.8, .15, b + 60), ink(.68, .18, b + 25), ink(.42, .14, b - 15)], dot: ink(.66, .2, b - 5), pale: ink(.97, .02, b) }),
+  ])();
+}
+
+function view(id) {
+  const d = dice(id), c = light(d), out = [], add = (tag, attrs) => out.push(svg(tag, attrs));
+  const vx = d.num(38, 62), deep = d.num(74, 83), side = vx > 50 ? -1 : 1;
+  const sx = n1(vx + side * d.num(0, 17)), sy = n1(d.num(27, 38)), sr = n1(d.num(8, 13));
+  // sky
+  const sky = d.one(["bands", "rings", "rays"]);
+  add("rect", { x: 0, y: 0, width: 100, height: 100, fill: c.sky[0] });
+  if (sky === "bands") { add("rect", { x: 0, y: 26, width: 100, height: 74, fill: c.sky[1] }); add("rect", { x: 0, y: 44, width: 100, height: 56, fill: c.sky[2] }); }
+  if (sky === "rings") { add("circle", { cx: sx, cy: sy, r: n1(sr * 3.3), fill: c.sky[1] }); add("circle", { cx: sx, cy: sy, r: n1(sr * 2.1), fill: c.sky[2] }); }
+  if (sky === "rays") add("path", { d: turnedBy(12, (a) => { const p = (t) => `${n1(sx + 130 * Math.sin(t))} ${n1(sy - 130 * Math.cos(t))}`; return `M${sx} ${sy}L${p(a)}L${p(a + .26)}Z`; }).join(""), fill: c.sky[2] });
+  if (c.night) add("path", { d: Array.from({ length: 13 }, () => `M${n1(d.num(6, 94))} ${n1(d.num(8, 52))}h0`).join(""), stroke: c.pale, "stroke-width": 1.9, "stroke-linecap": "round" });
+  add("circle", { cx: sx, cy: sy, r: sr, fill: c.dot });
+  if (c.night && d.chance(.5)) add("circle", { cx: n1(sx + sr * .5), cy: n1(sy - sr * .25), r: n1(sr * .86), fill: sky === "bands" ? c.sky[1] : sky === "rings" ? c.sky[2] : c.sky[0] });
+  else if (!c.night && d.chance(.4)) { const x = n1(sx - side * d.num(22, 30)), y = n1(sy + d.num(-6, 8)); add("path", { d: `M${x - 9} ${y}h18M${x - 4} ${y - 4.5}h9`, stroke: c.pale, "stroke-width": 5.5, "stroke-linecap": "round" }); }
+  // the V: hills behind hills, each a step lower
+  const kind = d.one(["stripes", "stripes", "hills", "peaks", "steps"]), rows = kind === "stripes" ? 4 : 3;
+  const top = d.num(17, 28), lean = d.num(-7, 7), step = kind === "stripes" ? 8 : 11;
+  const edge = (k, x) => { const y0 = deep - (rows - 1) * step + k * step, w = Math.abs(x - vx) / (x < vx ? vx + 4 : 104 - vx), t = top + k * step + (x < vx ? lean : -lean); return y0 + (t - y0) * (kind === "hills" ? w ** 1.5 * (1.5 - .5 * w) : Math.max(0, (w - .05) / .95)); };
+  const wobble = d.num(0, 6);
+  for (let k = 0; k < rows; k++) {
+    let p = "";
+    for (let i = 0; i <= 52; i++) {
+      const x = i * 2 - 2, y = edge(k, x);
+      if (kind === "steps") { const q = Math.round(edge(k, Math.floor(x / 8) * 8 + 4) / 5) * 5; p += `L${x} ${q}L${x + 2} ${q}`; }
+      else if (kind === "peaks") { if (i % 4 === 0) p += `L${x} ${n1(y + ((i / 4 + k) % 2 ? 4.5 : -4.5))}`; }
+      else p += `L${x} ${n1(y + (kind === "hills" ? 2.2 * Math.sin(x / 9 + wobble + k * 2) : 0))}`;
+    }
+    const near = k === rows - 1;
+    add("path", { d: "M-2 104" + p + "L104 104Z", fill: rows === 4 ? [c.hill[0], c.pale, c.hill[1], c.hill[2]][k] : c.hill[k] });
+    if (near) front(d, c, add, vx, (x) => edge(k, x) + (kind === "steps" ? 2 : 1), side);
+  }
+  return out;
+}
+
+// What stands at the front of the view
+function front(d, c, add, vx, ground, side) {
+  const what = d.one(["road", "road", "water", "pines", "pines", "cactus", "houses", "tent"]), dark = c.hill[2];
+  if (what === "road") {
+    const y = ground(vx) - 1, b = d.num(-14, 14);
+    add("path", { d: `M${n1(vx - 1)} ${n1(y)}C${n1(vx + b)} ${n1(y + 9)} ${n1(vx - b - 14)} ${n1(y + 14)} ${n1(vx - 25)} 104H${n1(vx + 21)}C${n1(vx - b + 9)} ${n1(y + 14)} ${n1(vx + b + 5)} ${n1(y + 9)} ${n1(vx + 1)} ${n1(y)}Z`, fill: c.pale });
+  } else if (what === "water") {
+    const y = n1(ground(vx) - 13);
+    let p = "";
+    for (let x = 0; x <= 100; x += 2) if (ground(x) > y) p += `${p ? "L" : `M${x} ${y}L`}${x} ${n1(ground(x))}`;
+    add("path", { d: p + `V${y}Z`, fill: c.sky[1] });
+    add("path", { d: `M${n1(vx - 7)} ${y + 3.5}h11M${n1(vx - 2)} ${n1(y + 7.5)}h7`, stroke: c.dot, "stroke-width": 2, "stroke-linecap": "round" });
+  } else if (what === "pines") {
+    let p = "";
+    for (const x of [14, 24, 33, 67, 77, 87]) { if (Math.abs(x - vx) < 11 || d.chance(.15)) continue; const y = ground(x) + 2, h = d.num(13, 21), w = h * .3; p += `M${n1(x - w)} ${n1(y)}L${x} ${n1(y - h)}L${n1(x + w)} ${n1(y)}Z`; }
+    add("path", { d: p, fill: dark });
+  } else if (what === "cactus") {
+    const x = n1(vx - side * d.num(20, 25)), y = n1(ground(vx - side * 22) + 4);
+    add("path", { d: `M${x} ${y}v-23M${x - 7.5} ${n1(y - 17)}v4q0 4 4 4h3.500M${x + 7.5} ${n1(y - 20)}v4q0 4 -4 4h-3.500`, stroke: dark, "stroke-width": 4.4, "stroke-linecap": "round" });
+  } else if (what === "houses") {
+    for (const x of [vx - 9, vx + 2]) { const h = d.num(7, 11), y = ground(vx) + 7; add("path", { d: `M${n1(x)} ${n1(y)}v${n1(-h)}l4.500 -5l4.500 5v${n1(h)}Z`, fill: c.pale }); add("rect", { x: n1(x + 3), y: n1(y - h + 1.5), width: 3, height: 3.6, fill: c.dot }); }
+  } else {
+    const y = n1(ground(vx) + 8);
+    add("path", { d: `M${n1(vx - 13)} ${y}L${n1(vx)} ${n1(y - 17)}L${n1(vx + 13)} ${y}Z`, fill: c.pale });
+    add("path", { d: `M${n1(vx - 4.5)} ${y}L${n1(vx)} ${n1(y - 11)}L${n1(vx + 4.5)} ${y}Z`, fill: c.dot });
+  }
+}
+
+function sticker(note, isNew) {
+  const s = svg("svg", { class: "sticker", viewBox: "0 0 100 100", "aria-hidden": "true" }), d = CUTS[note.cut];
+  const paper = { d, "stroke-width": 8, "stroke-linejoin": "round" };
+  s.append(svg("path", { ...paper, transform: "translate(0 2.200)", fill: "#0005", stroke: "#0005" }), svg("path", { ...paper, fill: ink(.98, .012), stroke: ink(.98, .012) }),
+    svg("g", { "clip-path": `url(#cut${note.cut})` }, ...view(note.id)));
+  if (isNew) {
+    const t = svg("text", { y: 4.1, "text-anchor": "middle", "font-size": 12, "font-weight": 800, fill: "oklch(.22 .05 80)" });
+    t.style.fontFamily = "var(--round)";
+    t.textContent = "New";
+    s.append(svg("g", { transform: "translate(85 14) rotate(10)" }, svg("path", { d: SEAL, fill: ink(.98, .012), stroke: ink(.98, .012), "stroke-width": 5, "stroke-linejoin": "round" }), svg("path", { d: SEAL, fill: "oklch(.87 .16 92)" }), t));
+  }
+  return s;
+}
+
+// ---------- the road and the bus ----------
+let road = null, trip = [];
+function bus(notes) {
+  const cream = "oklch(.96 .025 85)", dark = ink(.24, .04), tyre = ink(.4, .045), rack = ink(.6, .04), glass = ink(.42, .07), paint = ink(.64, .17), trim = ink(.86, .02);
+  const wheel = (x) => svg("g", { class: "wheel" }, svg("circle", { cx: x, cy: 145, r: 22, fill: tyre }), svg("circle", { cx: x, cy: 145, r: 13, fill: trim }), svg("path", { d: `M${x} 135v20M${x - 10} 145h20`, stroke: glass, "stroke-width": 2.5 }), svg("circle", { cx: x, cy: 145, r: 5.5, fill: paint }));
+  const box = (x, y, w, h, r, fill) => svg("rect", { x, y, width: w, height: h, rx: r, fill });
+  const shape = (d, fill) => svg("path", { d, fill });
+  const s = svg("svg", { viewBox: "0 0 300 168" },
+    // roof: a board, two bags and the rack
+    shape("M40 14Q38 6 52 5L176 3Q214 4 226 12Q204 18 176 18L52 18Q41 18 40 14Z", ink(.8, .15, 70)), shape("M44 10L222 10.500V12.500L44 12.500Z", cream),
+    svg("path", { d: "M34 30V23H232V30M84 23V30M134 23V30M184 23V30", stroke: rack, "stroke-width": 3 }),
+    // body
+    shape("M12 58Q12 30 42 29L232 29Q262 30 273 58L284 92Q291 102 291 114V134Q291 142 283 142H20Q12 142 12 134Z", cream),
+    shape("M12 89H236Q262 90 272 118Q277 134 291 136Q290 142 283 142H20Q12 142 12 134Z", paint),
+    svg("path", { d: "M12 89H236Q262 90 272 118Q277 134 291 136", stroke: dark, "stroke-width": 2.5, "stroke-opacity": .55 }),
+    box(26, 42, 44, 36, 9, glass), box(77, 42, 44, 36, 9, glass), box(128, 42, 44, 36, 9, glass),
+    shape("M188 42H224Q230 42 230 48V71Q230 78 223 78H188Q180 78 180 70V50Q180 42 188 42Z", glass), shape("M240 42H246Q255 43 259 54L266 78H247Q240 78 240 71Z", glass),
+    // curtains, and light on the glass
+    shape("M26 51Q26 42 35 42H42Q42 60 28 74Q26 72 26 69ZM70 51Q70 42 61 42H54Q54 60 68 74Q70 72 70 69Z", ink(.8, .15, 70)),
+    svg("path", { d: "M92 72L108 48M100 72L110 57M143 72L159 48M196 72L212 48M204 72L214 57", stroke: cream, "stroke-width": 3, "stroke-linecap": "round", "stroke-opacity": .4 }),
+    svg("path", { d: "M176 38V137M236 38V90", stroke: dark, "stroke-width": 1.6, "stroke-opacity": .4 }), box(182, 96, 12, 3.5, 1.7, trim),
+    // front
+    svg("circle", { cx: 281, cy: 110, r: 8, fill: trim }), svg("circle", { cx: 282, cy: 110, r: 5.5, fill: ink(.95, .1, 150) }), box(6, 134, 34, 7, 3.5, trim), box(262, 134, 35, 7, 3.5, trim),
+    shape("M38 143A29 29 0 0 1 96 143ZM205 143A29 29 0 0 1 263 143Z", dark), wheel(67), wheel(234));
+  notes.slice(0, 4).forEach((n, i) => {
+    const one = sticker(n);
+    for (const [k, v] of Object.entries({ x: 92 + i * 26, y: i % 2 ? 102 : 93, width: 37, height: 37, class: "stuck" })) one.setAttribute(k, v);
+    const g = svg("g", { class: "stuck" }, one);
+    one.removeAttribute("class");
+    s.append(g);
+  });
+  $("bus").replaceChildren(s);
+}
+
+// A line through the points with its corners rounded
+function bend(points, r) {
+  let d = `M${points[0]}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const [a, b, c] = [points[i - 1], points[i], points[i + 1]], to = (q) => { const l = Math.hypot(q[0] - b[0], q[1] - b[1]), t = Math.min(r, l / 2) / l; return [n1(b[0] + (q[0] - b[0]) * t), n1(b[1] + (q[1] - b[1]) * t)]; };
+    d += `L${to(a)}Q${b} ${to(c)}`;
+  }
+  return d + `L${points.at(-1)}`;
+}
+
+function pave() {
+  const stage = $("stage"), w = stage.clientWidth, wide = innerWidth >= 900;
+  if (!w || road?.w === w && road.wide === wide) return;
+  const room = document.querySelector("header .wrap"), pad = parseFloat(getComputedStyle(room).paddingLeft), left = room.offsetLeft + pad, right = room.offsetLeft + room.offsetWidth - pad;
+  const size = wide ? 300 : Math.min(230, w * .47), y = wide ? 190 : Math.round(size * .56 + 22), half = wide ? 98 : Math.min(76, w * .125), deep = wide ? 158 : Math.round(half * 1.55), t = wide ? 11 : 7;
+  const vx = wide ? Math.min(left + 578, right - size - half - 30) : Math.max(left + half + 8, Math.min(w * .3, right - size - half - 20));
+  const stripes = ["var(--fg)", ink(.68, .19, -40), ink(.72, .17), ink(.78, .14, 45)];
+  $("road").replaceChildren(...stripes.map((stroke, i) => svg("path", { d: bend([[-20, y], [vx - half, y], [vx, y + deep], [vx + half, y], [w + 20, y]].map(([px, py]) => [n1(px), py + i * t + t / 2]), wide ? 26 : 17), stroke, "stroke-width": t + .5 })).reverse(),
+    svg("circle", { cx: n1(vx + half + (wide ? 34 : 24)), cy: y + deep + t, r: wide ? 24 : 14, fill: ink(.76, .17, 70) }));
+  stage.style.height = wide ? "" : y + deep + 4 * t + 10 + "px";
+  const h = size * 168 / 300, rest = Math.max(vx + half + 12, right - size + size * .01);
+  road = { w, wide, size, y: y - h + .5, from: -size - 20, rest, lipL: vx - half, lipR: vx + half };
+  const b = $("bus");
+  b.style.width = size + "px";
+  b.style.height = h + "px";
+  halt();
+  b.style.transform = `translate(${rest}px, ${road.y}px)`;
+}
+function halt() { trip.forEach((a) => a.cancel()); trip = []; }
+
+// Once, when the page is looked at: the bus comes in, clears the V and parks. Then the newest stickers go on.
+function drive() {
+  halt();
+  if (still.matches || !road) return;
+  const { size, y, from, rest, lipL, lipR } = road, last = 60, ms = 2100, frames = [], b = $("bus");
+  const go = (p) => { const q = Math.min(1, p / .82); return 1 - (1 - q) ** 1.9; };
+  const off = lipL - size * .8, on = Math.min(lipR - size * .12, rest - 4), lift = size * .24;
+  let landed = 0;
+  for (let i = 0; i <= last; i++) {
+    const x = from + (rest - from) * go(i / last), a = (x - off) / (on - off);
+    let up = 0, tip = 0;
+    if (a > 0 && a < 1) { up = 4 * lift * a * (1 - a); tip = -11 * Math.cos(Math.PI * a) * Math.min(1, 5 * a, 5 * (1 - a)); }
+    else if (a >= 1) { landed ||= i; const s = i - landed; up = size * .035 * Math.abs(Math.sin(s * .42)) * Math.exp(-s / 6); tip = 2.2 * Math.sin(s * .5) * Math.exp(-s / 7); }
+    frames.push({ transform: `translate(${n1(x)}px, ${n1(y - up)}px) rotate(${n1(tip)}deg)`, offset: i / last });
+  }
+  b.style.transformOrigin = "50% 90%";
+  trip.push(b.animate(frames, { duration: ms }));
+  for (const wheel of b.querySelectorAll(".wheel")) {
+    wheel.style.transformBox = "fill-box"; wheel.style.transformOrigin = "center";
+    const turns = (rest - from) / (size * 22 / 300) * 180 / Math.PI;
+    trip.push(wheel.animate(Array.from({ length: 21 }, (_, i) => ({ transform: `rotate(${n1(-turns * (1 - go(i / 20)))}deg)` })), { duration: ms }));
+  }
+  b.querySelectorAll(".stuck").forEach((s, i) => {
+    s.style.transformBox = "fill-box"; s.style.transformOrigin = "center";
+    trip.push(s.animate([{ opacity: 0, transform: "scale(2.2) rotate(-24deg)" }, { opacity: 1, offset: .4 }, { opacity: 1, transform: "none" }], { duration: 260, delay: ms * .86 + i * 130, easing: "cubic-bezier(.3, .9, .4, 1)", fill: "backwards" }));
+  });
+}
+
+// ---------- the notes ----------
+function dayName(date) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(date);
+  if (!m) return String(date);
+  const lang = /^en\b/.test(navigator.language) ? navigator.language : "en", year = +m[1] === new Date().getFullYear() ? undefined : "numeric";
+  return new Intl.DateTimeFormat(lang, { weekday: "long", month: "long", day: "numeric", year }).format(new Date(+m[1], m[2] - 1, +m[3]));
+}
+
+function noteRow(n) {
+  const a = el("article", "note"), words = el("div"), h = el("h3"), art = sticker(n, n.isNew);
+  if (n.isNew) h.append(el("span", "sr", "New: "));
+  h.append(n.title);
+  words.append(h, el("p", "", n.text));
+  art.style.setProperty("--tilt", n.tilt + "deg");
+  a.append(art, words);
+  return a;
+}
+
+function render(data) {
+  // From the oldest up, so that a sticker keeps its shape when newer notes come
+  let before = -1;
+  for (const n of [...data.notes].reverse()) {
+    const d = dice(n.id + "/cut");
+    n.cut = Math.floor(d.num(0, CUTS.length));
+    if (n.cut === before) n.cut = (n.cut + 1) % CUTS.length;
+    before = n.cut;
+    n.tilt = n1(d.num(3, 9) * d.one([-1, 1]));
+  }
+  $("which").textContent = "Valerie on this " + data.device;
+  $("version").textContent = data.version;
+  const fresh = data.notes.filter((n) => n.isNew).length;
+  $("lead").textContent = fresh ? (fresh === 1 ? "One thing is new" : fresh + " things are new") + " since you last looked." : "What each update brought, newest first.";
+  $("about").hidden = false;
+  $("ask").hidden = !data.ask;
+  const days = [];
+  for (const n of data.notes) {
+    if (days.at(-1)?.date !== n.date) days.push({ date: n.date, runs: [] });
+    const { runs } = days.at(-1);
+    if (runs.at(-1)?.isNew !== !!n.isNew) runs.push({ isNew: !!n.isNew, notes: [] });
+    runs.at(-1).notes.push(n);
+  }
+  $("days").replaceChildren(...days.map((day, i) => {
+    const s = el("section", "day"), h = el("h2", "", dayName(day.date));
+    h.id = "day" + i;
+    s.setAttribute("aria-labelledby", h.id);
+    s.append(h, ...day.runs.map((r) => {
+      const list = el("div", "notes " + (r.isNew ? "new" : "old") + (r.isNew && r.notes.length % 2 ? " odd" : ""));
+      list.append(...r.notes.map(noteRow));
+      return list;
+    }));
+    return s;
+  }));
+  bus(data.notes);
+  road = null;
+  pave();
+}
+
+function trouble() {
+  const s = el("section", "trouble"), again = el("button", "", "Try again");
+  s.setAttribute("role", "alert");
+  s.append(el("h2", "", "The list of changes didn’t load"), el("p", "", "Valerie didn’t answer this page. Your tabs and settings are fine."), again);
+  again.addEventListener("click", () => { again.disabled = true; load(); });
+  $("days").replaceChildren(s);
+}
+
+// ---------- the usage card ----------
+async function answer(button) {
+  const card = $("ask"), all = card.querySelectorAll("button");
+  all.forEach((b) => { b.disabled = true; });
+  $("oops").textContent = "";
+  try {
+    await valerie.call("whats_new_usage", { answer: button.dataset.answer });
+  } catch {
+    $("oops").textContent = "That didn’t reach Valerie, so nothing has changed. Please try again.";
+    all.forEach((b) => { b.disabled = false; });
+    return button.focus();
+  }
+  const days = $("days"), from = days.getBoundingClientRect().top;
+  if (!still.matches) await card.animate([{ opacity: 1 }, { opacity: 0, transform: "scale(.98)" }], { duration: 160, easing: "ease-out", fill: "forwards" }).finished.catch(() => {});
+  card.remove();
+  const next = days.querySelector("h2");
+  if (next) { next.tabIndex = -1; next.focus({ preventScroll: true }); }
+  const by = from - days.getBoundingClientRect().top;
+  if (!still.matches) days.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], { duration: 380, easing: "cubic-bezier(.2, .8, .2, 1)" });
+}
+$("ask").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) answer(b); });
+
+// ---------- start ----------
+let loaded = false, seen = false, drove = false;
+function looked() {
+  if (document.visibilityState !== "visible") return;
+  mix();
+  pave();
+  if (!loaded) return;
+  if (!drove) { drove = true; drive(); }
+  if (!seen) { seen = true; Promise.resolve().then(() => valerie.call("whats_new_seen")).catch(() => { seen = false; }); }
+}
+async function load() {
+  try {
+    const data = await valerie.call("whats_new");
+    render(data);
+    loaded = true;
+  } catch {
+    return trouble();
+  }
+  looked();
+}
+mix();
+bus([]);
+pave();
+addEventListener("resize", pave);
+document.addEventListener("visibilitychange", looked);
+load();
+</script>
+</body>
+</html>
