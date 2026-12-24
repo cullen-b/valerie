@@ -68,3 +68,19 @@ test("answers", async () => {
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Monthly users/);
 });
+
+test("five wrong logins in 24 hours lock the page", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1e12 });
+  crypto.subtle.timingSafeEqual ??= (a, b) => Buffer.from(a).equals(Buffer.from(b));
+  const env = { DB: database(), PAGE_LOGIN: "me:pw" };
+  const get = async (login) => (await worker.fetch(new Request("https://x/", { headers: login ? { authorization: "Basic " + btoa(login) } : {} }), env)).status;
+  for (let i = 0; i < 9; i++) assert.deepEqual([await get("me:pw"), await get()], [200, 401]);
+  assert.deepEqual(await Promise.all([1, 2, 3, 4].map((n) => get("me:" + n))), [401, 401, 401, 401]);
+  assert.equal(await get("me:pw"), 200);
+  t.mock.timers.tick(3600000);
+  assert.deepEqual([await get("me:5"), await get("me:6"), await get("me:pw")], [401, 429, 429]);
+  t.mock.timers.tick(23 * 3600000 - 1);
+  assert.equal(await get("me:pw"), 429);
+  t.mock.timers.tick(1);
+  assert.equal(await get("me:pw"), 200);
+});

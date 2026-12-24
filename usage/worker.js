@@ -11,6 +11,8 @@
 import { page } from "./page.js";
 
 const MOST = 30;
+// Wrong logins on the owner's page in 24 hours, whoever types them, before it stays shut.
+const TRIES = 5, DAY = 86400000;
 const ID = /^[0-9a-f]{32}$/;
 export const today = (ms = Date.now()) => Math.floor(ms / 86400000);
 
@@ -59,13 +61,27 @@ async function same(a, b) {
   return crypto.subtle.timingSafeEqual(x, y);
 }
 
+/**
+ * "ok", "wrong" or "locked". A try is written down before it's checked, so many at once can't slip past the limit, and a right
+ * one is taken out again.
+ */
+async function signIn(login, env, now) {
+  const id = await env.DB.prepare("INSERT INTO tries (at) SELECT ? WHERE (SELECT COUNT(*) FROM tries WHERE at > ?) < ? RETURNING id").bind(now, now - DAY, TRIES).first("id");
+  if (id === null) return "locked";
+  if (!env.PAGE_LOGIN || !(await same(login, env.PAGE_LOGIN))) return "wrong";
+  await env.DB.prepare("DELETE FROM tries WHERE id = ?").bind(id).run();
+  return "ok";
+}
+
 /** The owner's page with the totals. */
 async function show(request, env) {
   const [kind, given] = (request.headers.get("authorization") || "").split(" ");
   let login = "";
   try { login = kind === "Basic" ? atob(given || "") : ""; } catch { /* not base64 */ }
   // PAGE_LOGIN is a secret: "name:password".
-  if (!env.PAGE_LOGIN || !(await same(login, env.PAGE_LOGIN))) {
+  const answer = login ? await signIn(login, env, Date.now()) : "wrong";
+  if (answer === "locked") return new Response("Too many wrong logins. Try again within 24 hours.\n", { status: 429, headers: { "cache-control": "no-store" } });
+  if (answer !== "ok") {
     return new Response("This is where Valerie counts its usage numbers: https://github.com/cullen-b/valerie/tree/main/usage\n", {
       status: 401, headers: { "www-authenticate": 'Basic realm="Valerie usage numbers"', "cache-control": "no-store" },
     });
@@ -115,6 +131,7 @@ export default {
   async scheduled(event, env) {
     const day = today(event.scheduledTime);
     await env.DB.prepare("DELETE FROM ids WHERE day < ?").bind(day - 31).run();
+    await env.DB.prepare("DELETE FROM tries WHERE at <= ?").bind(event.scheduledTime - DAY).run();
     await downloads(env, day);
   },
 };

@@ -7,5 +7,8 @@ CREATE TABLE IF NOT EXISTS counts (day INTEGER, who TEXT, gap INTEGER, n INTEGER
 -- Only for those who opted in to an ID: the ID and the last day it was used. Forgotten after 31 days without use.
 CREATE TABLE IF NOT EXISTS ids (id TEXT PRIMARY KEY, day INTEGER) WITHOUT ROWID;
 
+-- When somebody typed a wrong login on the owner's page, for a day, so that five wrong ones lock it. Not who or from where.
+CREATE TABLE IF NOT EXISTS tries (id INTEGER PRIMARY KEY, at INTEGER);
+
 -- What GitHub says about downloads so far, once a day. Nothing here comes from people's devices.
 CREATE TABLE IF NOT EXISTS downloads (day INTEGER, file TEXT, n INTEGER, PRIMARY KEY (day, file)) WITHOUT ROWID;
