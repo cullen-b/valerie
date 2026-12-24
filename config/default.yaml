@@ -913,6 +913,8 @@ projects:
                            # 3012, where you started, unless that page uses the program on 3000 itself. true | false
   open: [localhost, github, t3]  # tabs it opens. any of: localhost (its local servers that are running) | github (its
                            # branch's pull request, else its repository) | t3 (its newest T3 Code thread)
+  pull_requests: [to_review, mine]   # what "Pull Requests" in the command bar lists, in this order. any of: to_review
+                           # (the ones that wait for your review) | mine (your open ones). It asks GitHub's gh command
 
 # Signed in to several accounts on one site at once? Each site below opens on the account you last used there, e.g.
 # YouTube on one Google account and Gmail on another. Most sites remember your account by themselves and need no entry;

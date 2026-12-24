@@ -210,6 +210,8 @@ pub enum Command {
     SnoozedTabs,
     /// Everything that runs on this computer and answers with a page.
     LocalSites,
+    /// Your open pull requests on GitHub and the ones that wait for your review, with their checks.
+    PullRequests,
     /// From a localhost page to its branch's pull request, and from a pull request to the site that runs its branch here.
     SwitchSiteAndPullRequest,
     WakeTab {
@@ -1121,6 +1123,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("new_space", "New Space"),
     ("open_project", "Open Project in a Space…"),
     ("local_sites", "Local Sites… (what runs on this computer, by project and branch)"),
+    ("pull_requests", "Pull Requests… (yours and the ones waiting for your review, with their checks)"),
     ("switch_site_and_pull_request", "Switch Between Local Site and Pull Request"),
     ("delete_space", "Remove Space (archives its tabs)"),
     ("split_view", "Split View"),

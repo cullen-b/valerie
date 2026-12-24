@@ -1553,6 +1553,7 @@ fn dark() -> String {
 pub struct ProjectsConfig {
     pub own_localhost: bool,
     pub sign_ins_come_back: bool,
+    pub pull_requests: Vec<String>,
     pub open: Vec<String>,
 }
 

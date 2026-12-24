@@ -183,6 +183,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["both", "title", "domain"].contains(&c.sidebar.medium_tab_text.as_str()) {
                 problems.push(format!("sidebar: medium_tab_text is {:?}; use both, title or domain", c.sidebar.medium_tab_text));
             }
+            for w in c.projects.pull_requests.iter().filter(|w| !["to_review", "mine"].contains(&w.as_str())) {
+                problems.push(format!("projects: pull_requests has {w:?}; use to_review and mine"));
+            }
             if !["branch", "folder", "none"].contains(&c.sidebar.local_site_label.as_str()) {
                 problems.push(format!("sidebar: local_site_label is {:?}; use branch, folder or none", c.sidebar.local_site_label));
             }

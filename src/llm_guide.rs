@@ -285,7 +285,8 @@ If a wish needs something no setting covers, a boost (CSS for one site) or a plu
   second worktree runs on 3012) returns to the port it started on (`projects.sign_ins_come_back`).
   A localhost tab says which branch or project it runs from (`sidebar.local_site_label: branch | folder | none`), and
   `list_tabs` gives agents its `project` folder and `branch`. The `local_sites` command lists all that runs on this
-  computer. `switch_site_and_pull_request`
+  computer. `pull_requests` lists your open pull requests and the ones waiting for your review, with their checks and reviews
+  (`projects.pull_requests` picks which; it asks the `gh` command). `switch_site_and_pull_request`
   (`CmdOrCtrl+Alt+G`) goes from a localhost page to its branch's pull request, and from a pull request to the localhost page
   that runs its branch (it asks the `gh` command). A localhost page whose server is down opens by itself when it starts (`pages.wait_for_local_server`).
 - **Send a site to a space**: an entry in `routes` (this list replaces the default list, so copy the existing routes).

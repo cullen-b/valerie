@@ -191,6 +191,8 @@ pub enum UserEvent {
     /// Who answers on the ports of the localhost tabs (local_sites.rs).
     LocalSites { sites: std::collections::BTreeMap<u16, local_sites::Site>, asked: Vec<u16> },
     LocalSiteList(Vec<local_sites::Site>),
+    /// GitHub's answer to the command pull_requests, if it gave one.
+    PullRequests(Option<Vec<pull_requests::PullRequest>>),
     /// A localhost page went to a sign-in that comes back to another port (local_sign_in.rs), and one that came back.
     LeftLocalSite { target: Target, home: u16, other: u16, ports: std::sync::Arc<std::sync::Mutex<local_sign_in::Ports>> },
     BackFromSignIn { target: Target, url: String },
@@ -954,6 +956,8 @@ mod agents_ui;
 mod local_sites;
 #[path = "local_sign_in.rs"]
 mod local_sign_in;
+#[path = "pull_requests.rs"]
+pub(crate) mod pull_requests;
 #[path = "space_colors.rs"]
 mod space_colors;
 #[path = "logins_ui.rs"]
@@ -10127,6 +10131,10 @@ impl App {
                 self.close_bar();
                 self.list_local_sites();
             }
+            Command::PullRequests => {
+                self.close_bar();
+                self.list_pull_requests();
+            }
             Command::SwitchSiteAndPullRequest => {
                 self.close_bar();
                 self.look_for_other_side();
@@ -13402,6 +13410,7 @@ impl App {
             UserEvent::ProjectFound { space, found, show } => self.project_found(&space, found, show),
             UserEvent::LocalSites { sites, asked } => self.local_sites_found(sites, &asked),
             UserEvent::LocalSiteList(sites) => self.show_local_sites(sites),
+            UserEvent::PullRequests(found) => self.show_pull_requests(found),
             UserEvent::LeftLocalSite { target, home, other, ports } => self.left_local_site(target, home, other, ports),
             UserEvent::BackFromSignIn { target, url } => self.back_from_sign_in(target, &url),
             UserEvent::OtherSide(found) => self.go_to_other_side(found, elwt),
@@ -14740,7 +14749,7 @@ const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("History", &["back", "forward", "reopen_closed_tab", "history", "clear_site_data", "clear_cache", "clear_cache_and_cookies", "clear_everything"]),
     ("Bookmarks", &["toggle_favorite", "review_saved_tabs"]),
     ("Tabs", &["duplicate_tab", "send_tab", "snooze_tab", "snoozed_tabs", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
-    ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "local_sites", "switch_site_and_pull_request", "delete_space", "rename_space", "space_colors"]),
+    ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "local_sites", "pull_requests", "switch_site_and_pull_request", "delete_space", "rename_space", "space_colors"]),
     ("Window", &["downloads", "show_downloads", "extensions", "task_manager", "show_agents"]),
     ("Help", &["welcome", "make_icon", "usage_numbers", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
 ];

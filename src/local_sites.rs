@@ -147,7 +147,7 @@ fn site_of(repository: &str, pull: Option<&str>, open: &[u16]) -> Result<String,
 
 /// The tab address `open` is on the page `wanted`: the same local server, or any part of the same pull request. A
 /// repository's page is only itself: its pull requests are other pages.
-fn same_side(open: &str, wanted: &str) -> bool {
+pub(super) fn same_side(open: &str, wanted: &str) -> bool {
     match port_of(wanted) {
         Some(p) => port_of(open) == Some(p),
         None => open.strip_prefix(wanted).is_some_and(|rest| matches!(rest, "" | "/") || rest.starts_with(['?', '#']) || rest.starts_with('/') && wanted.contains("/pull/")),
