@@ -809,7 +809,7 @@ browser tools work in both. Say this before you switch someone, because it can't
   `engine: chromium` of its own. Other video and sound plays, H.264, HEVC and AAC included.
 - **Logins** are kept apart from WebKit's. The command copies the site's cookies over (`pages.bring_logins_to_chromium`); most sites
   stay signed in, and some ask again. With `pages.engine: chromium` nothing is copied, and the user signs in again.
-- **Extensions** and passkeys don't work there.
+- **Extensions** don't work there. Passkeys come from your phone, as in WebKit (`passwords.phone_passkeys`).
 - Valerie's own pages always use WebKit. Little windows, private windows and Peek follow the same settings as tabs, and share their
   profile's logins; a private window keeps its own and forgets them. A tab that goes from Chromium to WebKit loses its Back
   history, and a form that a tab was sending when it changed engine arrives as a plain visit.

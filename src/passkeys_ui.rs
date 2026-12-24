@@ -37,7 +37,7 @@ impl App {
         cfg!(target_os = "macos") && self.config.passwords.phone_passkeys && self.config.passwords.offer_passkeys != "off" && !self.offer_passkeys()
     }
 
-    /// A page wants a passkey, or no longer does. `from`: the address of the frame that asked, from WebKit.
+    /// A page wants a passkey, or no longer does. `from`: the address of the frame that asked, from WebKit or Chromium.
     pub(super) fn passkey_asked(&mut self, target: Target, from: &str, m: &Value) {
         let Some(id) = m["id"].as_str().filter(|i| !i.is_empty() && i.len() < 64) else { return };
         if m["kind"] == "stop" {
@@ -47,7 +47,9 @@ impl App {
             return;
         }
         // The page shown has to be the one that asked, not a frame of another site in it.
-        let Some(at) = origin(from).filter(|o| self.origin_of_target(target).and_then(|u| origin(&u)).as_ref() == Some(o)) else { return };
+        let Some(at) = origin(from).filter(|o| self.origin_of_target(target).and_then(|u| origin(&u)).as_ref() == Some(o)) else {
+            return crate::log::line("passkeys", format!("asked by {}, which isn't the page shown: nothing was done", origin(from).map_or("a page without an address".into(), |o| o.origin().ascii_serialization())));
+        };
         let (at_text, host) = (at.origin().ascii_serialization(), at.host_str().unwrap_or_default().to_string());
         let refuse = |app: &App, why: &str, name: &str, words: &str| {
             crate::log::line("passkeys", format!("{host} asked for a passkey: {why}"));
@@ -99,7 +101,14 @@ impl App {
         let p = self.proxy.clone();
         let done = move |button| send(&p, UserEvent::PasskeyClosed(number, button));
         match target {
-            Target::Popup(w) => platform::popup(w).and_then(platform::PopupPage::web).map(|v| platform::passkey_panel(&v, title, body, buttons, done)),
+            Target::Popup(w) => match platform::popup(w)? {
+                #[cfg(target_os = "macos")]
+                platform::PopupPage::Chromium(id) => match crate::chromium_view::popup_view(id) {
+                    Some(v) => Some(platform::passkey_panel(&v, title, body, buttons, done)),
+                    None => self.view_for(self.opener(target)).map(|v| platform::passkey_panel(v, title, body, buttons, done)),
+                },
+                page => page.web().map(|v| platform::passkey_panel(&v, title, body, buttons, done)),
+            },
             _ => self.view_for(target).map(|v| platform::passkey_panel(v, title, body, buttons, done)),
         }
     }

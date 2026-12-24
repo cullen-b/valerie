@@ -5,7 +5,8 @@
 #[path = "chromium_gestures.rs"]
 pub mod gestures;
 
-use crate::app::{Source, Target, UserEvent};
+use crate::app::chromium_ui::from_page;
+use crate::app::{Target, UserEvent};
 use block2::{Block, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
@@ -329,6 +330,48 @@ pub fn popup_raise(id: u64) {
     ask_popup(id, "Page.bringToFront", json!({}), |_| {});
 }
 
+/// A pop-up's own view, to put a sheet on its window. Chromium makes those windows itself and doesn't say which is whose,
+/// so with several open it's the one in front.
+pub struct PopupView(Retained<AnyObject>);
+
+impl crate::platform::PageView for PopupView {
+    fn raw(&self) -> *mut AnyObject {
+        Retained::as_ptr(&self.0) as *mut AnyObject
+    }
+}
+
+pub fn popup_view(id: u64) -> Option<PopupView> {
+    let title = popup_page(id)?.1;
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let all: *mut AnyObject = msg_send![app, orderedWindows]; // front to back
+        let n: usize = msg_send![all, count];
+        let mut found: Option<(bool, *mut AnyObject)> = None;
+        for i in 0..n {
+            let window: *mut AnyObject = msg_send![all, objectAtIndex: i];
+            let view: *mut AnyObject = msg_send![window, contentView];
+            if view.is_null() || PAGES.with_borrow(|p| p.values().any(|p| window == msg_send![p.view, window])) || !shows_chromium(view) {
+                continue;
+            }
+            let same = text(msg_send![window, title]) == title;
+            if found.is_none_or(|(s, _)| same && !s) {
+                found = Some((same, view));
+            }
+        }
+        found.and_then(|(_, v)| Retained::retain(v)).map(PopupView)
+    }
+}
+
+/// Whether one of Chromium's pages is somewhere in this view.
+unsafe fn shows_chromium(view: *mut AnyObject) -> bool {
+    if (*view).class().name().to_bytes().starts_with(b"RenderWidgetHostView") {
+        return true;
+    }
+    let inside: *mut AnyObject = msg_send![view, subviews];
+    let n: usize = msg_send![inside, count];
+    (0..n).any(|i| shows_chromium(msg_send![inside, objectAtIndex: i]))
+}
+
 pub fn popup_close(id: u64) {
     ask_popup(id, "Page.close", json!({}), |_| {});
 }
@@ -351,8 +394,8 @@ extern "C" fn event(id: u64, text: *const c_char) {
         match what.as_str() {
             // It runs the same page script as its opener.
             "ipc" => {
-                if let Some(p) = page(opener) {
-                    (p.on.send)(UserEvent::Ipc { from: Source::Page(Target::Popup(named)), msg: at("msg") });
+                if let Some((p, ev)) = page(opener).zip(from_page(Target::Popup(named), yes("main"), at("url"), at("msg"))) {
+                    (p.on.send)(ev);
                 }
             }
             "closed" => {
@@ -418,7 +461,11 @@ extern "C" fn event(id: u64, text: *const c_char) {
         say(&p, "Page.resetNavigationHistory", json!({}));
     }
     match what.as_str() {
-        "ipc" => (p.on.send)(UserEvent::Ipc { from: Source::Page(p.on.target), msg: at("msg") }),
+        "ipc" => {
+            if let Some(ev) = from_page(p.on.target, yes("main"), at("url"), at("msg")) {
+                (p.on.send)(ev);
+            }
+        }
         "state" => {
             p.loading.set(yes("loading"));
             p.back.set(yes("back"));
@@ -1333,6 +1380,10 @@ fn wait_in_popup(source: String, main_only: bool) -> (String, bool) {
 /// The same script for the document that comes next, or for the one that's there when a fast site was quicker. That page may
 /// already run, so it finds `window.ipc` locked.
 fn late(source: &str, main_only: bool) -> Option<String> {
+    // The empty page has no passkeys to replace yet (ui/hide-passkeys.js, ui/phone-passkeys.js).
+    if source.starts_with("// Runs in") && source.contains("CredentialsContainer") {
+        return Some(format!("if (window === top && location.href !== 'about:blank' && !window.__valeriePasskey) {{\n{source}\n}}"));
+    }
     page_script(source, main_only).then(|| format!("if (window === top && window.{WAITS} && location.href !== 'about:blank') {{ delete window.{WAITS};\n{source}\n}}"))
 }
 
@@ -1855,6 +1906,9 @@ mod tests {
         // Scripts for frames, and plugins' own, run as they are.
         assert_eq!(super::wait_in_popup(own.clone(), false), (own.clone(), false));
         assert!(super::late("plugin()", true).is_none());
+        for passkeys in [include_str!("../ui/hide-passkeys.js"), include_str!("../ui/phone-passkeys.js")] {
+            assert!(super::late(passkeys, false).is_some());
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 // passwords or "try another way" instead.
 (() => {
   // Frames have no window.ipc, so this goes straight to WebKit's handler (kept now, before the page can replace it).
-  const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ipc;
+  const handler = (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ipc) || window.ipc; // Chromium has only the last
   const send = handler && handler.postMessage.bind(handler);
   const wanted = () => {
     const clicked = !!(navigator.userActivation && navigator.userActivation.isActive);

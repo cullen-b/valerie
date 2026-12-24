@@ -1,7 +1,7 @@
 // Runs in a page before its own scripts, after hide-passkeys.js: the page's passkey calls go to Valerie, which asks your
 // phone (passwords.phone_passkeys, src/passkeys_ui.rs). Frames keep what hide-passkeys.js gave them.
 (() => {
-  const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ipc;
+  const handler = (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ipc) || window.ipc; // Chromium has only the last
   const proto = window.CredentialsContainer && CredentialsContainer.prototype;
   if (window.top !== window || !window.isSecureContext || !handler || !proto) return;
   const send = handler.postMessage.bind(handler), stringify = JSON.stringify, isArray = Array.isArray, keysOf = Object.keys;

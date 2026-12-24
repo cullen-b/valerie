@@ -1,7 +1,7 @@
 //! The app's side of Chromium for chosen sites: which engine a tab gets, the commands that switch it, and the download.
 //! A child of app.rs (declared there) so it can use the App. chromium.rs installs it; chromium_view.rs shows its pages.
 
-use super::{platform, routing, send, site_of, App, Target, UserEvent};
+use super::{logins_ui, passkeys_ui, platform, routing, send, site_of, App, Source, Target, UserEvent};
 use crate::chromium;
 use crate::command::{Command, TabId};
 use crate::config;
@@ -34,6 +34,14 @@ pub enum Event {
     /// `asked`: somebody is waiting for it (a newer version comes by itself).
     Downloaded { result: Result<String, String>, asked: bool },
     Remove,
+}
+
+/// What a page in Chromium says to Valerie. `url`: the address of the frame that says it, from Chromium itself.
+pub fn from_page(target: Target, main: bool, url: String, msg: String) -> Option<UserEvent> {
+    if msg.starts_with(passkeys_ui::MESSAGE) {
+        return main.then_some(UserEvent::PasskeyAsked { target, from: url, msg });
+    }
+    (main || !logins_ui::only_for_the_page(&msg)).then_some(UserEvent::Ipc { from: Source::Page(target), msg })
 }
 
 impl App {
