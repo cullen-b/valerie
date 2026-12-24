@@ -677,7 +677,7 @@ pub enum Command {
     CheckForUpdates,
     /// The welcome guide: AI, sync, describing your browser in your own words, and a tour of what Valerie does.
     Welcome,
-    /// The welcome guide's icon step on its own: your AI draws your own app icon, or go back to Valerie's.
+    /// The welcome guide's icon step on its own: pick one of Valerie's icons, use a picture of your own, or have your AI draw one.
     MakeIcon,
     /// The plugin marketplace: browse, install and remove plugins and extensions people shared, and share yours.
     PluginMarketplace,
@@ -1132,7 +1132,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("check_for_updates", "Check for Updates"),
     ("welcome", "Welcome Tour (set up AI and sync, make Valerie yours, see what it does)"),
     ("space_colors", "Space Colors… (pick a color for each space)"),
-    ("make_icon", "Make My Own App Icon (your AI draws it, or go back to Valerie's)"),
+    ("make_icon", "Change App Icon… (pick one, use your own picture, or have your AI draw it)"),
     ("plugin_marketplace", "Plugins (marketplace: browse, install and share plugins and extensions)"),
     ("share_plugin", "Share Plugin (put one of your plugins or extensions in the marketplace)"),
     ("toggle_site_notifications", "Notifications from This Site: Allow / Block"),

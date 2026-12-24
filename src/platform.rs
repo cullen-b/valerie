@@ -3444,19 +3444,49 @@ mod mac {
         }
     }
 
-    pub fn set_app_icon(path: Option<&std::path::Path>) {
+    pub fn icon_style() -> crate::app_icons::Style {
+        let defaults = objc2_foundation::NSUserDefaults::standardUserDefaults();
+        crate::app_icons::Style::read(|key| defaults.stringForKey(&objc2_foundation::NSString::from_str(key)).map(|s| s.to_string()))
+    }
+
+    /// A copy of an image, 512 pixels wide, with its grays colored. None if there's no memory for it.
+    unsafe fn recolored(img: &AnyObject, recolor: &crate::app_icons::Recolor) -> Option<objc2::rc::Retained<AnyObject>> {
+        use objc2::{class, rc::Retained};
+        use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+        const SIDE: isize = 512;
+        let planes: *mut *mut u8 = std::ptr::null_mut();
+        let rep: Option<Retained<AnyObject>> = msg_send![msg_send![class!(NSBitmapImageRep), alloc], initWithBitmapDataPlanes: planes,
+            pixelsWide: SIDE, pixelsHigh: SIDE, bitsPerSample: 8isize, samplesPerPixel: 4isize, hasAlpha: true, isPlanar: false,
+            colorSpaceName: &*NSString::from_str("NSDeviceRGBColorSpace"), bytesPerRow: SIDE * 4, bitsPerPixel: 32isize];
+        let rep = rep?;
+        let context: Option<Retained<AnyObject>> = msg_send![class!(NSGraphicsContext), graphicsContextWithBitmapImageRep: &*rep];
+        let context = context?;
+        let size = NSSize::new(SIDE as f64, SIDE as f64);
+        let _: () = msg_send![class!(NSGraphicsContext), saveGraphicsState];
+        let _: () = msg_send![class!(NSGraphicsContext), setCurrentContext: &*context];
+        let _: () = msg_send![img, drawInRect: NSRect::new(NSPoint::new(0.0, 0.0), size)];
+        let _: () = msg_send![&*context, flushGraphics];
+        let _: () = msg_send![class!(NSGraphicsContext), restoreGraphicsState];
+        let pixels: *mut u8 = msg_send![&*rep, bitmapData];
+        if pixels.is_null() {
+            return None;
+        }
+        recolor.apply(std::slice::from_raw_parts_mut(pixels, (SIDE * SIDE * 4) as usize));
+        let out: Retained<AnyObject> = msg_send![msg_send![class!(NSImage), alloc], initWithSize: size];
+        let _: () = msg_send![&*out, addRepresentation: &*rep];
+        Some(out)
+    }
+
+    pub fn set_app_icon(picture: Option<&[u8]>, recolor: Option<&crate::app_icons::Recolor>) {
         use objc2::class;
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let img: *mut AnyObject = match path {
-                Some(p) => {
-                    let a: *mut AnyObject = msg_send![class!(NSImage), alloc];
-                    let s = objc2_foundation::NSString::from_str(&p.to_string_lossy());
-                    msg_send![a, initWithContentsOfFile: &*s]
-                }
-                None => std::ptr::null_mut(),
-            };
-            let _: () = msg_send![app, setApplicationIconImage: img];
+            let img: Option<objc2::rc::Retained<AnyObject>> = picture.and_then(|b| {
+                let data = objc2_foundation::NSData::with_bytes(b);
+                msg_send![msg_send![class!(NSImage), alloc], initWithData: &*data]
+            });
+            let img = img.map(|i| recolor.and_then(|r| recolored(&i, r)).unwrap_or(i));
+            let _: () = msg_send![app, setApplicationIconImage: img.as_deref()];
         }
     }
 
@@ -3886,12 +3916,20 @@ pub fn set_backing_light(light: bool) {
     let _ = light;
 }
 
-/// Valerie's Dock icon from a picture file (None = the usual icon).
-pub fn set_app_icon(path: Option<&std::path::Path>) {
+/// How this computer shows app icons: as they are, dark, clear or tinted.
+pub fn icon_style() -> crate::app_icons::Style {
     #[cfg(target_os = "macos")]
-    mac::set_app_icon(path);
+    return mac::icon_style();
     #[cfg(not(target_os = "macos"))]
-    let _ = path;
+    crate::app_icons::Style::Usual
+}
+
+/// Valerie's Dock icon from a picture's bytes (None = the usual icon), with its grays colored if asked.
+pub fn set_app_icon(picture: Option<&[u8]>, recolor: Option<&crate::app_icons::Recolor>) {
+    #[cfg(target_os = "macos")]
+    mac::set_app_icon(picture, recolor);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (picture, recolor);
 }
 
 /// The Dock icon's right-click menu.

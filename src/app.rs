@@ -637,8 +637,10 @@ pub struct App {
     welcome_only: Option<String>,
     /// The icon the user's AI is drawing for the welcome guide's icon step: its SVG and PNG.
     icon_try: Option<(PathBuf, PathBuf)>,
-    /// `app.icon` before the icon step first changed it, for "Your icon" to put back.
+    /// The user's own picture in `app.icon`, as it was before the icon step changed it, for "Your icon" to put back.
     icon_before: Option<String>,
+    /// The Mac's icon style that the Dock icon was made for.
+    icon_style: crate::app_icons::Style,
     /// Start the sync repo's history over on the next sync (just after the passphrase was set, so nothing readable stays).
     fresh_history: bool,
     /// The running sync carries `fresh_history`; and whether to sync again when it's done (something changed mid-way).
@@ -2110,6 +2112,7 @@ impl App {
             welcome_only: None,
             icon_try: None,
             icon_before: None,
+            icon_style: Default::default(),
             fresh_history: false,
             fresh_in_flight: false,
             resync: false,
@@ -7767,10 +7770,7 @@ impl App {
         platform::set_window_opacity(&self.window, if w.opacity <= 0.0 { 1.0 } else { w.opacity });
         platform::set_vibrancy(&self.window, &self.chrome, self.backing());
         platform::set_backing_light(self.theme_for(self.state.active_space).mode == "light");
-        let icon = self.app_icon_file();
-        platform::set_app_icon(icon.as_deref());
-        #[cfg(not(target_os = "macos"))]
-        self.window.set_window_icon(icon.as_deref().and_then(window_icon));
+        self.show_app_icon();
         let mut keys = Vec::new();
         self.global_keys.clear();
         for (accel, b) in self.config.global_keybindings.iter().filter_map(|(k, b)| b.as_ref().map(|b| (k, b))) {
@@ -9124,6 +9124,9 @@ impl App {
             self.replacement_failed(&page, "it never said it was ready");
         }
         self.close_idle_agent_tabs();
+        if self.icon_style != platform::icon_style() {
+            self.show_app_icon();
+        }
         self.update_chromium();
         self.offer_chromium_for_settings();
         self.ask_on_phone();
@@ -14230,16 +14233,16 @@ fn check_icon(svg: &Path, png: &Path, keeps_v: bool) -> Result<(), String> {
 
 /// A picture as a data: address for the welcome guide (Valerie's own icon when there's none, or it can't be shown).
 fn icon_data_url(path: Option<&Path>) -> String {
-    let file = path.and_then(|p| {
-        let mime = match p.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-            "png" => "image/png",
-            "jpg" | "jpeg" => "image/jpeg",
-            _ => return None,
-        };
-        Some((mime, std::fs::read(p).ok()?))
-    });
-    let (mime, bytes) = file.unwrap_or_else(|| ("image/png", include_bytes!("../assets/icon-1024.png").to_vec()));
-    format!("data:{mime};base64,{}", crate::mcp::base64(&bytes))
+    let file = path.and_then(|p| std::fs::read(p).ok()).and_then(|b| crate::app_icons::data_url(&b));
+    file.or_else(|| crate::app_icons::data_url(crate::app_icons::USUAL_PICTURE)).unwrap_or_default()
+}
+
+/// A path as people write it in settings: `~/…` when it's in the home folder.
+fn with_tilde(p: &Path) -> String {
+    match p.strip_prefix(dirs::home_dir().unwrap_or_default()) {
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => p.display().to_string(),
+    }
 }
 
 /// The last non-empty line of an agent's output.
@@ -14247,10 +14250,10 @@ fn last_line(text: &str) -> String {
     text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().chars().take(240).collect()
 }
 
-/// A window icon from a PNG (Windows and Linux; the Mac's Dock icon is set by `platform::set_app_icon`).
+/// A window icon from a PNG's bytes (Windows and Linux; the Mac's Dock icon is set by `platform::set_app_icon`).
 #[cfg(not(target_os = "macos"))]
-fn window_icon(p: &Path) -> Option<tao::window::Icon> {
-    let img = image::load_from_memory(&std::fs::read(p).ok()?).ok()?.into_rgba8();
+fn window_icon(picture: &[u8]) -> Option<tao::window::Icon> {
+    let img = image::load_from_memory(picture).ok()?.into_rgba8();
     let (w, h) = img.dimensions();
     tao::window::Icon::from_rgba(img.into_raw(), w, h).ok()
 }
@@ -16615,6 +16618,7 @@ impl App {
 
     fn open_welcome(&mut self) {
         self.welcome_only = None;
+        self.icon_before = None;
         if self.welcome_view.is_none() {
             let (p, p2) = (self.proxy.clone(), self.proxy.clone());
             let built = platform::ui_builder(&self.chrome)
@@ -16637,6 +16641,7 @@ impl App {
                 Err(e) => return crate::log::line("welcome", format!("welcome view: {e}")),
             }
         } else if let Some(v) = &self.welcome_view {
+            self.welcome_icon_now();
             let _ = v.evaluate_script("window.welcome && welcome.restart()");
             self.welcome_send(&json!({ "type": "colors", "colors": self.space_colors() }));
         }
@@ -16676,20 +16681,72 @@ impl App {
         self.focus_active();
     }
 
-    /// The picture `app.icon` names, if it names one that's there.
+    /// Show the icon that `app.icon` asks for: one of Valerie's by name, a picture file, or the usual one. macOS fits only the usual one
+    /// to its icon style (dark, clear, tinted), so the others are made to fit here.
+    fn show_app_icon(&mut self) {
+        use crate::app_icons::{named, own_styled, styled, Named};
+        self.icon_style = platform::icon_style();
+        let (picture, recolor): (Option<std::borrow::Cow<'static, [u8]>>, _) = match named(&self.config.app.icon) {
+            Some(Named::Usual) => (None, None),
+            Some(Named::Other(icon)) => {
+                let (picture, recolor) = styled(icon, self.icon_style);
+                (Some(picture.into()), recolor)
+            }
+            None => (self.app_icon_file().and_then(|p| std::fs::read(p).ok()).map(Into::into), own_styled(self.icon_style)),
+        };
+        platform::set_app_icon(picture.as_deref(), recolor.as_ref());
+        #[cfg(not(target_os = "macos"))]
+        self.window.set_window_icon(picture.as_deref().and_then(window_icon));
+    }
+
+    /// The name of the icon of Valerie's own that's in use, for the guide; null for the user's own picture.
+    fn app_icon_name(&self) -> Value {
+        match crate::app_icons::named(&self.config.app.icon) {
+            Some(icon) => json!(icon.name()),
+            None if self.app_icon_file().is_some() => Value::Null,
+            None => json!(crate::app_icons::USUAL),
+        }
+    }
+
+    /// The picture file `app.icon` names, if it names one that's there.
     fn app_icon_file(&self) -> Option<PathBuf> {
         crate::config::start_background_file(&self.config.app.icon).filter(|p| p.exists())
     }
 
     /// `app.icon` in the user's config ("" = Valerie's own), then tell the guide what it shows now.
     fn set_icon_setting(&mut self, value: &str) {
-        self.icon_before.get_or_insert_with(|| self.config.app.icon.clone());
+        if self.icon_before.is_none() && self.app_icon_file().is_some() {
+            self.icon_before = Some(self.config.app.icon.clone());
+        }
         if let Err(e) = crate::config::set_setting(&["app", "icon"], &serde_json::to_string(value).unwrap_or_default()) {
             crate::log::line("icon", format!("couldn't save app.icon: {e}"));
             return self.toast(&format!("Couldn't save the icon setting: {e}"));
         }
         self.reload_config();
-        self.welcome_send(&json!({ "type": "icon_set", "icon": icon_data_url(self.app_icon_file().as_deref()), "custom": self.app_icon_file().is_some() }));
+        self.welcome_icon_now();
+    }
+
+    /// Tell the guide which icon is in use.
+    fn welcome_icon_now(&self) {
+        self.welcome_send(&json!({ "type": "icon_set", "icon": icon_data_url(self.app_icon_file().as_deref()), "custom": self.app_icon_file().is_some(), "name": self.app_icon_name() }));
+    }
+
+    /// A picture the user chose, which the guide made into a square PNG: keep it in the config folder and use it.
+    fn use_own_icon(&mut self, data: &str) -> Result<(), String> {
+        use base64::Engine;
+        let bytes = data.strip_prefix("data:image/png;base64,").and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok());
+        let bytes = bytes.ok_or("That picture couldn't be read.")?;
+        let dir = crate::config::config_dir().join("icons");
+        let png = dir.join(format!("icon-{}.png", now()));
+        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&png, bytes)).map_err(|e| format!("Couldn't save the picture: {e}"))?;
+        if let Err(why) = check_icon(&png, &png, false) {
+            let _ = std::fs::remove_file(&png);
+            return Err(why);
+        }
+        let value = with_tilde(&png);
+        self.icon_before = Some(value.clone());
+        self.set_icon_setting(&value);
+        Ok(())
     }
 
     /// The AI finished drawing an icon: check it, then show it in the guide for the user to take or leave.
@@ -16745,7 +16802,7 @@ impl App {
             "access_drag": crate::permission_tile::can_drag_in(),
             "resume": self.state.welcome_resume,
             "agent_setup": self.config.welcome_agent_setup && self.config.chats.enabled,
-            "icon_step": self.config.app.icon_step, "icon_keeps_v": self.config.app.icon_keeps_v,
+            "icon_step": self.config.app.icon_step, "icon_keeps_v": self.config.app.icon_keeps_v, "icon_choice": self.config.app.icon_choice, "icon_name": self.app_icon_name(),
             "icon_default": icon_data_url(None), "icon": self.app_icon_file().map(|p| icon_data_url(Some(&p))),
             // Unknown until the first sync has looked at the repo.
             "sync_key": if self.sync_checked { json!(self.passphrase_state()) } else { Value::Null },
@@ -16987,14 +17044,22 @@ impl App {
             }
             "use_icon" => {
                 let Some((_, png)) = self.icon_try.clone().filter(|(_, p)| p.exists()) else { return };
-                let home = dirs::home_dir().unwrap_or_default();
-                let value = match png.strip_prefix(&home) {
-                    Ok(rest) => format!("~/{}", rest.display()),
-                    Err(_) => png.display().to_string(),
-                };
-                self.set_icon_setting(&value);
+                self.set_icon_setting(&with_tilde(&png));
             }
             "default_icon" => self.set_icon_setting(""),
+            // The pictures are over 2 MB, so the guide asks for them when its icon step opens.
+            "icons" => self.welcome_send(&json!({ "type": "icons", "icons": crate::app_icons::gallery() })),
+            "pick_icon" => {
+                if let Some(icon) = m["name"].as_str().and_then(crate::app_icons::named) {
+                    self.set_icon_setting(icon.name());
+                }
+            }
+            "own_icon" => {
+                if let Err(why) = self.use_own_icon(m["png"].as_str().unwrap_or("")) {
+                    crate::log::line("icon", format!("chosen picture not used: {why}"));
+                    self.welcome_send(&json!({ "type": "own_icon", "why": why }));
+                }
+            }
             "restore_icon" => {
                 if let Some(v) = self.icon_before.clone() {
                     self.set_icon_setting(&v);

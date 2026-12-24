@@ -2,7 +2,8 @@
 import SwiftUI
 import ValerieCore
 
-/// The app's icon on the Home Screen: Valerie's own drawing in other colors, and a few just for fun. `ios/scripts/make-icon.sh` draws them.
+/// The app's icon on the Home Screen: Valerie's own drawing in other colors, and a few just for fun. `ios/scripts/make-icons.py` makes them, each
+/// also dark, clear and tinted, which the person picks for the whole Home Screen.
 struct IconView: View {
     static let colors = ["Night", "Paper", "Ink", "Coral", "Moss", "Sky", "Butter", "Grape", "Cherry", "Bubblegum"]
     static let fun = ["Compass", "Wheel", "Swoop", "Space", "Pixel", "Groovy"]

@@ -32,9 +32,13 @@ body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sa
 .layout small { opacity: .62; font-size: 12.5px; line-height: 1.35; }
 .wire { display: flex; height: 104px; margin-bottom: 6px; padding: 4px; border-radius: 9px; background: rgba(0,0,0,.28); overflow: hidden; }
 .wire > * { flex: 1 1 0 !important; }
-.icon-pic { display: grid; place-items: center; height: 150px; margin-bottom: 6px; border-radius: 9px; background: rgba(0,0,0,.28); }
-.icon-pic img { width: 128px; height: 128px; }
-.icon-pic .mark-new { font-size: 44px; color: var(--accent); }
+.icons-title { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--dim); margin: 22px 0 8px; }
+.icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.appicon { all: unset; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 8px 6px 10px; border-radius: 16px; border: 1px solid transparent; color: var(--dim); font-size: 13px; font-weight: 500; text-align: center; cursor: default; }
+.appicon:hover { background: var(--card); color: var(--fg); } .appicon.on { border-color: var(--accent); background: var(--card); color: var(--fg); }
+.appicon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.appicon img { width: 88px; height: 88px; }
+.appicon .mark-new { display: grid; place-items: center; box-sizing: border-box; width: 71px; height: 71px; margin: 8.5px; border-radius: 16px; border: 1.5px dashed var(--line); font-size: 28px; font-weight: 400; color: var(--accent); }
 .wb { display: flex; gap: 3px; min-width: 0; min-height: 0; } .wrow { flex-direction: row; } .wcol { flex-direction: column; }
 .wleaf { min-width: 0; min-height: 0; padding: 2px 5px; border-radius: 4px; background: rgba(255,255,255,.09); font-size: 10px; line-height: 1.2; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: .9; }
 .wpages { background: color-mix(in srgb, var(--accent) 24%, transparent); }
@@ -743,28 +747,68 @@ function tourStep(root) {
   root.append(g);
 }
 
-// ---------- the icon: keep Valerie's, or have your AI draw one ----------
-function iconStep(root) {
-  const ic = S.icon || (S.icon = { pick: W.icon ? "mine" : "keep", had: W.icon, text: "" });
-  if (!S.only) root.append(el("div", "kicker", `Step ${W.colors && W.colors.step ? 8 : 7} · Your icon`));
-  root.append(el("h1", null, "Keep Valerie's icon, or make your own?"),
-    el("p", "lead", "Describe an icon and your AI draws it" + (W.icon_keeps_v ? ", always with a V for Valerie" : "") + ". Change it again any time: Make My Own App Icon in the command bar."));
-  const grid = el("div", "layouts");
-  const choice = (key, pic, title, sub, on) => {
-    const b = el("button", "layout" + (ic.pick === key ? " on" : ""));
-    b.setAttribute("aria-pressed", String(ic.pick === key));
-    const f = el("div", "icon-pic"); f.append(pic); b.append(f, el("b", null, title), el("small", null, sub));
-    b.onclick = () => { ic.pick = key; on(); draw(); };
-    grid.append(b);
+// ---------- the icon: one of Valerie's, a picture of your own, or one your AI draws ----------
+const iconState = (o = {}) => ({ pick: o.state === "working" ? "make" : W.icon ? "mine" : W.icon_name, had: W.icon, text: o.text || "", state: o.state, at: o.at, drawn: o.pick === "new" ? null : o.drawn, about: o.about });
+const iconPics = new Map(); // kept between redraws, so they don't flash
+function iconPic(src) {
+  if (!iconPics.has(src)) { const i = el("img"); i.src = src; i.alt = ""; i.draggable = false; iconPics.set(src, i); }
+  return iconPics.get(src);
+}
+// The user's picture as a square PNG. One that fills its corners gets the shape other app icons have; one with its own shape keeps it.
+async function shapedIcon(file) {
+  const src = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file); });
+  const pic = new Image(); pic.src = src; await pic.decode();
+  const w = pic.naturalWidth, h = pic.naturalHeight;
+  if (!w || !h) throw new Error("no size");
+  const canvas = (n) => { const c = el("canvas"); c.width = c.height = n; return [c, c.getContext("2d")]; };
+  const [, probe] = canvas(32); probe.drawImage(pic, 0, 0, 32, 32);
+  const shaped = [[0, 0], [31, 0], [0, 31], [31, 31]].every(([x, y]) => probe.getImageData(x, y, 1, 1).data[3] < 128);
+  const [c, g] = canvas(1024), box = shaped ? 1024 : 824, k = (shaped ? Math.min : Math.max)(box / w, box / h);
+  g.imageSmoothingQuality = "high";
+  if (!shaped) {
+    g.beginPath(); g.roundRect(100, 100, 824, 824, 185);
+    g.save(); g.shadowColor = "rgba(11,10,26,.45)"; g.shadowBlur = 44; g.shadowOffsetY = 18; g.fillStyle = "#fff"; g.fill(); g.restore();
+    g.clip();
+  }
+  g.drawImage(pic, 512 - w * k / 2, 512 - h * k / 2, w * k, h * k);
+  return c.toDataURL("image/png");
+}
+function chooseIconFile(ic) {
+  const f = ic.file = el("input"); f.type = "file"; f.accept = "image/*";
+  f.onchange = async () => {
+    if (!f.files[0]) return;
+    ic.ownWhy = "";
+    try { const png = await shapedIcon(f.files[0]); ic.choosing = true; send({ t: "own_icon", png }); }
+    catch { ic.ownWhy = "That file isn't a picture that Valerie can read. Try a PNG or JPEG."; draw(); }
   };
-  const img = (src, alt) => { const i = el("img"); i.src = src; i.alt = alt; return i; };
-  choice("keep", img(W.icon_default, "Valerie's icon"), "Keep Valerie's icon", "The one Valerie comes with.", () => { if (W.icon) send({ t: "default_icon" }); });
-  if (ic.had) choice("mine", img(ic.had, "Your icon"), "Your icon", "The one you had before.", () => send({ t: "restore_icon" }));
-  if (ic.drawn) choice("new", img(ic.drawn, "The new icon"), ic.pick === "new" ? "In use" : "Use this one", ic.about || "Just drawn by your AI.", () => send({ t: "use_icon" }));
-  else choice("make", el("div", "mark-new", "✦"), "Make my own", "Your AI draws one from your description.", () => {});
-  root.append(grid);
-  if (ic.pick === "keep" || ic.pick === "mine") return;
-  if (ic.pick === "new" && ic.state !== "working") { root.append(el("p", "note", "In use now. Not quite it? Describe a change and draw another.")); }
+  f.click();
+}
+function iconStep(root) {
+  const ic = S.icon || (S.icon = iconState());
+  if (W.icon_choice && !W.icons && !S.iconsAsked) { S.iconsAsked = true; send({ t: "icons" }); }
+  if (!S.only) root.append(el("div", "kicker", `Step ${W.colors && W.colors.step ? 8 : 7} · Your icon`));
+  root.append(el("h1", null, "Pick Valerie's icon"),
+    el("p", "lead", (W.icon_choice ? "Pick one, use a picture of your own" : "Use a picture of your own") + ", or describe one and your AI draws it" + (W.icon_keeps_v ? ", always with a V for Valerie" : "") + ". Change it again any time: Change App Icon in the command bar."));
+  const group = (title) => { const g = el("div", "icons"); g.setAttribute("role", "group"); g.setAttribute("aria-label", title); root.append(el("h2", "icons-title", title), g); return g; };
+  const tile = (g, key, pic, title, on, action) => {
+    const b = el("button", "appicon" + (ic.pick === key ? " on" : "")); b.dataset.icon = key;
+    if (!action) b.setAttribute("aria-pressed", String(ic.pick === key));
+    b.append(pic, el("span", null, title));
+    b.onclick = action ? on : () => { ic.pick = key; ic.ownWhy = ""; on(); draw(); refocus("icon", key); };
+    g.append(b);
+  };
+  const named = (g, i) => tile(g, i.name, iconPic(i.src), i.name, () => send({ t: "pick_icon", name: i.name }));
+  const colors = group(W.icon_choice ? "Colors" : "Valerie's icon");
+  tile(colors, "Night", iconPic(W.icon_default), "Night", () => send({ t: "default_icon" }));
+  if (W.icon_choice && W.icons) { W.icons.colors.forEach((i) => named(colors, i)); const fun = group("Just for fun"); W.icons.fun.forEach((i) => named(fun, i)); }
+  const own = group("Your own"), mark = (c) => { const m = el("span", "mark-new", c); m.setAttribute("aria-hidden", "true"); return m; };
+  if (ic.had) tile(own, "mine", iconPic(ic.had), "Your icon", () => send({ t: "restore_icon" }));
+  if (ic.drawn) tile(own, "new", iconPic(ic.drawn), "Drawn by your AI", () => send({ t: "use_icon" }));
+  tile(own, "file", mark("+"), "Use a picture…", () => chooseIconFile(ic), true);
+  if (!ic.drawn) tile(own, "make", mark("✦"), "Draw with your AI", () => {});
+  if (ic.ownWhy) { const e = el("div", "err", ic.ownWhy); e.setAttribute("role", "alert"); root.append(e); }
+  if (ic.pick !== "make" && ic.pick !== "new" && !ic.drawn) return;
+  if (ic.drawn && ic.state !== "working") root.append(el("p", "note", (ic.about ? ic.about + " " : "") + (ic.pick === "new" ? "In use now. Not quite it? Describe a change and draw another." : "Click it to use it, or describe a change and draw another.")));
   if (!chosenWorks()) {
     root.append(el("p", "note", "Drawing an icon needs an AI that's ready: set one up in the AI step."));
     return;
@@ -876,7 +920,9 @@ window.welcome = {
     else if (ev.type === "ai_apps") { W.ai_apps = ev.apps; S.connectError = ev.failed && ev.failed.length ? ev.failed.join("; ") : ""; }
     else if (ev.type === "customized") S.custom = { state: "done", ok: ev.ok, summary: ev.summary };
     else if (ev.type === "icon") { const ic = S.icon || (S.icon = { pick: "make", text: "" }); ic.state = ""; if (ev.ok) { ic.drawn = ev.icon; ic.about = ev.about; if (ic.pick === "new") ic.pick = "make"; } else ic.why = ev.why || "That didn't work."; }
-    else if (ev.type === "icon_set") { W.icon = ev.custom ? ev.icon : null; }
+    else if (ev.type === "icons") W.icons = ev.icons;
+    else if (ev.type === "own_icon") { if (S.icon) { S.icon.choosing = false; S.icon.ownWhy = ev.why; } }
+    else if (ev.type === "icon_set") { W.icon = ev.custom ? ev.icon : null; W.icon_name = ev.name; const ic = S.icon; if (ic && ic.choosing && ev.custom) { ic.choosing = false; ic.had = ev.icon; ic.pick = "mine"; } const at = document.activeElement.dataset.icon; draw(); if (at) refocus("icon", at); return; }
     draw();
   },
 };

@@ -463,6 +463,7 @@ pub struct GesturesConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub icon: String,
+    pub icon_choice: bool,
     pub icon_step: bool,
     pub icon_keeps_v: bool,
     pub dock_menu: Vec<Binding>,

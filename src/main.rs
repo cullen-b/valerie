@@ -4,6 +4,7 @@
 mod action_wait;
 mod agents;
 mod app;
+mod app_icons;
 mod chromium;
 #[cfg(target_os = "macos")]
 mod chromium_view;
@@ -568,10 +569,10 @@ fn check_new_settings(c: &Config) -> Vec<String> {
         }
     }
     let icon = c.app.icon.trim();
-    if !icon.is_empty() {
+    if !icon.is_empty() && app_icons::named(icon).is_none() {
         let path = icon.strip_prefix("~/").map(|r| dirs::home_dir().unwrap_or_default().join(r)).unwrap_or_else(|| icon.into());
         if !path.exists() {
-            p.push(format!("app: icon {icon:?} isn't a file"));
+            p.push(format!("app: icon {icon:?} isn't one of Valerie's icons or a picture that's there"));
         }
     }
     for (key, b) in c.global_keybindings.iter().filter_map(|(k, b)| b.as_ref().map(|b| (k, b))) {

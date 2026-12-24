@@ -100,7 +100,7 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 | `Valerie`, `Config` | The app target: launch, background refresh, actions for Shortcuts, icon, Info.plist, build settings |
 | `ValerieWidgets`, `ValerieShare`, `Shared` | The widgets, the share sheet, and the actions that the widgets and the app both have |
 | `fixtures` | Files that both the phone's tests and `src/ios_compat.rs` read, so neither side can change a format alone |
-| `scripts` | `install-on-phone.sh`, `testflight.sh`, `generate-defaults.py`, `build-blocklist.sh`, `make-shortcut.sh`, `make-icon.sh` |
+| `scripts` | `install-on-phone.sh`, `testflight.sh`, `generate-defaults.py`, `build-blocklist.sh`, `make-shortcut.sh`, `make-icons.py` |
 | `screenshots` | What the app looks like on each device |
 
 - **Settings** come from the synced `config.yaml` on top of `config/default.yaml`. After changing a default that the
@@ -252,9 +252,11 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   the app, never by the page, only for exactly that origin over https (or on this device), in the page itself or a frame of the same origin.
   After your tap and Face ID, one password goes into that frame, and the script takes it only with that key. Copies stay on this device's
   clipboard for a minute. In tests, `VALERIE_LOCK=1` stands for a Face ID that says yes, `no` for one that doesn't, and `yes,no` for one after the other.
-- **The app's icon** comes in ten colors and six fun drawings (`Views/IconView.swift`, `mobile.icon_choice`). `scripts/make-icon.sh` makes them all: the
-  colors from `assets/icon.svg`, where a new one is one more line and its name in `IconView.colors`; the fun ones from `icons/<name>.svg`, where a
-  new one is one more file (1024×1024, no blur or blend modes, because `sips` skips them) and its name in `IconView.fun`.
+- **The app's icon** comes in ten colors and six fun drawings (`Views/IconView.swift`, `mobile.icon_choice`). `scripts/make-icons.py` makes them all, for
+  the Mac too, from layers that say what they become in each look: default, dark, and tinted (which clear uses as well). The usual icon is a layered
+  Icon Composer file (`Valerie/AppIcon.icon`), so it gets real glass. The others are flat pictures of each look in the asset catalog, because Xcode
+  adds 2 to 3 MB of pictures for older systems to every layered icon. A new color is one more line in `COLORS`; a new drawing is
+  `icons/<name>.svg` and a function that says which of its shapes are layers. Both also go in `IconView` and `src/app_icons.rs`.
 - **Importing** (`ValerieCore/Importing.swift`, `Views/ImportView.swift`; `mobile.import_button`) reads the .zip that Safari exports (Settings, Apps,
   Safari, Export; from iOS 26 on a button opens that), or another browser's bookmarks (.html) and passwords (.csv). Safari names its files in your
   language, so a file's contents say what it is; payment cards are skipped. Bookmarks go in a folder among the kept tabs of a space you pick, at most

@@ -1747,9 +1747,13 @@ themes: {}
 
 # Valerie in the Dock and the menu bar (macOS).
 app:
-  icon: ""                 # a picture (PNG, JPEG or ICNS; ~ allowed) to use as Valerie's app icon (the Dock on a Mac, the
-                           # window and taskbar elsewhere); empty = the usual one. "Make My Own App Icon" has your AI draw one
-  icon_step: true          # the welcome guide ends by asking whether to keep Valerie's icon or have your AI draw your own.
+  icon: ""                 # Valerie's app icon (the Dock on a Mac, the window and taskbar elsewhere), while Valerie runs. One of:
+                           # Night (the usual one, also when empty) | Paper | Ink | Coral | Moss | Sky | Butter | Grape | Cherry |
+                           # Bubblegum | Compass | Wheel | Swoop | Space | Pixel | Groovy, or a picture of your own (PNG, JPEG or
+                           # ICNS; ~ allowed). "Change App Icon" in the command bar shows them all. They follow the
+                           # Mac's icon style (dark, clear or tinted: System Settings > Appearance); your own turns gray or tinted
+  icon_choice: true        # "Change App Icon" shows Valerie's other colors and fun drawings to pick from. true | false
+  icon_step: true          # the welcome guide has a step to pick Valerie's icon, use a picture of your own or have your AI draw one.
                            # true | false
   icon_keeps_v: true       # icons your AI draws always keep a V (for Valerie) in them. true | false
   dock_menu: []            # commands in the Dock icon's right-click menu, e.g. [new_tab, { cmd: switch_space, name: Work }]
