@@ -75,7 +75,7 @@ fn listeners(lsof: &str) -> Vec<(u32, String, Vec<u16>)> {
 }
 
 /// Who answers on `ports` (all ports, if none are named). One program per port: the first that lsof names.
-fn look(ports: &[u16]) -> BTreeMap<u16, Site> {
+pub(super) fn look(ports: &[u16]) -> BTreeMap<u16, Site> {
     let mut ask = Program::new("/usr/sbin/lsof");
     ask.args(["-nP", "-sTCP:LISTEN", "-Fpcn"]);
     match ports {

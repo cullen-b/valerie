@@ -281,6 +281,8 @@ If a wish needs something no setting covers, a boost (CSS for one site) or a plu
 - **A space per project**: `open_project` with `folder` (`valerie project ~/code/app` in a terminal) makes a space for it,
   or goes back to it, with its running localhost sites and pull request as tabs; localhost pages there keep cookies of their
   own (`projects.own_localhost`), so two projects on one port don't sign each other out. `projects.open` picks the tabs.
+  A sign-in that starts on one localhost port and is sent back to another (providers often know only localhost:3000, and a
+  second worktree runs on 3012) returns to the port it started on (`projects.sign_ins_come_back`).
   A localhost tab says which branch or project it runs from (`sidebar.local_site_label: branch | folder | none`), and
   `list_tabs` gives agents its `project` folder and `branch`. The `local_sites` command lists all that runs on this
   computer. `switch_site_and_pull_request`

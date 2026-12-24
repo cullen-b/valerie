@@ -1552,6 +1552,7 @@ fn dark() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectsConfig {
     pub own_localhost: bool,
+    pub sign_ins_come_back: bool,
     pub open: Vec<String>,
 }
 

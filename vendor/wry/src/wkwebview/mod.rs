@@ -6,7 +6,7 @@ mod download;
 #[cfg(target_os = "macos")]
 mod drag_drop;
 mod navigation;
-pub use navigation::{set_page_hooks, PageHooks};
+pub use navigation::{is_page_navigating, set_page_hooks, set_page_navigating, PageHooks};
 #[cfg(feature = "mac-proxy")]
 mod proxy;
 #[cfg(target_os = "macos")]

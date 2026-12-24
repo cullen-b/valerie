@@ -386,7 +386,7 @@ pub(crate) mod wkwebview;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use wkwebview::*;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub use wkwebview::{set_page_hooks, PageHooks, PrintMargin, PrintOptions, WryWebView};
+pub use wkwebview::{is_page_navigating, set_page_hooks, set_page_navigating, PageHooks, PrintMargin, PrintOptions, WryWebView};
 
 #[cfg(target_os = "windows")]
 pub(crate) mod webview2;

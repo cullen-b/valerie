@@ -191,6 +191,9 @@ pub enum UserEvent {
     /// Who answers on the ports of the localhost tabs (local_sites.rs).
     LocalSites { sites: std::collections::BTreeMap<u16, local_sites::Site>, asked: Vec<u16> },
     LocalSiteList(Vec<local_sites::Site>),
+    /// A localhost page went to a sign-in that comes back to another port (local_sign_in.rs), and one that came back.
+    LeftLocalSite { target: Target, home: u16, other: u16, ports: std::sync::Arc<std::sync::Mutex<local_sign_in::Ports>> },
+    BackFromSignIn { target: Target, url: String },
     /// The pull request of a localhost tab, or the localhost page of a pull request's tab: its address, or why there's none.
     OtherSide(Result<String, String>),
     T3Ready { result: Result<String, String>, from: Option<Vec<f64>>, thread: Option<String> },
@@ -949,6 +952,8 @@ mod task_manager;
 mod agents_ui;
 #[path = "local_sites.rs"]
 mod local_sites;
+#[path = "local_sign_in.rs"]
+mod local_sign_in;
 #[path = "space_colors.rs"]
 mod space_colors;
 #[path = "logins_ui.rs"]
@@ -2786,8 +2791,19 @@ impl App {
                     _ => wry::PermissionResponse::Default,
                 }
             });
+        let sign_in = self.config.projects.sign_ins_come_back.then(local_sign_in::SignIn::default);
         let navigate = std::rc::Rc::new(move |url: String| {
                 let scheme = scheme_of(&url);
+                #[cfg(target_os = "macos")]
+                if let Some(back) = sign_in.as_ref().filter(|_| wry::is_page_navigating()).and_then(|s| {
+                    s.going(&url, |home, other, ports| {
+                        local_sign_in::look(home, other, ports.clone());
+                        send(&p5, UserEvent::LeftLocalSite { target, home, other, ports });
+                    })
+                }) {
+                    send(&p5, UserEvent::BackFromSignIn { target, url: back });
+                    return false;
+                }
                 if routing::account_in(&account_sites, &url).is_some() {
                     send(&p5, UserEvent::SiteAccount { target, url: url.clone() });
                 }
@@ -5197,6 +5213,7 @@ impl App {
         }
         match self.views.get(&tab) {
             Some(v) => {
+                local_sign_in::asked_for(url);
                 let headers = self.header_map(url);
                 let _ = if headers.is_empty() { v.load_url(url) } else { v.load_url_with_headers(url, headers) };
             }
@@ -13385,6 +13402,8 @@ impl App {
             UserEvent::ProjectFound { space, found, show } => self.project_found(&space, found, show),
             UserEvent::LocalSites { sites, asked } => self.local_sites_found(sites, &asked),
             UserEvent::LocalSiteList(sites) => self.show_local_sites(sites),
+            UserEvent::LeftLocalSite { target, home, other, ports } => self.left_local_site(target, home, other, ports),
+            UserEvent::BackFromSignIn { target, url } => self.back_from_sign_in(target, &url),
             UserEvent::OtherSide(found) => self.go_to_other_side(found, elwt),
             UserEvent::T3Ready { result, from, thread } => self.t3_ready(result, from, thread),
             UserEvent::WatchRead { id, read } => self.watch_read(id, read),

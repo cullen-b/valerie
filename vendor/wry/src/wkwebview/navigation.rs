@@ -26,6 +26,18 @@ pub struct PageHooks {
   pub blocked: fn(&objc2::runtime::AnyObject, &str),
 }
 
+thread_local!(static PAGE_NAVIGATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// Inside a navigation handler: whether the page itself goes somewhere, and not an iframe in it.
+pub fn is_page_navigating() -> bool {
+  PAGE_NAVIGATING.get()
+}
+
+/// For a web view of another kind that shares the handler.
+pub fn set_page_navigating(page: bool) {
+  PAGE_NAVIGATING.set(page);
+}
+
 static PAGE_HOOKS: std::sync::OnceLock<PageHooks> = std::sync::OnceLock::new();
 
 /// Can be set once, before the first web view.
@@ -117,6 +129,7 @@ pub(crate) fn navigation_policy(
           return (*handler).call((WKNavigationActionPolicy::Cancel,));
         }
       }
+      set_page_navigating(action.targetFrame().is_some_and(|f| f.isMainFrame()));
       let function = &this.ivars().navigation_policy_function;
       match function(url.to_string()) {
         true => {

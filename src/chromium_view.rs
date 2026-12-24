@@ -590,6 +590,7 @@ extern "C" fn decide(id: u64, text: *const c_char) -> *const c_char {
     let url = v["url"].as_str().unwrap_or_default().to_string();
     let answer = match v["ask"].as_str().unwrap_or_default() {
         "navigate" => {
+            wry::set_page_navigating(id == p.id && v["main"] == true);
             let go = (p.on.navigate)(url.clone());
             if go && id == p.id {
                 add_filters(&p, &url, v["main"] == true, false);

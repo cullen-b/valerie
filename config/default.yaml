@@ -909,6 +909,8 @@ site_profiles: {}
 projects:
   own_localhost: true      # localhost pages in a project's space keep cookies and site data of their own, so signing in to
                            # one project never signs you out of another on the same port. true | false
+  sign_ins_come_back: true # signing in on localhost:3012 when the provider only knows localhost:3000? You come back to
+                           # 3012, where you started, unless that page uses the program on 3000 itself. true | false
   open: [localhost, github, t3]  # tabs it opens. any of: localhost (its local servers that are running) | github (its
                            # branch's pull request, else its repository) | t3 (its newest T3 Code thread)
 
