@@ -167,6 +167,7 @@ pub struct MobileConfig {
     pub picture_menu: bool,
     pub link_preview: bool,
     pub history_button: bool,
+    pub website_link: bool,
     pub import_button: bool,
     pub report_button: bool,
     pub icon_choice: bool,

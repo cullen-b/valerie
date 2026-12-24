@@ -214,6 +214,7 @@ public struct MobileConfig: Sendable, Equatable {
     /// "Report a Bug" in Settings and in the search field.
     public var reportButton = true
     public var iconChoice = true
+    public var websiteLink = true
     public var readingList = true
     public var pageWindows = true
     public var extensions = true
@@ -426,6 +427,7 @@ public struct AppConfig: Sendable, Equatable {
         m.linkPreview = pick(["mobile", "link_preview"], \.bool) ?? m.linkPreview
         m.historyButton = pick(["mobile", "history_button"], \.bool) ?? m.historyButton
         m.iconChoice = pick(["mobile", "icon_choice"], \.bool) ?? m.iconChoice
+        m.websiteLink = pick(["mobile", "website_link"], \.bool) ?? m.websiteLink
         m.importButton = pick(["mobile", "import_button"], \.bool) ?? m.importButton
         m.reportButton = pick(["mobile", "report_button"], \.bool) ?? m.reportButton
         m.readingList = pick(["mobile", "reading_list"], \.bool) ?? m.readingList

@@ -216,6 +216,7 @@ enum Defaults {
       link_preview: true
       history_button: true
       icon_choice: true
+      website_link: true
       import_button: true
       report_button: true
       reading_list: true

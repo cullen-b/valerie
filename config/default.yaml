@@ -1697,6 +1697,7 @@ mobile:
   link_preview: true       # hold a link to see its page above the menu; tap that to open it. true | false (false: only the menu)
   history_button: true     # "History" in Settings and in the menu of the tab count. true | false (visits are kept either way)
   icon_choice: true        # "App Icon" in Settings: other colors and fun drawings for Valerie's icon on the Home Screen. true | false
+  website_link: true       # a link to Valerie's website at the very bottom of Settings. true | false
   import_button: true      # "Import from Another Browser" in Settings: bookmarks, reading list, history and passwords from the .zip that Safari
                            # exports, or from another browser's bookmarks (.html) and passwords (.csv). true | false
   report_button: true      # "Report a Bug" in Settings, and in the search field when you type "bug" or "report": it goes to triage.repo on GitHub, or

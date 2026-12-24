@@ -99,6 +99,18 @@ struct SettingsView: View {
                     Text(verbatim: "Valerie \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))")
                 }
                 .listRowBackground(look.tile)
+
+                if browser.config.mobile.websiteLink {
+                    Section {} footer: {
+                        Button {
+                            dismiss()
+                            browser.open("https://cullen-b.github.io/valerie/")
+                        } label: {
+                            Text("Valerie’s Website").underline().foregroundStyle(look.text).frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).font(.footnote).accessibilityAddTraits(.isLink).accessibilityIdentifier("website-link").frame(maxWidth: .infinity)
+                    }
+                }
             }
             .scrollContentBackground(.hidden).background(Backdrop().ignoresSafeArea())
             .navigationDestination(isPresented: $setup) { SyncPage { dismiss() } }
