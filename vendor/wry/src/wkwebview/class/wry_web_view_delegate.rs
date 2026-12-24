@@ -62,6 +62,10 @@ define_class!(
             if let Some(view) = msg.webView() {
               builder = builder.header("valerie-view", Retained::as_ptr(&view) as usize);
             }
+            // Valerie: and which frame, when it wasn't the page itself (alive only while the handler runs).
+            if !frame_info.isMainFrame() {
+              builder = builder.header("valerie-frame", Retained::as_ptr(&frame_info) as usize);
+            }
             if let Ok(r) = builder.body(js.to_string()) {
               ipc_handler(r);
             } else {

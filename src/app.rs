@@ -40,7 +40,7 @@ pub enum Target {
 }
 
 /// What a page says about its login boxes. A pop-up's are its own; anything else it says counts as its opener's.
-const PASSWORD_KINDS: &[&str] = &["page_ready", "login_form", "fill", "credential", "save_password", "never_password", "dismiss_password", "otp_field", "fill_code", "forget_password_choice"];
+const PASSWORD_KINDS: &[&str] = &["page_ready", "login_form", "fill", "credential", "login_name", "save_password", "never_password", "dismiss_password", "otp_field", "fill_code", "forget_password_choice"];
 
 #[derive(Debug, Clone, Copy)]
 pub enum Source {
@@ -114,11 +114,13 @@ pub enum UserEvent {
     MarkdownSave { target: Target, file: PathBuf, text: String },
     ConfigChanged,
     /// A saved password was read for a page to fill.
-    PasswordToFill { target: Target, origin: String, username: String, read: Result<Option<String>, String> },
+    PasswordToFill { target: Target, frame: Option<u64>, origin: String, username: String, read: Result<Option<String>, String> },
     /// A saved login's one-time code was made for a page to fill (only the digits, never the key).
-    CodeToFill { target: Target, origin: String, read: Result<Option<String>, String> },
+    CodeToFill { target: Target, frame: Option<u64>, origin: String, read: Result<Option<String>, String> },
     /// The one-time codes the command bar shows (passwords.one_time_codes), keyed "vault\norigin\nusername".
     OneTimeCodes(Value),
+    /// Logins in frames, "Fill In" and "Add Password…" (logins_ui.rs).
+    Logins(logins_ui::Event),
     /// A submitted login was compared with the saved ones.
     CredentialChecked { target: Target, origin: String, username: String, password: String, known: bool },
     /// The system's password store has been slow to answer, so it's probably asking the user something.
@@ -675,12 +677,18 @@ pub struct App {
     tab_card_watching: bool,
     /// Small pictures of tabs for that card as data: URLs, oldest first (at most TAB_PICTURES).
     tab_pictures: Vec<(TabId, String)>,
-    /// Saved logins offered to a page, keyed by the nonce the page must echo back to fill one.
-    fill_offers: HashMap<Target, (String, Vec<passwords::Entry>)>,
+    /// Saved logins offered to a page (or to a frame in it, by WebKit's number), keyed by the nonce the page must echo back to fill one.
+    fill_offers: HashMap<(Target, Option<u64>), (String, Vec<passwords::Entry>)>,
     /// Logins with a one-time-code key offered to a page's code box, like `fill_offers`.
-    code_offers: HashMap<Target, (String, Vec<passwords::Entry>)>,
+    code_offers: HashMap<(Target, Option<u64>), (String, Vec<passwords::Entry>)>,
     /// The login the command bar is asking a one-time-code key for, and the nonce its box must send back.
     adding_code_key: Option<(String, passwords::Entry)>,
+    /// The login being added by hand ("Add Password…"), while the command bar asks for its parts.
+    adding_password: Option<logins_ui::Adding>,
+    /// The last frame that showed a sign-in box: which page it's in and the frame's own site.
+    login_frame: Option<(Target, String)>,
+    /// The last username typed into a sign-in box: in which page, what, and when.
+    login_name: Option<(Target, String, u64)>,
     /// The command bar is showing one-time codes: agents can't read or capture it meanwhile.
     codes_on_screen: bool,
     /// When each page last clicked or submitted by keyboard: the page it leads to puts the cursor in its text box.
@@ -914,6 +922,8 @@ const PAGE_OPS: &[&str] = &["open_download", "reveal_download", "forget_download
 mod task_manager;
 #[path = "agents_ui.rs"]
 mod agents_ui;
+#[path = "logins_ui.rs"]
+mod logins_ui;
 #[path = "passkeys_ui.rs"]
 mod passkeys_ui;
 #[path = "chromium_ui.rs"]
@@ -1604,6 +1614,8 @@ pub fn ui(name: &str) -> String {
         "plugins.html" => include_str!("../ui/plugins.html"),
         "brief.html" => include_str!("../ui/brief.html"),
         "content.js" => include_str!("../ui/content.js"),
+        "login-fields.js" => include_str!("../ui/login-fields.js"),
+        "frame-logins.js" => include_str!("../ui/frame-logins.js"),
         "markdown.js" => include_str!("../ui/markdown.js"),
         "pdf-viewer.js" => include_str!("../ui/pdf-viewer.js"),
         "vendor/pdf.js" => include_str!("../ui/vendor/pdf.js"),
@@ -2121,6 +2133,9 @@ impl App {
             fill_offers: HashMap::new(),
             code_offers: HashMap::new(),
             adding_code_key: None,
+            adding_password: None,
+            login_frame: None,
+            login_name: None,
             codes_on_screen: false,
             keyed: HashMap::new(),
             pending_save: None,
@@ -2342,7 +2357,7 @@ impl App {
     }
 
     fn content_script(&self, target: Target) -> String {
-        format!("(function (CFG) {{\n{}\n}})({});", ui("content.js"), self.page_config_for(target, &self.page_config()))
+        format!("(function (CFG) {{\n{}\n{}\n}})({});", ui("login-fields.js"), ui("content.js"), self.page_config_for(target, &self.page_config()))
     }
 
     /// The space a page belongs to (little windows and Peek count as the space they were opened from).
@@ -2632,11 +2647,21 @@ impl App {
             .with_initialization_script_for_main_only(if self.offer_passkeys() { String::new() } else { ui("hide-passkeys.js") }, false)
             .with_initialization_script_for_main_only(if self.phone_passkeys() { ui("phone-passkeys.js") } else { String::new() }, true)
             .with_initialization_script_for_main_only(self.frame_media_script(), false)
+            .with_initialization_script_for_main_only(self.frame_logins_script(), false)
             .with_initialization_script(self.content_script(target))
             .with_ipc_handler(move |r| {
                 // A pop-up this page opened shares its handler.
                 #[cfg(target_os = "macos")]
                 let target = r.headers().get("valerie-view").and_then(|v| v.to_str().ok()?.parse().ok()).and_then(platform::popup_at).map_or(target, Target::Popup);
+                #[cfg(target_os = "macos")]
+                if let Some(frame) = r.headers().get("valerie-frame").and_then(|v| v.to_str().ok()?.parse().ok()) {
+                    if let Some(ev) = logins_ui::from_frame(target, frame, r.body()) {
+                        return send(&p1, ev);
+                    }
+                    if logins_ui::only_for_the_page(r.body()) {
+                        return;
+                    }
+                }
                 if r.body().starts_with(passkeys_ui::MESSAGE) {
                     return send(&p1, UserEvent::PasskeyAsked { target, from: r.uri().to_string(), msg: r.into_body() });
                 }
@@ -4942,8 +4967,7 @@ impl App {
             self.hint_stay.remove(&Target::Tab(tab));
             self.blocked_popups.remove(&Target::Tab(tab));
             self.passkey_notes.remove(&tab);
-            self.fill_offers.remove(&Target::Tab(tab));
-            self.code_offers.remove(&Target::Tab(tab));
+            self.forget_offers(Target::Tab(tab));
             self.keyed.remove(&Target::Tab(tab));
             self.page_answers.remove(&Target::Tab(tab));
             self.background_opened.remove(&tab);
@@ -5019,8 +5043,7 @@ impl App {
             self.hint_stay.remove(&Target::Tab(tab));
             self.blocked_popups.remove(&Target::Tab(tab));
             self.passkey_notes.remove(&tab);
-            self.fill_offers.remove(&Target::Tab(tab));
-            self.code_offers.remove(&Target::Tab(tab));
+            self.forget_offers(Target::Tab(tab));
             self.keyed.remove(&Target::Tab(tab));
             self.page_answers.remove(&Target::Tab(tab));
             self.background_opened.remove(&tab);
@@ -5632,6 +5655,11 @@ impl App {
         for (name, title) in CATALOG
             .iter()
             .filter(|(name, _)| on_this_system(name) && (codes_on || *name != "add_one_time_code"))
+            .filter(|(name, _)| match *name {
+                "add_password" => self.config.passwords.enabled,
+                "fill_password" => self.config.passwords.enabled && self.config.passwords.fill_from_command_bar,
+                _ => true,
+            })
             .filter(|(name, title)| !hide.iter().any(|h| h == name || h == title))
         {
             items.push(json!({ "kind": "command", "title": self.translate(title), "cmd": { "cmd": name } }));
@@ -5694,6 +5722,7 @@ impl App {
                 let cmd = json!({ "cmd": "copy_password", "vault": e.vault, "origin": e.origin, "username": e.username });
                 items.push(json!({ "kind": "password", "title": format!("Password: {host} — {}", e.username), "sub": e.vault, "cmd": cmd }));
             }
+            items.extend(self.fill_rows(false));
             // The codes themselves come once a row is on screen (send_bar_codes), and only while the bar is open.
             if self.config.passwords.one_time_codes {
                 for e in passwords::with_code_keys(&self.config.vaults_for(&self.profile_for(self.state.active_space))) {
@@ -6370,6 +6399,7 @@ impl App {
         }
         self.bar_open = false;
         self.adding_code_key = None;
+        self.stop_adding_password();
         self.codes_on_screen = false;
         if std::mem::take(&mut self.bar_floating) {
             self.float_pending = None;
@@ -6797,8 +6827,9 @@ impl App {
             UserEvent::ExternalScheme { target, url } => UserEvent::ExternalScheme { target: t(target), url },
             UserEvent::MarkdownChanged(target) => UserEvent::MarkdownChanged(t(target)),
             UserEvent::MarkdownSave { target, file, text } => UserEvent::MarkdownSave { target: t(target), file, text },
-            UserEvent::PasswordToFill { target, origin, username, read } => UserEvent::PasswordToFill { target: t(target), origin, username, read },
-            UserEvent::CodeToFill { target, origin, read } => UserEvent::CodeToFill { target: t(target), origin, read },
+            UserEvent::PasswordToFill { target, frame, origin, username, read } => UserEvent::PasswordToFill { target: t(target), frame, origin, username, read },
+            UserEvent::Logins(ev) => UserEvent::Logins(ev.retarget(t)),
+            UserEvent::CodeToFill { target, frame, origin, read } => UserEvent::CodeToFill { target: t(target), frame, origin, read },
             UserEvent::CredentialChecked { target, origin, username, password, known } => UserEvent::CredentialChecked { target: t(target), origin, username, password, known },
             UserEvent::DownloadStarted { target, name, path, url } => UserEvent::DownloadStarted { target: t(target), name, path, url },
             UserEvent::PluginReply { target, id, result } => UserEvent::PluginReply { target: t(target), id, result },
@@ -7805,6 +7836,11 @@ impl App {
         let Some(origin) = self.origin_of_target(target) else {
             return crate::log::line("passwords", format!("{kind}: this page has no address yet, so it was ignored"));
         };
+        self.password_message(target, None, origin, kind, m);
+    }
+
+    /// `frame`: the message came from this frame in the page, and `origin` is the frame's.
+    fn password_message(&mut self, target: Target, frame: Option<u64>, origin: String, kind: &str, m: &Value) {
         match kind {
             "login_form" => {
                 let own = self.vaults_for_target(target);
@@ -7821,8 +7857,10 @@ impl App {
                     return;
                 }
                 let chosen = self.state.password_choice.get(&self.password_choice_key(target, &origin));
+                // A page can hide a frame, so nothing is filled into one by itself.
+                let remember = frame.is_none() && self.config.passwords.remember_choice;
                 let auto = chosen
-                    .filter(|_| self.config.passwords.remember_choice)
+                    .filter(|_| remember)
                     .and_then(|c| entries.iter().position(|e| e.vault == c.vault && e.username == c.username));
                 let nonce = crate::mcp::random_hex();
                 let list = json!(entries
@@ -7830,11 +7868,11 @@ impl App {
                     .enumerate()
                     .map(|(i, e)| json!({ "username": e.username, "vault": e.vault, "other": i >= mine }))
                     .collect::<Vec<_>>());
-                self.run_in(target, &format!("window.__valerie && __valerie.accounts({list}, {}, {}, {})", json!(nonce), json!(auto), self.config.passwords.remember_choice && !self.is_private(target)));
-                self.fill_offers.insert(target, (nonce, entries));
+                self.run_logins(target, frame, &origin, &format!("accounts({list}, {}, {}, {})", json!(nonce), json!(auto), remember && !self.is_private(target)));
+                self.fill_offers.insert((target, frame), (nonce, entries));
             }
             "forget_password_choice" => {
-                if self.fill_offers.get(&target).is_some_and(|(nonce, _)| m["nonce"].as_str() == Some(nonce.as_str()))
+                if self.fill_offers.get(&(target, frame)).is_some_and(|(nonce, _)| m["nonce"].as_str() == Some(nonce.as_str()))
                     && self.state.password_choice.remove(&self.password_choice_key(target, &origin)).is_some()
                 {
                     self.dirty = true;
@@ -7842,7 +7880,7 @@ impl App {
                 }
             }
             "fill" => {
-                let Some((nonce, entries)) = self.fill_offers.get(&target) else {
+                let Some((nonce, entries)) = self.fill_offers.get(&(target, frame)) else {
                     return crate::log::line("passwords", "not filling: no saved logins were offered on this page");
                 };
                 if m["nonce"].as_str() != Some(nonce.as_str()) {
@@ -7854,7 +7892,7 @@ impl App {
                 let e = e.clone();
                 // Filling by itself (a remembered pick) never makes the system ask; a pick the user made is remembered.
                 let auto = m["auto"].as_bool() == Some(true);
-                if !auto && self.config.passwords.remember_choice && !self.is_private(target) {
+                if !auto && frame.is_none() && self.config.passwords.remember_choice && !self.is_private(target) {
                     let pick = crate::state::PasswordChoice { vault: e.vault.clone(), username: e.username.clone() };
                     if self.state.password_choice.insert(self.password_choice_key(target, &origin), pick.clone()) != Some(pick) {
                         self.dirty = true;
@@ -7870,7 +7908,7 @@ impl App {
                     } else {
                         watching_password_store(&proxy, || passwords::password(&e)).map_err(|err| err.to_string())
                     };
-                    send(&proxy, UserEvent::PasswordToFill { target, origin: e.origin, username: e.username, read });
+                    send(&proxy, UserEvent::PasswordToFill { target, frame, origin: e.origin, username: e.username, read });
                 });
             }
             // A one-time-code box: offer the codes of this site's saved logins (same origin rule as passwords).
@@ -7882,11 +7920,11 @@ impl App {
                 }
                 let nonce = crate::mcp::random_hex();
                 let list = json!(entries.iter().map(|e| json!({ "username": e.username, "vault": e.vault })).collect::<Vec<_>>());
-                self.run_in(target, &format!("window.__valerie && __valerie.codes({list}, {})", json!(nonce)));
-                self.code_offers.insert(target, (nonce, entries));
+                self.run_logins(target, frame, &origin, &format!("codes({list}, {})", json!(nonce)));
+                self.code_offers.insert((target, frame), (nonce, entries));
             }
             "fill_code" if self.config.passwords.one_time_codes => {
-                let Some((nonce, entries)) = self.code_offers.get(&target) else {
+                let Some((nonce, entries)) = self.code_offers.get(&(target, frame)) else {
                     return crate::log::line("passwords", "not filling a code: none was offered on this page");
                 };
                 if m["nonce"].as_str() != Some(nonce.as_str()) {
@@ -7900,7 +7938,7 @@ impl App {
                 std::thread::spawn(move || {
                     // Only the digits leave this thread; the key stays in the store and this launch's memory.
                     let read = watching_password_store(&proxy, || passwords::code_key(&e)).map(|k| k.map(|k| k.code_now().0)).map_err(|err| err.to_string());
-                    send(&proxy, UserEvent::CodeToFill { target, origin: e.origin, read });
+                    send(&proxy, UserEvent::CodeToFill { target, frame, origin: e.origin, read });
                 });
             }
             "credential" => {
@@ -7911,7 +7949,10 @@ impl App {
                 let vaults = self.vaults_for_target(target);
                 let here: Vec<passwords::Entry> = passwords::list(&vaults).into_iter().filter(|e| e.origin == origin).collect();
                 // Change-password pages often show no username: with one login saved here, it's that one's new password.
+                // Or the username was typed in another frame of this page.
+                let typed = self.login_name.as_ref().filter(|(t, _, at)| *t == target && now().saturating_sub(*at) <= 600).map(|(_, u, _)| u.clone());
                 let username = match here.as_slice() {
+                    _ if username.is_empty() && typed.is_some() => typed.as_deref().unwrap_or_default(),
                     [only] if username.is_empty() => only.username.as_str(),
                     _ => username,
                 };
@@ -7926,6 +7967,10 @@ impl App {
                     let known = saved.iter().any(|e| passwords::password_quiet(e).is_some_and(|pw| pw == password));
                     send(&proxy, UserEvent::CredentialChecked { target, origin, username, password, known });
                 });
+            }
+            "login_name" => {
+                let name = m["username"].as_str().filter(|u| u.len() < 1024).unwrap_or_default();
+                self.login_name = Some((target, name.to_string(), now())).filter(|_| !name.is_empty());
             }
             "save_password" | "never_password" | "dismiss_password" => {
                 let Some(p) = self.pending_save.take() else { return };
@@ -7975,27 +8020,27 @@ impl App {
         self.offer_pending_save();
     }
 
-    fn fill_password(&mut self, target: Target, origin: &str, username: &str, read: Result<Option<String>, String>) {
+    fn fill_password(&mut self, target: Target, frame: Option<u64>, origin: &str, username: &str, read: Result<Option<String>, String>) {
         // The Keychain may have been asking for a while, and the page could have gone somewhere else by now.
-        if self.origin_of_target(target).as_deref() != Some(origin) {
+        if frame.is_none() && self.origin_of_target(target).as_deref() != Some(origin) {
             return crate::log::line("passwords", "not filling: the page changed while the password was being read");
         }
         match read {
             Ok(Some(pw)) => {
-                self.run_in(target, &format!("window.__valerie && __valerie.fill({}, {})", json!(username), json!(pw)));
+                self.run_logins(target, frame, origin, &format!("fill({}, {})", json!(username), json!(pw)));
             }
             Ok(None) => self.toast("That password is no longer saved"),
             Err(err) => self.toast(&format!("Couldn't use saved passwords: {err}")),
         }
     }
 
-    fn fill_code(&mut self, target: Target, origin: &str, read: Result<Option<String>, String>) {
-        if self.origin_of_target(target).as_deref() != Some(origin) {
+    fn fill_code(&mut self, target: Target, frame: Option<u64>, origin: &str, read: Result<Option<String>, String>) {
+        if frame.is_none() && self.origin_of_target(target).as_deref() != Some(origin) {
             return crate::log::line("passwords", "not filling a code: the page changed while it was being made");
         }
         match read {
             Ok(Some(code)) if code.len() <= 8 && code.bytes().all(|b| b.is_ascii_digit()) => {
-                self.run_in(target, &format!("window.__valerie && __valerie.fillCode({})", json!(code)));
+                self.run_logins(target, frame, origin, &format!("fillCode({})", json!(code)));
             }
             Ok(_) => self.toast("That login's one-time code key is no longer saved"),
             Err(err) => self.toast(&format!("Couldn't use saved passwords: {err}")),
@@ -10774,20 +10819,22 @@ impl App {
                 let e = passwords::Entry { vault, origin, username };
                 let proxy = self.proxy.clone();
                 std::thread::spawn(move || match watching_password_store(&proxy, || passwords::password(&e)) {
-                    Ok(Some(pw)) => {
-                        if arboard::Clipboard::new().and_then(|mut c| c.set_text(pw.clone())).is_ok() {
-                            send(&proxy, UserEvent::Toast("Password copied: clears in 45 seconds".into()));
-                            std::thread::sleep(std::time::Duration::from_secs(45));
-                            if let Ok(mut c) = arboard::Clipboard::new() {
-                                if c.get_text().ok().as_deref() == Some(pw.as_str()) {
-                                    let _ = c.set_text(String::new());
-                                }
-                            }
-                        }
-                    }
+                    Ok(Some(pw)) => logins_ui::copy_for_a_while(&proxy, &pw, "Password copied: clears in 45 seconds"),
                     Ok(None) => send(&proxy, UserEvent::Toast("Password not found".into())),
                     Err(err) => send(&proxy, UserEvent::Toast(format!("Couldn't use saved passwords: {err}"))),
                 });
+            }
+            Command::AddPassword { site, username } => {
+                self.close_bar();
+                self.add_password(site, username);
+            }
+            Command::FillPassword { vault: Some(vault), origin: Some(origin), username: Some(username) } => {
+                self.close_bar();
+                self.fill_from_bar(passwords::Entry { vault, origin, username });
+            }
+            Command::FillPassword { .. } => {
+                self.close_bar();
+                self.pick_login_to_fill();
             }
             Command::DeletePassword { vault, origin, username } => {
                 self.close_bar();
@@ -11183,6 +11230,7 @@ impl App {
             (Source::Overlay, "otp_codes") => self.send_bar_codes(),
             (Source::Overlay, "otp_codes_hidden") => self.codes_on_screen = false,
             (Source::Overlay, "one_time_key") => self.take_code_key(&m),
+            (Source::Overlay, "add_password") => self.adding_answer(&m),
             (Source::Overlay, "swipe") => {
                 let _ = self.chrome.evaluate_script(&format!("swipeWheel({m})"));
             }
@@ -11953,8 +12001,7 @@ impl App {
                     }
                     // A new page drops the old one's offer; not on finish, since the login form often reports before then.
                     if !finished {
-                        self.fill_offers.remove(&Target::Tab(id));
-                        self.code_offers.remove(&Target::Tab(id));
+                        self.forget_offers(Target::Tab(id));
                     }
                     self.dirty = true;
                     self.render();
@@ -12491,8 +12538,9 @@ impl App {
             }
             UserEvent::SafariSignIn { tab } => self.sign_in_with_safari(tab),
             UserEvent::Toast(msg) => self.toast(&msg),
-            UserEvent::PasswordToFill { target, origin, username, read } => self.fill_password(target, &origin, &username, read),
-            UserEvent::CodeToFill { target, origin, read } => self.fill_code(target, &origin, read),
+            UserEvent::PasswordToFill { target, frame, origin, username, read } => self.fill_password(target, frame, &origin, &username, read),
+            UserEvent::CodeToFill { target, frame, origin, read } => self.fill_code(target, frame, &origin, read),
+            UserEvent::Logins(ev) => self.logins_event(ev),
             UserEvent::OneTimeCodes(codes) => {
                 // The bar may have closed while they were made.
                 if self.bar_open {
@@ -13473,6 +13521,7 @@ impl App {
                     None => Err("no site (open a page or pass `site`)".into()),
                 }
             }
+            "add_password" => return self.agent_adds_password(&args, reply),
             "clear_site_data" => {
                 let site = args["site"].as_str().map(|s| s.trim().trim_start_matches("www.").to_lowercase())
                     .or_else(|| self.state.active_tab().and_then(|t| self.state.tabs.get(&t)).and_then(|t| site_of(&t.url)));
@@ -13484,8 +13533,8 @@ impl App {
             }
             "screenshot_ui" | "read_ui" => {
                 // One-time codes are no more readable by agents than passwords.
-                if args["part"].as_str() == Some("command_bar") && self.bar_open && (self.codes_on_screen || self.adding_code_key.is_some()) {
-                    let _ = reply.send(Err("the command bar is showing one-time codes, so it can't be read or captured right now".into()));
+                if args["part"].as_str() == Some("command_bar") && self.bar_open && (self.codes_on_screen || self.adding_code_key.is_some() || self.adding_password.is_some()) {
+                    let _ = reply.send(Err("the command bar is showing one-time codes or taking a password, so it can't be read or captured right now".into()));
                     return;
                 }
                 let view = match args["part"].as_str().unwrap_or("sidebar") {

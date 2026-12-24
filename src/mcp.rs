@@ -1686,6 +1686,20 @@ fn tool(name: &str, description: &str, props: Value, required: &[&str]) -> Value
     tool
 }
 
+/// Save a login once the user says yes (and types its password, when the agent wasn't given one).
+fn add_password(proxy: &EventLoopProxy<UserEvent>, a: Value) -> Result<Value, String> {
+    let wait = if PATIENT.get() { 600 } else { ASK_WAIT_SECS };
+    call_wait(proxy, "add_password", a, wait).map_err(|e| {
+        if e.starts_with("timed out") {
+            "Valerie is asking the user about this password, and they haven't answered yet. It's saved if they agree; don't call \
+             again. Tell them it's waiting for them in Valerie."
+                .to_string()
+        } else {
+            e
+        }
+    })
+}
+
 /// Clear a site's data once the user says yes, or say the question is still up for them (it clears when they agree).
 fn clear_site_data(proxy: &EventLoopProxy<UserEvent>, a: Value) -> Result<Value, String> {
     call_wait(proxy, "clear_site_data", a, ASK_WAIT_SECS).map_err(|e| {
@@ -2085,6 +2099,10 @@ pub fn tools() -> Vec<Value> {
              json!({ "query": { "type": "string" }, "limit": { "type": "integer", "default": 50 } }), &[]),
         tool("list_closed_tabs", "List recently closed tabs, most recent first (reopen_closed_tab brings back the latest).", json!({}), &[]),
         tool("list_downloads", "List finished downloads: file name, where it was saved, the address it came from and when.", json!({}), &[]),
+        tool("add_password", "Save a login in the user's passwords, when they ask you to. Leave password out and Valerie has them type it \
+             themselves (don't ask for it in chat); pass it only if they already gave it to you. Always asks the user first.",
+             json!({ "site": { "type": "string", "description": "e.g. example.com, or the sign-in page's address" }, "username": { "type": "string" },
+                     "password": { "type": "string" } }), &["site", "username"]),
         tool("clear_site_data", "Clear a site's cookies, caches and storage (signs the user out of it). Always asks the user first.",
              json!({ "site": { "type": "string", "description": "e.g. example.com; defaults to the active tab's site" } }), &[]),
         tool("site_state", "What Valerie remembers about a site: zoom, dark mode, notifications, ad blocking, hidden elements, boosts, \
@@ -6283,6 +6301,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
         "list_spaces" | "open_link" | "activate_tab" | "close_tab" | "read_chat" | "list_chats"
         | "search_history" | "delete_history" | "list_archived" | "list_closed_tabs" | "list_downloads" | "site_state" | "read_ui" => call(proxy, name, a),
         "clear_site_data" => clear_site_data(proxy, a),
+        "add_password" => add_password(proxy, a),
         "report_issue" => {
             let config = cached_config();
             if !config.triage.file_issues {

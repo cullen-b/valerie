@@ -1104,6 +1104,13 @@ vim:
 passwords:
   enabled: true
   save_prompt_seconds: 30  # how long "Save password?" stays up before going away by itself
+  in_frames: true          # on Mac, also save and fill logins in sign-in boxes that a page shows from another site (App Store
+                           # Connect's comes from idmsa.apple.com). They're kept under that site's own address, and
+                           # nothing is filled there until you pick a login. Pages opened after a change follow it. true | false
+  fill_from_command_bar: true  # type "fill in apple" in the command bar to put any saved login into the page's sign-in box,
+                           # also when the site wasn't recognised ("Fill In Password…" lists them all). true | false
+  fill_copies_password: true  # "Fill In" also copies the password, for 45 seconds, in case the box didn't take it. true | false
+  ask_before_other_site: true  # ask before "Fill In" gives a login to a different site than it was saved for. true | false
   offer_passkeys: auto     # tell websites they can sign you in with a passkey. one of: auto (only when passkeys
                            # work: on a Mac from your phone (phone_passkeys); on iPhone they need a permission Apple hasn't given
                            # Valerie yet, so sites ask for your password there) | on | off

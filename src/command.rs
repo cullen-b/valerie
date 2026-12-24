@@ -770,6 +770,23 @@ pub enum Command {
         origin: String,
         username: String,
     },
+    /// Save a login by hand: Valerie asks for the site, the username and the password (never a command's argument).
+    AddPassword {
+        #[serde(default)]
+        site: Option<String>,
+        #[serde(default)]
+        username: Option<String>,
+    },
+    /// Fill a saved login into the sign-in boxes on screen, whatever site it was saved for, and copy its password.
+    /// Without the login, pick one. Never available to pages or agents.
+    FillPassword {
+        #[serde(default)]
+        vault: Option<String>,
+        #[serde(default)]
+        origin: Option<String>,
+        #[serde(default)]
+        username: Option<String>,
+    },
     DeletePassword {
         vault: String,
         origin: String,
@@ -913,6 +930,9 @@ impl Command {
             self,
             Command::CopyPassword { .. }
                 | Command::DeletePassword { .. }
+                // Agents have a tool for this (add_password), which asks the person first.
+                | Command::AddPassword { .. }
+                | Command::FillPassword { .. }
                 | Command::AddOneTimeCode { .. }
                 | Command::CopyOneTimeCode { .. }
                 | Command::RemoveOneTimeCode { .. }
@@ -1130,6 +1150,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("clear_everything", "Clear Everything in Every Profile… (history, cookies and cache)"),
     ("sign_in_with_safari", "Sign In with Safari (for passkeys)"),
     ("bring_login_from_safari", "Bring Login from Safari"),
+    ("add_password", "Add Password…"),
+    ("fill_password", "Fill In Password…"),
     ("add_one_time_code", "Add One-Time Code… (to a saved login)"),
     ("set_default_browser", "Make Valerie the Default Browser"),
     ("set_default_markdown_app", "Open Markdown Files in Valerie"),
@@ -1205,6 +1227,7 @@ pub const WITH_ARGS: &[(&str, &str)] = &[
     ("peek", "{ url }"),
     ("import", "{ source: arc | ardia | chrome | helium | brave | edge | vivaldi | chromium | dia | safari | firefox | zen }"),
     ("find_in_page", "{ query? }"),
+    ("add_password", "{ site?, username? }  (asks for what's left, and always for the password itself; the user's command only: agents use the add_password tool)"),
     ("toggle_mute", "{ tab? }"),
     ("copy_text", "{ text }"),
     ("history_menu", "{ forward?, x?, y? }  (a menu of the tab's earlier pages, or later ones with forward: true; the back and forward buttons show it on right-click or press and hold)"),

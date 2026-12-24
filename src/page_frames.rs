@@ -164,10 +164,109 @@ mod mac {
     pub fn forget(tab: u64) {
         KNOWN.with_borrow_mut(|k| k.remove(&tab));
     }
+
+    /// Frames with a sign-in box, newest last: their WebKit number and what reaches them again (logins_ui.rs).
+    const LOGIN_FRAMES: usize = 40;
+    thread_local! {
+        static LOGINS: RefCell<Vec<(u64, Retained<AnyObject>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    unsafe fn keep(info: *mut AnyObject) -> Option<u64> {
+        let handle: *mut AnyObject = if info.is_null() || !msg_send![info, respondsToSelector: sel!(_handle)] { return None } else { msg_send![info, _handle] };
+        let info = Retained::retain(info).filter(|_| !handle.is_null())?;
+        let id: u64 = msg_send![handle, frameID];
+        LOGINS.with_borrow_mut(|l| {
+            l.retain(|(n, _)| *n != id);
+            if l.len() >= LOGIN_FRAMES {
+                l.remove(0);
+            }
+            l.push((id, info));
+        });
+        Some(id)
+    }
+
+    /// The frame a message came from (wry's "valerie-frame", good only while its handler runs): its number, and its origin in
+    /// WebKit's own words. None for a frame without one, such as a sandboxed frame.
+    pub fn sender(info: usize) -> Option<(u64, String)> {
+        let info = info as *mut AnyObject;
+        unsafe {
+            let origin: *mut AnyObject = if info.is_null() { info } else { msg_send![info, securityOrigin] };
+            if origin.is_null() {
+                return None;
+            }
+            let protocol: Option<Retained<NSString>> = msg_send![origin, protocol];
+            let host: Option<Retained<NSString>> = msg_send![origin, host];
+            let port: isize = msg_send![origin, port];
+            let host = host.map(|h| h.to_string()).filter(|h| !h.is_empty())?;
+            let port = if port > 0 { format!(":{port}") } else { String::new() };
+            let origin = crate::passwords::origin_of(&format!("{}://{host}{port}", protocol?))?;
+            Some((keep(info)?, origin))
+        }
+    }
+
+    unsafe fn run_in(view: *mut AnyObject, info: *mut AnyObject, js: &str, done: impl FnOnce(String) + 'static) {
+        let done = RefCell::new(Some(done));
+        let answered = block2::RcBlock::new(move |result: *mut AnyObject, _error: *mut AnyObject| {
+            let Some(done) = done.borrow_mut().take() else { return };
+            let text: bool = !result.is_null() && msg_send![result, isKindOfClass: class!(NSString)];
+            done(if text { (*(result as *mut NSString)).to_string() } else { String::new() });
+        });
+        let world: *mut AnyObject = msg_send![class!(WKContentWorld), pageWorld];
+        let _: () = msg_send![view, evaluateJavaScript: &*NSString::from_str(js), inFrame: info, inContentWorld: world, completionHandler: &*answered];
+    }
+
+    /// Runs a script in a frame that `sender` or `ask_all` told of. The frame may hold another page by now: the script checks.
+    pub fn run(view: &impl crate::platform::PageView, id: u64, js: &str, done: impl FnOnce(String) + 'static) {
+        let info = LOGINS.with_borrow(|l| l.iter().find(|(n, _)| *n == id).map(|(_, i)| i.clone()));
+        match info {
+            Some(info) => unsafe { run_in(view.raw(), Retained::as_ptr(&info) as *mut AnyObject, js, done) },
+            None => done(String::new()),
+        }
+    }
+
+    /// Runs a script in the page (None) and in every frame of it; what each said comes back, the page's own first.
+    pub fn ask_all(view: &impl crate::platform::PageView, js: &'static str, done: impl FnOnce(Vec<(Option<u64>, String)>) + 'static) {
+        let Some(view) = (unsafe { Retained::retain(view.raw()) }) else { return done(vec![]) };
+        let as_ptr = |v: &Retained<AnyObject>| Retained::as_ptr(v) as *mut AnyObject;
+        let can: bool = unsafe { msg_send![&*view, respondsToSelector: sel!(_frames:)] };
+        if !can {
+            return unsafe { run_in(as_ptr(&view), std::ptr::null_mut(), js, move |s| done(vec![(None, s)])) };
+        }
+        let (done, asked) = (RefCell::new(Some(done)), view.clone());
+        let told = block2::RcBlock::new(move |root: *mut AnyObject| {
+            let Some(done) = done.borrow_mut().take() else { return };
+            let mut frames = Vec::new();
+            if !root.is_null() {
+                unsafe { inside(root, &mut frames) };
+            }
+            let all: Vec<_> = std::iter::once(None).chain(frames.into_iter().map(Some)).collect();
+            let answers = std::rc::Rc::new(RefCell::new((all.len(), vec![(None, String::new()); all.len()], Some(done))));
+            for (i, frame) in all.into_iter().enumerate() {
+                let answers = answers.clone();
+                let info = frame.as_ref().map_or(std::ptr::null_mut(), |(_, info)| as_ptr(info));
+                let heard = move |said: String| {
+                    let mut a = answers.borrow_mut();
+                    let id = frame.as_ref().filter(|_| !said.is_empty()).and_then(|(_, info)| unsafe { keep(as_ptr(info)) });
+                    a.1[i] = (id, said);
+                    a.0 -= 1;
+                    if a.0 > 0 {
+                        return;
+                    }
+                    if let Some(done) = a.2.take() {
+                        let all = std::mem::take(&mut a.1);
+                        drop(a);
+                        done(all);
+                    }
+                };
+                unsafe { run_in(as_ptr(&asked), info, js, heard) };
+            }
+        });
+        let _: () = unsafe { msg_send![&*view, _frames: &*told] };
+    }
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{eval, forget, list};
+pub use mac::{ask_all, eval, forget, list, run, sender};
 
 #[cfg(not(target_os = "macos"))]
 mod other {

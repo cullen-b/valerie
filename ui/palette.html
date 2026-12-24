@@ -121,7 +121,7 @@ function highlight(text, needle) {
   return esc(text.slice(0, i)) + "<mark>" + esc(text.slice(i, i + needle.length)) + "</mark>" + esc(text.slice(i + needle.length));
 }
 const KIND_WEIGHT = { otp: 4, plugin: 20, extension: 20, customize: 1, password: 3, agent: 2, tab: 30, command: 18, space: 18, favorite: 26, pinned: 26, bookmark: 12, history: 8, synced: 6, archived: 4, download: 10, chat: 16, setup: 6, ai: 15, watch: 5, task: 17, theme: 5, import: 5, page: 20, settings: 14 };
-const KIND_LABEL = { otp: "Copy Code", login: "Login",site: "Tab ⇥", plugin: "Plugin", extension: "Extension", customize: "Customize", password: "Copy Password", agent: "Agent", tab: "Switch to Tab", favorite: "Favorite", pinned: "Pinned", command: "Command", space: "Space", bookmark: "Bookmark", history: "History", synced: "Synced", archived: "Archived", download: "Download", calc: "Copy", chat: "Chat", setup: "Set Up", ai: "AI", watch: "Watching", task: "Task", theme: "Theme", import: "Import", page: "Page", settings: "Settings" };
+const KIND_LABEL = { otp: "Copy Code", login: "Login",site: "Tab ⇥", plugin: "Plugin", extension: "Extension", customize: "Customize", password: "Copy Password", fill: "Fill In", agent: "Agent", tab: "Switch to Tab", favorite: "Favorite", pinned: "Pinned", command: "Command", space: "Space", bookmark: "Bookmark", history: "History", synced: "Synced", archived: "Archived", download: "Download", calc: "Copy", chat: "Chat", setup: "Set Up", ai: "AI", watch: "Watching", task: "Task", theme: "Theme", import: "Import", page: "Page", settings: "Settings" };
 
 // ---------- site search: type "youtube", press Tab, search YouTube ----------
 let scope = null;
@@ -260,6 +260,7 @@ function compute() {
   if (raw && looksLikeUrl(raw)) { seen.add(raw); try { seen.add(new URL(raw).href); } catch {} }
   const weights = (D.options || {}).result_weights || KIND_WEIGHT;
   for (const it of D.items) {
+    if (it.kind === "fill") continue;
     const tabRow = it.kind === "tab" || it.kind === "favorite" || it.kind === "pinned";
     if (it.url && !tabRow && seen.has(it.url)) continue;
     const s = needle ? Math.max(score(needle, it._tl), score(needle, it._ul) - 5) : (it.rank != null && it.rank < 8 ? 50 - it.rank : -1);
@@ -287,6 +288,15 @@ function compute() {
     const norm = (t) => t.toLowerCase().replace(/[…\s]+/g, " ").trim(), want = norm(raw);
     const i = results.findIndex((r) => r.kind === "command" && norm(r.title || "") === want);
     if (i > 0) results.unshift(...results.splice(i, 1));
+  }
+  // "fill in apple": the saved logins with that in their name, first, so arrows or Tab and Enter pick one.
+  const fill = /^fill(?:\s+in)?(?:\s+(.*))?$/i.exec(raw);
+  if (fill) {
+    const name = (fill[1] || "").toLowerCase().trim();
+    const words = name.split(/\s+/).filter(Boolean);
+    const found = D.items.filter((it) => it.kind === "fill" && words.every((w) => it._tl.includes(w) || it._sl.includes(w)))
+      .sort((a, b) => (b.here || 0) - (a.here || 0));
+    results.unshift(...found.slice(0, 40));
   }
   // Results plugins sent for this text go just under what you typed (they arrive a moment after typing).
   const fromPlugins = Object.values(extra).filter((m) => m.query === raw).flatMap((m) => m.items.slice(0, 8));
@@ -462,7 +472,9 @@ q.addEventListener("keydown", (e) => {
     e.preventDefault();
     const v = q.value.trim();
     // A one-time-code key goes back on its own message, never as a command (commands can be logged or bound to keys).
-    if (v && D.prompt.secret) send({ t: "one_time_key", nonce: D.prompt.nonce, key: v });
+    // Its answer goes back on its own message too: a site, a username (may be empty) or a password, exactly as typed.
+    if (D.prompt.reply) { if (v || D.prompt.optional) send({ t: D.prompt.reply, nonce: D.prompt.nonce, value: D.prompt.secret ? q.value : v }); }
+    else if (v && D.prompt.secret) send({ t: "one_time_key", nonce: D.prompt.nonce, key: v });
     else if (v) send({ t: "cmd", cmd: Object.assign({}, D.prompt.then, { [D.prompt.field]: v }) });
   }
   else if (k === "Enter") { e.preventDefault(); choose(results[sel], e.shiftKey, /Mac/.test(navigator.platform) ? e.metaKey : e.ctrlKey); }

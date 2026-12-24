@@ -1836,6 +1836,14 @@ pub struct SyncConfig {
 pub struct PasswordsConfig {
     pub enabled: bool,
     pub save_prompt_seconds: f64,
+    /// Offer to save and fill logins in frames inside a page too (`ui/frame-logins.js`).
+    pub in_frames: bool,
+    /// "Fill In: <site>" rows and "Fill In Password…" in the command bar.
+    pub fill_from_command_bar: bool,
+    /// Filling in from the command bar also copies the password (for 45 seconds).
+    pub fill_copies_password: bool,
+    /// Ask before "Fill In" puts a login into a site other than the one it was saved for.
+    pub ask_before_other_site: bool,
     pub offer_passkeys: String,
     pub phone_passkeys: bool,
     pub passkey_safari_button: String,

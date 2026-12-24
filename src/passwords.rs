@@ -19,6 +19,27 @@ pub fn origin_of(url: &str) -> Option<String> {
     matches!(u.scheme(), "https" | "http").then(|| u.origin().ascii_serialization())
 }
 
+/// The origin somebody means by "example.com", "example.com/login" or a whole address. None when it isn't a website's.
+pub fn origin_typed(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() || t.contains(char::is_whitespace) {
+        return None;
+    }
+    if t.contains("://") {
+        return origin_of(t);
+    }
+    let u = url::Url::parse(&format!("https://{t}")).ok()?;
+    // Things on your own network rarely have https.
+    let local = match u.host()? {
+        url::Host::Domain(d) => d == "localhost" || d.ends_with(".local"),
+        _ => true,
+    };
+    if !local && !u.host_str()?.contains('.') || !u.username().is_empty() {
+        return None;
+    }
+    origin_of(&format!("{}://{t}", if local { "http" } else { "https" }))
+}
+
 /// Minimal CSV reader (quoted fields, doubled quotes, newlines inside quotes) for browser password exports.
 pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
     let (mut rows, mut row, mut field, mut quoted) = (Vec::new(), Vec::new(), String::new(), false);
@@ -1078,6 +1099,18 @@ pub fn import(remote: &[Synced], vaults: &[String]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_site_becomes_its_origin() {
+        let o = |t: &str| super::origin_typed(t);
+        assert_eq!(o(" idmsa.apple.com/signin ").as_deref(), Some("https://idmsa.apple.com"));
+        assert_eq!(o("https://example.com:8443/x").as_deref(), Some("https://example.com:8443"));
+        assert_eq!(o("localhost:3000").as_deref(), Some("http://localhost:3000"));
+        assert_eq!(o("192.168.1.1").as_deref(), Some("http://192.168.1.1"));
+        for no in ["", "my bank", "bank", "me@example.com", "ftp://example.com"] {
+            assert_eq!(o(no), None, "{no}");
+        }
+    }
 
     #[test]
     fn the_newest_change_wins() {
