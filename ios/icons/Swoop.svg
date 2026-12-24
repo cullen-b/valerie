@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs><linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe3dc"/><stop offset="1" stop-color="#d9d2ff"/></linearGradient><linearGradient id="l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b2bf0"/><stop offset="1" stop-color="#1c1a86"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a6b"/><stop offset="1" stop-color="#ff3d6e"/></linearGradient><linearGradient id="s" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8fd0ff"/><stop offset="1" stop-color="#ffb3dd"/></linearGradient><clipPath id="c"><rect x="432" y="150" width="160" height="740" rx="80" transform="translate(-122 10) rotate(-22 512 520)"/></clipPath></defs>
+<rect width="1024" height="1024" fill="url(#b)"/>
+<path d="M118 520C260 730 700 740 906 470" fill="none" stroke="url(#s)" stroke-width="132" stroke-linecap="round"/>
+<g fill="url(#r)"><rect x="432" y="150" width="160" height="740" rx="80" transform="translate(122 10) rotate(22 512 520)"/></g>
+<g fill="url(#l)"><rect x="432" y="150" width="160" height="740" rx="80" transform="translate(-122 10) rotate(-22 512 520)"/></g>
+<g clip-path="url(#c)" fill="#7a1fa8"><rect x="432" y="150" width="160" height="740" rx="80" transform="translate(122 10) rotate(22 512 520)"/></g>
+<circle cx="828" cy="800" r="66" fill="#1c1a86"/>
+</svg>
