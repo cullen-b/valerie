@@ -485,6 +485,8 @@ extension Page: WKUIDelegate {
     @discardableResult private func present(_ c: UIViewController) -> Bool {
         guard var top = web.window?.rootViewController else { return false }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        // Shared to Valerie itself.
+        (c as? UIActivityViewController)?.completionWithItemsHandler = { [weak browser] _, done, _, _ in if done { browser?.takeShared() } }
         top.present(c, animated: true)
         return true
     }

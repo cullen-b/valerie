@@ -195,6 +195,12 @@ pub struct MobileOutsideConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobileOutsideConfig {
+    pub shortcuts: bool,
+    pub current_page: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MobilePrivateConfig {
     pub lock: bool,
     pub cover: bool,
