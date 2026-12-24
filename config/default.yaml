@@ -1650,6 +1650,10 @@ mobile:
   private_tabs:            # private tabs on the phone
     lock: true             # ask for Face ID, Touch ID or the passcode to see them again after you leave Valerie. true | false
     cover: true            # hide them in the list of apps you switch between. true | false
+  ad_blocking_button: true # "Ad Blocking" in Settings: the lists of content_blocking.lists, when they were last refreshed, and lists of your own
+                           # for this phone. true | false (blocking itself is content_blocking.enabled)
+  ad_list_downloads: any   # how the phone gets new copies of those lists every content_blocking.refresh_days (about 6 MB). one of: any (Wi-Fi or
+                           # mobile data) | wifi | never (only when you tap "Refresh Now"; until then it uses the list that came with the app)
   passwords:               # your saved logins on the phone (passwords.enabled: false turns them off there too). They come from your computers when
                            # sync.encrypt and sync.passwords are on
     fill: true             # tap a sign-in field to have a login saved for exactly that site offered above the keyboard. true | false
