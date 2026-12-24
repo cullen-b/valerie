@@ -63,6 +63,9 @@ switch there (`sidebar:`, `start_page`, `command_bar:`). `valerie paths` shows w
 type your search (Backspace on an empty box goes back). Add any site with one line under `site_search:` in your
 config.
 
+**Bangs:** `!gh next.js` (or `next.js !gh`) searches GitHub, `!yt` YouTube, `!npm` npm, `!t3` T3 Chat. Valerie knows some 14,000
+of them by itself, so you go straight there instead of through a search engine. Add your own under `bangs:`.
+
 **Vim motions inside pages** (off while typing; `Esc` leaves a field): `j/k/h/l` scroll, `d/U` half page,
 `gg/G` top/bottom (hold `j`/`k` to scroll faster and faster), `f`/`F` link hints (same/new tab), `u` back, `H`/`L` back/forward (in split view: focus the pane to the left/right), `J/K` or `gt/gT` next/prev tab,
 `x`/`X` close/reopen, `o`/`O` command bar/edit URL, `t` new tab, `yy` copy URL, `/` find, `i` insert mode,
@@ -106,6 +109,24 @@ Enter copies). Hovering a link shows where it goes. Tracking junk (`utm_*`, `fbc
 open or copy. Cookie pop-ups get "Reject all" clicked for you. "Hide an Element" removes anything annoying from a site
 for good (it's saved as a line in `boosts/<site>.css`). Plus Translate Page, Copy Link to Highlighted Text, Search
 Selected Text, Close Duplicate Tabs, and dark mode: sites show their own dark look (`pages.dark_mode`); ones without one can be inverted (`pages.dark_fallback`, or per site).
+
+**Page Size** shows the page as a phone or tablet would, or at any width you type (`pages.sizes`); the same command again ends
+it. Agents open tabs at a size too.
+
+**Localhost tabs** say which branch or project they run from, so three copies of one app look different, and a page whose server
+is down opens by itself when the server starts. "Local Sites" lists all that runs on your Mac, and ⌥⌘G goes from
+a localhost page to its branch's pull request and back.
+
+**Snooze Tab** takes a tab out of the sidebar and brings it back this evening, tomorrow, next week or after any time you type
+(`tabs.snooze`). "Snoozed Tabs" lists the ones that are away.
+
+**Streaming Mode** covers email addresses, phone numbers, card numbers, API keys and your own words (`streaming.words`)
+everywhere in Valerie before they're painted: in pages, tabs, menus and sign-in boxes. It turns on by itself while OBS or
+Streamlabs runs (`streaming.on_with`). What you copy stays as it was. It can't see words
+in pictures and videos, or, in Chromium tabs, inside a site's closed components.
+
+**JSON pages** show as a tree (`pages.json_viewer`). Fold what you don't need, click a key to copy its path, or type a path such
+as `items[].name` to see just those values. Long numbers stay exact, and JSON Lines work too.
 
 **Pages behave:** `alert` / `confirm` / `prompt` show as proper sheets on the window, "Sign in with Google"-style
 pop-ups open as small linked windows so sign-ins complete (`links.popups`), sites ask before using the camera,
@@ -265,8 +286,12 @@ Agents can work out of your sight in **hidden tabs** of their own (`open_tab` wi
 works on them, pop-ups they open stay hidden, and unused ones close after `mcp.hidden_tabs_close_after` minutes. When an
 agent gets stuck (a CAPTCHA, a sign-in, a two-factor code, a button it can't find) it calls `ask_user`: the tab comes to
 the front of your sidebar with its note, a box to answer and a **Done** button, and goes back to the agent when you press
-it. `fetch_page` and `web_search` say when a page wants a person, so agents know to ask (`mcp.ask_user: false` turns
+it. **Point at Something** lets you click the part of the page that you mean. `fetch_page` and `web_search` say when a page wants a person, so agents know to ask (`mcp.ask_user: false` turns
 this off).
+
+**Copy Element for Your Agent** (⌥⌘E) works the other way round. Click any part of a page, then paste into Claude Code, Codex or
+whatever you use. Your agent gets the component's name (React, Vue, Svelte), the file that it's written in when the site runs
+in development, a selector, the styles, the HTML and a picture. `capture.element_picture` and `capture.element_html` set how much.
 
 They can also drive your tabs: `list_tabs`, `open_tab`, `navigate`, `read_page`, `snapshot`, `click`, `type`,
 `press_key`, `scroll`, `wait_for`, `screenshot` (`save_to` a file), `eval_js`, and `run_command`, which runs any

@@ -2,6 +2,9 @@
 //! view inside it, that answers what Valerie asks a page (its address, scripts, pictures, history) from Chromium. The
 //! rest of Valerie keeps treating it as any other page. What talks to Chromium itself is in chromium/ (a library with a
 //! few C functions that take JSON); it's loaded when the first such page opens.
+#[path = "chromium_gestures.rs"]
+pub mod gestures;
+
 use crate::app::{Source, Target, UserEvent};
 use block2::{Block, RcBlock};
 use objc2::rc::Retained;
@@ -60,10 +63,56 @@ struct Page {
     filters: RefCell<HashMap<String, Option<String>>>,
     /// The host of its first page, whose filters came with the view and stay in it.
     first_host: RefCell<String>,
+    /// Streaming mode's script here, by Chromium's name for it.
+    cover: RefCell<Option<String>>,
     /// An empty page shows first, while a login is brought along: what it says about itself isn't passed on.
     blank_first: Cell<bool>,
+    /// Set once that blank page is there: while it's still being made, Chromium can lose its answer about one, and the real
+    /// page would never load.
+    first_cookies: RefCell<Option<Vec<Value>>>,
+    first_headers: RefCell<Vec<(String, String)>>,
     /// The site that was last given a name and password, until a page loads: asking again means they were wrong.
     signed_in: RefCell<String>,
+    /// The address that didn't load and the page that says so, until Chromium's own page about it is there to be replaced.
+    failed: RefCell<Option<(String, String)>>,
+    /// Held while the tab waits for a server on this computer to start; letting go ends the wait.
+    awaits: RefCell<Option<std::sync::Arc<()>>>,
+    /// How often an agent has done something here: the last time ends the pretended focus.
+    agent_acts: Cell<u64>,
+    /// Its tab is closing and the page may object. Closing it again then does so.
+    closing: Cell<bool>,
+    /// How far the page is scrolled, as of the last time it stopped.
+    scroll: Cell<(f64, f64)>,
+    /// Where the tab had been before Chromium opened this page (tabs.keep_back_history).
+    been: RefCell<Been>,
+    /// Fingers pinched here since "Actual Size".
+    pinched: Cell<bool>,
+}
+
+/// The pages around the ones in Chromium's own history. Chromium takes no history from outside, so going to one of these
+/// opens its address and starts that history anew there.
+#[derive(Default)]
+struct Been {
+    /// Titles and addresses, oldest first.
+    before: Vec<(String, String)>,
+    after: Vec<(String, String)>,
+    /// One of these is on its way: Chromium's own history still has the page that's being left.
+    going: bool,
+    /// How far down the page was.
+    scroll: Option<(f64, f64)>,
+}
+
+/// A pop-up window that a page opened. Chromium makes and closes the window itself.
+struct Popup {
+    /// The page it belongs to.
+    opener: u64,
+    /// What agents and the rest of Valerie call it.
+    id: u64,
+    url: String,
+    title: String,
+    waiting: HashMap<i64, Reply>,
+    /// Streaming mode's script in it, as Chromium numbers them.
+    cover: Option<String>,
 }
 
 thread_local! {
@@ -72,8 +121,11 @@ thread_local! {
     static NEXT: RefCell<Option<Handlers>> = const { RefCell::new(None) };
     static CALLS: Cell<i64> = const { Cell::new(1) };
     static IDS: Cell<u64> = const { Cell::new(1) };
-    /// Pop-up windows, and the page each belongs to.
-    static POPUPS: RefCell<HashMap<u64, u64>> = RefCell::new(HashMap::new());
+    /// Pop-up windows by Chromium's number.
+    static POPUPS: RefCell<HashMap<u64, Popup>> = RefCell::new(HashMap::new());
+    /// Frames of another site, which Chromium keeps in processes of their own, by page: how to reach each while streaming
+    /// mode is on (its DevTools session, after those of the frames around it).
+    static FRAMES: RefCell<HashMap<u64, Vec<Vec<String>>>> = RefCell::new(HashMap::new());
 }
 
 // ---------------------------------------------------------------- the library
@@ -121,6 +173,7 @@ pub fn start() -> bool {
                         crate::blocking::page_script("https://example.com/", true);
                         FILTERS_READ.store(true, Relaxed);
                     });
+                    gestures::watch();
                     Some(l)
                 }
                 Err(e) => {
@@ -141,6 +194,7 @@ static FILTERS_READ: AtomicBool = AtomicBool::new(false);
 unsafe fn load() -> Result<Library, String> {
     let (version, app) = crate::chromium::installed().ok_or("it isn't installed")?;
     let path = CString::new(app.join("Contents/Frameworks/libvalerie_chromium.dylib").to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+    crate::early_zone::before_loading();
     let lib = dlopen(path.as_ptr(), 5); // now, and only for us
     if lib.is_null() {
         return Err(CStr::from_ptr(dlerror()).to_string_lossy().into_owned());
@@ -227,7 +281,61 @@ fn page(id: u64) -> Option<Rc<Page>> {
 
 /// The page whose rules a view follows: itself, or for a pop-up window the page that opened it.
 fn page_or_opener(id: u64) -> Option<Rc<Page>> {
-    page(POPUPS.with_borrow(|p| p.get(&id).copied()).unwrap_or(id))
+    page(POPUPS.with_borrow(|p| p.get(&id).map(|p| p.opener)).unwrap_or(id))
+}
+
+/// What a DevTools call came back with.
+fn answer(v: &Value) -> Result<Value, String> {
+    if v["ok"] == true { Ok(v["result"].clone()) } else { Err(v["result"]["message"].as_str().unwrap_or("it failed").to_string()) }
+}
+
+// A pop-up window for agents and saved logins, by the id that Valerie gave it (platform::PopupPage).
+
+/// Its address and title, while it's open.
+pub fn popup_page(id: u64) -> Option<(String, String)> {
+    POPUPS.with_borrow(|p| p.values().find(|p| p.id == id).map(|p| (p.url.clone(), p.title.clone())))
+}
+
+fn ask_popup(id: u64, method: &str, params: Value, done: impl FnOnce(Result<Value, String>) + 'static) {
+    let n = CALLS.with(|c| c.replace(c.get() + 1));
+    let number = POPUPS.with_borrow_mut(|p| {
+        let (number, p) = p.iter_mut().find(|(_, p)| p.id == id)?;
+        p.waiting.insert(n, Box::new(done));
+        Some(*number)
+    });
+    if let Some(number) = number {
+        tell(number, json!({ "do": "cdp", "req": n, "method": method, "params": params }));
+    }
+}
+
+/// As `WebPopup::eval`: "" for a script that threw, None when the page left first.
+pub fn popup_eval(id: u64, js: &str, done: impl FnOnce(Option<String>) + 'static) {
+    ask_popup(id, "Runtime.evaluate", json!({ "expression": js, "returnByValue": true, "userGesture": true }), move |r| {
+        done(r.ok().map(|r| r["result"]["value"].as_str().unwrap_or_default().to_string()));
+    });
+}
+
+pub fn popup_click(id: u64, x: f64, y: f64, right: bool, clicks: isize) {
+    let button = if right { "right" } else { "left" };
+    let mouse = |what: &str, button: &str, n: isize| ask_popup(id, "Input.dispatchMouseEvent", json!({ "type": what, "x": x, "y": y, "button": button, "clickCount": n }), |_| {});
+    mouse("mouseMoved", "none", 0);
+    for n in 1..=clicks {
+        mouse("mousePressed", button, n);
+        mouse("mouseReleased", button, n);
+    }
+}
+
+pub fn popup_raise(id: u64) {
+    ask_popup(id, "Page.bringToFront", json!({}), |_| {});
+}
+
+pub fn popup_close(id: u64) {
+    ask_popup(id, "Page.close", json!({}), |_| {});
+}
+
+/// A picture or a PDF of it.
+pub fn popup_file(id: u64, method: &str, params: Value, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+    ask_popup(id, method, params, move |r| done(r.and_then(|r| r["data"].as_str().and_then(crate::mcp::unbase64).ok_or_else(|| "nothing came back".into()))));
 }
 
 unsafe fn parse(text: *const c_char) -> Value {
@@ -239,9 +347,20 @@ extern "C" fn event(id: u64, text: *const c_char) {
     let at = |k: &str| v[k].as_str().unwrap_or_default().to_string();
     let yes = |k: &str| v[k].as_bool().unwrap_or(false);
     let what = at("on");
-    if let Some(opener) = POPUPS.with_borrow(|p| p.get(&id).copied()) {
+    if let Some((opener, named)) = POPUPS.with_borrow(|p| p.get(&id).map(|p| (p.opener, p.id))) {
         match what.as_str() {
-            "closed" => drop(POPUPS.with_borrow_mut(|p| p.remove(&id))),
+            // It runs the same page script as its opener.
+            "ipc" => {
+                if let Some(p) = page(opener) {
+                    (p.on.send)(UserEvent::Ipc { from: Source::Page(Target::Popup(named)), msg: at("msg") });
+                }
+            }
+            "closed" => {
+                // Dropped after the borrow: an answer that never comes may ask for the pop-up.
+                let gone = POPUPS.with_borrow_mut(|p| p.remove(&id));
+                drop(gone);
+                FRAMES.with_borrow_mut(|f| f.remove(&id));
+            }
             "permission" | "sign_in" | "certificate" => tell(id, json!({ "do": "answer", "id": v["id"], "yes": false })),
             "dialog" => dialog(id, std::ptr::null_mut(), &v),
             "open_tab" => {
@@ -250,6 +369,15 @@ extern "C" fn event(id: u64, text: *const c_char) {
                 }
             }
             "copy" => copy_text(&at("text")),
+            "cdp_event" => cover_frames(id, &[], &v),
+            "cdp" => {
+                let reply = v["req"].as_i64().and_then(|n| POPUPS.with_borrow_mut(|p| p.get_mut(&id)?.waiting.remove(&n)));
+                if let Some(done) = reply {
+                    done(answer(&v));
+                }
+            }
+            "address" | "start" | "end" => POPUPS.with_borrow_mut(|p| p.get_mut(&id).into_iter().for_each(|p| p.url = at("url"))),
+            "title" => POPUPS.with_borrow_mut(|p| p.get_mut(&id).into_iter().for_each(|p| p.title = at("title"))),
             _ => {}
         }
         return;
@@ -265,10 +393,28 @@ extern "C" fn event(id: u64, text: *const c_char) {
     let delegate: *mut AnyObject = unsafe { msg_send![p.view, navigationDelegate] };
     let nothing = nothing();
     if p.blank_first.get() && matches!(what.as_str(), "start" | "end" | "address" | "title") {
+        if what == "end" {
+            if let Some(cookies) = p.first_cookies.take() {
+                let load = json!({ "do": "load", "url": p.url.borrow().clone(), "headers": p.first_headers.take() });
+                let page = p.clone();
+                put_cookies(&p, cookies, move |n| {
+                    if n > 0 {
+                        crate::log::line("chromium", format!("brought {n} cookies along from WebKit"));
+                    }
+                    match crate::streaming::source() {
+                        Some(js) => cover(&page, &js, move || tell(id, load)),
+                        None => tell(id, load),
+                    }
+                });
+            }
+        }
         if what != "start" || at("url") == "about:blank" {
             return;
         }
         p.blank_first.set(false);
+        say(&p, "Page.resetNavigationHistory", json!({}));
+    }
+    if what == "start" && std::mem::take(&mut p.been.borrow_mut().going) {
         say(&p, "Page.resetNavigationHistory", json!({}));
     }
     match what.as_str() {
@@ -281,6 +427,8 @@ extern "C" fn event(id: u64, text: *const c_char) {
         // wry's own delegate hears about each page, so what Valerie hooked up there runs for these too.
         "start" => {
             p.url.replace(at("url"));
+            p.awaits.take();
+            p.scroll.take();
             // Chromium keeps a zoom for each site and Valerie one for each tab: Valerie's wins.
             tell(id, json!({ "do": "zoom", "factor": p.zoom.get() }));
             if !delegate.is_null() {
@@ -295,8 +443,15 @@ extern "C" fn event(id: u64, text: *const c_char) {
                 let _: () = unsafe { msg_send![delegate, webView: p.view, didFinishNavigation: &*nothing] };
             }
             report_blocked(&p, delegate);
+            if let Some((_, html)) = p.failed.take().filter(|(url, _)| *url == at("url")) {
+                show_error(&p, &html);
+            }
             add_filters(&p, &at("url"), true, true);
             learn_history(&p);
+            let scroll = p.been.borrow_mut().scroll.take();
+            if let Some((x, y)) = scroll {
+                say(&p, "Runtime.evaluate", json!({ "expression": format!("window.__valerie && __valerie.scrollBack && __valerie.scrollBack({x}, {y})") }));
+            }
         }
         "address" => {
             p.url.replace(at("url"));
@@ -304,7 +459,12 @@ extern "C" fn event(id: u64, text: *const c_char) {
         }
         // -3: stopped on purpose (a download, another page asked for).
         "error" if v["code"] == -3 => {}
-        "error" => crate::log::line("page", format!("{} didn't load in Chromium ({}): {}", crate::filters::host_of(&at("url")), v["code"], at("text"))),
+        "error" => {
+            crate::log::line("page", format!("{} didn't load in Chromium ({}): {}", crate::filters::host_of(&at("url")), v["code"], at("text")));
+            if let Some(html) = v["code"].as_i64().and_then(|code| error_page(&at("url"), code, &at("text"))) {
+                p.failed.replace(Some((at("url"), html)));
+            }
+        }
         "title" => unsafe {
             let key = NSString::from_str("title");
             let _: () = msg_send![p.view, willChangeValueForKey: &*key];
@@ -314,12 +474,21 @@ extern "C" fn event(id: u64, text: *const c_char) {
         "cdp" => {
             let reply = v["req"].as_i64().and_then(|n| p.waiting.borrow_mut().remove(&n));
             if let Some(done) = reply {
-                done(if yes("ok") { Ok(v["result"].clone()) } else { Err(v["result"]["message"].as_str().unwrap_or("it failed").to_string()) });
+                done(answer(&v));
             }
         }
         "popup" => {
             if let Some(popup) = v["popup"].as_u64() {
-                POPUPS.with_borrow_mut(|m| m.insert(popup, id));
+                let named = crate::platform::next_popup_id();
+                POPUPS.with_borrow_mut(|m| m.insert(popup, Popup { opener: id, id: named, url: String::new(), title: String::new(), waiting: HashMap::new(), cover: None }));
+                (p.on.send)(UserEvent::PopupOpened { target: p.on.target, id: named });
+                for source in scripts(p.view).iter().filter_map(|(source, main_only)| late(source, *main_only)) {
+                    ask_frame(popup, &[], "Page.enable", json!({}));
+                    ask_frame(popup, &[], "Page.addScriptToEvaluateOnNewDocument", json!({ "source": source, "runImmediately": true }));
+                }
+                if let Some(js) = crate::streaming::source() {
+                    cover_popup(popup, named, &js);
+                }
             }
         }
         "open_tab" => (p.on.send)(UserEvent::NewWindow { target: p.on.target, url: at("url") }),
@@ -354,6 +523,7 @@ extern "C" fn event(id: u64, text: *const c_char) {
                 let _: () = msg_send![p.view, setHidden: true];
             }
         },
+        "cdp_event" => cover_frames(id, &[], &v),
         "failed" => crate::log::line("chromium", "a page couldn't be made"),
         "script-error" => crate::log::verbose("chromium", format!("a page script failed: {}", at("msg"))),
         _ => {}
@@ -485,9 +655,104 @@ fn learn_history(p: &Rc<Page>) {
     call(p, "Page.getNavigationHistory", json!({}), move |r| {
         let Ok(r) = r else { return };
         let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-        let entries = r["entries"].as_array().into_iter().flatten().map(|e| (e["id"].as_i64().unwrap_or(-1), text(&e["title"]), text(&e["url"]))).collect();
+        let entries: Vec<_> = r["entries"].as_array().into_iter().flatten().map(|e| (e["id"].as_i64().unwrap_or(-1), text(&e["title"]), text(&e["url"]))).collect();
+        // Going somewhere new leaves what was ahead behind.
+        if entries.len() > 1 && !page.been.borrow().going {
+            page.been.borrow_mut().after.clear();
+        }
         page.history.replace((entries, r["currentIndex"].as_u64().unwrap_or(0) as usize));
     });
+}
+
+/// Every page that the tab can go to, in order, and which one shows. A number is Chromium's own for it.
+type Places = (Vec<(Option<i64>, String, String)>, usize);
+
+fn places(p: &Page) -> Places {
+    let (own, been) = (p.history.borrow(), p.been.borrow());
+    let kept = |list: &[(String, String)]| list.iter().map(|(title, url)| (None, title.clone(), url.clone())).collect::<Vec<_>>();
+    let mut all = kept(&been.before);
+    let now = if been.going || own.0.is_empty() {
+        all.push((None, p.title.borrow().clone(), p.url.borrow().clone()));
+        been.before.len()
+    } else {
+        all.extend(own.0.iter().map(|(id, title, url)| (Some(*id), title.clone(), url.clone())));
+        been.before.len() + own.1
+    };
+    all.extend(kept(&been.after));
+    (all, now)
+}
+
+/// Some pages back (negative) or forward.
+fn go(p: &Rc<Page>, steps: isize) {
+    let (all, now) = places(p);
+    let Some(to) = now.checked_add_signed(steps).filter(|to| *to < all.len()) else { return };
+    if let Some(id) = all[to].0 {
+        return say(p, "Page.navigateToHistoryEntry", json!({ "entryId": id }));
+    }
+    let rest = |list: &[(Option<i64>, String, String)]| list.iter().map(|(_, title, url)| (title.clone(), url.clone())).collect();
+    p.been.replace(Been { before: rest(&all[..to]), after: rest(&all[to + 1..]), going: true, scroll: None });
+    load_url(p, &all[to].2, vec![]);
+}
+
+/// Where the tab has been, for `page_history.rs`. None: nowhere yet.
+pub fn kept_history(wv: &wry::WebView) -> Option<Vec<u8>> {
+    use wry::WebViewExtMacOS;
+    let p = of(Retained::as_ptr(&wv.webview()) as *mut AnyObject)?;
+    let (all, now) = places(&p);
+    let pages: Vec<Value> = all.iter().map(|(_, title, url)| json!([title, url])).collect();
+    // A page whose address is a picture or a document of its own isn't worth keeping.
+    if all.iter().any(|(_, _, url)| url.len() > 100_000) {
+        return None;
+    }
+    Some([KEPT, json!({ "pages": pages, "now": now, "scroll": p.scroll.get() }).to_string().as_bytes()].concat())
+}
+
+/// The same from a page in WebKit whose tab goes on here, at `url`.
+pub fn history_from(wv: &wry::WebView, url: &str) -> Vec<u8> {
+    let [mut before, after] = crate::platform::pages_around(wv);
+    // On the way to a site that opens here, the page it was on is one to go back to.
+    let from = wv.url().unwrap_or_default();
+    let after = if from != url && from.starts_with("http") {
+        before.insert(0, (String::new(), from));
+        vec![]
+    } else {
+        after
+    };
+    let now = before.len();
+    let pages: Vec<_> = before.into_iter().rev().chain([(String::new(), url.to_string())]).chain(after).collect();
+    [KEPT, json!({ "pages": pages, "now": now }).to_string().as_bytes()].concat()
+}
+
+/// In front of what `kept_history` writes, so WebKit's own kind is told apart.
+pub const KEPT: &[u8] = b"chromium\n";
+
+/// A tab is back: its address loads as ever, and this is what was around it.
+pub fn bring_back(wv: &wry::WebView, kept: &[u8]) {
+    use wry::WebViewExtMacOS;
+    let Some(p) = of(Retained::as_ptr(&wv.webview()) as *mut AnyObject) else { return };
+    if let Some(been) = read_kept(kept) {
+        p.been.replace(been);
+    }
+}
+
+fn read_kept(kept: &[u8]) -> Option<Been> {
+    let v: Value = serde_json::from_slice(kept.strip_prefix(KEPT)?).ok()?;
+    let mut before: Vec<(String, String)> = serde_json::from_value(v["pages"].clone()).ok()?;
+    let now = v["now"].as_u64()? as usize;
+    if now >= before.len() {
+        return None;
+    }
+    let after = before.split_off(now + 1);
+    before.pop();
+    Some(Been { before, after, going: false, scroll: serde_json::from_value(v["scroll"].clone()).ok() })
+}
+
+/// The page stopped scrolling here (content.js).
+pub fn scrolled(wv: &wry::WebView, x: f64, y: f64) {
+    use wry::WebViewExtMacOS;
+    if let Some(p) = of(Retained::as_ptr(&wv.webview()) as *mut AnyObject) {
+        p.scroll.set((x, y));
+    }
 }
 
 // ---------------------------------------------------------------- questions to the person
@@ -518,6 +783,48 @@ fn permission(p: &Rc<Page>, v: &Value) {
     crate::platform::page_sheet(p.view, &format!("Allow {host} to use {}?", names.join(" and ")), "", &["Allow", "Don't Allow"], None, move |button, _| answer(button == 0));
 }
 
+const LEAVE: (&str, &str, &[&str]) = ("Leave this page?", "What you changed on it may not be saved.", &["Leave", "Stay"]);
+
+/// Whether the page has work that isn't saved, as it would tell Chromium when it's left. Only a page that you've touched
+/// gets to say so.
+const UNSAVED: &str = "(() => { if (window.__valerie && __valerie.touched && !__valerie.touched()) return false; \
+    const e = document.createEvent('BeforeUnloadEvent'); e.initEvent('beforeunload', false, true); dispatchEvent(e); \
+    return e.defaultPrevented || !!e.returnValue; })()";
+
+/// As `platform::may_close`: false while the page is being asked. One that hangs closes after a second.
+pub fn may_close(wv: &wry::WebView, then: impl FnOnce(bool) + 'static) -> bool {
+    use wry::WebViewExtMacOS;
+    let Some(p) = of(Retained::as_ptr(&wv.webview()) as *mut AnyObject) else { return true };
+    if p.closing.replace(true) {
+        return true;
+    }
+    let then = Rc::new(Cell::new(Some(then)));
+    let (late, page) = (then.clone(), p.clone());
+    call(&p, "Runtime.evaluate", json!({ "expression": UNSAVED, "returnByValue": true }), move |r| {
+        let Some(then) = then.take() else { return };
+        if !r.is_ok_and(|r| r["result"]["value"] == true) {
+            return then(true);
+        }
+        if unsafe { msg_send![page.view, isHiddenOrHasHiddenAncestor] } {
+            page.closing.set(false);
+            return then(false);
+        }
+        crate::platform::page_sheet(page.view, LEAVE.0, LEAVE.1, LEAVE.2, None, move |button, _| {
+            if button == 0 {
+                then(true);
+            } else {
+                page.closing.set(false);
+            }
+        });
+    });
+    crate::platform::later(1000, move || {
+        if let Some(then) = late.take() {
+            then(true);
+        }
+    });
+    false
+}
+
 fn dialog(id: u64, view: *mut AnyObject, v: &Value) {
     let host = crate::filters::host_of(v["origin"].as_str().unwrap_or_default()).trim_start_matches("www.").to_string();
     let title = if host.is_empty() { "This page says".to_string() } else { format!("{host} says") };
@@ -525,10 +832,11 @@ fn dialog(id: u64, view: *mut AnyObject, v: &Value) {
     let question = v["id"].clone();
     let answer = move |button: usize, typed: Option<String>| tell(id, json!({ "do": "answer", "id": question, "yes": button == 0, "text": typed.unwrap_or_default() }));
     match v["kind"].as_str().unwrap_or_default() {
-        "alert" => crate::platform::page_sheet(view, &title, text, &["OK"], None, answer),
-        "prompt" => crate::platform::page_sheet(view, &title, text, &["OK", "Cancel"], Some(v["default"].as_str().unwrap_or_default()), answer),
-        "leave" => crate::platform::page_sheet(view, "Leave this page?", "What you typed or changed here may be lost.", &["Leave", "Stay"], None, answer),
-        _ => crate::platform::page_sheet(view, &title, text, &["OK", "Cancel"], None, answer),
+        "leave" if crate::platform::leaves_at_once(view) => answer(0, None),
+        "alert" => crate::platform::page_says(view, &title, text, &["OK"], None, answer),
+        "prompt" => crate::platform::page_says(view, &title, text, &["OK", "Cancel"], Some(v["default"].as_str().unwrap_or_default()), answer),
+        "leave" => crate::platform::page_sheet(view, LEAVE.0, LEAVE.1, LEAVE.2, None, answer),
+        _ => crate::platform::page_says(view, &title, text, &["OK", "Cancel"], None, answer),
     }
 }
 
@@ -618,6 +926,8 @@ pub fn next_view(handlers: Handlers) -> &'static AnyClass {
         c.add_method(sel!(reload), reload as extern "C-unwind" fn(_, _) -> _);
         c.add_method(sel!(reloadFromOrigin), hard_reload as extern "C-unwind" fn(_, _) -> _);
         c.add_method(sel!(stopLoading), stop_loading as extern "C-unwind" fn(_, _));
+        c.add_method(sel!(magnification), magnification as extern "C-unwind" fn(_, _) -> _);
+        c.add_method(sel!(setMagnification:), unpinch as extern "C-unwind" fn(_, _, _));
         c.add_method(sel!(goBack), go_back as extern "C-unwind" fn(_, _) -> _);
         c.add_method(sel!(goForward), go_forward as extern "C-unwind" fn(_, _) -> _);
         c.add_method(sel!(canGoBack), can_go_back as extern "C-unwind" fn(_, _) -> _);
@@ -711,6 +1021,78 @@ fn text(s: *mut AnyObject) -> String {
 
 type This = *mut AnyObject;
 
+/// Valerie's page for an address that didn't load (`pages.error_page`), as WebKit tabs have it. None leaves Chromium's own:
+/// for certificates it has the way past them.
+fn error_page(url: &str, code: i64, why: &str) -> Option<String> {
+    use crate::platform::{error_page_html, ERROR_PAGE, OFFLINE_GAME};
+    // Chromium's number, and the system's for the same thing.
+    let code = match code {
+        -106 => -1009,
+        -105 | -137 => -1003,
+        -102 => -1004,
+        -7 | -118 => -1001,
+        -100 | -101 | -324 | -21 => -1005,
+        -310 => -1007,
+        _ => return None,
+    };
+    (ERROR_PAGE.load(Relaxed) && url.starts_with("http")).then(|| error_page_html(url, code, why, OFFLINE_GAME.load(Relaxed)))
+}
+
+fn show_error(p: &Rc<Page>, html: &str) {
+    let (page, html, url) = (p.clone(), html.to_string(), p.url.borrow().clone());
+    call(p, "Page.getFrameTree", json!({}), move |r| {
+        if let Ok(r) = r {
+            say(&page, "Page.setDocumentContent", json!({ "frameId": r["frameTree"]["frame"]["id"], "html": html }));
+        }
+    });
+    if crate::projects::is_local(&url) && crate::platform::WAIT_FOR_LOCAL_SERVER.load(Relaxed) {
+        wait_for_server(p, &url);
+    }
+}
+
+/// Loads the page again once something answers at its address (`pages.wait_for_local_server`).
+fn wait_for_server(p: &Rc<Page>, url: &str) {
+    let Some((host, port)) = url::Url::parse(url).ok().and_then(|u| Some((u.host_str()?.trim_matches(['[', ']']).to_string(), u.port_or_known_default()?))) else { return };
+    let ours = std::sync::Arc::new(());
+    let (id, waits) = (p.id, std::sync::Arc::downgrade(&ours));
+    p.awaits.replace(Some(ours));
+    std::thread::spawn(move || {
+        use std::net::{TcpStream, ToSocketAddrs};
+        let wait = std::time::Duration::from_millis(700);
+        loop {
+            std::thread::sleep(wait);
+            if waits.strong_count() == 0 {
+                return;
+            }
+            if (host.as_str(), port).to_socket_addrs().into_iter().flatten().any(|at| TcpStream::connect_timeout(&at, wait).is_ok()) {
+                return crate::platform::on_main(move || {
+                    if waits.strong_count() > 0 {
+                        tell(id, json!({ "do": "reload", "hard": false }));
+                    }
+                });
+            }
+        }
+    });
+}
+
+/// An agent uses this page: for a while it believes that it has the focus, as a page in front does. Without it, a site's
+/// Copy button fails and its menus close by themselves while you work in another tab or app.
+pub fn agent_at_work(wv: &wry::WebView) {
+    use wry::WebViewExtMacOS;
+    if !running() {
+        return;
+    }
+    let Some(p) = of(Retained::as_ptr(&wv.webview()) as *mut AnyObject) else { return };
+    let n = p.agent_acts.get() + 1;
+    p.agent_acts.set(n);
+    say(&p, "Emulation.setFocusEmulationEnabled", json!({ "enabled": true }));
+    crate::platform::later(20_000, move || {
+        if p.open.get() && p.agent_acts.get() == n {
+            say(&p, "Emulation.setFocusEmulationEnabled", json!({ "enabled": false }));
+        }
+    });
+}
+
 /// A view's page is made with its first load, which wry asks for while it builds the view.
 fn first_load(view: This) -> Option<Rc<Page>> {
     let on = NEXT.take()?;
@@ -718,7 +1100,8 @@ fn first_load(view: This) -> Option<Rc<Page>> {
     let page = Rc::new(Page {
         id, view, on, open: Cell::new(false), url: RefCell::default(), title: RefCell::default(), loading: Cell::new(true), back: Cell::new(false), forward: Cell::new(false),
         zoom: Cell::new(1.0), dark: Cell::new(false), devtools: Cell::new(false), camera: Cell::new(false), microphone: Cell::new(false), full: RefCell::new(None), waiting: RefCell::default(),
-        history: RefCell::default(), filters: RefCell::default(), first_host: RefCell::default(), blank_first: Cell::new(false), signed_in: RefCell::default(),
+        history: RefCell::default(), filters: RefCell::default(), first_host: RefCell::default(), cover: RefCell::default(), blank_first: Cell::new(false), first_cookies: RefCell::default(), first_headers: RefCell::default(), signed_in: RefCell::default(),
+        failed: RefCell::default(), awaits: RefCell::default(), agent_acts: Cell::new(0), pinched: Cell::new(false), been: RefCell::default(), scroll: Cell::new((0.0, 0.0)), closing: Cell::new(false),
     });
     PAGES.with_borrow_mut(|p| p.insert(id, page.clone()));
     Some(page)
@@ -728,6 +1111,7 @@ fn first_load(view: This) -> Option<Rc<Page>> {
 extern "C-unwind" fn close(this: This, _: Sel) {
     if let Some(p) = of(this) {
         PAGES.with_borrow_mut(|m| m.remove(&p.id));
+        FRAMES.with_borrow_mut(|f| f.remove(&p.id));
         for (_, done) in p.waiting.take() {
             done(Err("the page closed".into()));
         }
@@ -774,16 +1158,21 @@ fn load_url(p: &Rc<Page>, url: &str, headers: Vec<(String, String)>) {
     let size: NSRect = unsafe { msg_send![p.view, bounds] };
     let profile = if p.on.profile.is_empty() { String::new() } else { crate::chromium::profile_folder(&p.on.profile) };
     let cookies = p.on.cookies.clone();
-    let mut scripts = scripts(p.view);
+    let mut scripts: Vec<_> = scripts(p.view).into_iter().map(|(source, main_only)| wait_in_popup(source, main_only)).collect();
     // The first page is on its way before Chromium takes any calls, so its filters go in with Valerie's own scripts. They
     // check the site themselves, and do nothing on the ones that come after.
     if FILTERS_READ.load(Relaxed) && crate::blocking::on_for(url) {
         p.first_host.replace(crate::filters::host_of(url).to_ascii_lowercase());
         scripts.extend(crate::blocking::page_script(url, true).map(|s| (s, false)));
     }
-    p.blank_first.set(!cookies.is_empty());
+    let blank = !cookies.is_empty() || crate::streaming::source().is_some();
+    p.blank_first.set(blank);
+    if blank {
+        p.first_headers.replace(headers.clone());
+        p.first_cookies.replace(Some(cookies.clone()));
+    }
     let config = json!({
-        "url": if cookies.is_empty() { url } else { "about:blank" }, "headers": headers, "width": size.size.width.max(1.0) as i64, "height": size.size.height.max(1.0) as i64,
+        "url": if blank { "about:blank" } else { url }, "headers": headers, "width": size.size.width.max(1.0) as i64, "height": size.size.height.max(1.0) as i64,
         "profile": profile, "scripts": scripts,
     });
     if let (Some(l), Ok(config)) = (library(), CString::new(config.to_string())) {
@@ -791,18 +1180,165 @@ fn load_url(p: &Rc<Page>, url: &str, headers: Vec<(String, String)>) {
     }
     say(p, "Page.enable", json!({}));
     if let Some(agent) = &p.on.user_agent {
-        say(p, "Emulation.setUserAgentOverride", json!({ "userAgent": agent }));
+        say(p, "Emulation.setUserAgentOverride", crate::chromium::agent_override(agent));
     }
     if p.dark.get() {
         prefer_dark(p);
     }
-    if !cookies.is_empty() {
-        let (id, load) = (p.id, json!({ "do": "load", "url": url, "headers": headers }));
-        put_cookies(p, cookies, move |n| {
-            crate::log::line("chromium", format!("brought {n} cookies along from WebKit"));
-            tell(id, load);
-        });
+}
+
+const COVER_WORLD: &str = "valerie-streaming";
+
+fn cover_script(js: &str) -> Value {
+    json!({ "source": js, "worldName": COVER_WORLD, "runImmediately": true })
+}
+
+/// A DevTools call whose answer doesn't matter, to a page or (`path`) a frame of it that has a process of its own.
+fn ask_frame(id: u64, path: &[String], method: &str, params: Value) {
+    let n = CALLS.with(|c| c.replace(c.get() + 1));
+    let (mut method, mut params) = (method.to_string(), params);
+    for session in path.iter().rev() {
+        params = json!({ "sessionId": session, "message": json!({ "id": n, "method": method, "params": params }).to_string() });
+        method = "Target.sendMessageToTarget".into();
     }
+    tell(id, json!({ "do": "cdp", "req": n, "method": method, "params": params }));
+}
+
+/// Hear of frames that open (cover_frames). Chromium could hold them until they have the script, but some then stay blank.
+fn watch_frames(id: u64, path: &[String], on: bool) {
+    ask_frame(id, path, "Target.setAutoAttach", json!({ "autoAttach": on, "waitForDebuggerOnStart": false, "flatten": false }));
+}
+
+fn cover_in(id: u64, path: &[String], js: &str) {
+    ask_frame(id, path, "Page.enable", json!({}));
+    ask_frame(id, path, "Page.addScriptToEvaluateOnNewDocument", cover_script(js));
+    watch_frames(id, path, true);
+}
+
+/// A frame (or worker) of another process came, went, or passed on that one inside it did.
+fn cover_frames(id: u64, path: &[String], v: &Value) {
+    let Some(session) = v["params"]["sessionId"].as_str() else { return };
+    let inside: Vec<String> = path.iter().cloned().chain([session.to_string()]).collect();
+    match v["method"].as_str().unwrap_or_default() {
+        "Target.attachedToTarget" => {
+            if let Some(js) = crate::streaming::source().filter(|_| v["params"]["targetInfo"]["type"] == "iframe") {
+                cover_in(id, &inside, &js);
+                FRAMES.with_borrow_mut(|f| f.entry(id).or_default().push(inside.clone()));
+            }
+        }
+        "Target.detachedFromTarget" => FRAMES.with_borrow_mut(|f| {
+            if let Some(all) = f.get_mut(&id) {
+                all.retain(|p| !p.starts_with(&inside));
+            }
+        }),
+        "Target.receivedMessageFromTarget" => {
+            if let Some(m) = v["params"]["message"].as_str().and_then(|m| serde_json::from_str::<Value>(m).ok()).filter(|m| m["method"].is_string()) {
+                cover_frames(id, &inside, &m);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Streaming mode's script, in a world of its own from the page's first moment, and in the page that's there now.
+fn cover(p: &Rc<Page>, js: &str, done: impl FnOnce() + 'static) {
+    let page = p.clone();
+    watch_frames(p.id, &[], true);
+    call(p, "Page.addScriptToEvaluateOnNewDocument", cover_script(js), move |r| {
+        if let Ok(r) = r {
+            page.cover.replace(r["identifier"].as_str().map(str::to_string));
+        }
+        done();
+    });
+}
+
+fn uncover(p: &Rc<Page>) {
+    let page = p.clone();
+    call(p, "Page.getFrameTree", json!({}), move |r| {
+        let mut left: Vec<Value> = r.into_iter().map(|r| r["frameTree"].clone()).collect();
+        while let Some(f) = left.pop() {
+            left.extend(f["childFrames"].as_array().into_iter().flatten().cloned());
+            let there = page.clone();
+            // The world that the script runs in: asking for it by name gives the same one.
+            call(&page, "Page.createIsolatedWorld", json!({ "frameId": f["frame"]["id"], "worldName": COVER_WORLD }), move |r| {
+                if let Ok(r) = r {
+                    say(&there, "Runtime.evaluate", json!({ "contextId": r["executionContextId"], "expression": "globalThis.valerieStreaming && globalThis.valerieStreaming()" }));
+                }
+            });
+        }
+    });
+}
+
+/// Streaming mode on (its script) or off, in every page and pop-up window.
+pub fn stream(js: Option<&str>) {
+    let stop = format!("document.dispatchEvent(new Event({}))", json!(crate::streaming::stop_event()));
+    for (id, frames) in FRAMES.take() {
+        for path in &frames {
+            ask_frame(id, path, "Runtime.evaluate", json!({ "expression": stop }));
+        }
+    }
+    let pages: Vec<Rc<Page>> = PAGES.with_borrow(|p| p.values().cloned().collect());
+    for p in pages.iter().filter(|p| p.open.get()) {
+        if let Some(id) = p.cover.take() {
+            say(p, "Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": id }));
+            watch_frames(p.id, &[], false);
+            // A new one ends the old one by itself.
+            if js.is_none() {
+                uncover(p);
+            }
+        }
+        if let Some(js) = js {
+            cover(p, js, || {});
+        }
+    }
+    for (id, named, cover) in POPUPS.with_borrow_mut(|p| p.iter_mut().map(|(n, p)| (*n, p.id, p.cover.take())).collect::<Vec<_>>()) {
+        if let Some(cover) = cover {
+            ask_frame(id, &[], "Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": cover }));
+        }
+        watch_frames(id, &[], false);
+        tell(id, json!({ "do": "run", "js": stop }));
+        if let Some(js) = js {
+            cover_popup(id, named, js);
+        }
+    }
+}
+
+/// As `cover_in`, and remembers which script to take out again.
+fn cover_popup(number: u64, named: u64, js: &str) {
+    ask_frame(number, &[], "Page.enable", json!({}));
+    ask_popup(named, "Page.addScriptToEvaluateOnNewDocument", cover_script(js), move |r| {
+        let cover = r.ok().and_then(|r| r["identifier"].as_str().map(str::to_string));
+        POPUPS.with_borrow_mut(|p| p.get_mut(&number).into_iter().for_each(|p| p.cover = cover.clone()));
+    });
+    watch_frames(number, &[], true);
+}
+
+/// Set in a pop-up's window while its first, empty page shows.
+const WAITS: &str = "__valerieWaits";
+
+/// A site's pop-up opens on an empty page, and Chromium keeps that page's window for the real one while it swaps the document.
+/// The page script would watch the wrong document, so it waits: for `late`, or for its opener to write into the empty page.
+fn wait_in_popup(source: String, main_only: bool) -> (String, bool) {
+    if !page_script(&source, main_only) {
+        return (source, main_only);
+    }
+    let waits = format!("(function (run) {{ if (window !== top || !window.opener || location.href !== 'about:blank') return run(); \
+        const first = document, w = window; w.{WAITS} = true; \
+        Object.defineProperty(w, 'ipc', {{ value: w.ipc, writable: false, configurable: false }}); \
+        const t = setInterval(() => {{ const there = document === first && document.body && document.body.firstElementChild; \
+        if (document !== first || there) clearInterval(t); if (there) {{ delete w.{WAITS}; run(); }} }}, 20); }})(function () {{\n{source}\n}});");
+    (waits, main_only)
+}
+
+/// The same script for the document that comes next, or for the one that's there when a fast site was quicker. That page may
+/// already run, so it finds `window.ipc` locked.
+fn late(source: &str, main_only: bool) -> Option<String> {
+    page_script(source, main_only).then(|| format!("if (window === top && window.{WAITS} && location.href !== 'about:blank') {{ delete window.{WAITS};\n{source}\n}}"))
+}
+
+/// Valerie's own script for the page itself (content.js).
+fn page_script(source: &str, main_only: bool) -> bool {
+    main_only && source.starts_with("(function (CFG) {")
 }
 
 /// One at a time: Chromium refuses the whole lot when it doesn't like one. `done` hears how many it took.
@@ -814,8 +1350,9 @@ fn put_cookies(p: &Page, cookies: Vec<Value>, done: impl FnOnce(usize) + 'static
     let heard = Rc::new(move |ok: bool| {
         left.set(left.get() - 1);
         taken.set(taken.get() + ok as usize);
-        if let (0, Some(d)) = (left.get(), done.take()) {
-            d(taken.get());
+        // Only the last answer takes `done`: taken at the first one, it would never be called.
+        if left.get() == 0 {
+            done.take().into_iter().for_each(|d| d(taken.get()));
         }
     });
     for c in cookies {
@@ -837,7 +1374,7 @@ fn scripts(view: *mut AnyObject) -> Vec<(String, bool)> {
                 let s: This = msg_send![all, objectAtIndex: i];
                 (text(msg_send![s, source]), msg_send![s, isForMainFrameOnly])
             })
-            .filter(|(source, _)| !source.starts_with("Object.defineProperty(window, 'ipc'"))
+            .filter(|(source, _)| !source.starts_with("Object.defineProperty(window, 'ipc'") && crate::streaming::source().as_deref() != Some(source))
             .collect()
     }
 }
@@ -874,22 +1411,49 @@ extern "C-unwind" fn stop_loading(this: This, _: Sel) {
     order(this, json!({ "do": "stop" }));
 }
 
+/// Chromium doesn't say how far a page is pinched, only `platform::undo_pinch` asks, and to it all that counts is whether.
+extern "C-unwind" fn magnification(this: This, _: Sel) -> f64 {
+    if of(this).is_some_and(|p| p.pinched.get()) { 2.0 } else { 1.0 }
+}
+
+extern "C-unwind" fn unpinch(this: This, _: Sel, _to: f64) {
+    if let Some(p) = of(this) {
+        p.pinched.set(false);
+        say(&p, "Emulation.resetPageScaleFactor", json!({}));
+    }
+}
+
 extern "C-unwind" fn go_back(this: This, _: Sel) -> This {
-    order(this, json!({ "do": "back" }));
+    step(this, false);
     std::ptr::null_mut()
 }
 
 extern "C-unwind" fn go_forward(this: This, _: Sel) -> This {
-    order(this, json!({ "do": "forward" }));
+    step(this, true);
     std::ptr::null_mut()
 }
 
+fn step(this: This, forward: bool) {
+    let Some(p) = of(this) else { return };
+    // Chromium's own back skips pages that sent you on by themselves, so it goes first.
+    if if forward { p.forward.get() } else { p.back.get() } {
+        tell(p.id, json!({ "do": if forward { "forward" } else { "back" } }));
+    } else if can_step(&p, forward) {
+        go(&p, if forward { 1 } else { -1 });
+    }
+}
+
+fn can_step(p: &Page, forward: bool) -> bool {
+    let been = p.been.borrow();
+    if forward { p.forward.get() || !been.after.is_empty() } else { p.back.get() || !been.before.is_empty() }
+}
+
 extern "C-unwind" fn can_go_back(this: This, _: Sel) -> Bool {
-    of(this).is_some_and(|p| p.back.get()).into()
+    of(this).is_some_and(|p| can_step(&p, false)).into()
 }
 
 extern "C-unwind" fn can_go_forward(this: This, _: Sel) -> Bool {
-    of(this).is_some_and(|p| p.forward.get()).into()
+    of(this).is_some_and(|p| can_step(&p, true)).into()
 }
 
 extern "C-unwind" fn is_loading(this: This, _: Sel) -> Bool {
@@ -1075,13 +1639,13 @@ extern "C-unwind" fn history(this: This, _: Sel) -> This {
 extern "C-unwind" fn history_item(this: This, _: Sel, steps: isize) -> This {
     let id = unsafe { (*this).class().instance_variable(c"page").expect("a list has a page").load::<Cell<u64>>(&*this).get() };
     let found = page(id).and_then(|p| {
-        let h = p.history.borrow();
-        h.0.get(h.1.checked_add_signed(steps)?).cloned()
+        let (all, now) = places(&p);
+        all.get(now.checked_add_signed(steps)?).cloned()
     });
-    let Some((entry, title, url)) = found else { return std::ptr::null_mut() };
+    let Some((_, title, url)) = found else { return std::ptr::null_mut() };
     // A dictionary answers `URL` and `title` only through a class of its own.
     let class = class_with(c"ValerieChromiumHistoryItem", class!(NSObject), |c| unsafe {
-        c.add_ivar::<Cell<i64>>(c"entry");
+        c.add_ivar::<Cell<isize>>(c"steps");
         c.add_ivar::<Cell<*mut AnyObject>>(c"url");
         c.add_ivar::<Cell<*mut AnyObject>>(c"name");
         c.add_method(sel!(URL), item_url as extern "C-unwind" fn(_, _) -> _);
@@ -1090,7 +1654,7 @@ extern "C-unwind" fn history_item(this: This, _: Sel, steps: isize) -> This {
     let item = new(class);
     unsafe {
         let set = |name: &CStr, value: This| class.instance_variable(name).expect("added above").load::<Cell<*mut AnyObject>>(&item).set(value);
-        class.instance_variable(c"entry").expect("added above").load::<Cell<i64>>(&item).set(entry);
+        class.instance_variable(c"steps").expect("added above").load::<Cell<isize>>(&item).set(steps);
         // Autoreleased, like the item: it's read right away.
         set(c"url", msg_send![class!(NSURL), URLWithString: &*NSString::from_str(&url)]);
         set(c"name", Retained::autorelease_ptr(NSString::from_str(&title)) as This);
@@ -1112,8 +1676,7 @@ extern "C-unwind" fn item_title(this: This, _: Sel) -> This {
 
 extern "C-unwind" fn go_to(this: This, _: Sel, item: This) -> This {
     if let (Some(p), false) = (of(this), item.is_null()) {
-        let entry = unsafe { (*item).class().instance_variable(c"entry").map(|i| i.load::<Cell<i64>>(&*item).get()) };
-        say(&p, "Page.navigateToHistoryEntry", json!({ "entryId": entry }));
+        go(&p, unsafe { (*item).class().instance_variable(c"steps").map_or(0, |i| i.load::<Cell<isize>>(&*item).get()) });
     }
     std::ptr::null_mut()
 }
@@ -1284,6 +1847,28 @@ unsafe fn cookie(c: This, site: &str) -> Option<Value> {
 mod tests {
     use super::*;
     use crate::filters::Kind;
+
+    #[test]
+    fn a_pop_ups_script_waits_for_its_real_page() {
+        let own = "(function (CFG) {\nwork\n})({});".to_string();
+        let (waits, _) = super::wait_in_popup(own.clone(), true);
+        assert!(waits.contains("window.opener") && waits.contains(&own));
+        assert!(super::late(&own, true).unwrap().contains(super::WAITS));
+        // Scripts for frames, and plugins' own, run as they are.
+        assert_eq!(super::wait_in_popup(own.clone(), false), (own.clone(), false));
+        assert!(super::late("plugin()", true).is_none());
+    }
+
+    #[test]
+    fn what_was_kept_goes_around_the_page() {
+        let kept = [super::KEPT, br#"{"pages":[["One","https://a.test/1"],["Two","https://a.test/2"],["Three","https://a.test/3"]],"now":1,"scroll":[0.0,250.0]}"#].concat();
+        let been = super::read_kept(&kept).unwrap();
+        assert_eq!(been.before, [("One".to_string(), "https://a.test/1".to_string())]);
+        assert_eq!(been.after, [("Three".to_string(), "https://a.test/3".to_string())]);
+        assert_eq!(been.scroll, Some((0.0, 250.0)));
+        assert!(super::read_kept(b"bplist00").is_none(), "WebKit's own kind");
+        assert!(super::read_kept(&[super::KEPT, br#"{"pages":[],"now":0}"#].concat()).is_none());
+    }
 
     #[test]
     fn requests_keep_their_kind() {

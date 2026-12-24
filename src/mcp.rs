@@ -1910,7 +1910,8 @@ pub fn tools() -> Vec<Value> {
         output(tool("open_tab", "Open a URL (or search terms) in a new tab.", json!({
             "url": { "type": "string" }, "space": { "type": "string", "description": "Whose logins: a space's name (default: the active one), or clean for none" },
             "activate": { "type": "boolean", "description": "Switch to the tab (default false: open in background)" },
-            "hidden": { "type": "boolean", "description": "A tab only you see, with the user's logins; close_tab when done" } }), &["url"]),
+            "hidden": { "type": "boolean", "description": "A tab only you see, with the user's logins; close_tab when done" },
+            "size": { "type": "string", "description": "Use the page at this size: phone, tablet, laptop, desktop or WIDTHxHEIGHT" } }), &["url"]),
             json!({ "type": "object", "properties": { "tab": { "type": "integer" }, "url": { "type": "string" }, "hidden": { "type": "boolean" } }, "required": ["tab", "url"] })),
         tool("open_link", "Open a URL the way a link from another app would: by the user's rules for where links go, else in a little window. valerie://little opens an empty little window that asks where to go.",
              json!({ "url": { "type": "string" } }), &["url"]),
@@ -1921,7 +1922,7 @@ pub fn tools() -> Vec<Value> {
         tool("ask_user", "Hand the user a page for anything only a person can do, then carry on: make an account, sign in, a \
              CAPTCHA or code, pay or pick a plan, create an API key, or a decision. The page (url, or your tab) comes to the \
              front with your note and a Done button (or your choices); this waits for them and returns what they wrote and \
-             chose. When they're away from the computer it can reach them on their iPhone too. A hidden tab comes back to you afterwards. One step per ask.", json!({
+             chose, and pointed_at (component, source file, selector, picture) if they pointed at part of the page. When they're away from the computer it can reach them on their iPhone too. A hidden tab comes back to you afterwards. One step per ask.", json!({
             "tab": tab_prop(),
             "url": { "type": "string", "description": "A page to open for the user instead of a tab you have, e.g. a sign-up or API keys page" },
             "note": { "type": "string", "description": "What you need, in a sentence, e.g. \"Please make a Resend account and create an API key, then press Done\"" },
@@ -2885,6 +2886,8 @@ function rendered(e) {
 const drawn = (e) => !e.checkVisibility || e.checkVisibility() || getComputedStyle(e).display === 'contents';
 // The page's text, then what's in open shadow roots and same-origin frames (innerText leaves those out).
 function pageText() {
+  // A JSON page as it came, not as the viewer folds it (ui/json-viewer.js).
+  if (typeof window.__valerieJson === 'string') return window.__valerieJson;
   const parts = [];
   for (const r of roots()) {
     if (r.nodeType === 9) {
@@ -6222,6 +6225,10 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
     if let Some(n) = FRAME.get() {
         frame_allowed(proxy, tab, n)?;
     }
+    if let (true, Some(size)) = (name == "open_tab", a["size"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())) {
+        let (w, h) = size_of(&size).ok_or(format!("{size:?} isn't a size: phone, tablet, laptop, desktop or WIDTHxHEIGHT"))?;
+        (a["width"], a["height"]) = (json!(w), json!(h));
+    }
     match name {
         "list_tabs" => list_tabs(proxy, a),
         "wait_for_tab" => {
@@ -6833,7 +6840,9 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
             let tab = wait_ready(proxy, tab)?;
             watch_dialogs(proxy, tab, &a);
             let _ = call(proxy, "agent_acts", json!({ "tab": tab }));
-            let out = run_script(a["script"].as_str().unwrap_or(""), tab, proxy);
+            // A field that the script focuses is meant to be: vim.block_autofocus is about pages that do it by themselves.
+            let script = format!("window.__valerie?.acted?.(); {}", a["script"].as_str().unwrap_or(""));
+            let out = run_script(&script, tab, proxy);
             let notes = dialogs_seen(proxy, tab, &a);
             match out {
                 // The script's own value stays as it was, beside what the page asked.

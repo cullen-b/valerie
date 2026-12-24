@@ -21,6 +21,7 @@ enum Defaults {
     tabs:
       archive_after_hours: 24
       ask_to_keep_unused_days: 90
+      snooze: [hour, three_hours, evening, tomorrow, next_week, custom]
       unload_after_minutes: 240
       unload_while_window_open: false
       keep_unfinished: true
@@ -298,6 +299,8 @@ enum Defaults {
       "CmdOrCtrl+N": { cmd: new_chat, in_project: true }
       "Ctrl+Quote": toggle_terminal
       "CmdOrCtrl+Alt+Shift+C": copy_markdown_link
+      "CmdOrCtrl+Alt+G": switch_site_and_pull_request
+      "CmdOrCtrl+Alt+E": copy_element
       "CmdOrCtrl+Alt+Shift+0": reset_layout
       "CmdOrCtrl+Comma": open_config
       "CmdOrCtrl+Shift+Y": sync

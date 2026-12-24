@@ -85,6 +85,9 @@ body.pointer .row:hover { background: var(--hover); }
 :root.light .row.active { box-shadow: 0 1px 4px rgba(0,0,0,.08); }
 .row .title { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .row.unloaded .title { color: var(--fg-dim); }
+/* a localhost tab's branch or project (sidebar.local_site_label) */
+.row .local { flex: 0 1 auto; max-width: 48%; min-width: 0; margin-right: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .86em; color: var(--fg-dim); }
+body.size-compact .row .local { display: none; }
 .title.ticking { text-overflow: clip; mask-image: linear-gradient(90deg, transparent, #000 8px, #000 calc(100% - 14px), transparent); }
 .title .tick { display: inline-block; will-change: transform; animation: var(--tick-name) var(--tick-dur) var(--tick-delay) infinite; }
 @keyframes tick-loop { from { transform: none; } to { transform: translateX(calc(-1 * var(--tick-d))); } }
@@ -527,7 +530,9 @@ function says(n, role, label, more) {
   return n;
 }
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-function host(u) { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u || ""; } }
+// A page on this computer: its port says which one it is, and plain http is fine there.
+const onThisComputer = (h) => /^(localhost|.*\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\])$/.test(h);
+function host(u) { try { const a = new URL(u); return onThisComputer(a.hostname) ? a.host : a.hostname.replace(/^www\./, ""); } catch { return u || ""; } }
 // Each tab's icon element is kept and moved into the new sidebar on every render, so it never reloads or flickers.
 // Favicons that failed to load show the letter straight away instead of retrying.
 const badIcons = new Set(), iconNodes = new Map();
@@ -959,7 +964,7 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("copy", (e) => { if (!e.defaultPrevented) copyPicked(e); });
 function tile(t, list, index) {
   const f = el("div", "tile" + (isActive(t) ? " active" : "") + (t.loaded ? "" : " unloaded") + (t.loading ? " loading" : ""));
-  f.append(icon(t)); f.title = t.title || t.url;
+  f.append(icon(t)); f.title = (t.title || t.url) + (t.local_at ? "\n" + t.local_at : "");
   says(f, "link", tabTitle(t), { current: isActive(t) ? "page" : null });
   markAgent(f, t);
   if (t.playing) f.append(audio(t));
@@ -1034,6 +1039,7 @@ function tabRow(t, list, index) {
   r.classList.toggle("unloaded", !t.loaded);
   r.classList.toggle("loading", !!t.loading);
   r.append(icon(t), el("div", "title", tabTitle(t)));
+  if (t.local && t.local !== tabTitle(t)) r.append(el("div", "local", t.local));
   if (t.playing) r.append(audio(t));
   // Pinned and kept tabs get − (close the page, keep the tab); once closed, × removes them (sidebar.remove_closed_saved_tabs).
   const minus = t.pinned && S.sidebar.minus_for_saved_tabs !== false;
@@ -1048,8 +1054,8 @@ function tabRow(t, list, index) {
     closeHere([t.id]);
   };
   if (remove || !(minus && !t.loaded)) r.append(says(x, "button", x.title + ": " + tabTitle(t)));
-  r.title = t.url;
-  says(r, "link", tabTitle(t), { current: isActive(t) ? "page" : null });
+  r.title = t.url + (t.local_at ? "\n" + t.local_at : "");
+  says(r, "link", tabTitle(t) + (t.local ? ", " + t.local : ""), { current: isActive(t) ? "page" : null });
   markAgent(r, t);
   r.onclick = click((e) => { if (!pickClick(e, "t" + t.id)) clickTab(e, t); });
   r.onauxclick = (e) => { if (e.button === 1) middleClick(t); };
@@ -1887,7 +1893,7 @@ function render(state) {
   $("#reload").classList.toggle("off", !S.active);
   const u = $("#url"); u.innerHTML = "";
   if (S.url) {
-    const h = host(S.url), secure = !S.url.startsWith("http:");
+    const h = host(S.url), secure = !S.url.startsWith("http:") || onThisComputer(new URL(S.url).hostname);
     if (!secure) u.append(el("span", "insecure", "Not secure"));
     else if (O.url_lock_icon) u.append(el("span", "lock", "🔒"));
     u.append(el("b", null, h));

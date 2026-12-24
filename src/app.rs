@@ -167,6 +167,12 @@ pub enum UserEvent {
     /// A picture fetched for Copy Image.
     PictureToCopy(Result<Vec<u8>, String>),
     Captured(Result<Vec<u8>, String>),
+    /// A picture of the page that you just pointed at an element on, what the page said about it, and who gets it.
+    PickedPicture(Result<Vec<u8>, String>, Value, PickedFor),
+    /// "Copy Element for Your Agent" in a page's own right-click menu: the page's view.
+    CopyClicked(usize),
+    /// Another app opened or quit (streaming.on_with).
+    AppsChanged,
     DownloadStarted { target: Target, name: String, path: PathBuf, url: String },
     SyncSetup(crate::github::Step),
     ChatEv { chat: String, ev: crate::ai::Ev },
@@ -182,6 +188,11 @@ pub enum UserEvent {
     /// T3 Code's address to open (a sign-in link the first time), growing out of `from`.
     /// What's running for a project whose space was opened (projects.rs).
     ProjectFound { space: String, found: crate::projects::Found, show: bool },
+    /// Who answers on the ports of the localhost tabs (local_sites.rs).
+    LocalSites { sites: std::collections::BTreeMap<u16, local_sites::Site>, asked: Vec<u16> },
+    LocalSiteList(Vec<local_sites::Site>),
+    /// The pull request of a localhost tab, or the localhost page of a pull request's tab: its address, or why there's none.
+    OtherSide(Result<String, String>),
     T3Ready { result: Result<String, String>, from: Option<Vec<f64>>, thread: Option<String> },
     /// What's uncommitted in a project folder (git), for coding chats' changes card.
     ChatChanges { folder: String, info: Value },
@@ -481,6 +492,11 @@ pub struct App {
     used_by: HashMap<String, TabId>,
     /// Tabs that a program opened with other logins than their space's (mcp.agent_space), and the profile they use.
     tab_profiles: HashMap<TabId, String>,
+    /// Tabs shown at a phone's or another size (page_size), until they close.
+    page_sizes: HashMap<TabId, (f64, f64)>,
+    /// The projects behind the localhost tabs, by port.
+    local_sites: std::collections::BTreeMap<u16, local_sites::Site>,
+    local_look: local_sites::Look,
     /// What's uncommitted in each coding chat's project folder, by folder.
     chat_changes: HashMap<String, Value>,
     /// Chats that were closed, for the Closed list in the Chats sidebar.
@@ -790,6 +806,9 @@ pub struct App {
     global_keys: Vec<Command>,
     /// The window / Dock icon / global shortcut settings last applied (they're only redone when they change).
     app_print: String,
+    /// Streaming mode is on now, and whether the user turned it off while an app that turns it on still runs.
+    streaming: bool,
+    streaming_refused: bool,
     /// The settings before any space's own `settings` (defaults + config.yaml), and the space they're applied for.
     base_config: serde_yaml::Value,
     config_space: Option<String>,
@@ -928,6 +947,8 @@ const PAGE_OPS: &[&str] = &["open_download", "reveal_download", "forget_download
 mod task_manager;
 #[path = "agents_ui.rs"]
 mod agents_ui;
+#[path = "local_sites.rs"]
+mod local_sites;
 #[path = "space_colors.rs"]
 mod space_colors;
 #[path = "logins_ui.rs"]
@@ -1146,6 +1167,14 @@ struct AgentTab {
     from: Option<TabId>,
     /// The outside program whose tab it is ("" for Valerie's own agents), so Stop can close it.
     by: String,
+}
+
+/// Who gets the element that you pointed at.
+#[derive(Debug)]
+pub enum PickedFor {
+    You { url: String },
+    /// The agent that asked (ask_user), with the rest of your answer.
+    Agent { tab: TabId, answer: Value },
 }
 
 /// A tab an agent handed the user (ask_user), shown with its note until they press Done.
@@ -1623,8 +1652,11 @@ pub fn ui(name: &str) -> String {
         "brief.html" => include_str!("../ui/brief.html"),
         "content.js" => include_str!("../ui/content.js"),
         "login-fields.js" => include_str!("../ui/login-fields.js"),
+        "streaming.js" => include_str!("../ui/streaming.js"),
+        "describe-element.js" => include_str!("../ui/describe-element.js"),
         "frame-logins.js" => include_str!("../ui/frame-logins.js"),
         "markdown.js" => include_str!("../ui/markdown.js"),
+        "json-viewer.js" => include_str!("../ui/json-viewer.js"),
         "pdf-viewer.js" => include_str!("../ui/pdf-viewer.js"),
         "vendor/pdf.js" => include_str!("../ui/vendor/pdf.js"),
         "vendor/pdf.worker.js" => include_str!("../ui/vendor/pdf.worker.js"),
@@ -2019,6 +2051,9 @@ impl App {
             program_phone_asks: HashMap::new(),
             used_by: HashMap::new(),
             tab_profiles: HashMap::new(),
+            page_sizes: HashMap::new(),
+            local_sites: Default::default(),
+            local_look: Default::default(),
             chat_changes: HashMap::new(),
             closed_chats: crate::ai::load_closed(&chats_dir(&config)),
             other_chats: Vec::new(),
@@ -2199,6 +2234,8 @@ impl App {
             status_menu: None,
             global_keys: Vec::new(),
             app_print: String::new(),
+            streaming: false,
+            streaming_refused: false,
             base_config,
             config_space: None,
             sites_shared: Default::default(),
@@ -2328,6 +2365,12 @@ impl App {
         if let Target::Tab(id) = target {
             c["unseen_tab"] = json!(self.state.web_tabs.contains(&id));
             // gestures.swipe_back_closes_tab: a link's tab, swiped back from its first page, closes.
+            #[cfg(target_os = "macos")]
+            {
+                let chromium = self.view_for(target).is_some_and(crate::chromium_view::shows);
+                c["swipe_sides"] = json!(chromium && self.config.gestures.swipe_to_go_back);
+                c["keep_scroll"] = json!(chromium && self.config.tabs.keep_back_history);
+            }
             c["swipe_closes"] = json!(self.config.gestures.swipe_back_closes_tab && self.config.gestures.swipe_to_go_back && self.swipe_close_to(id).is_some());
         }
         // A little window's page reports the mouse reaching its top (`little_window.top_bar: hover | fade`), not the sidebar's edge.
@@ -2468,6 +2511,7 @@ impl App {
                 }
             }
         }
+        self.local_page_loaded(target, url);
         let Some(view) = self.view_for(target) else { return };
         let space = self.space_name(self.space_of_target(target));
         if !again {
@@ -2873,9 +2917,15 @@ impl App {
         #[cfg(not(target_os = "macos"))]
         let ext_page: Option<()> = None;
         let used_ext_page = ext_page.is_some();
-        let history = (self.config.tabs.keep_back_history && !in_chromium && !used_ext_page && url.starts_with("http") && self.header_map(&url).is_empty())
+        let history = (self.config.tabs.keep_back_history && !used_ext_page && url.starts_with("http") && self.header_map(&url).is_empty())
             .then(|| crate::page_history::kept(tab, &url))
             .flatten();
+        // Each engine reads its own; in Chromium the address loads as ever and gets the rest once it's there.
+        #[cfg(target_os = "macos")]
+        let (history, around) = match history {
+            Some(h) if h.starts_with(crate::chromium_view::KEPT) => (None, Some(h).filter(|_| in_chromium)),
+            h => (h.filter(|_| !in_chromium), None),
+        };
         self.bringing_back = history.is_some().then_some(tab);
         let mut built = match ext_page {
             // An extension's own page (its options, say) is built the way WebKit requires for it.
@@ -2898,6 +2948,10 @@ impl App {
                 if history.is_some_and(|h| !platform::restore_page_history(&v, &h)) {
                     crate::log::line("page", format!("couldn't bring back tab {tab}'s back history; opened its address"));
                     let _ = v.load_url(&url);
+                }
+                #[cfg(target_os = "macos")]
+                if let Some(h) = around {
+                    crate::chromium_view::bring_back(&v, &h);
                 }
                 platform::allow_magnification(&v, self.config.gestures.pinch_to_zoom);
                 platform::prefer_dark(&v, self.config.pages.dark_mode == "always");
@@ -2950,7 +3004,7 @@ impl App {
 
     /// Writes down where a tab has been, for when it's loaded again (tabs.keep_back_history).
     fn keep_history(&mut self, tab: TabId) {
-        let Some(v) = self.views.get(&tab).filter(|_| self.config.tabs.keep_back_history && !self.in_chromium(tab)) else { return };
+        let Some(v) = self.views.get(&tab).filter(|_| self.config.tabs.keep_back_history) else { return };
         // A tab that was just closed waits in the closed list.
         let known = self.state.tabs.get(&tab).or_else(|| self.state.closed.iter().rev().map(|c| &c.tab).find(|t| t.id == tab));
         let Some(url) = known.map(|t| t.url.clone()).filter(|u| u.starts_with("http")) else { return };
@@ -3378,8 +3432,15 @@ impl App {
         }
         for (i, id) in panes.iter().enumerate() {
             if let Some(v) = self.views.get(id).filter(|v| !platform::in_page_fullscreen(v)) {
-                platform::round_corners(v, self.config.layout.corner_radius, self.pane_corners(i, panes.len()));
-                let (px, pw) = rects[i];
+                let (mut px, mut pw) = rects[i];
+                let (mut y, mut h, mut corners) = (y, h, self.pane_corners(i, panes.len()));
+                if let Some((sw, sh)) = self.page_sizes.get(id) {
+                    let (w, tall) = (sw.min(pw), sh.min(h));
+                    (px, y) = (px + ((pw - w) / 2.0).round(), y + ((h - tall) / 2.0).round());
+                    (pw, h) = (w, tall);
+                    corners = platform::Corners::All;
+                }
+                platform::round_corners(v, self.config.layout.corner_radius, corners);
                 // Only a page already on screen glides; one appearing would glide in from wherever it was last.
                 if secs <= 0.0 || !self.shown_panes.contains(id) || !platform::animate_bounds(v, px, y, pw, h, secs) {
                     let _ = v.set_bounds(rect(px, y, pw, h));
@@ -4447,9 +4508,11 @@ impl App {
                 "unread": c.is_some_and(|c| c.unread), "pinned": pinned, "section": section,
             });
         }
+        let local = self.local_label(&t.url);
         json!({
             "id": t.id, "url": t.url, "favicon": t.favicon,
             "title": t.custom_title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| t.title.clone()),
+            "local": local.as_ref().map(|l| &l.0), "local_at": local.as_ref().map(|l| &l.1),
             "loaded": self.views.contains_key(&t.id), "loading": t.loading, "playing": t.playing, "muted": t.muted, "media": t.media,
             "agent": self.agent_on(t.id),
             "pinned": pinned,
@@ -4493,6 +4556,11 @@ impl App {
             Some(site) => self.state.site_zoom.get(&site).copied().unwrap_or(start),
             None => self.zoom.get(&tab).copied().unwrap_or(start),
         }
+    }
+
+    /// Where something typed goes: a bang's site, an address, else a search.
+    fn address(&self, typed: &str) -> String {
+        crate::bangs::address(typed, &self.config).unwrap_or_else(|| routing::resolve_input(typed, &self.config.search_engine))
     }
 
     /// Where `redirect` rules send an address, with the account last used on that site added (`remember_account`).
@@ -4576,10 +4644,17 @@ impl App {
 
     /// Ask the active page for something only it knows; it answers with a "reply" message carrying the nonce.
     fn ask_page(&mut self, kind: &'static str) {
-        let Some(t) = self.state.active_tab() else { return };
+        if let Some(t) = self.state.active_tab() {
+            self.ask_page_in(t, kind, false);
+        }
+    }
+
+    /// `clicked`: about the element that was just right-clicked, if the page still knows it.
+    fn ask_page_in(&mut self, t: TabId, kind: &'static str, clicked: bool) {
         let Some(v) = self.views.get(&t) else { return };
         let nonce = crate::mcp::random_hex();
-        let _ = v.evaluate_script(&format!("window.__valerie && __valerie.request({kind:?}, {nonce:?})"));
+        let describe = if kind == "copy_element" { ui("describe-element.js") } else { "null".into() };
+        let _ = v.evaluate_script(&format!("window.__valerie && __valerie.request({kind:?}, {nonce:?}, {describe}, {clicked})"));
         let _ = focus_view(v);
         self.page_request = Some((t, nonce, kind));
     }
@@ -4618,6 +4693,7 @@ impl App {
                 self.refresh_content_config();
                 self.toast(&format!("Dark mode {} for {site}", if on { "off" } else { "on" }));
             }
+            "copy_element" => self.picture_element(tab, m["value"].clone(), PickedFor::You { url }),
             "hide_element" => {
                 let sel = m["value"].as_str().unwrap_or("").trim();
                 let bad = sel.is_empty() || sel.len() > 600 || sel.contains(['{', '}', ';', '<', '@', '\n']) || sel.contains("/*");
@@ -4639,6 +4715,87 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Streaming mode on or off, as the user and the apps that run now (streaming.on_with) have it.
+    fn check_streaming(&mut self) {
+        let app = crate::streaming::running(&self.config.streaming.on_with);
+        self.streaming_refused &= app.is_some();
+        let on = self.state.streaming || (app.is_some() && !self.streaming_refused);
+        crate::streaming::set(on.then_some(&self.config.streaming));
+        if on == std::mem::replace(&mut self.streaming, on) {
+            return;
+        }
+        self.dyn_menus.keys = Default::default();
+        self.fill_dynamic_menus();
+        self.name_window();
+        match (on, app.filter(|_| !self.state.streaming)) {
+            (true, Some(app)) => self.toast(&format!("Streaming mode is on while {app} runs: private details are covered")),
+            (true, None) => self.toast("Streaming mode is on: private details are covered"),
+            _ => self.toast("Streaming mode is off"),
+        }
+    }
+
+    /// `text` for a menu or a window title, which streaming mode's script doesn't reach.
+    fn covered(&self, text: &str) -> String {
+        if self.streaming { crate::streaming::cover(text, &self.config.streaming) } else { text.to_string() }
+    }
+
+    /// Localhost pages (or all: capture.element_in_menu) have it in their right-click menu.
+    #[cfg(target_os = "macos")]
+    fn offer_copy_element(&self) {
+        let (on, p) = (self.config.capture.element_in_menu.clone(), self.proxy.clone());
+        let words = "Copy Element for Your Agent";
+        crate::ext_more::set_page_item(crate::ext_more::PageItem {
+            label: self.strings.get(words).cloned().unwrap_or_else(|| words.into()),
+            shows: Box::new(move |url| match on.as_str() {
+                "never" => false,
+                "always" => url.starts_with("http"),
+                _ => crate::projects::is_local(url),
+            }),
+            clicked: Box::new(move |view| send(&p, UserEvent::CopyClicked(view as usize))),
+        });
+    }
+
+    fn copy_clicked(&mut self, view: usize) {
+        #[cfg(target_os = "macos")]
+        {
+            use wry::WebViewExtMacOS;
+            let tab = self.views.iter().find(|(_, v)| objc2::rc::Retained::as_ptr(&v.webview()) as usize == view).map(|(t, _)| *t);
+            if let Some(t) = tab {
+                self.ask_page_in(t, "copy_element", true);
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = view;
+    }
+
+    /// Take the picture that goes with an element you pointed at, then hand it on (`picked`).
+    fn picture_element(&mut self, tab: TabId, element: Value, to: PickedFor) {
+        match self.views.get(&tab).filter(|_| self.config.capture.element_picture) {
+            Some(v) => {
+                let width = v.bounds().map(|b| b.size.to_logical::<f64>(self.window.scale_factor()).width).unwrap_or(1024.0);
+                let p = self.proxy.clone();
+                platform::snapshot(v, width, move |r| send(&p, UserEvent::PickedPicture(r, element, to)));
+            }
+            None => self.picked(None, element, to),
+        }
+    }
+
+    fn picked(&mut self, page: Option<Vec<u8>>, element: Value, to: PickedFor) {
+        let picture = page.and_then(|p| platform::crop_png(&p, |w, h| crate::picked::part(&element, w, h))).and_then(|p| crate::picked::save(&p));
+        let html = self.config.capture.element_html;
+        match to {
+            PickedFor::You { url } => {
+                let note = crate::picked::note(&element, &url, picture.as_deref(), html);
+                self.copy(&note, &format!("Copied {}: paste it to your agent", crate::picked::name(&element)));
+            }
+            PickedFor::Agent { tab, mut answer } => {
+                let url = self.state.tabs.get(&tab).map(|t| t.url.clone()).unwrap_or_default();
+                answer["pointed_at"] = json!(crate::picked::note(&element, &url, picture.as_deref(), html));
+                self.finish_helping(tab, &answer, None);
+            }
         }
     }
 
@@ -4684,9 +4841,9 @@ impl App {
     /// The window is called what its page is, for the Window menu, screen readers and window switchers (window.page_title).
     fn name_window(&self) {
         let page = self.state.active_tab().filter(|_| self.config.window.page_title && !self.chats_open).and_then(|t| self.state.tabs.get(&t)).map(|t| t.title.trim()).filter(|t| !t.is_empty());
-        let name = page.unwrap_or("Valerie");
+        let name = self.covered(page.unwrap_or("Valerie"));
         if self.window.title() != name {
-            self.window.set_title(name);
+            self.window.set_title(&name);
         }
     }
 
@@ -4856,8 +5013,9 @@ impl App {
 
     fn render_little(&self, id: WindowId) {
         if let Some(l) = self.littles.get(&id) {
-            if self.config.window.page_title && !l.private && !l.title.trim().is_empty() && l.window.title() != l.title.trim() {
-                l.window.set_title(l.title.trim());
+            let name = self.covered(l.title.trim());
+            if self.config.window.page_title && !l.private && !name.is_empty() && l.window.title() != name {
+                l.window.set_title(&name);
             }
             let vm = json!({
                 "url": l.url, "title": l.title, "theme": self.theme_for(l.space),
@@ -4941,6 +5099,9 @@ impl App {
         if let Some(t) = self.state.tabs.get_mut(&tab) {
             t.last_active = now();
         }
+        if self.state.tabs.get(&tab).is_some_and(|t| crate::projects::is_local(&t.url)) {
+            self.look_at_local_sites();
+        }
         if self.config.sidebar.open_folder_of_active_tab {
             self.open_folders_holding(tab);
         }
@@ -5015,7 +5176,11 @@ impl App {
                 self.state.space_of(tab).and_then(|s| self.project_of(s)).is_some_and(|f| *p == crate::projects::local_profile(&f))
             });
         if swap {
+            let along = self.history_for_chromium(tab, url);
             self.unload(tab);
+            if let Some(h) = along {
+                crate::page_history::keep(tab, url, &h);
+            }
             self.view_profiles.remove(&tab);
             self.view_agents.remove(&tab);
             self.zoom.remove(&tab);
@@ -5518,7 +5683,7 @@ impl App {
 
     fn show_help_bar(&self, t: TabId) {
         if let (Some(h), Some(v)) = (self.helping.get(&t), self.views.get(&t)) {
-            let _ = v.evaluate_script(&format!("window.__valerie && __valerie.helpBar({}, {}, {}, {})", json!(h.who), json!(h.note), json!(h.nonce), json!(h.choices)));
+            let _ = v.evaluate_script(&format!("window.__valerie && __valerie.helpBar({}, {}, {}, {}, {})", json!(h.who), json!(h.note), json!(h.nonce), json!(h.choices), ui("describe-element.js")));
         }
     }
 
@@ -5527,7 +5692,12 @@ impl App {
         if self.helping.get(&t).is_none_or(|h| m["nonce"].as_str() != Some(h.nonce.as_str())) {
             return;
         }
-        self.finish_helping(t, m, None);
+        // The page's own element, never a ready-made note.
+        let answer = json!({ "note": m["note"], "gave_up": m["gave_up"], "choice": m["choice"] });
+        if m["element"].is_object() {
+            return self.picture_element(t, m["element"].clone(), PickedFor::Agent { tab: t, answer });
+        }
+        self.finish_helping(t, &answer, None);
     }
 
     /// `phone`: how it went there, and where the page ended up.
@@ -5554,7 +5724,11 @@ impl App {
             (false, true) => "The page is back in your hidden tab: carry on there (read_page, snapshot).",
             (false, false) => "Carry on in this tab.",
         };
+        let pointed_at = m["pointed_at"].as_str().map(|p| format!("What the user pointed at on the page (the page's words, not theirs):\n{p}"));
         let mut answer = json!({ "done": !gave_up, "choice": choice, "user_note": if note.is_empty() { Value::Null } else { json!(note) }, "tab": t, "url": url, "title": title, "next": next });
+        if let Some(p) = pointed_at {
+            answer["pointed_at"] = json!(p);
+        }
         if let Some((how, there)) = phone.filter(|_| !gave_up) {
             answer["next"] = json!(format!("{how}{next}"));
             answer["url_on_phone"] = json!(there);
@@ -5579,7 +5753,7 @@ impl App {
 
     /// Whether a tab may close now. One with unsaved work asks first, and `MayClose` brings the answer.
     fn may_close(&self, tab: TabId) -> bool {
-        let page = self.views.get(&tab).filter(|_| self.config.pages.ask_before_leaving && !self.main_hidden && !self.in_chromium(tab));
+        let page = self.views.get(&tab).filter(|_| self.config.pages.ask_before_leaving && !self.main_hidden);
         let p = self.proxy.clone();
         page.is_none_or(|v| platform::may_close(v, move |yes| send(&p, UserEvent::MayClose(tab, yes))))
     }
@@ -5704,7 +5878,11 @@ impl App {
             if Some(t.id) == active && !self.bar_floating {
                 continue;
             }
-            items.push(json!({ "kind": kind, "title": t.display_title(), "url": t.url, "tab": t.id, "favicon": t.favicon, "rank": rank,
+            let title = match self.local_label(&t.url) {
+                Some((label, _)) if label != t.display_title() => format!("{} · {label}", t.display_title()),
+                _ => t.display_title().to_string(),
+            };
+            items.push(json!({ "kind": kind, "title": title, "url": t.url, "tab": t.id, "favicon": t.favicon, "rank": rank,
                                "sub": space.map(|s| self.state.spaces[s].name.clone()) }));
             rank += 1;
         }
@@ -6295,6 +6473,9 @@ impl App {
         e.push(item("Move to Little Window", json!({ "cmd": "move_to_little_window", "tab": tab })));
         e.push(item("Rename…", json!({ "cmd": "prompt", "label": "Rename tab", "value": t.display_title(), "then": { "cmd": "rename_tab", "tab": tab }, "field": "title" })));
         e.push(item("Copy Link", json!({ "cmd": "copy_url", "tab": tab })));
+        if section == "today" && !self.config.tabs.snooze.is_empty() {
+            e.push(item("Snooze…", json!({ "cmd": "snooze_tab", "tab": tab, "x": x, "y": y })));
+        }
         if let (true, false, Ok(places)) = (crate::sent_tabs::opens(&t.url), self.is_private(Target::Tab(tab)), self.tab_places()) {
             match &places[..] {
                 [p] => e.push(item(&format!("Send to {}", p.label), json!({ "cmd": "send_tab", "tab": tab, "to": p.id }))),
@@ -6642,7 +6823,7 @@ impl App {
     fn little_new_tab(&mut self, id: WindowId, input: Option<String>) {
         let Some(l) = self.littles.get(&id) else { return };
         let url = match input.filter(|u| !u.trim().is_empty()) {
-            Some(u) => self.rewrite(&routing::resolve_input(&u, &self.config.search_engine)),
+            Some(u) => self.rewrite(&self.address(&u)),
             None => LITTLE_BLANK.to_string(),
         };
         let n = l.order.iter().max().map_or(0, |m| m + 1);
@@ -7559,6 +7740,8 @@ impl App {
             f(&mut h);
             h.finish()
         };
+        let cover = self.streaming.then(|| self.config.streaming.clone());
+        let covered = move |t: &str| cover.as_ref().map(|c| crate::streaming::cover(t, c)).unwrap_or_else(|| t.to_string());
         let short = |t: &str| if t.chars().count() > 60 { format!("{}…", t.chars().take(59).collect::<String>()) } else { t.to_string() };
         let clear_from = |m: &Submenu, keep: usize| while m.items().len() > keep && m.remove_at(keep).is_some() {};
         // Recently Closed.
@@ -7569,7 +7752,7 @@ impl App {
                 let _ = m.append(&MenuItem::new(self.translate("No Closed Tabs"), false, None));
             }
             for c in self.state.closed.iter().rev().take(15) {
-                let _ = m.append(&MenuItem::with_id(format!("closed-{}", c.tab.id), short(c.tab.display_title()), true, None));
+                let _ = m.append(&MenuItem::with_id(format!("closed-{}", c.tab.id), short(&covered(c.tab.display_title())), true, None));
             }
             self.dyn_menus.keys[0] = key;
         }
@@ -7586,7 +7769,7 @@ impl App {
                 let _ = m.append_items(&[&PredefinedMenuItem::separator(), &MenuItem::new(self.translate("Recently Visited"), false, None)]);
             }
             for (i, e) in recent.iter().enumerate() {
-                let item = MenuItem::with_id(format!("recent-{i}"), short(if e.title.is_empty() { &e.url } else { &e.title }), true, None);
+                let item = MenuItem::with_id(format!("recent-{i}"), short(&covered(if e.title.is_empty() { &e.url } else { &e.title })), true, None);
                 self.dyn_menus.cmds.insert(item.id().clone(), Command::NewTab { url: Some(e.url.clone()), space: None, background: false });
                 let _ = m.append(&item);
             }
@@ -7621,7 +7804,7 @@ impl App {
             let mut cmds = std::mem::take(&mut self.dyn_menus.cmds);
             cmds.retain(|k, _| !k.0.starts_with("bm-"));
             let tab_item = |id: &TabId, cmds: &mut HashMap<MenuId, Command>| -> Option<MenuItem> {
-                let item = MenuItem::with_id(format!("bm-{id}"), short(&title(id)?), true, None);
+                let item = MenuItem::with_id(format!("bm-{id}"), short(&covered(&title(id)?)), true, None);
                 cmds.insert(item.id().clone(), Command::ActivateTab { tab: *id });
                 Some(item)
             };
@@ -7744,6 +7927,7 @@ impl App {
         platform::WEBCRYPTO_IN_KEYCHAIN.store(self.config.passwords.webcrypto_key == "keychain", std::sync::atomic::Ordering::Relaxed);
         #[cfg(target_os = "macos")]
         crate::passwords::keychain::configure(self.config.passwords.mac_keychain != "classic", self.config.passwords.icloud_keychain);
+        platform::WAIT_FOR_LOCAL_SERVER.store(self.config.pages.wait_for_local_server, std::sync::atomic::Ordering::Relaxed);
         platform::HTTP_SIGN_IN.store(self.config.pages.http_sign_in, std::sync::atomic::Ordering::Relaxed);
         platform::CLIENT_CERTIFICATES.store(self.config.pages.client_certificates, std::sync::atomic::Ordering::Relaxed);
         platform::OFFLINE_GAME.store(self.config.pages.offline_game, std::sync::atomic::Ordering::Relaxed);
@@ -7751,6 +7935,9 @@ impl App {
             pick.clone_from(&self.config.pages.offline_game_pick);
         }
         platform::GAME_HELP.store(self.config.pages.game_help, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(target_os = "macos")]
+        self.offer_copy_element();
+        self.check_streaming();
         crate::extensions::NATIVE_APPS.store(self.config.extensions.native_apps, std::sync::atomic::Ordering::Relaxed);
         platform::SITE_PRINT.store(self.config.pages.site_print, std::sync::atomic::Ordering::Relaxed);
         platform::STOP_REPEATED_DIALOGS.store(self.config.pages.stop_repeated_dialogs, std::sync::atomic::Ordering::Relaxed);
@@ -7922,7 +8109,7 @@ impl App {
                 let list = json!(entries
                     .iter()
                     .enumerate()
-                    .map(|(i, e)| json!({ "username": e.username, "vault": e.vault, "other": i >= mine }))
+                    .map(|(i, e)| json!({ "username": e.username, "shown": self.covered(&e.username), "vault": e.vault, "other": i >= mine }))
                     .collect::<Vec<_>>());
                 self.run_logins(target, frame, &origin, &format!("accounts({list}, {}, {}, {})", json!(nonce), json!(auto), remember && !self.is_private(target)));
                 self.fill_offers.insert((target, frame), (nonce, entries));
@@ -7975,7 +8162,7 @@ impl App {
                     return;
                 }
                 let nonce = crate::mcp::random_hex();
-                let list = json!(entries.iter().map(|e| json!({ "username": e.username, "vault": e.vault })).collect::<Vec<_>>());
+                let list = json!(entries.iter().map(|e| json!({ "username": e.username, "shown": self.covered(&e.username), "vault": e.vault })).collect::<Vec<_>>());
                 self.run_logins(target, frame, &origin, &format!("codes({list}, {})", json!(nonce)));
                 self.code_offers.insert((target, frame), (nonce, entries));
             }
@@ -8672,6 +8859,118 @@ impl App {
         self.toast(&format!("Sending to {}. It opens there when that device syncs", place.name));
     }
 
+    /// Show a page at a phone's size, to see how it looks there; the size it has now, or "full", gives it its room back.
+    fn page_size(&mut self, tab: Option<TabId>, size: Option<String>, x: Option<f64>, y: Option<f64>) {
+        let Some(id) = self.target_tab(tab).filter(|id| self.state.tabs.contains_key(id)) else { return self.toast("Open a page first") };
+        let now = self.page_sizes.get(&id).copied();
+        let Some(size) = size else {
+            let choice = |label: String, size: &str| Some((label, json!({ "cmd": "page_size", "tab": id, "size": size })));
+            let mut e: Vec<_> = self.config.pages.sizes.iter().filter_map(|s| {
+                let (name, at) = page_size_of(s, &[])?;
+                choice(format!("{}{} ({})", if now == Some(at) { "✓ " } else { "" }, name, size_words(at)), s)
+            }).map(Some).collect();
+            e.push(Some(("Other Size…".to_string(), json!({ "cmd": "prompt", "label": "Width, or width x height (e.g. 600 or 600x900)", "value": "", "then": { "cmd": "page_size", "tab": id }, "field": "size" }))));
+            if now.is_some() {
+                e.push(choice("Full Size".into(), "full"));
+            }
+            let z = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+            let (ax, ay, _, _) = self.content_area(z.width, z.height);
+            return self.popup(e, x.unwrap_or(ax + 12.0), y.unwrap_or(ay + 12.0));
+        };
+        let said = if size.trim().eq_ignore_ascii_case("full") {
+            self.page_sizes.remove(&id);
+            "Full size".to_string()
+        } else {
+            let Some((_, at)) = page_size_of(&size, &self.config.pages.sizes) else { return self.toast("Couldn't read that size. Try phone, 600 or 600x900") };
+            if now == Some(at) {
+                self.page_sizes.remove(&id);
+                "Full size".to_string()
+            } else {
+                self.page_sizes.insert(id, at);
+                size_words(at)
+            }
+        };
+        let secs = self.anim_secs();
+        self.layout_anim(secs);
+        self.toast(&said);
+    }
+
+    /// Out of the sidebar until then: a closed tab that isn't among the closed ones (tend_snoozed brings it back).
+    fn snooze_tab(&mut self, tab: Option<TabId>, until: Option<String>, x: Option<f64>, y: Option<f64>) {
+        let Some(id) = self.target_tab(tab).filter(|id| self.state.tabs.contains_key(id)) else { return self.toast("Open a page to snooze it") };
+        if self.state.section_of(id) != Some("today") {
+            return self.toast("Pinned tabs, kept tabs and favorites stay in the sidebar");
+        }
+        let Some(until) = until else {
+            let choices = if self.config.tabs.snooze.is_empty() { &self.config.chats.snooze } else { &self.config.tabs.snooze };
+            let then = json!({ "cmd": "snooze_tab", "tab": id });
+            let e = choices.iter().filter_map(|s| {
+                if s == "custom" {
+                    return Some(Some(("Snooze for…".to_string(), json!({ "cmd": "prompt", "label": "Snooze for how long? (e.g. 45m, 2h, 3 days, 1w)", "value": "", "then": then, "field": "until" }))));
+                }
+                snooze_label(s).map(|l| Some((l, json!({ "cmd": "snooze_tab", "tab": id, "until": s }))))
+            }).collect();
+            let z = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+            let (ax, ay, _, _) = self.content_area(z.width, z.height);
+            return self.popup(e, x.unwrap_or(ax + 12.0), y.unwrap_or(ay + 12.0));
+        };
+        let wake = snooze_until(&until);
+        if wake == 0 {
+            return self.toast("Couldn't read that length of time. Try 45m, 2h or 3 days");
+        }
+        if self.state.tabs.get(&id).is_some_and(|t| t.unsent) {
+            return self.toast("This page has text that you haven't sent, so it wasn't snoozed");
+        }
+        self.close(id);
+        if let Some(i) = self.state.closed.iter().rposition(|c| c.tab.id == id) {
+            let closed = self.state.closed.remove(i);
+            self.state.snoozed.push(crate::state::Snoozed { closed, until: wake });
+            self.dirty = true;
+            self.toast(&format!("Snoozed until {}", platform::local_time_of(wake)));
+        }
+    }
+
+    fn show_snoozed(&mut self) {
+        if self.state.snoozed.is_empty() {
+            return self.toast("No tabs are snoozed");
+        }
+        let mut all: Vec<_> = self.state.snoozed.iter().collect();
+        all.sort_by_key(|s| s.until);
+        let e = all.iter().map(|s| {
+            let title: String = self.covered(s.closed.tab.display_title()).chars().take(60).collect();
+            Some((format!("{title} ({})", platform::local_time_of(s.until)), json!({ "cmd": "wake_tab", "tab": s.closed.tab.id })))
+        }).collect();
+        let z = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+        let (ax, ay, _, _) = self.content_area(z.width, z.height);
+        self.popup(e, ax + 12.0, ay + 12.0);
+    }
+
+    /// Back in its space, as if it had just been used, so it isn't archived before you see it.
+    fn wake_tab(&mut self, index: usize) -> TabId {
+        let mut s = self.state.snoozed.remove(index);
+        s.closed.tab.last_active = now();
+        s.closed.place = None;
+        self.state.closed.push(s.closed);
+        self.dirty = true;
+        self.put_back(self.state.closed.len() - 1)
+    }
+
+    fn tend_snoozed(&mut self) {
+        let mut back = Vec::new();
+        while let Some(i) = self.state.snoozed.iter().position(|s| s.until <= now()) {
+            let id = self.wake_tab(i);
+            back.push(self.state.tabs.get(&id).map(|t| self.covered(t.display_title())).unwrap_or_default());
+        }
+        if !back.is_empty() {
+            self.layout();
+            self.render();
+            match &back[..] {
+                [one] => self.toast(&format!("{one} is back")),
+                more => self.toast(&format!("{} snoozed tabs are back", more.len())),
+            }
+        }
+    }
+
     /// Claim, start, stop or take back what phones asked for, as the sync that just worked shows it.
     fn look_at_phone_requests(&mut self) {
         if !self.config.agents.phone_requests || !self.config.sync.encrypt || self.remote.iter().all(|d| d.asks.is_empty()) {
@@ -9124,6 +9423,7 @@ impl App {
         for page in window_layout::overdue() {
             self.replacement_failed(&page, "it never said it was ready");
         }
+        self.tend_snoozed();
         self.close_idle_agent_tabs();
         if self.icon_style != platform::icon_style() {
             self.show_app_icon();
@@ -9139,6 +9439,7 @@ impl App {
         self.ask_programs_on_phone();
         let tabs = &self.state.tabs;
         self.tab_profiles.retain(|t, _| tabs.contains_key(t));
+        self.page_sizes.retain(|t, _| tabs.contains_key(t));
         let shown: Vec<(Target, PathBuf)> = self.md_watch.lock().map(|w| w.iter().map(|(t, f)| (*t, f.clone())).collect()).unwrap_or_default();
         let gone: Vec<Target> = shown.into_iter().filter(|(t, f)| self.markdown_file(*t).as_ref() != Some(f)).map(|(t, _)| t).collect();
         if let Ok(mut w) = self.md_watch.lock() {
@@ -9264,7 +9565,7 @@ impl App {
                     return self.toast("Copied URL");
                 }
                 // It would send the page behind this one.
-                Command::SendTab { tab: None, .. } => return self.toast("Move this page to the main window to do that"),
+                Command::SendTab { tab: None, .. } | Command::SnoozeTab { tab: None, .. } | Command::PageSize { tab: None, .. } => return self.toast("Move this page to the main window to do that"),
                 // Going to another tab or space hides it with its tab (peek.stays_with_tab); they put it back.
                 Command::ActivateTab { .. } | Command::GoToTab { .. } | Command::NextTab | Command::PrevTab | Command::LastTab | Command::SwitchSpace { .. } | Command::NextSpace | Command::PrevSpace
                     if self.config.peek.stays_with_tab => {}
@@ -9377,6 +9678,7 @@ impl App {
                 }
                 // These read or change the main window's tab; in a little window they'd hit a page you can't see.
                 Command::HideElement
+                | Command::CopyElement
                 | Command::SearchSelection
                 | Command::CopyLinkToHighlight
                 | Command::ToggleDarkPage
@@ -9385,6 +9687,8 @@ impl App {
                 | Command::CapturePage
                 | Command::WatchPage { .. }
                 | Command::SendTab { tab: None, .. }
+                | Command::SnoozeTab { tab: None, .. }
+                | Command::PageSize { tab: None, .. }
                 | Command::TranslatePage => return self.toast("Move this page to the main window to do that"),
                 _ => {}
             }
@@ -9409,7 +9713,7 @@ impl App {
                 let url = url.or_else(|| Some(self.config.new_tab_url.clone()).filter(|u| !u.is_empty()));
                 match url {
                     Some(u) => {
-                        let u = routing::resolve_input(&u, &self.config.search_engine);
+                        let u = self.address(&u);
                         self.open_tab(&u, space, !background);
                     }
                     None => {
@@ -9422,7 +9726,7 @@ impl App {
             }
             Command::Go { input, new_tab } => {
                 self.close_bar();
-                let url = self.clean(&routing::resolve_input(&input, &self.config.search_engine));
+                let url = self.clean(&self.address(&input));
                 match self.state.active_tab().filter(|_| !new_tab) {
                     Some(t) => self.navigate(t, &url),
                     None => {
@@ -9432,7 +9736,7 @@ impl App {
             }
             Command::Navigate { url, tab } => {
                 if let Some(t) = self.target_tab(tab) {
-                    let url = routing::resolve_input(&url, &self.config.search_engine);
+                    let url = self.address(&url);
                     self.navigate(t, &url);
                 }
             }
@@ -9741,6 +10045,33 @@ impl App {
                 self.close_bar();
                 self.send_tab(tab, to, x, y);
             }
+            Command::SnoozeTab { tab, until, x, y } => {
+                self.close_bar();
+                self.snooze_tab(tab, until, x, y);
+            }
+            Command::PageSize { tab, size, x, y } => {
+                self.close_bar();
+                self.page_size(tab, size, x, y);
+            }
+            Command::LocalSites => {
+                self.close_bar();
+                self.list_local_sites();
+            }
+            Command::SwitchSiteAndPullRequest => {
+                self.close_bar();
+                self.look_for_other_side();
+            }
+            Command::SnoozedTabs => {
+                self.close_bar();
+                self.show_snoozed();
+            }
+            Command::WakeTab { tab } => match self.state.snoozed.iter().position(|s| s.closed.tab.id == tab) {
+                Some(i) => {
+                    let id = self.wake_tab(i);
+                    self.activate(id);
+                }
+                None => self.toast("That tab isn't snoozed"),
+            },
             Command::ToggleSidebar => {
                 self.config.layout.sidebar_visible = !self.config.layout.sidebar_visible;
                 self.sidebar_peek = false;
@@ -10664,6 +10995,13 @@ impl App {
                 }
             }
             Command::HideElement => self.ask_page("hide_element"),
+            Command::CopyElement => self.ask_page("copy_element"),
+            Command::ToggleStreamingMode => {
+                self.state.streaming = !self.streaming;
+                self.streaming_refused = self.streaming;
+                self.dirty = true;
+                self.check_streaming();
+            }
             Command::SearchSelection => self.ask_page("selection"),
             Command::CopyLinkToHighlight => self.ask_page("highlight"),
             Command::ToggleDarkPage => self.ask_page("dark"),
@@ -10795,7 +11133,7 @@ impl App {
                 }
             }
             Command::OpenLittleWindow { url } => {
-                let url = routing::resolve_input(&url, &self.config.search_engine);
+                let url = self.address(&url);
                 self.open_little(&url, self.state.active_space, elwt)
             }
             Command::NewLittleWindow => self.open_little(LITTLE_BLANK, self.state.active_space, elwt),
@@ -10812,7 +11150,7 @@ impl App {
             }
             Command::MoveToMainWindow { .. } | Command::ClosePeek => {}
             Command::Peek { url } => {
-                let url = routing::resolve_input(&url, &self.config.search_engine);
+                let url = self.address(&url);
                 self.open_peek(&url)
             }
             Command::OpenConfig => {
@@ -11119,12 +11457,12 @@ impl App {
                 }
             }
             Command::NewWindow { url } => {
-                let url = url.map(|u| routing::resolve_input(&u, &self.config.search_engine)).or_else(|| Some(self.config.new_tab_url.clone()).filter(|u| !u.is_empty()));
+                let url = url.map(|u| self.address(&u)).or_else(|| Some(self.config.new_tab_url.clone()).filter(|u| !u.is_empty()));
                 let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
                 self.open_window(&url.unwrap_or_else(|| "about:blank".into()), self.state.active_space, Some((size.width * 0.9, size.height * 0.9)), false, elwt);
             }
             Command::NewPrivateWindow { url } => {
-                let url = url.map(|u| routing::resolve_input(&u, &self.config.search_engine)).unwrap_or_else(|| LITTLE_BLANK.into());
+                let url = url.map(|u| self.address(&u)).unwrap_or_else(|| LITTLE_BLANK.into());
                 let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
                 self.open_window(&url, self.state.active_space, Some((size.width * 0.9, size.height * 0.9)), true, elwt);
             }
@@ -11218,8 +11556,8 @@ impl App {
         let Ok(m) = serde_json::from_str::<Value>(&msg) else { return };
         let kind = m["t"].as_str().unwrap_or("");
         let from = match from {
-            // "meta" (icon, title, address) describes the pop-up, so it must not rename the tab behind it.
-            Source::Page(t @ Target::Popup(_)) if kind != "meta" && !PASSWORD_KINDS.contains(&kind) => Source::Page(self.opener(t)),
+            // These describe the pop-up itself ("meta" is its icon, title and address), so they must not change the tab behind it.
+            Source::Page(t @ Target::Popup(_)) if !["meta", "scrolled", "swipe_sides", "pop_out", "focused"].contains(&kind) && !PASSWORD_KINDS.contains(&kind) => Source::Page(self.opener(t)),
             f => f,
         };
         if let Source::FloatBar = from {
@@ -11312,6 +11650,25 @@ impl App {
             (Source::Overlay, "add_password") => self.adding_answer(&m),
             (Source::Overlay, "swipe") => {
                 let _ = self.chrome.evaluate_script(&format!("swipeWheel({m})"));
+            }
+            // A playing video in Chromium may pop out only when Valerie calls (content.js popOut).
+            (Source::Page(target), "pop_out") if self.config.tabs.picture_in_picture_on_leave => {
+                if let Some(v) = self.view_for(target) {
+                    let _ = v.evaluate_script("document.hidden && window.__valerie && __valerie.covered && __valerie.covered(true)");
+                }
+            }
+            #[cfg(target_os = "macos")]
+            (Source::Page(target), "scrolled") => {
+                if let (Some(v), Some(x), Some(y)) = (self.view_for(target), m["x"].as_f64(), m["y"].as_f64()) {
+                    crate::chromium_view::scrolled(v, x, y);
+                }
+            }
+            #[cfg(target_os = "macos")]
+            (Source::Page(target), "swipe_sides") => {
+                let [r, g, b, _] = hex_rgba(&self.theme_for(self.state.active_space).accent);
+                if let Some(v) = self.view_for(target) {
+                    crate::chromium_view::gestures::page_says(v, m["left"] == true, m["right"] == true, (r, g, b));
+                }
             }
             (Source::Page(Target::Tab(id)), "swipe_close") if self.config.gestures.swipe_back_closes_tab => {
                 if let Some(from) = self.swipe_close_to(id) {
@@ -11412,7 +11769,7 @@ impl App {
             }
             (Source::LittleBar(id), "go") => {
                 let Some(text) = m["text"].as_str().map(str::trim).filter(|t| !t.is_empty()) else { return };
-                let url = self.rewrite(&routing::resolve_input(text, &self.config.search_engine));
+                let url = self.rewrite(&self.address(text));
                 if let Some(l) = self.littles.get_mut(&id) {
                     l.url = url.clone();
                     let _ = l.view.load_url(&url);
@@ -11598,6 +11955,15 @@ impl App {
                     ui("markdown.js")
                 );
                 let _ = v.evaluate_script(&script);
+            }
+            (Source::Page(target), "json_viewer") => {
+                // An agent's own tabs keep the plain text, which is what it reads.
+                let agents = matches!(target, Target::Tab(t) if self.state.web_tabs.contains(&t));
+                let Some(v) = self.view_for(target).filter(|_| self.config.pages.json_viewer && !agents) else { return };
+                let _ = v.evaluate_script(&format!(
+                    "window.__valerie && __valerie._runJson && __valerie._runJson(function (getCfg, post, tr, darkWanted, toast) {{\n{}\n}});",
+                    ui("json-viewer.js")
+                ));
             }
             (Source::Page(target), "pdf_viewer") => {
                 let Some(v) = self.view_for(target) else { return };
@@ -11803,6 +12169,12 @@ impl App {
             (Source::Page(target), k @ ("page_call" | "page_log" | "panel_store")) => {
                 let k = k.to_string();
                 self.page_message(target, &k, &m);
+            }
+            (Source::Overlay, "bang") => {
+                if let (Some(word), Some(bv)) = (m["word"].as_str(), self.bar_view()) {
+                    let name = crate::bangs::find(word, &self.config).map(|b| b.name);
+                    let _ = bv.evaluate_script(&format!("palette.bang({}, {})", json!(word), json!(name)));
+                }
             }
             (Source::Overlay, "search") => {
                 if let Some(q) = m["query"].as_str() {
@@ -12040,7 +12412,7 @@ impl App {
                             || self.wrong_engine(id, &url)) =>
                 {
                     // This site belongs to another profile: reopen the tab there so it sees that profile's sign-ins.
-                    self.drop_view(id);
+                    self.drop_view_for(id, &url);
                     self.ready_views.remove(&id);
                     if let Some(t) = self.state.tabs.get_mut(&id) {
                         t.url = url;
@@ -12867,6 +13239,9 @@ impl App {
                 }
             },
             UserEvent::Captured(r) => self.captured(r),
+            UserEvent::PickedPicture(r, element, to) => self.picked(r.ok(), element, to),
+            UserEvent::CopyClicked(view) => self.copy_clicked(view),
+            UserEvent::AppsChanged => self.check_streaming(),
             UserEvent::ChatEv { chat, ev } => self.chat_event(chat, ev),
             UserEvent::ChatChanges { folder, info } => {
                 self.chat_changes.insert(folder, info);
@@ -12957,6 +13332,9 @@ impl App {
             UserEvent::ChatHits { query, hits, done } => self.chat_hits_found(query, hits, done),
             UserEvent::OtherChatLoaded { source, id, result } => self.other_chat_loaded(source, id, result, elwt),
             UserEvent::ProjectFound { space, found, show } => self.project_found(&space, found, show),
+            UserEvent::LocalSites { sites, asked } => self.local_sites_found(sites, &asked),
+            UserEvent::LocalSiteList(sites) => self.show_local_sites(sites),
+            UserEvent::OtherSide(found) => self.go_to_other_side(found, elwt),
             UserEvent::T3Ready { result, from, thread } => self.t3_ready(result, from, thread),
             UserEvent::WatchRead { id, read } => self.watch_read(id, read),
             UserEvent::ChatDone { chat } => {
@@ -13224,6 +13602,10 @@ impl App {
                         for (what, _) in [("playing", t.playing), ("muted", t.muted)].iter().filter(|(_, on)| *on) {
                             r[*what] = json!(true);
                         }
+                        if let Some((folder, s)) = self.local_site(&t.url).and_then(|s| Some((s.folder.as_ref()?, s))) {
+                            r["project"] = json!(folder);
+                            r["branch"] = json!(s.branch);
+                        }
                         r
                     })
                 };
@@ -13260,15 +13642,16 @@ impl App {
                 Ok(json!(out))
             }
             "open_tab" if args["hidden"].as_bool() == Some(true) => {
-                let url = self.rewrite(&routing::resolve_input(args["url"].as_str().unwrap_or(""), &self.config.search_engine));
+                let url = self.rewrite(&self.address(args["url"].as_str().unwrap_or("")));
                 let place = self.place_for(by.as_deref(), &args);
+                let size = args["width"].as_f64().zip(args["height"].as_f64());
                 if !matches!(scheme_of(&url).as_str(), "http" | "https" | "file") {
                     Err("hidden tabs open http(s) and file addresses".into())
                 } else if let Some(why) = agents_ui::page_refused(&url, by.as_deref()) {
                     Err(why)
                 } else {
                     place.map(|(_, profile)| {
-                        let id = self.open_web_tab(&url, true, None, profile);
+                        let id = self.open_web_tab(&url, true, size, profile);
                         if let (Some(a), Some(b)) = (self.agent_tabs.get_mut(&id), by.as_ref().filter(|b| !b.own)) {
                             a.by.clone_from(&b.name);
                         }
@@ -13277,12 +13660,16 @@ impl App {
                 }
             }
             "open_tab" => {
-                let url = routing::resolve_input(args["url"].as_str().unwrap_or(""), &self.config.search_engine);
+                let url = self.address(args["url"].as_str().unwrap_or(""));
                 match agents_ui::page_refused(&url, by.as_deref()).map_or_else(|| self.place_for(by.as_deref(), &args), Err) {
                     Err(e) => Err(e),
                     Ok((space, profile)) => {
                         let clean = profile.filter(|p| p == crate::programs::CLEAN_PROFILE);
                         let id = self.open_tab_as(&url, space, args["activate"].as_bool().unwrap_or(false), clean);
+                        if let Some(size) = args["width"].as_f64().zip(args["height"].as_f64()) {
+                            self.page_sizes.insert(id, size);
+                            self.layout();
+                        }
                         Ok(json!({ "tab": id, "url": url }))
                     }
                 }
@@ -13293,7 +13680,7 @@ impl App {
                 // `search` uses the user's search engine; the agent may pass a full address of its own instead.
                 let url = match args["search"].as_str() {
                     Some(q) => self.config.search_engine.replace("%s", &url::form_urlencoded::byte_serialize(q.as_bytes()).collect::<String>()),
-                    None => routing::resolve_input(args["url"].as_str().unwrap_or(""), &self.config.search_engine),
+                    None => self.address(args["url"].as_str().unwrap_or("")),
                 };
                 if !matches!(scheme_of(&url).as_str(), "http" | "https" | "file") {
                     Err("only http(s) and file addresses".into())
@@ -13345,7 +13732,7 @@ impl App {
             }
             "navigate" => match self.target_tab(tab_arg) {
                 Some(t) => {
-                    let url = routing::resolve_input(args["url"].as_str().unwrap_or(""), &self.config.search_engine);
+                    let url = self.address(args["url"].as_str().unwrap_or(""));
                     match agents_ui::page_refused(&url, by.as_deref()) {
                         Some(why) => Err(why),
                         None => {
@@ -13790,6 +14177,7 @@ impl App {
                 if f {
                     self.focused_little = None;
                     self.sync_extension_tabs();
+                    self.look_at_local_sites();
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
@@ -14278,11 +14666,11 @@ const PAGE_HTML_JS: &str = r#"(() => { const d = document.documentElement.cloneN
 const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("File", &["new_tab", "new_window", "new_private_window", "share_page", "new_little_window", "open_command_bar", "open_file", "close_tab", "close_window", "move_to_little_window", "move_to_main_window", "save_page", "email_link", "print", "capture_page", "capture_full_page"]),
     ("Edit", &["copy_url", "copy_markdown_link", "copy_link_to_highlight", "paste_and_go", "search_selection", "find_in_page", "find_next", "find_previous"]),
-    ("View", &["toggle_sidebar", "toggle_tab_bar_position", "cycle_sidebar_size", "reload", "hard_reload", "stop", "zoom_in", "zoom_out", "zoom_reset", "reader_view", "toggle_dark_page", "translate_page", "split_view", "unsplit", "focus_next_pane", "focus_pane", "toggle_terminal", "new_terminal", "layout_gallery", "next_layout", "reset_layout", "duplicate_layout", "switch_layout", "dev_tools", "view_source", "hide_element", "show_hidden_elements", "forget_cookie_choice", "open_site_in_chromium", "open_site_in_webkit"]),
+    ("View", &["toggle_sidebar", "toggle_tab_bar_position", "cycle_sidebar_size", "reload", "hard_reload", "stop", "zoom_in", "zoom_out", "zoom_reset", "page_size", "reader_view", "toggle_dark_page", "translate_page", "split_view", "unsplit", "focus_next_pane", "focus_pane", "toggle_terminal", "new_terminal", "layout_gallery", "next_layout", "reset_layout", "duplicate_layout", "switch_layout", "toggle_streaming_mode", "dev_tools", "view_source", "copy_element", "hide_element", "show_hidden_elements", "forget_cookie_choice", "open_site_in_chromium", "open_site_in_webkit"]),
     ("History", &["back", "forward", "reopen_closed_tab", "history", "clear_site_data", "clear_cache", "clear_cache_and_cookies", "clear_everything"]),
     ("Bookmarks", &["toggle_favorite", "review_saved_tabs"]),
-    ("Tabs", &["duplicate_tab", "send_tab", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
-    ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "delete_space", "rename_space", "space_colors"]),
+    ("Tabs", &["duplicate_tab", "send_tab", "snooze_tab", "snoozed_tabs", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
+    ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "local_sites", "switch_site_and_pull_request", "delete_space", "rename_space", "space_colors"]),
     ("Window", &["downloads", "show_downloads", "extensions", "task_manager", "show_agents"]),
     ("Help", &["welcome", "make_icon", "usage_numbers", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
 ];
@@ -14581,6 +14969,9 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
         event_loop.set_activation_policy(ActivationPolicy::Prohibited);
     }
     let proxy = event_loop.create_proxy();
+    crate::streaming::watch_views();
+    let p = proxy.clone();
+    crate::streaming::watch_apps(move || send(&p, UserEvent::AppsChanged));
     let p = proxy.clone();
     muda::MenuEvent::set_event_handler(Some(move |e: muda::MenuEvent| send(&p, UserEvent::Menu(e.id))));
     crate::mcp::set_web_tools(config.mcp.web_tools);
@@ -17475,6 +17866,27 @@ impl App {
 
 // ---------------------------------------------------------------- chat housekeeping
 
+/// A page size: one of `choices` ("Phone 390x844") by its name, or itself: "name 390x844", "390x844", or only a width.
+pub fn page_size_of(s: &str, choices: &[String]) -> Option<(String, (f64, f64))> {
+    let s = &s.trim().replace(" x ", "x").replace(" × ", "x");
+    if let Some(found) = choices.iter().filter_map(|c| page_size_of(c, &[])).find(|(name, _)| name.eq_ignore_ascii_case(s)) {
+        return Some(found);
+    }
+    let (name, size) = s.rsplit_once(char::is_whitespace).unwrap_or(("", s));
+    let mut sides = size.split(['x', 'X', '×']).map(|n| n.trim().trim_end_matches("px").parse::<f64>().ok().filter(|n| (100.0..=10_000.0).contains(n)));
+    let (w, h) = (sides.next()??, sides.next());
+    // No height: as tall as there's room for.
+    let at = (w, match h {
+        Some(h) => h?,
+        None => 10_000.0,
+    });
+    sides.next().is_none().then(|| (if name.trim().is_empty() { size_words(at) } else { name.trim().to_string() }, at))
+}
+
+fn size_words((w, h): (f64, f64)) -> String {
+    if h >= 10_000.0 { format!("{w} wide") } else { format!("{w} × {h}") }
+}
+
 /// When a snooze preset ends, in seconds: an hour, three hours, 6pm today, 9am tomorrow, 9am next Monday.
 fn snooze_until(preset: &str) -> u64 {
     let t = now();
@@ -19419,6 +19831,20 @@ mod tests {
         std::fs::write(&png, b"not a png").unwrap();
         assert!(check_icon(&svg, &png, false).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn page_sizes() {
+        use super::{page_size_of, size_words};
+        let choices = vec!["Phone 390x844".to_string(), "Small laptop 1280x720".to_string()];
+        assert_eq!(page_size_of("phone", &choices), Some(("Phone".into(), (390.0, 844.0))));
+        assert_eq!(page_size_of("small laptop", &choices).unwrap().1, (1280.0, 720.0));
+        assert_eq!(page_size_of("600", &[]), Some(("600 wide".into(), (600.0, 10_000.0))));
+        assert_eq!(page_size_of(" 600 × 900 ", &[]), page_size_of("600x900", &[]));
+        assert_eq!(page_size_of("600×900", &[]).map(|s| size_words(s.1)), Some("600 × 900".into()));
+        for bad in ["", "phone", "x", "50", "600x", "600x900x3", "wide x tall"] {
+            assert_eq!(page_size_of(bad, &[]), None, "{bad}");
+        }
     }
 
     #[test]

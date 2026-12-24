@@ -256,6 +256,10 @@ impl App {
         if let Some(why) = page_refused(&url, by.map(|b| b.as_ref())) {
             return Err(why);
         }
+        #[cfg(target_os = "macos")]
+        if let Some(v) = self.views.get(&t) {
+            crate::chromium_view::agent_at_work(v);
+        }
         let Some(b) = by.filter(|b| !b.own) else { return Ok(()) };
         if let Some(host) = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)).filter(|_| url.starts_with("http")) {
             *b.site.lock().unwrap_or_else(|e| e.into_inner()) = host;

@@ -134,7 +134,7 @@ impl App {
     #[cfg(target_os = "macos")]
     fn run_in_frame(&self, target: Target, frame: u64, js: &str, done: impl FnOnce(String) + 'static) {
         if let Target::Popup(id) = target {
-            if let Some(p) = platform::popup(id) {
+            if let Some(p) = platform::popup(id).and_then(platform::PopupPage::web) {
                 crate::page_frames::run(&p, frame, js, done);
             }
         } else if let Some(v) = self.view_for(target) {

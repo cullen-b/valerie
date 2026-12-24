@@ -97,7 +97,9 @@ function getFaviconNode(src) {
 }
 const isSep = (c) => c === 32 || c === 47 || c === 46 || c === 45 || c === 95 || c === 9;
 
-function host(u) { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } }
+// A page on this computer: its port says which one it is, and plain http is fine there.
+const onThisComputer = (h) => /^(localhost|.*\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\])$/.test(h);
+function host(u) { try { const a = new URL(u); return onThisComputer(a.hostname) ? a.host : a.hostname.replace(/^www\./, ""); } catch { return ""; } }
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function looksLikeUrl(s) { return /^[a-z]+:\/\//i.test(s) || /^localhost(:\d+)?/.test(s) || (!/\s/.test(s) && /^[^.\s]+(\.[^.\s]+)*\.[a-z0-9]{2,}(:\d+)?(\/.*)?$/i.test(s)); }
 
@@ -121,7 +123,7 @@ function highlight(text, needle) {
   return esc(text.slice(0, i)) + "<mark>" + esc(text.slice(i, i + needle.length)) + "</mark>" + esc(text.slice(i + needle.length));
 }
 const KIND_WEIGHT = { otp: 4, plugin: 20, extension: 20, customize: 1, password: 3, agent: 2, tab: 30, command: 18, space: 18, favorite: 26, pinned: 26, bookmark: 12, history: 8, synced: 6, archived: 4, download: 10, chat: 16, setup: 6, ai: 15, watch: 5, task: 17, theme: 5, import: 5, page: 20, settings: 14 };
-const KIND_LABEL = { otp: "Copy Code", login: "Login",site: "Tab ⇥", plugin: "Plugin", extension: "Extension", customize: "Customize", password: "Copy Password", fill: "Fill In", agent: "Agent", tab: "Switch to Tab", favorite: "Favorite", pinned: "Pinned", command: "Command", space: "Space", bookmark: "Bookmark", history: "History", synced: "Synced", archived: "Archived", download: "Download", calc: "Copy", chat: "Chat", setup: "Set Up", ai: "AI", watch: "Watching", task: "Task", theme: "Theme", import: "Import", page: "Page", settings: "Settings" };
+const KIND_LABEL = { otp: "Copy Code", login: "Login",site: "Tab ⇥", plugin: "Plugin", extension: "Extension", customize: "Customize", password: "Copy Password", fill: "Fill In", agent: "Agent", tab: "Switch to Tab", local: "Open", favorite: "Favorite", pinned: "Pinned", command: "Command", space: "Space", bookmark: "Bookmark", history: "History", synced: "Synced", archived: "Archived", download: "Download", calc: "Copy", chat: "Chat", setup: "Set Up", ai: "AI", watch: "Watching", task: "Task", theme: "Theme", import: "Import", page: "Page", settings: "Settings" };
 
 // ---------- site search: type "youtube", press Tab, search YouTube ----------
 let scope = null;
@@ -146,6 +148,21 @@ function leaveScope() {
   scope = null; document.body.classList.remove("scoped");
   q.placeholder = D.mode === "current" ? "Edit URL or search…" : "Search or enter URL…";
   compute();
+}
+
+// ---------- bangs: "!gh next.js" or "next.js !gh" searches GitHub (src/bangs.rs knows them all and is asked for each word once) ----------
+let bangs = {};
+function bangIn(raw) {
+  if (!D.options || !D.options.bangs) return null;
+  const words = raw.split(/\s+/);
+  for (const i of new Set([0, words.length - 1])) {
+    const w = words[i].toLowerCase();
+    if (!/^![^!]/.test(w)) continue;
+    if (!(w in bangs)) { bangs[w] = undefined; send({ t: "bang", word: w.slice(1) }); }
+    if (bangs[w] === undefined) return { asked: true };
+    if (bangs[w]) return { name: bangs[w], rest: words.filter((_, n) => n !== i).join(" ") };
+  }
+  return null;
 }
 
 // ---------- calculator: "12*(3+4)", "15% of 80", "5 km in mi", "70 f to c" ----------
@@ -232,10 +249,12 @@ function compute() {
     results = raw ? [{ kind: "go", title: raw, sub: "Search " + scope.name, go: scope.url.replace("%s", encodeURIComponent(raw)), icon: "⌕" }] : [];
     sel = 0; return draw();
   }
+  const bang = bangIn(raw);
+  const there = bang && { kind: "go", title: bang.asked ? raw : bang.rest || bang.name, sub: bang.asked ? "" : (bang.rest ? "Search " : "Open ") + bang.name, go: raw, icon: "⌕" };
   // "! change" asks the user's AI assistant to change Valerie itself.
   if (raw.startsWith("!")) {
     const req = raw.slice(1).trim();
-    results = [{ kind: "customize", title: req ? "Customize Valerie: " + req : "Describe how Valerie should change…", sub: D.agent, icon: "✎",
+    results = [...(there ? [there] : []), { kind: "customize", title: req ? "Customize Valerie: " + req : "Describe how Valerie should change…", sub: D.agent, icon: "✎",
                  cmd: req ? { cmd: "customize", request: req } : null }];
     sel = 0; return draw();
   }
@@ -253,7 +272,7 @@ function compute() {
   }
   if (raw) {
     const url = looksLikeUrl(raw);
-    out.push({ kind: "go", title: url ? raw : raw, sub: url ? "Open" : "Search " + D.engine, go: raw, icon: url ? "↗" : "⌕" });
+    out.push(bang && !bang.asked ? there : { kind: "go", title: url ? raw : raw, sub: url ? "Open" : "Search " + D.engine, go: raw, icon: url ? "↗" : "⌕" });
   }
   // One row per page: the address typed (the "Open" row) and open tabs win over history, bookmarks and the rest.
   const seen = new Set();
@@ -280,7 +299,7 @@ function compute() {
   if (raw && !looksLikeUrl(raw)) {
     // Something that reads like a question or a request goes to the top: Enter asks the agent.
     const ask = { kind: "agent", title: "Ask " + D.agent + ": " + raw, sub: "Opens in Chats · can use your browser", icon: "✦", cmd: { cmd: "new_chat", prompt: raw } };
-    if (wantsAgent(raw)) results.unshift(ask); else results.push(ask);
+    if (wantsAgent(raw) && !bang) results.unshift(ask); else results.push(ask);
     if ((D.options || {}).customize_row) results.push({ kind: "customize", title: "Customize Valerie: " + raw, sub: D.agent, icon: "✎", cmd: { cmd: "customize", request: raw } });
   }
   // Typing a command's whole name ("new folder") puts that command first, so Enter runs it.
@@ -497,9 +516,10 @@ function applyTheme(t) {
 let sizeWatch = null;
 window.palette = {
   more,
+  bang(word, name) { bangs["!" + word] = name; if (q.value.toLowerCase().includes("!" + word)) compute(); },
   open(data) {
     if (codes || codeTimer) stopCodes();
-    D = data; extra = {};
+    D = data; extra = {}; bangs = {};
     // Pre-lowercase search fields once on open instead of ~8,000 .toLowerCase() allocations per keystroke.
     if (D.items) {
       for (let i = 0; i < D.items.length; i++) {

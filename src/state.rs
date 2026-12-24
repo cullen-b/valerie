@@ -144,6 +144,14 @@ pub struct Closed {
     pub together: u64,
 }
 
+/// A tab that left the sidebar until a time (snooze_tab).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Snoozed {
+    #[serde(flatten)]
+    pub closed: Closed,
+    pub until: u64,
+}
+
 fn alone(n: &u64) -> bool {
     *n == 0
 }
@@ -233,6 +241,8 @@ pub struct State {
     #[serde(default)]
     pub closed: Vec<Closed>,
     #[serde(default)]
+    pub snoozed: Vec<Snoozed>,
+    #[serde(default)]
     pub history: Vec<HistoryEntry>,
     #[serde(default)]
     pub bookmarks: Vec<Bookmark>,
@@ -242,6 +252,9 @@ pub struct State {
     /// One-time tips already shown (e.g. "send_to_chats"), so each appears once ever.
     #[serde(default)]
     pub tips_shown: std::collections::BTreeSet<String>,
+    /// Streaming mode is on because the user turned it on, also after a restart.
+    #[serde(default)]
+    pub streaming: bool,
     /// Sites where the user switched content blocking off.
     #[serde(default)]
     pub blocking_allow: Vec<String>,

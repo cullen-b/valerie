@@ -99,7 +99,7 @@ impl App {
         let p = self.proxy.clone();
         let done = move |button| send(&p, UserEvent::PasskeyClosed(number, button));
         match target {
-            Target::Popup(w) => platform::popup(w).map(|v| platform::passkey_panel(&v, title, body, buttons, done)),
+            Target::Popup(w) => platform::popup(w).and_then(platform::PopupPage::web).map(|v| platform::passkey_panel(&v, title, body, buttons, done)),
             _ => self.view_for(target).map(|v| platform::passkey_panel(v, title, body, buttons, done)),
         }
     }

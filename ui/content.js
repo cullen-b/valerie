@@ -726,6 +726,7 @@ function toast(msg) {
     if (anim("page_messages")) return leave(t, "page_messages", [{ opacity: 1, transform: "translateX(-50%)" }, { opacity: 0, transform: "translateX(-50%) translateY(6px)" }], 200);
     t.style.opacity = "0"; setTimeout(() => t.remove(), 250);
   }, toastMs(t.textContent));
+  return t;
 }
 
 // Short messages stay toast_seconds, long ones (80+ letters) toast_seconds_long, in between in between.
@@ -1983,6 +1984,47 @@ addEventListener("wheel", (e) => {
   if (swipe.acc < 0) swipeMark(-swipe.acc / SWIPE_CLOSE_PX);
 }, { passive: true, capture: true });
 
+// ---------- two fingers sideways in Chromium: Valerie goes back or forward unless the page takes the scroll itself ----------
+const sides = { said: "", at: 0 };
+function takesScroll(path, left) {
+  const root = document.scrollingElement || document.documentElement;
+  for (const n of path) {
+    if (n.nodeType !== 1) continue;
+    const s = getComputedStyle(n), far = n.scrollWidth - n.clientWidth, scrolls = n === root ? s.overflowX !== "hidden" : /auto|scroll/.test(s.overflowX);
+    if (scrolls && far > 1) {
+      const first = s.direction === "rtl" ? -far : 0;
+      if (left ? n.scrollLeft > first + 1 : n.scrollLeft < first + far - 1) return true;
+    }
+    // "Nothing beyond my edges", as Google Maps and Figma say.
+    if ((scrolls || n === root || n === document.body) && s.overscrollBehaviorX !== "auto") return true;
+  }
+  return false;
+}
+addEventListener("wheel", (e) => {
+  if (!cfg.swipe_sides || !e.isTrusted || e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+  const path = e.composedPath(), now = performance.now(), again = now - sides.at > 120; sides.at = now;
+  // After the page's own code has had it: a map or a board that moves itself says no with preventDefault.
+  setTimeout(() => {
+    const left = e.defaultPrevented || takesScroll(path, true), right = e.defaultPrevented || takesScroll(path, false), said = `${left} ${right}`;
+    if (again || said !== sides.said) { sides.said = said; post({ t: "swipe_sides", left, right }); }
+  });
+}, { passive: true, capture: true });
+
+// ---------- how far a page in Chromium is scrolled, for when its tab comes back (tabs.keep_back_history) ----------
+addEventListener("scrollend", (e) => { if (cfg.keep_scroll && e.target === document) post({ t: "scrolled", x: scrollX, y: scrollY }); }, true);
+// The page may still be growing: again until it's there, or until you scroll yourself.
+function scrollBack(x, y) {
+  const until = performance.now() + 5000, own = ["wheel", "keydown", "pointerdown"];
+  let on = scrollX === 0 && scrollY === 0;
+  const stop = () => { on = false; for (const n of own) removeEventListener(n, stop, true); };
+  for (const n of own) addEventListener(n, stop, true);
+  (function go() {
+    if (!on) return;
+    scrollTo({ left: x, top: y, behavior: "instant" });
+    if (Math.abs(scrollY - y) > 2 && performance.now() < until) setTimeout(go, 100); else stop();
+  })();
+}
+
 // ---------- key handling ----------
 function editable(e) {
   if (!e) return false;
@@ -2149,7 +2191,11 @@ function legacyCopy(text, done) {
   const t = document.createElement("textarea"); t.value = text; t.style.cssText = "position:fixed;opacity:0";
   document.documentElement.appendChild(t); t.select(); try { document.execCommand("copy"); done(); } catch (_) {} t.remove();
 }
+// What was right-clicked last, for "Copy Element for Your Agent" in the page's menu. A click in a frame leaves nothing.
+let rightClicked = null;
+addEventListener("pointerdown", () => { rightClicked = null; }, true); addEventListener("blur", () => { if (document.activeElement && document.activeElement.tagName === "IFRAME") rightClicked = null; });
 document.addEventListener("contextmenu", (e) => {
+  if (e.isTrusted) { const el = e.composedPath()[0]; rightClicked = el instanceof Element ? el : null; }
   if (!e.isTrusted || e.shiftKey) return;
   // Plugins with entries for what was right-clicked: Valerie shows its own menu with them (shift-click for the system's).
   const a = linkAt(e), img = e.target.closest && e.target.closest("img"), sel = String(getSelection() || "").trim();
@@ -2256,14 +2302,20 @@ function mediaState() {
 // ---------- a playing video pops out into picture-in-picture when you switch to another tab ----------
 // Valerie also calls covered() when its window is covered or on another desktop, since pages there don't go hidden.
 let autoPip = null;
-function leftView(gone) {
+const canPopOut = (x) => x.webkitSupportsPresentationMode ? x.webkitSupportsPresentationMode("picture-in-picture") && x.webkitPresentationMode === "inline"
+  : document.pictureInPictureEnabled && !x.disablePictureInPicture && !document.pictureInPictureElement;
+// Chromium allows it only after a click or a key, or when Valerie calls (asked): the page's own try may fail, and then it asks.
+function popOut(v, asked) {
+  if (v.webkitSetPresentationMode) { v.webkitSetPresentationMode("picture-in-picture"); autoPip = v; return; }
+  v.requestPictureInPicture().then(() => { if (asked || document.hidden) autoPip = v; else document.exitPictureInPicture(); }, () => { if (!asked) post({ t: "pop_out" }); });
+}
+function leftView(gone, asked) {
   if (gone) {
     if (!(cfg.tabs && cfg.tabs.picture_in_picture_on_leave)) return;
-    const v = [...document.querySelectorAll("video")].find((x) => !x.paused && !x.muted && x.readyState > 2 &&
-      x.webkitSupportsPresentationMode && x.webkitSupportsPresentationMode("picture-in-picture") && x.webkitPresentationMode === "inline");
-    if (v) { try { v.webkitSetPresentationMode("picture-in-picture"); autoPip = v; } catch (_) {} }
+    const v = [...document.querySelectorAll("video")].find((x) => !x.paused && !x.muted && x.readyState > 2 && canPopOut(x));
+    if (v) { try { popOut(v, asked); } catch (_) {} }
   } else if (autoPip) {
-    try { if (autoPip.webkitPresentationMode === "picture-in-picture") autoPip.webkitSetPresentationMode("inline"); } catch (_) {}
+    try { if (document.pictureInPictureElement === autoPip) document.exitPictureInPicture().catch(() => {}); else if (autoPip.webkitPresentationMode === "picture-in-picture") autoPip.webkitSetPresentationMode("inline"); } catch (_) {}
     autoPip = null;
   }
 }
@@ -2394,15 +2446,20 @@ if (cfg.pages && cfg.pages.loading_bar && document.readyState === "loading" && d
 }
 
 // ---------- answers to questions from Valerie (selected text, hide an element, dark mode state) ----------
-function request(kind, nonce) {
-  if (kind === "hide_element") return pickHide(nonce);
+function request(kind, nonce, describe, clicked) {
+  if (kind === "hide_element") return pickElement("Click what to hide · ↑ picks the bigger box around it", (el) => {
+    const sel = selectorFor(el); el.style.setProperty("display", "none", "important"); post({ t: "reply", nonce, kind, value: sel });
+  });
+  const copied = (el) => described(el, describe, (value) => post({ t: "reply", nonce, kind, value }));
+  if (kind === "copy_element" && clicked && rightClicked && rightClicked.isConnected) return copied(rightClicked);
+  if (kind === "copy_element") return pickElement("Click what to copy · ↑ picks the bigger box around it", copied);
   let value = "";
   if (kind === "selection" || kind === "highlight") value = String(getSelection() || "").trim().slice(0, 4000);
   if (kind === "dark") value = darkOn();
   post({ t: "reply", nonce, kind, value });
 }
 
-// ---------- hide an element on this site: hover to highlight, ↑ for its parent, click to hide, Esc to stop ----------
+// ---------- point at an element (to hide it or copy it): hover to highlight, ↑ for its parent, click to take it, Esc to stop ----------
 let picking = false;
 function selectorFor(el) {
   const parts = [], esc = CSS.escape;
@@ -2421,7 +2478,12 @@ function selectorFor(el) {
   }
   return parts.join(" > ");
 }
-function pickHide(nonce) {
+// `describe` comes from describe-element.js. Two frames later the box and the hint are gone from the page, and from its picture.
+function described(el, describe, done) {
+  let value = {}; try { value = { ...describe(el), selector: selectorFor(el) }; } catch (e) { value = { selector: selectorFor(el), error: String(e) }; }
+  requestAnimationFrame(() => requestAnimationFrame(() => done(value)));
+}
+function pickElement(hint, take, stopped) {
   if (picking) return;
   picking = true;
   const box = document.createElement("div"); box.className = "pick"; ui().appendChild(box);
@@ -2435,25 +2497,25 @@ function pickHide(nonce) {
   const move = (e) => { const t = document.elementFromPoint(e.clientX, e.clientY); under = t; show(t && t !== document.documentElement && t !== document.body ? t : null); };
   const block = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
   const stop = () => {
-    picking = false; box.remove();
+    picking = false; box.remove(); tip.remove();
     removeEventListener("mousemove", move, true); removeEventListener("keydown", key, true);
     for (const t of ["mousedown", "mouseup", "pointerdown", "pointerup"]) removeEventListener(t, block, true);
     removeEventListener("click", click, true);
   };
   const click = (e) => {
-    block(e);
-    if (cur) { const sel = selectorFor(cur); cur.style.setProperty("display", "none", "important"); post({ t: "reply", nonce, kind: "hide_element", value: sel }); }
-    stop();
+    if (!cur && e.type === "click") move(e);   // clicked before the mouse moved at all
+    block(e); stop();
+    if (cur) take(cur); else if (stopped) stopped();
   };
   const key = (e) => {
-    if (e.key === "Escape") { block(e); stop(); }
+    if (e.key === "Escape") { block(e); stop(); if (stopped) stopped(); }
     else if (e.key === "ArrowUp" && cur && cur.parentElement && cur.parentElement !== document.body) { block(e); show(cur.parentElement); }
     else if (e.key === "ArrowDown" && under && cur && cur !== under && cur.contains(under)) { block(e); let c = under; while (c.parentElement !== cur) c = c.parentElement; show(c); }
     else if (e.key === "Enter" && cur) click(e);
   };
   addEventListener("mousemove", move, true); addEventListener("keydown", key, true); addEventListener("click", click, true);
   for (const t of ["mousedown", "mouseup", "pointerdown", "pointerup"]) addEventListener(t, block, true);
-  toast("Click what to hide · ↑ picks the bigger box around it");
+  const tip = toast(hint);
 }
 
 // ---------- dark mode for light websites ----------
@@ -2493,9 +2555,19 @@ function checkMarkdownDoc() {
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", checkMarkdownDoc); else checkMarkdownDoc();
 
+// ---------- JSON (and JSON Lines): Valerie puts its viewer in (pages.json_viewer) ----------
+function isJsonDoc() {
+  if (!cfg.pages || !cfg.pages.json_viewer) return false;
+  const type = (document.contentType || "").toLowerCase();
+  return /^(application|text)\/([\w.-]+\+)?(json|x-ndjson|jsonl?|jsonlines|json-seq)$/.test(type) || (type === "text/plain" && /\.(json|jsonl|ndjson)$/i.test(location.pathname));
+}
+let jsonRequested = false;
+function checkJsonDoc() { if (!jsonRequested && isJsonDoc()) { jsonRequested = true; post({ t: "json_viewer" }); } }
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", checkJsonDoc); else checkJsonDoc();
+
 let darkSkipped = false;
 function applyDark() {
-  const want = !isMarkdownDoc() && darkWanted();   // the Markdown viewer has its own dark look
+  const want = !isMarkdownDoc() && !isJsonDoc() && darkWanted();   // the Markdown and JSON viewers have their own dark look
   // "auto" leaves sites that are already dark alone (the filter doesn't change the colours this reads).
   if (want === "auto" && !darkSkipped && document.body && pageLooksDark()) darkSkipped = true;
   if (!want || (want === "auto" && darkSkipped)) return setPageStyle("__valerie_dark", "");
@@ -2843,14 +2915,15 @@ const logins = loginFields({ post, ui, tr, enter });
 let offered = null;
 // An agent handed the user this page ("ask_user"): its note, a box to answer, and Done to give the page back.
 let helpBox = null;
-function helpBar(who, note, nonce, choices) {
+function helpBar(who, note, nonce, choices, describe) {
   helpBarClose();
   const box = document.createElement("div"); box.className = "save help";
   const h = document.createElement("p"); h.textContent = tr(who + " needs you"); h.className = "who";
   const p = document.createElement("p"); p.textContent = note;
   const input = document.createElement("textarea"); input.placeholder = tr("Anything to tell it? (optional)"); input.rows = 2;
   const row = document.createElement("div");
-  const send = (gave_up, choice) => { promptOut(box); helpBox = null; post({ t: "help_done", nonce, note: input.value, gave_up, choice }); };
+  let element = null;
+  const send = (gave_up, choice) => { promptOut(box); helpBox = null; post({ t: "help_done", nonce, note: input.value, gave_up, choice, element }); };
   const button = (label, cls, gave_up, choice) => {
     const b = document.createElement("button"); b.textContent = choice || tr(label); if (cls) b.className = cls;
     b.addEventListener("click", (e) => { if (e.isTrusted) send(gave_up, choice); }); row.append(b);
@@ -2858,6 +2931,16 @@ function helpBar(who, note, nonce, choices) {
   // The agent's own choices take Done's place; the first is the main one.
   if (choices && choices.length) for (let i = 0; i < choices.length; i++) button("", i ? "" : "primary", false, String(choices[i]));
   else button("Done", "primary", false);
+  if (describe) {
+    const b = document.createElement("button"); b.textContent = tr("Point at Something"); row.append(b);
+    b.addEventListener("click", (e) => {
+      if (!e.isTrusted) return;
+      box.style.visibility = "hidden"; const back = () => { box.style.visibility = ""; };
+      pickElement("Click what you mean · ↑ picks the bigger box around it", (el) => described(el, describe, (value) => {
+        element = value; back(); b.textContent = tr("Pointed at") + " " + (value.components && value.components[0] || value.tag || "it");
+      }), back);
+    });
+  }
   button("I can't", "", true);
   input.addEventListener("keydown", (e) => { if (e.isTrusted && e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(false); e.stopPropagation(); });
   box.append(h, p, input, row);
@@ -2999,7 +3082,7 @@ Object.defineProperty(window, "__valerie", {
     api: pluginApi, pluginReply, once,
     closeFind, media, reader, request, askAction,
     notificationPermission: (s) => notifyHooks.permission(s), notificationClicked: (id) => notifyHooks.clicked(id), locationFix: (r) => locationHooks.fix(r), keyed: () => kbArm(true), ask: (q) => { openFind(q); askPage(q); },
-    configure: (c) => { if (c.edge && !cfg.edge) edgeArmedAt = performance.now() + 700; cfg = withSite(c); applyBoostCss(); applyDark(); applyUserCss(); mdHooks.theme(); }, splitPill: (on) => { splitPill = !!on; }, shown: () => { if (releaseHeld) releaseHeld(true); }, covered: (on) => leftView(!!on), toast, find: openFind, findStep, hints: startHints, keepHints, prepHints, endHints,
+    configure: (c) => { if (c.edge && !cfg.edge) edgeArmedAt = performance.now() + 700; cfg = withSite(c); applyBoostCss(); applyDark(); applyUserCss(); mdHooks.theme(); }, splitPill: (on) => { splitPill = !!on; }, shown: () => { if (releaseHeld) releaseHeld(true); }, covered: (on) => leftView(!!on, true), scrollBack, acted: () => { userActed = true; }, touched: () => kb.touched, toast, find: openFind, findStep, hints: startHints, keepHints, prepHints, endHints,
     nextKey,
     accounts: logins.accounts, codes: logins.codes, fillCode: logins.fillCode, loginSpot: logins.loginSpot, fillHere: logins.fillHere,
     fill: logins.fill, offerSave, cookieOffer, popupOffer, passkeyOffer,
@@ -3015,6 +3098,7 @@ Object.defineProperty(window, "__valerie", {
     markdownText: () => mdHooks.text(),
     markdownSaved: (err) => mdHooks.saved(err),
     _runMd: (fn) => fn(() => cfg, post, tr, darkWanted, isMarkdownDoc, mdHooks),
+    _runJson: (fn) => fn(() => cfg, post, tr, darkWanted, toast),
   }),
   writable: false, configurable: false,
 });

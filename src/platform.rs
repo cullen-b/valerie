@@ -239,10 +239,14 @@ mod mac {
         static POPUPS: std::cell::RefCell<Vec<(u64, objc2::rc::Weak<AnyObject>)>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
+    pub fn next_popup_id() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(super::FIRST_POPUP_ID);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Give a pop-up's page an id, so agents and saved logins can reach it while its window is open.
     pub fn note_popup(webview: &impl objc2::Message) -> u64 {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(super::FIRST_POPUP_ID);
-        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = next_popup_id();
         let view = unsafe { objc2::rc::Retained::retain(webview as *const _ as *mut AnyObject) };
         if let Some(view) = view {
             POPUPS.with_borrow_mut(|p| {
@@ -259,22 +263,106 @@ mod mac {
     }
 
     /// An open pop-up window's page. Hold it only for the moment: it keeps the page alive.
-    pub struct PopupPage(objc2::rc::Retained<AnyObject>);
+    pub enum PopupPage {
+        Web(WebPopup),
+        /// Chromium keeps the window of a pop-up that a Chromium tab opened; chromium_view.rs reaches it by this id.
+        Chromium(u64),
+    }
 
-    impl PageView for PopupPage {
+    pub struct WebPopup(objc2::rc::Retained<AnyObject>);
+
+    impl PageView for WebPopup {
         fn raw(&self) -> *mut AnyObject {
             objc2::rc::Retained::as_ptr(&self.0) as *mut AnyObject
         }
     }
 
-    /// The pop-up with this id, while its window is open.
-    pub fn popup(id: u64) -> Option<PopupPage> {
-        let view = POPUPS.with_borrow(|p| p.iter().find(|(n, _)| *n == id).and_then(|(_, v)| v.load()))?;
-        let page = PopupPage(view);
-        (!page.window().is_null()).then_some(page)
+    impl PopupPage {
+        pub fn web(self) -> Option<WebPopup> {
+            match self {
+                PopupPage::Web(p) => Some(p),
+                PopupPage::Chromium(_) => None,
+            }
+        }
+
+        pub fn url(&self) -> Option<String> {
+            match self {
+                PopupPage::Web(p) => p.url(),
+                PopupPage::Chromium(id) => crate::chromium_view::popup_page(*id).map(|(url, _)| url),
+            }
+        }
+
+        pub fn title(&self) -> String {
+            match self {
+                PopupPage::Web(p) => p.title(),
+                PopupPage::Chromium(id) => crate::chromium_view::popup_page(*id).map(|(_, title)| title).unwrap_or_default(),
+            }
+        }
+
+        pub fn eval(&self, js: &str, done: impl FnOnce(Option<String>) + 'static) {
+            match self {
+                PopupPage::Web(p) => p.eval(js, done),
+                PopupPage::Chromium(id) => crate::chromium_view::popup_eval(*id, js, done),
+            }
+        }
+
+        pub fn raise(&self) {
+            match self {
+                PopupPage::Web(p) => p.raise(),
+                PopupPage::Chromium(id) => crate::chromium_view::popup_raise(*id),
+            }
+        }
+
+        pub fn close(&self) {
+            match self {
+                PopupPage::Web(p) => p.close(),
+                PopupPage::Chromium(id) => crate::chromium_view::popup_close(*id),
+            }
+        }
+
+        pub fn real_click(&self, x: f64, y: f64, right: bool, clicks: isize) -> Result<(), String> {
+            match self {
+                PopupPage::Web(p) => real_click(p, x, y, right, clicks),
+                PopupPage::Chromium(id) => {
+                    crate::chromium_view::popup_click(*id, x, y, right, clicks);
+                    Ok(())
+                }
+            }
+        }
+
+        pub fn snapshot(&self, width: f64, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+            match self {
+                PopupPage::Web(p) => snapshot(p, width, done),
+                PopupPage::Chromium(id) => crate::chromium_view::popup_file(*id, "Page.captureScreenshot", serde_json::json!({ "format": "png" }), done),
+            }
+        }
+
+        pub fn snapshot_full(&self, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+            match self {
+                PopupPage::Web(p) => snapshot_full(p, done),
+                PopupPage::Chromium(id) => crate::chromium_view::popup_file(*id, "Page.captureScreenshot", serde_json::json!({ "format": "png", "captureBeyondViewport": true }), done),
+            }
+        }
+
+        pub fn page_pdf(&self, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+            match self {
+                PopupPage::Web(p) => page_pdf(p, done),
+                PopupPage::Chromium(id) => crate::chromium_view::popup_file(*id, "Page.printToPDF", serde_json::json!({ "printBackground": true }), done),
+            }
+        }
     }
 
-    impl PopupPage {
+    /// The pop-up with this id, while its window is open.
+    pub fn popup(id: u64) -> Option<PopupPage> {
+        if crate::chromium_view::popup_page(id).is_some() {
+            return Some(PopupPage::Chromium(id));
+        }
+        let view = POPUPS.with_borrow(|p| p.iter().find(|(n, _)| *n == id).and_then(|(_, v)| v.load()))?;
+        let page = WebPopup(view);
+        (!page.window().is_null()).then_some(PopupPage::Web(page))
+    }
+
+    impl WebPopup {
         fn window(&self) -> *mut AnyObject {
             unsafe { msg_send![self.raw(), window] }
         }
@@ -323,22 +411,6 @@ mod mac {
 
         pub fn close(&self) {
             let _: () = unsafe { msg_send![self.window(), close] };
-        }
-
-        pub fn real_click(&self, x: f64, y: f64, right: bool, clicks: isize) -> Result<(), String> {
-            real_click(self, x, y, right, clicks)
-        }
-
-        pub fn snapshot(&self, width: f64, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
-            snapshot(self, width, done);
-        }
-
-        pub fn snapshot_full(&self, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
-            snapshot_full(self, done);
-        }
-
-        pub fn page_pdf(&self, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
-            page_pdf(self, done);
         }
     }
 
@@ -413,6 +485,9 @@ mod mac {
     pub fn page_history(wv: &WebView) -> Option<Vec<u8>> {
         use objc2::{class, sel};
         let v = ptr(wv);
+        if crate::chromium_view::shows(wv) {
+            return crate::chromium_view::kept_history(wv);
+        }
         unsafe {
             let can: bool = msg_send![v, respondsToSelector: sel!(interactionState)];
             let list: *mut AnyObject = msg_send![v, backForwardList];
@@ -486,6 +561,9 @@ mod mac {
     /// of sight that has a question to ask. Asking again before it has answered closes it.
     pub fn may_close(wv: &WebView, then: impl FnOnce(bool) + 'static) -> bool {
         use objc2::sel;
+        if crate::chromium_view::shows(wv) {
+            return crate::chromium_view::may_close(wv, then);
+        }
         let v = ptr(wv);
         let again = closing(v as usize, None).is_some();
         unsafe {
@@ -1152,14 +1230,14 @@ mod mac {
                     return done.call(());
                 }
                 let done = done.copy();
-                page_dialog(wv, msg, frame, &["OK"], None, move |_, _| done.call(()));
+                page_dialog(wv, msg, frame, None, &["OK"], None, move |_, _| done.call(()));
             }
             unsafe extern "C-unwind" fn confirm(_: *mut AnyObject, _: Sel, wv: *mut AnyObject, msg: *mut objc2_foundation::NSString, frame: *mut AnyObject, done: &DoneBool) {
                 if out_of_sight(wv, msg) {
                     return done.call((Bool::new(false),));
                 }
                 let done = done.copy();
-                page_dialog(wv, msg, frame, &["OK", "Cancel"], None, move |r, _| done.call((Bool::new(r == 1000),)));
+                page_dialog(wv, msg, frame, None, &["OK", "Cancel"], None, move |r, _| done.call((Bool::new(r == 1000),)));
             }
             unsafe extern "C-unwind" fn prompt(
                 _: *mut AnyObject,
@@ -1175,7 +1253,7 @@ mod mac {
                 }
                 let d = if default.is_null() { String::new() } else { (*default).to_string() };
                 let done = done.copy();
-                page_dialog(wv, msg, frame, &["OK", "Cancel"], Some(&d), move |r, text| match text.filter(|_| r == 1000) {
+                page_dialog(wv, msg, frame, None, &["OK", "Cancel"], Some(&d), move |r, text| match text.filter(|_| r == 1000) {
                     Some(t) => done.call((objc2::rc::Retained::autorelease_ptr(objc2_foundation::NSString::from_str(&t)),)),
                     None => done.call((std::ptr::null_mut(),)),
                 });
@@ -2060,6 +2138,16 @@ mod mac {
     /// Runs `f` on the main thread in a second. A page that asks in a loop waits that long for each answer, so it can't
     /// keep Valerie busy.
     fn in_a_second(f: impl FnOnce() + 'static) {
+        later(1000, f)
+    }
+
+    /// Runs `f` on the main thread, asked from any thread.
+    pub fn on_main(f: impl FnOnce() + Send + 'static) {
+        later(0, f)
+    }
+
+    /// Runs `f` on the main thread, where it was asked, after `ms` milliseconds.
+    pub fn later(ms: i64, f: impl FnOnce() + 'static) {
         extern "C" {
             static _dispatch_main_q: std::ffi::c_void;
             fn dispatch_time(when: u64, delta: i64) -> u64;
@@ -2070,7 +2158,7 @@ mod mac {
             f();
         }
         let f: Box<Box<dyn FnOnce()>> = Box::new(Box::new(f));
-        unsafe { dispatch_after_f(dispatch_time(0, 1_000_000_000), &raw const _dispatch_main_q, Box::into_raw(f) as *mut std::ffi::c_void, run) }
+        unsafe { dispatch_after_f(dispatch_time(0, ms * 1_000_000), &raw const _dispatch_main_q, Box::into_raw(f) as *mut std::ffi::c_void, run) }
     }
 
     /// A page's own dialog. From the third in a row on it has a button that ends them until the page has been quiet for
@@ -2079,6 +2167,7 @@ mod mac {
         webview: *mut AnyObject,
         msg: *mut objc2_foundation::NSString,
         frame: *mut AnyObject,
+        title: Option<&str>,
         buttons: &[&str],
         input: Option<&str>,
         reply: impl FnOnce(isize, Option<String>) + 'static,
@@ -2093,7 +2182,7 @@ mod mac {
         if offer {
             all.push("Stop These Messages");
         }
-        sheet(webview, msg, frame, &all, input, move |r, text| {
+        sheet_titled(webview, msg, frame, title, &all, input, move |r, text| {
             if r > no {
                 crate::log::line("page", "you stopped a page's messages");
                 silence_dialogs(page);
@@ -2197,6 +2286,28 @@ mod mac {
         let msg = objc2_foundation::NSString::from_str(body);
         let m = objc2::rc::Retained::as_ptr(&msg) as *mut objc2_foundation::NSString;
         unsafe { sheet_titled(view, m, std::ptr::null_mut(), Some(title), buttons, input, move |r, text| reply((r - 1000).max(0) as usize, text)) }
+    }
+
+    /// A page's own dialog under a title that's known already (pages in Chromium). The last button stands for "no".
+    pub fn page_says(view: *mut AnyObject, title: &str, text: &str, buttons: &[&str], input: Option<&str>, reply: impl FnOnce(usize, Option<String>) + 'static) {
+        if view.is_null() {
+            return page_sheet(view, title, text, buttons, input, reply);
+        }
+        let msg = objc2_foundation::NSString::from_str(text);
+        let m = objc2::rc::Retained::as_ptr(&msg) as *mut objc2_foundation::NSString;
+        unsafe {
+            if out_of_sight(view, m) {
+                return reply(buttons.len() - 1, None);
+            }
+            page_dialog(view, m, std::ptr::null_mut(), Some(title), buttons, input, move |r, text| reply((r - 1000).max(0) as usize, text))
+        }
+    }
+
+    /// Whether a page is left without a question: it's out of sight, an agent sends it on, or pages.ask_before_leaving is off.
+    pub fn leaves_at_once(view: *mut AnyObject) -> bool {
+        let freely = LEAVES_FREELY.with_borrow_mut(|l| l.remove(&(view as usize))).is_some_and(|t| t.elapsed().as_secs() < 3);
+        let hidden: bool = !view.is_null() && unsafe { msg_send![view, isHiddenOrHasHiddenAncestor] };
+        freely || hidden || !super::ASK_BEFORE_LEAVING.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The sheet with the code to scan for a passkey (passkeys_ui.rs). Dropping it closes it.
@@ -4036,6 +4147,53 @@ pub fn page_url(wv: &WebView) -> Option<String> {
     wv.url().ok()
 }
 
+/// Part of a PNG as a PNG of its own. `part` gets its width and height in pixels, and says left, top, width and height.
+pub fn crop_png(png: &[u8], part: impl FnOnce(u32, u32) -> Option<(u32, u32, u32, u32)>) -> Option<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+        use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
+        let data = NSData::with_bytes(png);
+        let whole: Option<Retained<AnyObject>> = msg_send![class!(NSBitmapImageRep), imageRepWithData: &*data];
+        let whole = whole?;
+        let (wide, high): (isize, isize) = (msg_send![&*whole, pixelsWide], msg_send![&*whole, pixelsHigh]);
+        let (x, y, w, h) = part(wide.max(0) as u32, high.max(0) as u32).filter(|p| p.2 > 0 && p.3 > 0)?;
+        #[repr(C)]
+        struct CGImage(std::ffi::c_void);
+        unsafe impl objc2::encode::RefEncode for CGImage {
+            const ENCODING_REF: objc2::encode::Encoding = objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGImage", &[]));
+        }
+        let picture: *mut CGImage = msg_send![&*whole, CGImage];
+        if picture.is_null() {
+            return None;
+        }
+        #[link(name = "CoreGraphics", kind = "framework")]
+        unsafe extern "C" {
+            fn CGImageCreateWithImageInRect(image: *mut CGImage, rect: NSRect) -> *mut CGImage;
+            fn CGImageRelease(image: *mut CGImage);
+        }
+        let cut = CGImageCreateWithImageInRect(picture, NSRect::new(NSPoint::new(x as f64, y as f64), NSSize::new(w as f64, h as f64)));
+        if cut.is_null() {
+            return None;
+        }
+        let rep: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSBitmapImageRep), alloc];
+        let rep: Option<Retained<AnyObject>> = msg_send![rep, initWithCGImage: cut];
+        CGImageRelease(cut);
+        let props: Retained<AnyObject> = msg_send![class!(NSDictionary), dictionary];
+        // NSBitmapImageFileTypePNG = 4
+        let out: Option<Retained<NSData>> = msg_send![&*rep?, representationUsingType: 4usize, properties: &*props];
+        out.map(|d| d.to_vec())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;
+        let (x, y, w, h) = part(img.width(), img.height())?;
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.crop_imm(x, y, w, h).write_to(&mut out, image::ImageFormat::Png).ok()?;
+        Some(out.into_inner())
+    }
+}
+
 /// Cut a page's sound right away; call just before dropping its view.
 /// A builder for Valerie's own pages (command bar, chat, little window bars...): on macOS they share the sidebar's web
 /// process instead of each starting one of their own.
@@ -4916,6 +5074,12 @@ pub fn copy_image(bytes: &[u8]) -> bool {
     copy_png(bytes)
 }
 
+/// The tab's pages before the one showing and after it, nearest first: (title, address).
+#[cfg(target_os = "macos")]
+pub fn pages_around(wv: &WebView) -> [Vec<(String, String)>; 2] {
+    [false, true].map(|forward| mac::history_items(wv, forward, 50))
+}
+
 /// The tab's pages before the one showing (after it, `forward`), nearest first, at most `at_most`: (title, address).
 /// Calls `done` on the main thread, later on Windows.
 pub fn history_items(wv: &WebView, forward: bool, at_most: usize, done: impl FnOnce(Vec<(String, String)>) + 'static) {
@@ -4975,7 +5139,7 @@ pub fn local_timestamp() -> String {
 
 /// Make `alert()`, `confirm()` and `prompt()` in web pages show real dialogs (pass any webview Valerie made).
 #[cfg(target_os = "macos")]
-pub use mac::{forget_page_history, give_keys, hold_keys, jpeg, leave_freely, may_close, mute, note_popup, page_history, page_sheet, passkey_panel, popup, popup_at, popup_window, restore_page_history, resubmitting, PasskeyPanel};
+pub use mac::{forget_page_history, give_keys, hold_keys, jpeg, later, leave_freely, leaves_at_once, may_close, mute, next_popup_id, note_popup, on_main, page_history, page_says, page_sheet, passkey_panel, popup, popup_at, popup_window, restore_page_history, resubmitting, PasskeyPanel, PopupPage};
 #[cfg(not(target_os = "macos"))]
 pub fn page_history(_wv: &wry::WebView) -> Option<Vec<u8>> {
     None
@@ -5158,6 +5322,8 @@ fn webcrypto_key() -> Option<Vec<u8>> {
     *held = Some(key.clone());
     Some(key)
 }
+/// `pages.wait_for_local_server`: a localhost page opens by itself once its server runs.
+pub static WAIT_FOR_LOCAL_SERVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 pub static HTTP_SIGN_IN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// `pages.client_certificates`.
 pub static CLIENT_CERTIFICATES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -5254,9 +5420,11 @@ const OFFLINE_CASINO: &str = concat!(
 pub fn error_page_html(address: &str, code: isize, why: &str, game: bool) -> String {
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
     let host = esc(&host_of(address));
+    let waits = code == -1004 && crate::projects::is_local(address) && WAIT_FOR_LOCAL_SERVER.load(std::sync::atomic::Ordering::Relaxed);
     let (title, body) = match code {
         -1009 => ("You're offline".to_string(), "Connect to the internet and this page loads by itself."),
         -1003 | -1006 => (format!("Can't find {host}"), "Check the address for a typo. If it's right, the site may be down, or your connection may be blocking it."),
+        -1004 if waits => (format!("Nothing is running on {}", esc(&local_address(address))), "This page opens by itself when the server starts."),
         -1004 => (format!("{host} refused to connect"), "The site may be down, or nothing is answering at this address."),
         -1001 => (format!("{host} took too long to answer"), "The site may be busy, or your connection slow."),
         -1005 => ("The connection was lost".to_string(), "It dropped while the page was loading."),
@@ -5291,9 +5459,18 @@ a{{color:inherit;opacity:.7;margin-left:16px}}
 small{{display:block;margin-top:26px;font:12px/1.4 ui-monospace,monospace;opacity:.45;overflow-wrap:anywhere}}
 @media (prefers-reduced-motion:reduce){{button{{transition:none}}}}
 </style></head><body><main><h1>{title}</h1><p>{body}</p><button{focus} onclick="location.reload()">Try Again</button>{plain}<small>{why} ({code})</small>{game}</main>
-<script>addEventListener("online",()=>window.casinoOnline?casinoOnline():location.reload())</script></body></html>"#,
+<script>addEventListener("online",()=>window.casinoOnline?casinoOnline():location.reload()){wait}</script></body></html>"#,
         why = esc(why),
+        // It asks for the icon, not the page: the page's address may work only once (a sign-in's way back). In a Chromium
+        // tab the page can't ask, and chromium_view.rs does.
+        wait = if waits { r#";location.protocol[0]==="h"&&(function ask(){fetch("/favicon.ico",{mode:"no-cors",cache:"no-store"}).then(()=>location.reload(),()=>setTimeout(ask,document.hidden?4000:700))})()"# } else { "" },
     )
+}
+
+/// `localhost:3000`
+fn local_address(address: &str) -> String {
+    let Ok(u) = url::Url::parse(address) else { return host_of(address) };
+    format!("{}{}", u.host_str().unwrap_or("localhost"), u.port().map(|p| format!(":{p}")).unwrap_or_default())
 }
 
 pub static QUICK_FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -5921,6 +6098,10 @@ mod error_page_tests {
         let refused = error_page_html("https://exa<b>mple.com/x?a=\"1\"", -1004, "Could not <connect>", true);
         assert!(refused.contains("exa&lt;b&gt;mple.com refused to connect") && !refused.contains("<b>mple"));
         assert!(refused.contains(r#"href="http://exa&lt;b&gt;mple.com/x?a=&quot;1&quot;""#) && refused.contains("Could not &lt;connect&gt; (-1004)"));
+        assert!(!refused.contains("favicon.ico"));
+        let local = error_page_html("http://localhost:3000/back?code=1", -1004, "refused", true);
+        assert!(local.contains("Nothing is running on localhost:3000<") && local.contains("favicon.ico"));
+        assert!(!error_page_html("http://localhost:3000/", -1005, "dropped", true).contains("favicon.ico"));
         let cert = error_page_html("https://example.com/", -1202, "untrusted", true);
         assert!(cert.contains("isn't private") && !cert.contains("Try without https"));
         assert!(error_page_html("https://example.com/", -1009, "offline", true).contains("You're offline"));

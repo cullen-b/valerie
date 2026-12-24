@@ -131,6 +131,11 @@ changed in plain words. Some translations:
 | "Messages vanish before I read them" | `toast_seconds: 7` (short messages), `toast_seconds_long: 9` (long ones) |
 | "Give the Merge button the key m" / "same `f` letters every time" | `sites: {{ gitlab.com: {{ hints: {{ Merge: m }} }} }}` (by what the button says, numbers ignored; 1-4 letters or digits, none starting another). Labels used once stay put on their own with `vim.remember_hints: true`; `vim.hint_labels: stable` keeps the rest steady |
 | "Copy text without the mouse" / "copy mode splits too much or too little" | `c` (`vim.bindings`, `copy_mode`): letters pick a part of the page, then a line, a word; `a` copies all of it. `vim.copy_zones` (how many parts at first) |
+| "I'm streaming / sharing my screen, hide my email" | the `toggle_streaming_mode` command, `streaming.words` (own words to cover: name, street, a project), `streaming.hide: [email, phone, card, key, ip]`, `streaming.on_with` (apps that turn it on while they run) |
+| "How does my site look on a phone?" / "a key for phone size" | the `page_size` command (`{{ size: phone }}`, 600, 600x900 or full; choices in `pages.sizes`): the tab gets that size inside the window, and the same command again ends it. Agents: `open_tab` and `screenshot` take `size`, `check_page` looks at several |
+| "Put this tab away until tomorrow" / "remind me of this page later" | the `snooze_tab` command (also "Snooze…" on a Today tab; choices in `tabs.snooze`): the tab leaves the sidebar and comes back then. `snoozed_tabs` lists them, `wake_tab` brings one back early |
+| "JSON pages are a wall of text" / "leave JSON alone" | `pages.json_viewer: true` shows JSON and JSON Lines as a tree: triangles fold (⌥-click everything inside, Alt elsewhere), a click on a key copies its path, and the box finds a path (`items[].name`), a key or a value; Raw shows the text as it came. `false` always leaves the text |
+| "Show my coding agent this button" / "which component is this?" | the `copy_element` command (`capture.element_picture`, `capture.element_html`): click part of a page, then paste its component, source file (development builds), selector, styles, HTML and picture |
 | "Make it private" / "stop tracking me" | `content_blocking.enabled: true`, `privacy.strip_tracking: true`, `privacy.cookie_banners: reject` |
 | "Dark mode everywhere" | `pages.dark_mode: always` (or `system` to follow the computer) |
 | "Tabs on top like Chrome" | `layout.tab_bar: top` |
@@ -264,6 +269,9 @@ If a wish needs something no setting covers, a boost (CSS for one site) or a plu
 - **Add a site to Tab-to-search** (type its name in the command bar, press Tab, search it): add one entry under
   `site_search` in `config.yaml`, e.g. `Notion: {{ keywords: [notion], url: "https://www.notion.so/search?q=%s" }}`.
   `%s` is where the search goes. Remove a built-in one with `Reddit: null`.
+- **Add a bang** (`!docs routing` in the command bar): `bangs: {{ docs: "https://docs.example.com/search?q=%s" }}`. Some 14,000
+  are built in (`!gh`, `!yt`, `!npm`, `!mdn`, `!t3`), and keywords of `site_search` work as bangs too; `yt: null` turns one off,
+  `command_bar.bangs: false` all of them. Without `%s` the address just opens.
 - **Add a shortcut**: an entry under `keybindings`, e.g. `"CmdOrCtrl+Shift+G": {{ cmd: new_tab, url: "https://github.com" }}`.
 - **Keep a site on its own account** (e.g. YouTube on a different Google account): add a profile under `profiles`
   (copy the existing list, it replaces the default) and map the site to it under `site_profiles`, e.g.
@@ -273,6 +281,11 @@ If a wish needs something no setting covers, a boost (CSS for one site) or a plu
 - **A space per project**: `open_project` with `folder` (`valerie project ~/code/app` in a terminal) makes a space for it,
   or goes back to it, with its running localhost sites and pull request as tabs; localhost pages there keep cookies of their
   own (`projects.own_localhost`), so two projects on one port don't sign each other out. `projects.open` picks the tabs.
+  A localhost tab says which branch or project it runs from (`sidebar.local_site_label: branch | folder | none`), and
+  `list_tabs` gives agents its `project` folder and `branch`. The `local_sites` command lists all that runs on this
+  computer. `switch_site_and_pull_request`
+  (`CmdOrCtrl+Alt+G`) goes from a localhost page to its branch's pull request, and from a pull request to the localhost page
+  that runs its branch (it asks the `gh` command). A localhost page whose server is down opens by itself when it starts (`pages.wait_for_local_server`).
 - **Send a site to a space**: an entry in `routes` (this list replaces the default list, so copy the existing routes).
 - **Restyle a site**: a CSS file in `boosts/<host>.css`.
 - **Anything with logic** (several steps, page scripts, local programs): a plugin in `plugins/<name>/`.
@@ -687,7 +700,8 @@ pictures any address in one call. Over MCP these answers come as Markdown; `vale
 use the small windows sites open, such as "Sign in with Google" (tabs with section `popup` in `list_tabs`; off with
 `mcp.popup_windows: false`),
 hand the user a page for anything only a person can do, such as making an account, signing in, paying, creating an API key
-or picking an option (`ask_user` with a `url` or `tab`, a note, and a Done button or `choices`; off with
+or picking an option (`ask_user` with a `url` or `tab`, a note, and a Done button or `choices`; they can also point at part of the page, which
+comes back as `pointed_at` with its component, source file, selector and a picture; off with
 `mcp.ask_user: false`; when nobody has touched the computer for a minute it's asked on the user's iPhone too, where they
 can sign in or pick, and the site's sign-in comes over: `mcp.ask_on_phone: away | always | never`, needs sync with a
 passphrase and Valerie on the phone with the same Apple Account; the phone also shows which tabs agents work on and lets
@@ -796,11 +810,12 @@ browser tools work in both. Say this before you switch someone, because it can't
 - **Logins** are kept apart from WebKit's. The command copies the site's cookies over (`pages.bring_logins_to_chromium`); most sites
   stay signed in, and some ask again. With `pages.engine: chromium` nothing is copied, and the user signs in again.
 - **Extensions** and passkeys don't work there.
-- Little windows, private windows, Peek and Valerie's own pages always use WebKit. A tab that goes from one engine to the other loses
-  its Back history, and a form it was sending arrives as a plain visit.
-- A site's own pop-up window (a sign-in) is Chromium's: your tools can't see it, and passwords aren't filled in it.
-- Ads inside another site's frame are blocked, but not hidden. Swiping to go back doesn't work, and the task manager doesn't show how
-  much memory its pages use.
+- Little windows, private windows, Peek and Valerie's own pages always use WebKit. A tab that goes from Chromium to WebKit loses its
+  Back history, and a form that a tab was sending when it changed engine arrives as a plain visit.
+- `user_agent: chrome` for a site also names Google Chrome in the headers that Chrome sends about itself; without it, Chromium says
+  that it's Chromium.
+- Ads inside another site's frame are blocked, but not hidden. The task manager lists
+  Chromium's processes, but not which tab each belongs to.
 
 ## Browser extensions
 
@@ -966,6 +981,7 @@ pub fn strings_template() -> String {
         include_str!("../ui/plugins.html"),
         include_str!("../ui/content.js"),
         include_str!("../ui/markdown.js"),
+        include_str!("../ui/json-viewer.js"),
     ] {
         visible_strings(src, &mut words);
     }

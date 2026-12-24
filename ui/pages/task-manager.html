@@ -215,6 +215,7 @@ function render() {
   if (data.unmeasured.length) {
     out.push(["h-open", el("h2", null, "Open tabs")]);
     if (!data.per_tab) out.push(["n-open", el("p", "note", "This system doesn't say what each tab uses, so the figures are by process above.")]);
+    else if (data.chromium) out.push(["n-open", el("p", "note", "Chromium doesn't say which of its pages is which tab, so its figures are by process above.")]);
     data.unmeasured.forEach((t, i) => out.push(plainTabRow(t, `u${t.tab ?? i}`, false)));
   }
   if (data.asleep.length) {

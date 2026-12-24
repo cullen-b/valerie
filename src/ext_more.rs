@@ -284,7 +284,59 @@ pub fn forget(name: &str) {
 
 static mut MENU_BEFORE: Option<Imp> = None;
 
-/// Extensions' items (`contextMenus`) at the end of every page's right-click menu.
+/// Valerie's own entry in pages' right-click menus: its words, whether a page (by address) gets it, and what a click does with
+/// the page's view.
+pub struct PageItem {
+    pub label: String,
+    pub shows: Box<dyn Fn(&str) -> bool>,
+    pub clicked: Box<dyn Fn(*mut AnyObject)>,
+}
+
+thread_local! {
+    static PAGE_ITEM: RefCell<Option<PageItem>> = const { RefCell::new(None) };
+    static ITEM_TARGET: RefCell<Option<Retained<PageItemTarget>>> = const { RefCell::new(None) };
+}
+
+pub fn set_page_item(item: PageItem) {
+    PAGE_ITEM.set(Some(item));
+    add_to_page_menus();
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ValeriePageItemTarget"]
+    struct PageItemTarget;
+
+    impl PageItemTarget {
+        #[unsafe(method(valeriePageItem:))]
+        fn clicked(&self, item: *mut AnyObject) {
+            let view: *mut AnyObject = unsafe { msg_send![item, representedObject] };
+            PAGE_ITEM.with_borrow(|p| if let Some(p) = p { (p.clicked)(view) });
+        }
+    }
+
+    unsafe impl NSObjectProtocol for PageItemTarget {}
+);
+
+/// That entry for the page in `view`, if it gets one.
+unsafe fn page_item(view: *mut AnyObject) -> Option<Retained<AnyObject>> {
+    let mtm = MainThreadMarker::new()?;
+    unsafe {
+        let url: *mut AnyObject = msg_send![view, URL];
+        let url: *mut NSString = if url.is_null() { return None } else { msg_send![url, absoluteString] };
+        let url = url.as_ref()?.to_string();
+        let label = PAGE_ITEM.with_borrow(|p| p.as_ref().filter(|p| (p.shows)(&url)).map(|p| p.label.clone()))?;
+        let target = ITEM_TARGET.with_borrow_mut(|t| t.get_or_insert_with(|| msg_send![PageItemTarget::alloc(mtm), init]).clone());
+        let item: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
+        let item: Retained<AnyObject> = msg_send![item, initWithTitle: &*NSString::from_str(&label), action: sel!(valeriePageItem:), keyEquivalent: &*NSString::from_str("")];
+        let _: () = msg_send![&*item, setTarget: &*target];
+        let _: () = msg_send![&*item, setRepresentedObject: view];
+        Some(item)
+    }
+}
+
+/// Valerie's own entry and extensions' items (`contextMenus`) at the end of every page's right-click menu.
 pub fn add_to_page_menus() {
     type WillOpen = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject);
     unsafe extern "C-unwind" fn will_open(this: *mut AnyObject, s: Sel, menu: *mut AnyObject, event: *mut AnyObject) {
@@ -293,12 +345,16 @@ pub fn add_to_page_menus() {
             unsafe { f(this, s, menu, event) };
         }
         let items = crate::extensions::menu_items_for_view(this);
-        if items.is_empty() || menu.is_null() {
+        let own = unsafe { page_item(this) };
+        if (items.is_empty() && own.is_none()) || menu.is_null() {
             return;
         }
         unsafe {
             let sep: *mut AnyObject = msg_send![class!(NSMenuItem), separatorItem];
             let _: () = msg_send![menu, addItem: sep];
+            if let Some(item) = own {
+                let _: () = msg_send![menu, addItem: &*item];
+            }
             for item in items {
                 let _: () = msg_send![menu, addItem: item];
             }

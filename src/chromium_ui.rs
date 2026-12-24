@@ -80,7 +80,7 @@ impl App {
             return self.agent_for_url(url);
         }
         match self.site_settings(url).user_agent.as_deref().map(str::trim) {
-            Some("chrome") => String::new(),
+            Some("chrome") => chromium::chrome_agent().unwrap_or_default(),
             Some("safari") => platform::safari_user_agent(),
             Some(a) if !a.is_empty() => a.to_string(),
             _ => self.config.user_agent.clone(),
@@ -142,9 +142,30 @@ impl App {
         self.change_engine(tab);
     }
 
+    /// What a tab takes along when its next page, `url`, opens in Chromium and this one is in WebKit. Chromium can't read
+    /// WebKit's history, but it can go to the same addresses.
+    pub(super) fn history_for_chromium(&self, tab: TabId, url: &str) -> Option<Vec<u8>> {
+        #[cfg(target_os = "macos")]
+        if self.config.tabs.keep_back_history && !self.in_chromium(tab) && self.wants_chromium(url) {
+            return self.views.get(&tab).map(|v| crate::chromium_view::history_from(v, url));
+        }
+        let _ = (tab, url);
+        None
+    }
+
+    /// Lets go of a tab's page, whose next one shows `url`.
+    pub(super) fn drop_view_for(&mut self, tab: TabId, url: &str) {
+        let along = self.history_for_chromium(tab, url);
+        self.drop_view(tab);
+        if let Some(h) = along {
+            crate::page_history::keep(tab, url, &h);
+        }
+    }
+
     /// Builds the tab's page again, in the engine its address now has.
     fn rebuild_page(&mut self, tab: TabId) {
-        self.drop_view(tab);
+        let url = self.state.tabs.get(&tab).map(|t| t.url.clone()).unwrap_or_default();
+        self.drop_view_for(tab, &url);
         self.ready_views.remove(&tab);
         self.committed_url.remove(&tab);
         self.ensure_view(tab);

@@ -57,7 +57,7 @@ const loginField = (f) => {
 };
 function showAccounts(field) {
   if (!accounts.length) return hideMenu();
-  const row = (a, i) => ({ text: a.username || "(no username)", sub: "Valerie · " + a.vault + (i === autoIndex ? " · " + tr("fills by itself") : ""),
+  const row = (a, i) => ({ text: a.shown || a.username || "(no username)", sub: "Valerie · " + a.vault + (i === autoIndex ? " · " + tr("fills by itself") : ""),
     msg: { t: "fill", index: i, nonce: fillNonce }, after: () => { if (remembers) autoIndex = i; } });
   // Other spaces' logins wait behind one row; a remembered one from there sits with this space's own.
   const rows = [], others = [];
@@ -167,7 +167,7 @@ function codeField(f) {
 }
 function showCodes(field) {
   if (!codeLogins.length) return hideMenu();
-  showMenu(field, codeLogins.map((a, i) => ({ text: tr("One-time code") + " · " + (a.username || "(no username)"), sub: "Valerie · " + a.vault, msg: { t: "fill_code", index: i, nonce: codeNonce } })));
+  showMenu(field, codeLogins.map((a, i) => ({ text: tr("One-time code") + " · " + (a.shown || a.username || "(no username)"), sub: "Valerie · " + a.vault, msg: { t: "fill_code", index: i, nonce: codeNonce } })));
 }
 function fillCode(code) {
   code = String(code);

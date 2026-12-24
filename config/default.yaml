@@ -139,7 +139,7 @@ sidebar:
                            # pages; pick one to jump there. true | false
   url_bar: true            # the address pill (click it to edit the URL)
   url_path: false          # show the page's path after the domain (clicking the pill always shows the full URL)
-  url_lock_icon: false     # a 🔒 before secure sites (insecure http:// sites are always marked)
+  url_lock_icon: false     # a 🔒 before secure sites (insecure http:// sites are always marked, except on this computer)
   space_name: false        # the space's icon and name ("Personal", "School") above its pinned tabs
   favorites: false         # a row of favorite tiles shared by every space, above the pinned tabs. Off: one Pinned
                            # section per space (favorites you had become pinned tabs in the space you're in). true | false
@@ -236,6 +236,9 @@ sidebar:
                            # them ends split view) | one (one × closes both pages)
   scroll_long_titles: hover # a tab title too long for its row ends in "…" and scrolls sideways like a stock ticker:
                            # one of: hover (while the pointer is on it) | always | never
+  local_site_label: branch # what a localhost tab says beside its title, to tell the copies of one app apart. one of: branch (the
+                           # Git branch it runs from, or the project's folder while that's on main) | folder (always the
+                           # folder) | none
   title_scroll_speed: 30   # how fast those titles scroll, pixels per second (5 slow … 200 fast)
   title_scroll_style: loop # one of: loop (runs off one side and comes back on the other) | bounce (slides to the end,
                            # pauses, slides back)
@@ -260,6 +263,8 @@ command_bar:
   hide_commands: []        # commands to leave out of the command bar, by name or words, e.g. [next_layout, "Print"];
                            # their shortcuts keep working
   site_search: true        # type a site's name (e.g. "youtube"), press Tab, and search that site directly
+  bangs: true              # "!gh next.js" or "next.js !gh" searches GitHub, "!yt" YouTube, "!npm" npm and so on, for some
+                           # 14,000 names, without a stop at a search engine; "!gh" alone opens the site. true | false
   footer_hints: true       # the "↑↓ navigate  ↵ open …" row at the bottom
   empty_hint: false        # "Type to search tabs, history, bookmarks and commands" when nothing matches
   top_result: search       # what Enter picks while you type. one of: search (search/open what you typed; matching tabs
@@ -350,6 +355,13 @@ site_search:
   crates.io: { keywords: [crates], url: "https://crates.io/search?q=%s" }
   docs.rs: { keywords: [docsrs], url: "https://docs.rs/releases/search?query=%s" }
 
+# Your own bangs, on top of the built-in ones and the keywords above (command_bar.bangs): a word and an address, with %s
+# where your search goes (without %s it just opens). null turns a built-in one off. e.g.
+#   bangs:
+#     docs: "https://docs.example.com/search?q=%s"
+#     yt: null
+bangs: {}
+
 # Find in page (⌘F or `/`).
 find:
   minimap: true            # a strip on the right showing the whole page, every match, and where you are
@@ -371,6 +383,10 @@ tabs:
   archive_after_hours: 24  # Today tabs you haven't used for this long close (they're archived, searchable); 0 = never
   ask_to_keep_unused_days: 90   # ask whether to keep pinned, kept and favorite tabs you haven't opened in this many
                            # days (removed ones are archived, searchable); 0 = never ask
+  snooze: [hour, three_hours, evening, tomorrow, next_week, custom]
+                           # the choices of "Snooze…" on a Today tab (it leaves the sidebar and comes back then). Each is one of:
+                           # hour | three_hours | evening (6pm) | tomorrow (9am) | next_week (Monday 9am) | a length of time (30m,
+                           # 2h, 3d, 1w) | custom (you type how long). [] leaves "Snooze…" out of the menu
   unload_after_minutes: 240 # free the memory of tabs unused this long (they reload on click); 0 = never
   unload_while_window_open: false # true also frees them while the window is open; false keeps every opened tab loaded
                            # until you close the window (true | false)
@@ -599,6 +615,15 @@ notifications:
   sound_file: ""           # Valerie's own notifications play this sound file instead of the system's (a path, ~ allowed;
                            # .wav works everywhere). empty = the system's sound
 
+# Streaming Mode (toggle_streaming_mode): while you stream, record or share your screen, private details are painted over in every
+# page, and in Valerie's own tabs, menus and command bar. Text that you copy, and what agents read, stays as it is. Pictures,
+# videos and text that a site draws itself (Google Docs) can't be covered.
+streaming:
+  on_with: [OBS, OBS Studio, Streamlabs Desktop]   # also on by itself while one of these apps runs (its name as in the Dock); [] = never
+  hide: [email, phone, card, key]   # any of: email | phone | card (also US social security numbers) | key (API keys, tokens,
+                           # private keys) | ip (public addresses)
+  words: []                # your own words to cover, in any case, e.g. ["12 Main Street", "Acme secret project"]
+
 # Watch This Page…: describe what to wait for ("the price drops below $500", "checks pass on this PR"); an agent looks
 # in the background and tells you once it happens.
 watch:
@@ -654,11 +679,17 @@ pages:
   quick_full_screen: true  # a page's full screen (a video's button) fills the whole screen straight away: no slide to a
                            # separate desktop on the Mac, and over the whole window everywhere. false = the system's own way:
                            # the Mac's slide; on Windows and Linux the video stays inside the tab's area
+  sizes: [Phone 390x844, Tablet 820x1180, Laptop 1280x800]
+                           # what "Page Size…" (page_size) offers, to see how a page you're building looks there: a name with
+                           # width x height in pixels, or with only a width (as tall as the window). Bind one to a key with
+                           # { cmd: page_size, size: phone }; the same key again gives the page its full size back
   tab_switch_ends_full_screen: true  # Mac: going to another tab yourself (a shortcut, a link) ends a page's full screen, so you
                            # see that tab. An agent's switch never does. false = the video stays over everything until you leave it
   error_page: true         # Mac: when a site doesn't load (offline, a mistyped address, a site that's down), a page says
                            # why, with Try Again; it loads by itself when you're back online. false = the tab stays as it was.
                            # (Windows and Linux show their system's own error page either way.) true | false
+  wait_for_local_server: true  # Mac: a localhost page whose server isn't running opens by itself when the server starts.
+                           # false = only with Try Again. (WebKit tabs; needs error_page.) true | false
   offline_game: true       # Mac: the "You're offline" page has pixel-art games to play while you wait: blackjack, video
                            # poker, baccarat, roulette, slots, hearts, spades, bridge and German Whist (left and right arrows
                            # switch games or pick a card, Space plays). The same games are always at valerie://page/casino
@@ -711,6 +742,8 @@ pages:
   markdown_theme: auto     # their look. one of: auto (dark when your computer or dark_mode is) | light | dark
   markdown_outline: true   # an outline of the document's headings beside it (a button on narrow windows)
   markdown_live: true      # a file on this computer updates on screen as soon as it's saved (yours or your AI's edits)
+  json_viewer: true        # show JSON and JSON Lines pages as a tree you can fold, search by path, key or value, and copy paths from;
+                           # Raw shows the text as it came. true | false
   pdf_viewer: true         # show PDFs in Valerie's own viewer, which can add text, a signature or arrows and save a
                            # marked-up copy to your downloads. false = macOS's built-in PDF view
   pdf_reader: true         # a Reader button in the PDF viewer (also the reader_view command, ⌘⌥R / Ctrl+Alt+R): the PDF's
@@ -731,6 +764,11 @@ translate:
 capture:
   copy_to_clipboard: true  # put the image on the clipboard
   save_to_downloads: true  # also save it as a PNG in your Downloads folder
+  # copy_element (⌘⌥E, "Copy Element for Your Agent"): click any part of a page to copy what a coding agent needs to know about it.
+  element_picture: true    # also save a picture of it and copy where that is, so that the agent can look at it. true | false
+  element_html: 3000       # copy at most this many characters of its HTML; 0 = none
+  element_in_menu: local   # also in the right-click menu of pages (macOS), for what you right-clicked: local (localhost pages) |
+                           # always (every page) | never
 
 # What clicking a link does while holding a modifier. Each is one of:
 #   background_tab (open it, stay on this page) | new_tab (open it and switch) | split (open beside this page) |
@@ -982,6 +1020,8 @@ keybindings:
   "CmdOrCtrl+N": { cmd: new_chat, in_project: true }   # a new chat; in a coding chat, on the same project
   "Ctrl+Quote": toggle_terminal   # the terminal panel (Ctrl+')
   "CmdOrCtrl+Alt+Shift+C": copy_markdown_link
+  "CmdOrCtrl+Alt+G": switch_site_and_pull_request   # from a localhost page to its branch's pull request on GitHub, and back
+  "CmdOrCtrl+Alt+E": copy_element   # point at part of a page and paste it into your coding agent
   "CmdOrCtrl+Alt+Shift+0": reset_layout   # back to the classic window, whatever a layout did
   "CmdOrCtrl+Comma": open_config
   "CmdOrCtrl+Shift+Y": sync

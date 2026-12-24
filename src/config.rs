@@ -27,6 +27,8 @@ pub struct Config {
     pub welcome_space_colors: bool,
     pub command_bar: CommandBarConfig,
     pub site_search: BTreeMap<String, Option<SiteSearch>>,
+    /// Your own bangs, over the built-in ones: a name and an address with `%s`. None turns one off.
+    pub bangs: BTreeMap<String, Option<String>>,
     pub find: FindConfig,
     pub links: LinksConfig,
     pub tabs: TabsConfig,
@@ -40,6 +42,7 @@ pub struct Config {
     pub animations: Animations,
     pub reader_view: ReaderConfig,
     pub capture: CaptureConfig,
+    pub streaming: StreamingConfig,
     pub privacy: PrivacyConfig,
     pub chats: ChatsConfig,
     pub terminal_panel: TerminalPanelConfig,
@@ -663,6 +666,8 @@ pub struct SidebarConfig {
     pub compact_width: f64,
     pub medium_width: f64,
     pub medium_tab_text: String,
+    /// "branch" | "folder" | "none"
+    pub local_site_label: String,
     pub max_width: f64,
     pub pinned_columns: u32,
     pub pinned_tile_height: f64,
@@ -746,6 +751,7 @@ pub struct CommandBarConfig {
     #[serde(default)]
     pub hide_commands: Vec<String>,
     pub site_search: bool,
+    pub bangs: bool,
     pub footer_hints: bool,
     pub empty_hint: bool,
     pub calculator: bool,
@@ -789,6 +795,8 @@ pub enum SidebarPosition {
 pub struct TabsConfig {
     pub archive_after_hours: f64,
     pub ask_to_keep_unused_days: f64,
+    #[serde(default)]
+    pub snooze: Vec<String>,
     pub unload_after_minutes: f64,
     pub unload_while_window_open: bool,
     #[serde(default = "yes")]
@@ -1024,6 +1032,15 @@ pub struct NotificationsConfig {
     pub sound: bool,
     #[serde(default)]
     pub sound_file: String,
+}
+
+/// Streaming mode: what it covers, and the apps that turn it on while they run.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StreamingConfig {
+    pub on_with: Vec<String>,
+    pub hide: Vec<String>,
+    pub words: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1387,6 +1404,8 @@ pub struct PagesConfig {
     pub engine: String,
     pub bring_logins_to_chromium: bool,
     pub markdown: bool,
+    #[serde(default = "yes")]
+    pub json_viewer: bool,
     pub markdown_theme: String,
     pub markdown_outline: bool,
     pub markdown_live: bool,
@@ -1405,9 +1424,12 @@ pub struct PagesConfig {
     #[serde(default = "yes")]
     pub remember_google_account: bool,
     pub quick_full_screen: bool,
+    /// What "Page Size…" offers: a name and WIDTHxHEIGHT, or a name and a width.
+    pub sizes: Vec<String>,
     /// Going to another tab ends a page's full screen.
     pub tab_switch_ends_full_screen: bool,
     pub error_page: bool,
+    pub wait_for_local_server: bool,
     pub offline_game: bool,
     pub offline_game_pick: String,
     pub game_help: bool,
@@ -1427,10 +1449,24 @@ pub struct TranslateConfig {
     pub service: String,
 }
 
+fn element_in_menu() -> String {
+    "local".into()
+}
+
+fn element_html() -> usize {
+    3000
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CaptureConfig {
     pub copy_to_clipboard: bool,
     pub save_to_downloads: bool,
+    #[serde(default = "yes")]
+    pub element_picture: bool,
+    #[serde(default = "element_html")]
+    pub element_html: usize,
+    #[serde(default = "element_in_menu")]
+    pub element_in_menu: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2310,7 +2346,7 @@ pub fn device_id() -> String {
 /// User values override defaults key by key; lists replace wholesale; `null` removes a map entry.
 /// Settings whose keys are names you choose (shortcuts, sites, themes…) rather than fixed options.
 const FREE_FORM: &[&str] = &[
-    "keybindings", "site_search", "site_profiles", "themes", "vim.bindings", "command_bar.result_weights", "agents.available", "agents.models",
+    "keybindings", "site_search", "bangs", "site_profiles", "themes", "vim.bindings", "command_bar.result_weights", "agents.available", "agents.models",
     "ai_actions", "notifications.sites", "global_keybindings", "sites", "menu.rename", "menu.commands", "agents.instructions_for",
 ];
 

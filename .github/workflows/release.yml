@@ -157,7 +157,12 @@ jobs:
           cd target
           ditto -c -k --keepParent Valerie.app Valerie-macos.zip
           mkdir -p dmg && cp -R Valerie.app dmg/ && ln -s /Applications dmg/Applications
-          hdiutil create -volname Valerie -srcfolder dmg -ov -format UDZO Valerie.dmg
+          # Now and then the runner is still reading the new files: "Resource busy". It passes by itself.
+          for try in 1 2 3 4 5; do
+            hdiutil create -volname Valerie -srcfolder dmg -ov -format UDZO Valerie.dmg && break
+            [ $try -lt 5 ] || exit 1
+            sleep 15
+          done
           if [[ "${VALERIE_SIGN_IDENTITY:-}" == Developer\ ID* ]]; then
             codesign --sign "$VALERIE_SIGN_IDENTITY" --timestamp Valerie.dmg
             if [ -n "${VALERIE_NOTARY_KEY:-}" ]; then NOTARY=(--key "$VALERIE_NOTARY_KEY" --key-id "$VALERIE_NOTARY_KEY_ID" --issuer "$VALERIE_NOTARY_ISSUER")

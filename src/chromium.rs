@@ -83,6 +83,34 @@ fn look_again() {
     }
 }
 
+/// Google Chrome's user agent, for a site set to `user_agent: chrome`: the engine's own version, as in its real one.
+pub fn chrome_agent() -> Option<String> {
+    installed().map(|(v, _)| agent_of(&v))
+}
+
+fn agent_of(version: &str) -> String {
+    let major = version.split('.').next().unwrap_or(version);
+    format!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36")
+}
+
+/// What DevTools needs to send a user agent. Chrome also names itself in the Sec-CH-UA headers, so those have to agree.
+pub fn agent_override(agent: &str) -> serde_json::Value {
+    let mut all = serde_json::json!({ "userAgent": agent });
+    if let Some((version, _)) = installed().filter(|(v, _)| agent == agent_of(v)) {
+        all["userAgentMetadata"] = chrome_names(&version, crate::platform::os_version().split(' ').find(|w| w.starts_with(|c: char| c.is_ascii_digit())).unwrap_or("15.0.0"));
+    }
+    all
+}
+
+fn chrome_names(version: &str, system: &str) -> serde_json::Value {
+    let major = version.split('.').next().unwrap_or(version);
+    let names = |v: &str| serde_json::json!([{ "brand": "Google Chrome", "version": v }, { "brand": "Chromium", "version": v }, { "brand": "Not:A-Brand", "version": if v == major { "8" } else { "8.0.0.0" } }]);
+    serde_json::json!({
+        "brands": names(major), "fullVersionList": names(&format!("{major}.0.0.0")), "platform": "macOS", "platformVersion": system,
+        "architecture": "arm", "bitness": "64", "model": "", "mobile": false,
+    })
+}
+
 /// The newest version in a folder that holds one folder per version.
 fn newest(at: &Path) -> Option<(String, PathBuf)> {
     let mut all: Vec<(String, PathBuf)> = std::fs::read_dir(at)
@@ -238,6 +266,14 @@ mod tests {
         }
         assert!(wants("webkit", Some("chromium"), "https://www.netflix.com/"));
         assert!(wants("chromium", None, "https://notnetflix.com/"));
+    }
+
+    #[test]
+    fn a_site_told_its_chrome_hears_it_everywhere() {
+        assert!(agent_of("156.0.35.1").contains(" Chrome/156.0.0.0 "));
+        let names = chrome_names("156.0.35.1", "27.0.0");
+        assert_eq!(names["brands"][0], serde_json::json!({ "brand": "Google Chrome", "version": "156" }));
+        assert_eq!(names["fullVersionList"][1]["version"], "156.0.0.0");
     }
 
     #[test]

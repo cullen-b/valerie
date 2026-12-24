@@ -51,7 +51,7 @@ pub fn local_profile(folder: &str) -> String {
 }
 
 /// A program's output, or None if it fails or takes longer than `secs`.
-fn output(cmd: &mut Command, secs: u64) -> Option<String> {
+pub fn output(cmd: &mut Command, secs: u64) -> Option<String> {
     let mut child = cmd.env("PATH", crate::ai::search_path()).env("GH_PROMPT_DISABLED", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let mut out = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
@@ -75,7 +75,7 @@ fn output(cmd: &mut Command, secs: u64) -> Option<String> {
 }
 
 /// lsof's `-F pn` answer: each program's number with its names (ports, or its working folder).
-fn by_program(lsof: &str) -> Vec<(u32, Vec<String>)> {
+pub fn by_program(lsof: &str) -> Vec<(u32, Vec<String>)> {
     let mut out: Vec<(u32, Vec<String>)> = Vec::new();
     for line in lsof.lines() {
         match line.split_at_checked(1) {
@@ -106,7 +106,7 @@ fn ports(listening: &str, folders: &str, folder: &Path) -> Vec<u16> {
 }
 
 /// Whether what listens on `port` answers a browser with a page (and not a database, or an API).
-fn serves_pages(port: u16) -> bool {
+pub fn serves_pages(port: u16) -> bool {
     // Some servers listen on ::1 only, others on 127.0.0.1 only.
     ("localhost", port).to_socket_addrs().into_iter().flatten().any(|at| {
         let ask = || -> std::io::Result<String> {
@@ -160,10 +160,21 @@ fn github_page(remote: &str) -> Option<String> {
     (rest.split('/').count() == 2 && rest.split('/').all(|s| !s.is_empty())).then(|| format!("https://github.com/{rest}"))
 }
 
-fn github(folder: &Path) -> Option<String> {
-    let page = github_page(&output(Command::new("git").args(["remote", "get-url", "origin"]).current_dir(folder), 5)?)?;
+/// The page of a folder's repository.
+pub fn repository(folder: &Path) -> Option<String> {
+    github_page(&output(Command::new("git").args(["remote", "get-url", "origin"]).current_dir(folder), 5)?)
+}
+
+/// The open pull request of the branch that a folder is on, else its repository's page.
+pub fn github(folder: &Path) -> Option<String> {
+    let page = repository(folder)?;
     let pr = output(Command::new("gh").args(["pr", "view", "--json", "url,state", "-q", r#"select(.state == "OPEN") | .url"#]).current_dir(folder), 10);
     pr.map(|p| p.trim().to_string()).filter(|p| p.starts_with("https://")).or(Some(page))
+}
+
+/// The branch that a pull request brings.
+pub fn branch_of_pull_request(url: &str) -> Option<String> {
+    output(Command::new("gh").args(["pr", "view", url, "--json", "headRefName", "-q", ".headRefName"]), 10).map(|b| b.trim().to_string()).filter(|b| !b.is_empty())
 }
 
 /// Look for everything in `open` (projects.open). Slow: it asks other programs and GitHub.

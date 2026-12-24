@@ -153,6 +153,7 @@ impl App {
         for (pid, name) in sys::helpers(&views) {
             rows.entry(pid).or_insert_with(|| Row { kind: "helper", name, tabs: vec![] });
         }
+        let chromium = rows.values().any(|r| r.name.starts_with("Chromium "));
         let usage: HashMap<u32, Usage> = rows.keys().map(|&p| (p, sys::usage(p))).collect();
         let cpu = cpu_shares(&usage);
         let ending = cfg!(target_os = "macos") && self.config.task_manager.end_process;
@@ -175,6 +176,7 @@ impl App {
             "per_tab": sys::PER_TAB,
             "processes": processes,
             "unmeasured": unmeasured,
+            "chromium": chromium,
             "asleep": asleep.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
             "total": { "memory": measured.then_some(memory), "cpu": (!cpu.is_empty()).then_some(total_cpu) },
         })
@@ -230,6 +232,7 @@ mod sys {
         fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut c_void) -> i32;
         fn proc_name(pid: i32, buffer: *mut c_void, size: u32) -> i32;
         fn proc_listallpids(buffer: *mut c_void, size: i32) -> i32;
+        fn proc_listchildpids(parent: i32, buffer: *mut c_void, size: i32) -> i32;
         fn mach_timebase_info(info: *mut [u32; 2]) -> i32;
         fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
         fn kill(pid: i32, signal: i32) -> i32;
@@ -282,6 +285,7 @@ mod sys {
                 }
             }
         }
+        out.extend(chromium());
         let symbol = unsafe { dlsym(-2isize as *mut c_void, c"responsibility_get_pid_responsible_for_pid".as_ptr()) };
         if symbol.is_null() {
             return out;
@@ -300,6 +304,22 @@ mod sys {
             }
         }
         out
+    }
+
+    /// Chromium's processes, which Valerie starts itself. Chromium doesn't say which of its pages is in which.
+    fn chromium() -> Vec<(u32, String)> {
+        if !crate::chromium_view::running() {
+            return vec![];
+        }
+        let mut pids = vec![0i32; 1024];
+        let found = unsafe { proc_listchildpids(std::process::id() as i32, pids.as_mut_ptr().cast(), (pids.len() * 4) as i32) };
+        pids.into_iter().take(found.max(0) as usize).filter(|p| *p > 0).filter_map(|p| Some((p as u32, chromium_label(&name_of(p as u32))?))).collect()
+    }
+
+    /// The system cuts names off at 32 letters: "Valerie Chromium Helper (Rendere".
+    pub fn chromium_label(name: &str) -> Option<String> {
+        let kind = name.strip_prefix("Valerie Chromium Helper")?;
+        Some(if kind.contains("(Rend") { "Chromium page" } else if kind.contains("(GPU") { "Chromium graphics (GPU)" } else { "Chromium networking and services" }.into())
     }
 
     /// Memory as Activity Monitor counts it (the footprint) and CPU time, from proc_pid_rusage.
@@ -510,6 +530,16 @@ mod tests {
         assert_eq!(super::parse_stat(line), Some(((4200, "WebKitWebProces".to_string()), 180)));
         assert_eq!(super::parse_stat("7 (a b) c) R 1 7 7 0 -1 0 0 0 0 0 5 6 0"), Some(((1, "a b) c".to_string()), 11)));
         assert_eq!(super::parse_stat("garbage"), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn chromiums_processes_have_names() {
+        let label = |n| super::sys::chromium_label(n);
+        assert_eq!(label("Valerie Chromium Helper (Rendere").as_deref(), Some("Chromium page"));
+        assert_eq!(label("Valerie Chromium Helper (GPU)").as_deref(), Some("Chromium graphics (GPU)"));
+        assert_eq!(label("Valerie Chromium Helper").as_deref(), Some("Chromium networking and services"));
+        assert_eq!(label("valerie"), None);
     }
 
     #[test]

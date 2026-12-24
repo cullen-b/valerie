@@ -9,7 +9,10 @@ mod chromium;
 #[cfg(target_os = "macos")]
 mod chromium_view;
 #[cfg(target_os = "macos")]
+mod early_zone;
+#[cfg(target_os = "macos")]
 mod client_certs;
+mod bangs;
 mod blocking;
 mod filter_regex;
 mod filters;
@@ -36,6 +39,8 @@ mod page_frames;
 mod page_history;
 mod passwords;
 mod phone_asks;
+mod picked;
+mod streaming;
 mod phone_passkeys;
 mod phone_requests;
 mod otp;
@@ -178,6 +183,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["both", "title", "domain"].contains(&c.sidebar.medium_tab_text.as_str()) {
                 problems.push(format!("sidebar: medium_tab_text is {:?}; use both, title or domain", c.sidebar.medium_tab_text));
             }
+            if !["branch", "folder", "none"].contains(&c.sidebar.local_site_label.as_str()) {
+                problems.push(format!("sidebar: local_site_label is {:?}; use branch, folder or none", c.sidebar.local_site_label));
+            }
             if !["hover", "always", "never"].contains(&c.sidebar.scroll_long_titles.as_str()) {
                 problems.push(format!("sidebar: scroll_long_titles is {:?}; use hover, always or never", c.sidebar.scroll_long_titles));
             }
@@ -308,9 +316,12 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["tab", "float", "chats"].contains(&c.chats.from_space.as_str()) {
                 problems.push(format!("chats: from_space is {:?}; use tab, float or chats", c.chats.from_space));
             }
-            for s in &c.chats.snooze {
+            for s in c.pages.sizes.iter().filter(|s| crate::app::page_size_of(s, &[]).is_none()) {
+                problems.push(format!("pages: sizes has {s:?}; use a name and a size, like phone 390x844 or narrow 600"));
+            }
+            for (place, s) in c.chats.snooze.iter().map(|s| ("chats", s)).chain(c.tabs.snooze.iter().map(|s| ("tabs", s))) {
                 if s != "custom" && !crate::app::snooze_choice_ok(s) {
-                    problems.push(format!("chats: snooze has {s:?}; use hour, three_hours, evening, tomorrow, next_week, custom or a length of time like 2h"));
+                    problems.push(format!("{place}: snooze has {s:?}; use hour, three_hours, evening, tomorrow, next_week, custom or a length of time like 2h"));
                 }
             }
             for a in c.chats.other_apps.apps.iter().filter(|a| !other_chats::SOURCES.iter().any(|s| s.0 == a.as_str())) {
@@ -492,6 +503,11 @@ pub fn config_problems() -> (Vec<String>, usize) {
                     problems.push(format!("site_search: {name:?} keywords must be single words"));
                 }
             }
+            for (name, url) in c.bangs.iter().filter_map(|(n, u)| u.as_ref().map(|u| (n, u))) {
+                if !url.starts_with("http") || name.contains(char::is_whitespace) {
+                    problems.push(format!("bangs: {name:?} must be one word, with an address that starts with http (%s in it is where the search goes)"));
+                }
+            }
             for (site, profile) in c.site_profiles.iter().filter_map(|(k, v)| v.as_ref().map(|v| (k, v))) {
                 if !c.profiles.iter().any(|x| &x.name == profile) {
                     problems.push(format!("site_profiles: {site:?} uses profile {profile:?}, which isn't in `profiles`"));
@@ -534,6 +550,10 @@ fn check_new_settings(c: &Config) -> Vec<String> {
     if !own.is_empty() && own != programs::CLEAN && !c.spaces.iter().any(|s| s.name == own) {
         p.push(format!("mcp: agent_space is {own:?}, but there's no space called that (use a space's name, clean, or \"\")"));
     }
+    for h in &c.streaming.hide {
+        one_of(&mut p, "streaming: hide".into(), h, &["email", "phone", "card", "key", "ip"]);
+    }
+    one_of(&mut p, "capture: element_in_menu".into(), &c.capture.element_in_menu, &["local", "always", "never"]);
     one_of(&mut p, "mcp: ask_on_phone".into(), &c.mcp.ask_on_phone, &["away", "always", "never"]);
     one_of(&mut p, "vim: hint_labels".into(), &c.vim.hint_labels, &["stable", "reading_order"]);
     one_of(&mut p, "vim: hint_mode".into(), &c.vim.hint_mode, &["stay", "once"]);
@@ -824,6 +844,10 @@ fn linux_nvidia_fix(setting: &str) {
 }
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    if chromium::installed().is_some() {
+        early_zone::register();
+    }
     #[cfg(windows)]
     let _ = unsafe { windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS) };
     let args: Vec<String> = std::env::args().skip(1).collect();

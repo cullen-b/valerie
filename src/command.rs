@@ -183,6 +183,38 @@ pub enum Command {
         #[serde(default)]
         tab: Option<TabId>,
     },
+    /// Take a tab out of the sidebar until `until` (as in snooze_chat); without it, a menu asks (tabs.snooze).
+    SnoozeTab {
+        #[serde(default)]
+        tab: Option<TabId>,
+        #[serde(default)]
+        until: Option<String>,
+        #[serde(default)]
+        x: Option<f64>,
+        #[serde(default)]
+        y: Option<f64>,
+    },
+    /// Show the page at another size, as on a phone: a name from pages.sizes, a width, or WIDTHxHEIGHT. The same one again, or
+    /// "full", ends it; without a size a menu asks.
+    PageSize {
+        #[serde(default)]
+        tab: Option<TabId>,
+        #[serde(default)]
+        size: Option<String>,
+        #[serde(default)]
+        x: Option<f64>,
+        #[serde(default)]
+        y: Option<f64>,
+    },
+    /// The snoozed tabs, to bring one back early.
+    SnoozedTabs,
+    /// Everything that runs on this computer and answers with a page.
+    LocalSites,
+    /// From a localhost page to its branch's pull request, and from a pull request to the site that runs its branch here.
+    SwitchSiteAndPullRequest,
+    WakeTab {
+        tab: TabId,
+    },
     /// Open a tab's page on another device of yours, through sync (sent_tabs.rs). `to`: its id or name.
     SendTab {
         #[serde(default)]
@@ -439,6 +471,11 @@ pub enum Command {
     ReaderView,
     /// Pick an element on the page (hover, ↑ for its parent, click) to hide it on this site for good.
     HideElement,
+    /// Pick an element on the page and copy what a coding agent needs to know about it: component, source file, selector, styles,
+    /// HTML and a picture.
+    CopyElement,
+    /// Cover emails, phone numbers, keys and your own words on screen (the `streaming` settings).
+    ToggleStreamingMode,
     /// Bring back everything hidden with hide_element on this site.
     ShowHiddenElements,
     ForgetCookieChoice,
@@ -1027,6 +1064,7 @@ impl Command {
                 | FindNext
                 | FindPrevious
                 | HideElement
+                | CopyElement
                 | CopyMarkdownLink
                 | CopyLinkToHighlight
                 | SearchSelection
@@ -1039,7 +1077,7 @@ impl Command {
 
 /// Whether a command works on this computer: some use parts only macOS has (Safari, its share sheet, its location service).
 pub fn on_this_system(name: &str) -> bool {
-    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "forget_site_camera" | "share_page" | "copy_image" | "open_site_in_chromium" | "open_site_in_webkit" | "download_chromium" | "remove_chromium")
+    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "forget_site_camera" | "share_page" | "copy_image" | "open_site_in_chromium" | "open_site_in_webkit" | "download_chromium" | "remove_chromium" | "local_sites" | "switch_site_and_pull_request")
 }
 
 /// Whether agents are refused the command called `name` (`Command::agent_forbidden`), tried with and without options.
@@ -1070,6 +1108,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("prev_tab", "Previous Tab"),
     ("copy_url", "Copy URL"),
     ("send_tab", "Send Tab to Another Device"),
+    ("snooze_tab", "Snooze Tab… (it leaves the sidebar and comes back later)"),
+    ("snoozed_tabs", "Snoozed Tabs…"),
     ("reload", "Reload Page"),
     ("hard_reload", "Hard Reload (skip the cache)"),
     ("back", "Back"),
@@ -1080,6 +1120,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("prev_space", "Previous Space"),
     ("new_space", "New Space"),
     ("open_project", "Open Project in a Space…"),
+    ("local_sites", "Local Sites… (what runs on this computer, by project and branch)"),
+    ("switch_site_and_pull_request", "Switch Between Local Site and Pull Request"),
     ("delete_space", "Remove Space (archives its tabs)"),
     ("split_view", "Split View"),
     ("unsplit", "Close Split View"),
@@ -1087,6 +1129,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("zoom_in", "Zoom In"),
     ("zoom_out", "Zoom Out"),
     ("zoom_reset", "Actual Size"),
+    ("page_size", "Page Size… (see how a page looks on a phone or tablet)"),
     ("dev_tools", "Developer Tools"),
     ("new_little_window", "New Little Window"),
     ("close_window", "Close Window"),
@@ -1111,6 +1154,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("translate_page", "Translate Page"),
     ("copy_markdown_link", "Copy Link as Markdown"),
     ("copy_link_to_highlight", "Copy Link to Highlighted Text"),
+    ("copy_element", "Copy Element for Your Agent… (click any part of a page)"),
     ("search_selection", "Search Selected Text"),
     ("paste_and_go", "Paste and Go"),
     ("close_duplicate_tabs", "Close Duplicate Tabs"),
@@ -1144,6 +1188,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("toggle_site_location", "Location for This Site: Allow / Block"),
     ("forget_site_camera", "Camera and Microphone for This Site: Ask Again"),
     ("new_task", "Create Task… (an agent does something for you: a morning brief, joining meetings, opening pages…)"),
+    ("toggle_streaming_mode", "Streaming Mode (cover emails, phone numbers and keys on screen)"),
     ("toggle_dark_page", "Dark Mode for This Site"),
     ("capture_page", "Capture Page (screenshot)"),
     ("capture_full_page", "Capture Full Page (screenshot of the whole page)"),
@@ -1264,6 +1309,9 @@ pub const WITH_ARGS: &[(&str, &str)] = &[
     ("reopen_chat", "{ chat }  (from the Closed list)"),
     ("rename_chat", "{ chat, title }"),
     ("set_chat_options", "{ chat, agent?, model?, effort?: low|medium|high|max, access?: read|ask|full, plan? }"),
+    ("snooze_tab", "{ tab?, until? }  (until: hour | three_hours | evening | tomorrow | next_week | a length of time like 45m, 2h30m, 3 days, 1w; without it a menu asks)"),
+    ("page_size", "{ tab?, size? }  (size: a name from pages.sizes such as phone, a width like 600, 600x900, or full; without it a menu asks)"),
+    ("wake_tab", "{ tab }  (bring a snoozed tab back now, by its id)"),
     ("snooze_chat", "{ chat?, until: hour | three_hours | evening | tomorrow | next_week | wake | a length of time like 45m, 2h30m, 3 days, 1w }"),
     ("copy_chat_id", "{ chat? }"),
     ("ai_action", "{ name, input? }  (run one of the ai_actions from the config)"),
