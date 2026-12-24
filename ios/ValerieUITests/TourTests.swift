@@ -8,7 +8,7 @@ import XCTest
         settle()
         shot("welcome")
         app.buttons["Sync Through GitHub"].tap()
-        wait(app.secureTextFields["GitHub token"])
+        wait(app.buttons["Sign In With GitHub"])
         settle(0.6)
         shot("welcome-sync")
         startWithoutSync()

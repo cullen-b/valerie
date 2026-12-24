@@ -16,11 +16,12 @@ runs on iOS 17 and later. It's built with the iOS 27.1 SDK, and everything newer
 
    It builds Valerie, adds the phone to the developer team if it's new, installs the app and opens it. If something is
    missing, it says what in one sentence; fix that and run it again.
-4. On the phone, tap **Sync Through GitHub**, then **Open GitHub**. GitHub opens inside Valerie with the steps under it, and
-   everything is filled in but one thing: under Repository access, choose **Only select repositories** and pick `valerie-sync`.
-   Tap **Generate token** (twice: GitHub asks once more) and copy it. If your passkey does not work in there, the button
+4. On the phone, tap **Sync Through GitHub**, then **Sign In With GitHub**. Copy the code, paste it on GitHub's page and approve
+   Valerie: the page closes by itself. GitHub only has a sign-in that reaches all your repos. To let Valerie reach just the one,
+   tap **Use a Token Instead**, then **Open GitHub**. GitHub opens inside Valerie with the steps under it, and everything is
+   filled in but one thing: under Repository access, choose **Only select repositories** and pick `valerie-sync`. Tap **Generate token** (twice: GitHub asks once more) and copy it. If your passkey does not work in there, the button
    next to Close opens the page in another browser.
-5. Tap **Paste**. If the phone asks for your sync passphrase, type the one from your computer, once. It does not ask when the
+5. With a token, tap **Paste**. If the phone asks for your sync passphrase, type the one from your computer, once. It does not ask when the
    key has already arrived through iCloud Keychain.
 
 Without a computer or a GitHub account, tap **Start Without Sync**. Sync can be set up later: Settings, **Set Up Sync**.
@@ -208,7 +209,7 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 - **Several computers can still lose tabs to each other**, because the newest list replaces the others. The phone adds what it
   knows of, but not what it never saw. `SpaceTests.swift` and `PhoneEditTests.swift` count such tabs apart from the ones that the phone is to blame for.
 - **Stop Syncing cuts the link**: the phone forgets what the other devices had, and which computers there were. Connecting again, to the same repo too, joins
-  the lists as the first sync did, so nothing that was removed in between goes away on a computer. "Use Another Token"
+  the lists as the first sync did, so nothing that was removed in between goes away on a computer. "Use Another Token" (or "Sign In Again")
   only swaps the token, and sync goes on where it was, unless the app closes before there's a new one.
 - **Sent tabs** (`ValerieCore/SentTabs.swift`, `ValerieUI/SendTab.swift`, on the computer `src/sent_tabs.rs`; `sync.send_tabs`) are in the sender's own
   encrypted file, in `sent`, with the id of the device they're for. Nobody writes another device's file. A device says with `takes_tabs` that it opens
@@ -313,6 +314,10 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   search field (`mobile.report_button`). You see all of it and pick what goes along. A classic token or an app sign-in posts the issue itself. The
   fine-grained tokens that the setup makes can't write to a public repo of somebody else, so with those GitHub's page opens with everything
   filled in. Without a sign-in it's an email to `triage.email`. A long log loses its oldest lines, never your words.
+
+- **Sign In With GitHub** uses the OAuth app "Valerie" of the account `cullen-b` (GitHub, Settings, Developer settings). Its client ID is
+  `VALERIE_GITHUB_CLIENT_ID` in `Config/Valerie.xcconfig`; empty hides the button. It needs "Enable Device Flow" on and "Token expiration"
+  off, because Valerie can't renew a sign-in that expires. There is no client secret.
 
 ## Where things are
 
@@ -554,8 +559,6 @@ Each feel means one thing everywhere. Code says what happened, `browser.feel(.sn
 
 ## Next
 
-- Sign in with GitHub: register the GitHub app and put its client ID in `VALERIE_GITHUB_CLIENT_ID` (`Config/Valerie.xcconfig`).
-  Until then the button is hidden and a fine-grained token works.
 - Being the default browser and passkeys: both wait for Apple's `com.apple.developer.web-browser` entitlement. Until `VALERIE_DEFAULT_BROWSER`
   is YES, `passwords.offer_passkeys: auto` hides passkeys from sites (`Web/Passkeys.swift`), so they offer another way to sign in
 - One-time codes from Valerie's own logins; AutoFill from iCloud Keychain works through the system

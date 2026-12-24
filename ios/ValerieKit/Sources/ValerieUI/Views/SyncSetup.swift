@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import AuthenticationServices
 import SwiftUI
 import ValerieCore
 
@@ -26,16 +27,44 @@ struct SyncForm: View {
     }
 }
 
-/// Connects this phone to the repo your computer syncs through: a token, the repo if it opens more than one, then the
+/// GitHub's page for the code, in the system's sign-in sheet: it has Safari's sign-ins and passkeys, and Valerie stays awake
+/// behind it to hear that you're done.
+private final class GitHubSheet: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var session: ASWebAuthenticationSession?
+
+    func open(_ url: URL) {
+        close()
+        // GitHub never calls back here, so the sheet ends when you close it or when the code has worked.
+        let s = ASWebAuthenticationSession(url: url, callbackURLScheme: "valerie") { @Sendable _, _ in }
+        s.presentationContextProvider = self
+        s.start()
+        session = s
+    }
+
+    func close() {
+        session?.cancel()
+        session = nil
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return (windows.first { $0.activationState == .foregroundActive } ?? windows.first)?.keyWindow ?? ASPresentationAnchor()
+    }
+}
+
+/// Connects this phone to the repo your computer syncs through: GitHub's sign-in or a token, the repo if it opens more than one, then the
 /// passphrase if its key hasn't arrived through iCloud Keychain.
 private struct GitHubForm: View {
     var done: () -> Void
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
-    @Environment(\.openURL) private var openURL
     @State private var token = ""
     @State private var repos: [GitHubAPI.Repo]?
     @State private var code: GitHubDeviceFlow.Code?
+    @State private var signingIn: Task<Void, Never>?
+    @State private var sheet = GitHubSheet()
+    /// The steps for a token, for people who'd rather not let Valerie reach all their repos.
+    @State private var byToken = false
     @State private var passphrase = ""
     @State private var busy = false
     @State private var problem: String?
@@ -65,6 +94,7 @@ private struct GitHubForm: View {
             (asking, problem) = (now == .locked, nil)
         }
         .onChange(of: problem) { if let problem { browser.feel(.failed); UIAccessibility.post(notification: .announcement, argument: problem) } }
+        .onDisappear(perform: stopSigningIn)
         .sheet(isPresented: $guide, onDismiss: { if pasted != nil { Task { await check() } } }) {
             GitHubGuide { (token, pasted) = ($0, $1) }.environment(browser).environment(\.look, look).tint(look.tint)
         }
@@ -75,6 +105,10 @@ private struct GitHubForm: View {
     @ViewBuilder private var signIn: some View {
         if let repos {
             Text("Which repo does your computer sync with?").font(.headline)
+            if GitHubAPI.isAppSignIn(token) {
+                Text("Usually it’s called valerie-sync. If it isn’t here, open Valerie on your computer, choose **Set Up Sync** in its command bar, then sign in again.")
+                    .font(.footnote).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
+            }
             ScrollView {
                 VStack(spacing: 8) {
                     ForEach(repos) { r in
@@ -92,21 +126,28 @@ private struct GitHubForm: View {
                 }
             }
             .frame(maxHeight: 260).scrollBounceBehavior(.basedOnSize)
-            WideButton("Use Another Token", action: startOver)
+            WideButton(GitHubAPI.isAppSignIn(token) ? "Sign In Again" : "Use Another Token", action: startOver)
         } else if let code {
             Text("Enter this code on GitHub").font(.headline)
-            Text(verbatim: code.user_code).font(.system(.largeTitle, design: .monospaced, weight: .bold)).textSelection(.enabled)
+            Text(verbatim: code.user_code).font(.system(.largeTitle, design: .monospaced, weight: .bold)).textSelection(.enabled).speechSpellsOutCharacters()
             WideButton("Copy Code and Open GitHub", prominent: true) {
                 UIPasteboard.general.string = code.user_code
-                if let u = URL(string: code.verification_uri) { openURL(u) }
+                if let u = URL(string: code.verification_uri) { sheet.open(u) }
             }
-            ProgressView("Waiting for GitHub…").font(.footnote)
-        } else {
-            if !browser.sync.githubClientID.isEmpty {
-                WideButton("Sign In With GitHub", prominent: true, busy: busy) { Task { await deviceFlow() } }
-                Text("Or paste a token").font(.footnote).foregroundStyle(look.dim)
-            }
+            HStack(spacing: 10) { ProgressView(); Text("Waiting for GitHub…") }.font(.footnote).foregroundStyle(look.dim).accessibilityElement(children: .combine)
+            WideButton("Cancel", action: stopSigningIn)
+        } else if browser.sync.githubClientID.isEmpty {
             tokenSteps
+        } else if byToken {
+            tokenSteps
+            WideButton("Sign In With GitHub Instead") { (byToken, token, problem) = (false, "", nil) }
+        } else {
+            WideButton("Sign In With GitHub", prominent: true, busy: busy) { signingIn = Task { await deviceFlow() } }
+            Text("GitHub will say that Valerie can reach all your repos, because it has no smaller sign-in. Valerie only uses the one your computer syncs through, and posts bug reports that you send.")
+                .font(.footnote).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
+            WideButton("Use a Token Instead") { (byToken, token, problem) = (true, "", nil) }
+            Text("A token opens only the repo that you pick, and takes a few more steps.")
+                .font(.footnote).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -124,7 +165,7 @@ private struct GitHubForm: View {
             }
         }
         .padding(.vertical, 4)
-        WideButton("Open GitHub", prominent: browser.sync.githubClientID.isEmpty && !typed) {
+        WideButton("Open GitHub", prominent: !typed) {
             problem = nil
             guide = true
         }
@@ -153,15 +194,27 @@ private struct GitHubForm: View {
     }
 
     private func deviceFlow() async {
-        busy = true
+        (busy, problem) = (true, nil)
         defer { busy = false; code = nil }
         let flow = GitHubDeviceFlow(clientID: browser.sync.githubClientID)
         do {
             let c = try await flow.start()
             (code, busy) = (c, false)
             token = try await flow.token(for: c)
+            code = nil
+            sheet.close()
             await check()
-        } catch { say(error) }
+        } catch {
+            guard !Task.isCancelled else { return }
+            sheet.close()
+            say(error)
+        }
+    }
+
+    private func stopSigningIn() {
+        signingIn?.cancel()
+        signingIn = nil
+        sheet.close()
     }
 
     private func check() async {
@@ -180,8 +233,9 @@ private struct GitHubForm: View {
             // By its counter, because reading the clipboard would make the system ask you about it.
             if let from, !found.isEmpty, from == UIPasteboard.general.changeCount { UIPasteboard.general.items = [] }
             if found.isEmpty {
+                let signedIn = GitHubAPI.isAppSignIn(token)
                 token = ""
-                problem = String(localized: "This token can’t open any private repo. Make a new one: under “Repository access”, choose “Only select repositories” and pick valerie-sync.")
+                problem = signedIn ? noRepoYet : String(localized: "This token can’t open any private repo. Make a new one: under “Repository access”, choose “Only select repositories” and pick valerie-sync.")
             } else if found.count == 1 || found.filter({ $0.full_name.hasSuffix("/valerie-sync") }).count == 1 {
                 await connect(found[0])
             } else {
@@ -202,10 +256,14 @@ private struct GitHubForm: View {
             case .empty:
                 return problem = String(localized: "\(r.full_name) is still empty. Open Valerie on your computer, let it sync once, then continue here.")
             case .other:
+                let signedIn = GitHubAPI.isAppSignIn(token)
                 if repos == nil { token = "" }
+                if signedIn, repos == nil { return problem = noRepoYet }
                 return problem = String(localized: "\(r.full_name) isn’t a repo that Valerie syncs with. ") + (repos == nil ? String(localized: "Make a new token and pick valerie-sync. If it isn’t in GitHub’s list, choose Set Up Sync in Valerie’s command bar on your computer first.") : String(localized: "Pick another one."))
             case .closed:
+                let signedIn = GitHubAPI.isAppSignIn(token)
                 (token, repos) = ("", nil)
+                if signedIn { return problem = String(localized: "GitHub doesn’t let this sign-in read \(r.full_name). If it belongs to an organization, somebody there has to allow Valerie first.") }
                 return problem = String(localized: "This token may not read \(r.full_name). Make a new one, and under “Permissions” set “Contents” to “Read and write”.")
             }
         } catch { return say(error) }
@@ -214,9 +272,13 @@ private struct GitHubForm: View {
         if browser.sync.status == .idle { done() }
     }
 
+    private var noRepoYet: String {
+        String(localized: "This GitHub account has no repo that Valerie syncs with yet. Open Valerie on your computer, choose Set Up Sync in its command bar, then sign in here again.")
+    }
+
     private func startOver() { (token, repos, problem) = ("", nil, nil) }
 
-    private func say(_ error: any Error) { problem = (error as? SyncProblem)?.errorDescription ?? String(localized: "GitHub didn’t accept that. Check the token and try again.") }
+    private func say(_ error: any Error) { problem = (error as? any LocalizedError)?.errorDescription ?? String(localized: "GitHub’s answer made no sense to Valerie. Try again in a moment.") }
 
     // MARK: the passphrase
 
@@ -241,7 +303,7 @@ private struct GitHubForm: View {
         case .failed(let words):
             Text(verbatim: words).font(.headline).fixedSize(horizontal: false, vertical: true)
             WideButton("Try Again", prominent: true) { Task { await browser.sync.runByHand(); if browser.sync.status == .idle { done() } } }
-            WideButton("Use Another Token") { browser.sync.signOut() }
+            WideButton(browser.sync.gitHubToken.map(GitHubAPI.isAppSignIn) == true ? "Sign In Again" : "Use Another Token") { browser.sync.signOut() }
         default:
             Label { Text(verbatim: browser.sync.repo ?? "") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(look.accentText) }.font(.headline)
             WideButton("Done", prominent: true) { done() }

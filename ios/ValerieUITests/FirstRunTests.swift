@@ -29,14 +29,18 @@ import XCTest
         seen("Paste").first { abs($0.frame.midY - row) < 12 }?.tap()
     }
 
-    private func begin(_ profile: String) throws {
+    private func begin(_ profile: String, byToken: Bool = true) throws {
         guard let address = env["GITHUB"] else { throw XCTSkip("no pretend GitHub") }
         app = XCUIApplication()
         app.launchEnvironment = ["VALERIE_PROFILE": profile, "VALERIE_FRESH": "1", "VALERIE_GITHUB_API": address, "VALERIE_GITHUB_SITE": address]
         app.launch()
         wait(app.buttons["Sync Through GitHub"], 40)
         app.buttons["Sync Through GitHub"].tap()
-        wait(app.buttons["Open GitHub"])
+        wait(app.buttons["Sign In With GitHub"])
+        if byToken {
+            app.buttons["Use a Token Instead"].tap()
+            wait(app.buttons["Open GitHub"])
+        }
         check(!app.buttons["tabs"].exists && !toggle.exists, "the app behind the first run can be reached")
     }
 
@@ -81,6 +85,34 @@ import XCTest
         openTabs()
         settle()
         shot("first-tabs")
+    }
+
+    /// A code to type on GitHub's page, which goes away by itself once the code has worked.
+    func testSignInWithGitHub() throws {
+        try begin("oauth", byToken: false)
+        settle()
+        shot("first-sign-in")
+        app.buttons["Sign In With GitHub"].tap()
+        wait(app.staticTexts["C0DE-1234"])
+        app.buttons["Cancel"].tap()
+        wait(app.buttons["Use a Token Instead"])
+        app.buttons["Sign In With GitHub"].tap()
+        wait(app.buttons["Copy Code and Open GitHub"])
+        settle()
+        shot("first-code")
+        app.buttons["Copy Code and Open GitHub"].tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        if springboard.alerts.buttons["Continue"].waitForExistence(timeout: 10) { springboard.alerts.buttons["Continue"].tap() }
+        let allow = app.webViews.buttons["Authorize Valerie"].firstMatch
+        wait(allow, 40)
+        settle()
+        shot("first-code-page")
+        allow.tap()
+        // The phone remembers the passphrase's key if another test unlocked this repo before.
+        until("the sign-in never arrived", 30) { self.app.secureTextFields["Passphrase"].exists || self.app.buttons["Start Browsing"].exists }
+        until("GitHub's page stayed open") { !self.app.webViews.firstMatch.exists }
+        settle()
+        shot("first-signed-in")
     }
 
     func testTokenThatCannotSave() throws {
@@ -223,7 +255,7 @@ import XCTest
         openSettings()
         shot("first-settings")
         reveal("Set Up Sync", down: false).tap()
-        wait(app.buttons["Open GitHub"])
+        wait(app.buttons["Sign In With GitHub"])
         settle()
         shot("first-later")
         // On an iPhone Duo it's beside the page, not in the bar with the title.

@@ -19,12 +19,11 @@ public struct GitHubAPI: Sendable {
         text.wholeMatch(of: /github_pat_[A-Za-z0-9_]{30,300}|gh[a-z]_[A-Za-z0-9_.\-]{30,300}|[0-9a-f]{40}/) != nil
     }
 
+    /// Whether this came from "Sign In With GitHub" and not from a token that somebody pasted.
+    public static func isAppSignIn(_ token: String) -> Bool { token.hasPrefix("gho_") }
+
     /// GitHub's page for a new token, filled in as far as it allows: which repo is the one thing left to choose there.
     public static func newTokenPage(name: String) -> URL {
-        var site = "https://github.com"
-        #if DEBUG
-        site = ProcessInfo.processInfo.environment["VALERIE_GITHUB_SITE"] ?? site
-        #endif
         var c = URLComponents(string: site + "/settings/personal-access-tokens/new")!
         c.queryItems = [.init(name: "name", value: String(name.prefix(40))), .init(name: "description", value: "Lets Valerie sync spaces and tabs"),
                         .init(name: "expires_in", value: "366"), .init(name: "contents", value: "write")]
@@ -209,6 +208,17 @@ public actor GitHubSyncBackend: SyncBackend {
 
 /// GitHub's device flow: show a code, wait while the person approves Valerie in a browser.
 public struct GitHubDeviceFlow: Sendable {
+    public enum Problem: Error, Equatable, LocalizedError {
+        case denied, expired
+
+        public var errorDescription: String? {
+            switch self {
+            case .denied: "GitHub says that the sign-in was cancelled. You can try again."
+            case .expired: "That code has expired. Sign in again to get a new one."
+            }
+        }
+    }
+
     public struct Code: Decodable, Sendable { public var user_code, verification_uri: String; var device_code: String; var interval: Int?; var expires_in: Int? }
     private struct Reply: Decodable { var access_token: String?; var error: String? }
     let clientID: String
@@ -225,7 +235,7 @@ public struct GitHubDeviceFlow: Sendable {
     }
 
     public func start() async throws -> Code {
-        try await post("https://github.com/login/device/code", [("client_id", clientID), ("scope", "repo")])
+        try await post(GitHubAPI.site + "/login/device/code", [("client_id", clientID), ("scope", "repo")])
     }
 
     public func token(for code: Code) async throws -> String {
@@ -233,16 +243,19 @@ public struct GitHubDeviceFlow: Sendable {
         let deadline = Date(timeIntervalSinceNow: Double(code.expires_in ?? 900))
         while Date() < deadline {
             try await Task.sleep(for: .seconds(wait))
-            let r: Reply = try await post("https://github.com/login/oauth/access_token", [
+            // One lost request doesn't end the sign-in: iOS drops them while you're in another app.
+            guard let r: Reply = try? await post(GitHubAPI.site + "/login/oauth/access_token", [
                 ("client_id", clientID), ("device_code", code.device_code), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-            ])
+            ]) else { continue }
             if let t = r.access_token { return t }
             switch r.error {
             case "authorization_pending": continue
             case "slow_down": wait += 5
+            case "access_denied": throw Problem.denied
+            case "expired_token": throw Problem.expired
             default: throw SyncProblem.signedOut
             }
         }
-        throw SyncProblem.signedOut
+        throw Problem.expired
     }
 }

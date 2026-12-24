@@ -232,6 +232,26 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 
+    /// Its answers while you're still on GitHub's page, a request that got lost among them.
+    @Test func waitsForTheSignIn() async throws {
+        let flow = GitHubDeviceFlow(clientID: "id", session: StubProtocol.session)
+        func run(_ replies: [String]) async throws -> String {
+            var left = replies
+            StubProtocol.answer = { r, body in
+                #expect(String(decoding: body ?? Data(), as: UTF8.self).contains("client_id=id"))
+                if r.url!.path().hasSuffix("/device/code") {
+                    return (200, [:], Data(#"{"device_code":"d","user_code":"AAAA-BBBB","verification_uri":"https://github.com/login/device","expires_in":900,"interval":0}"#.utf8))
+                }
+                return (200, [:], Data(left.removeFirst().utf8))
+            }
+            return try await flow.token(for: flow.start())
+        }
+        let token = try await run([#"{"error":"authorization_pending"}"#, "<html>502</html>", #"{"access_token":"gho_abc"}"#])
+        #expect(token == "gho_abc" && GitHubAPI.isAppSignIn(token) && !GitHubAPI.isAppSignIn("github_pat_x") && !GitHubAPI.isAppSignIn("ghp_x"))
+        await #expect(throws: GitHubDeviceFlow.Problem.denied) { _ = try await run([#"{"error":"access_denied"}"#]) }
+        await #expect(throws: GitHubDeviceFlow.Problem.expired) { _ = try await run([#"{"error":"expired_token"}"#]) }
+    }
+
     @Test func knowsWhichRepoIsValeries() async throws {
         let api = GitHubAPI(token: "t0ken", session: StubProtocol.session)
         func tree(_ names: String...) -> Data { try! JSONEncoder().encode(["tree": names.map { ["path": $0] }]) }
