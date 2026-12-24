@@ -124,3 +124,54 @@ public struct AgentPicture: Codable, Sendable, Equatable {
     public var title, url: String
     public var jpeg: Data
 }
+
+/// What agents work on at a computer now (`Work` in src/phone_asks.rs), for the start page.
+public struct AgentWork: Codable, Sendable, Equatable, Identifiable {
+    public struct Tab: Codable, Sendable, Equatable {
+        public var tab: Int
+        public var who, title, url: String
+    }
+    /// The computer's.
+    public var id: String
+    public var from: String
+    public var at, until: Int
+    public var tabs: [Tab]
+
+    /// One tab that an agent is on.
+    public struct Job: Sendable, Equatable, Identifiable {
+        public var computer, from: String
+        /// Nil until the computer has said which tab it is: you've only just answered.
+        public var tab: Int?
+        public var who, title, url: String
+        public var id: String { "\(computer)/\(tab ?? -1)" }
+        public var site: String { URL(string: url)?.host.map { AgentAsk.site(ofHost: $0) } ?? "" }
+
+        public init(_ a: AgentAsk) { (computer, from, tab, who, title, url) = ("", a.from, nil, a.who, a.title, a.url) }
+        init(_ w: AgentWork, _ t: Tab) { (computer, from, tab, who, title, url) = (w.id, w.from, t.tab, t.who, t.title, t.url) }
+    }
+
+    /// Every tab being worked on, leaving out computers that went quiet.
+    public static func jobs(_ all: [AgentWork], now: Int = BrowserState.now()) -> [Job] {
+        all.filter { $0.until >= now }.sorted { $0.id < $1.id }.flatMap { w in w.tabs.map { Job(w, $0) } }
+    }
+
+    /// The job that goes on after you've answered `a`: the same agent on that site, or on any, or another one on that site.
+    public static func job(after a: AgentAsk, in jobs: [Job]) -> Job? {
+        let here = jobs.filter { $0.from == a.from }
+        return here.first { $0.who == a.who && $0.site == a.site } ?? here.first { $0.who == a.who } ?? here.first { $0.site == a.site }
+    }
+}
+
+/// Asks a computer for pictures of a tab. It counts only until `until`, so a phone that's put away stops them by itself.
+public struct AgentWatch: Codable, Sendable, Equatable {
+    public var id: String
+    public var tab, until: Int
+    public init(id: String, tab: Int, until: Int) { (self.id, self.tab, self.until) = (id, tab, until) }
+}
+
+public struct AgentPicture: Codable, Sendable, Equatable {
+    public var id: String
+    public var tab, at: Int
+    public var title, url: String
+    public var jpeg: Data
+}

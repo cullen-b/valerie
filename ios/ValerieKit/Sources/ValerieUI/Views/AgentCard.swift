@@ -122,6 +122,34 @@ struct NotifyAsk: View {
     }
 }
 
+/// While setting up: says what the notifications are for, then iOS asks. It asks only once, so this has no way around it.
+struct NotifyAsk: View {
+    var done: () -> Void
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+    @State private var asking = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Image(systemName: "bell.badge").font(.system(size: 34, weight: .medium)).foregroundStyle(look.accentText)
+                .frame(width: 64, height: 64).background(look.tile, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.bottom, 20).accessibilityHidden(true)
+            Text("Know when an agent needs you").font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
+            Text("When an agent on your computer needs you to sign in or pick something and you’re away, you get a notification here. That’s all Valerie sends.")
+                .font(.body).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 28).fixedSize(horizontal: false, vertical: true)
+            WideButton("Continue", prominent: true, busy: asking) {
+                guard !asking else { return }
+                asking = true
+                Task {
+                    await browser.agents.askToNotify()
+                    done()
+                }
+            }
+        }
+        .foregroundStyle(look.text)
+    }
+}
+
 /// In Settings: whether agents' requests reach you while the app is closed.
 struct AgentRow: View {
     @Environment(Browser.self) private var browser
