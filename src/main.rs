@@ -14,6 +14,8 @@ mod chromium_view;
 mod early_zone;
 #[cfg(target_os = "macos")]
 mod client_certs;
+#[allow(dead_code)]
+mod cloud;
 mod bangs;
 mod blocking;
 mod filter_regex;
