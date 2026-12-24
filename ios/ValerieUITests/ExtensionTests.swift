@@ -196,7 +196,9 @@ import XCTest
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons["Done"].firstMatch.tap()
         settle(1)
-        app.webViews.firstMatch.swipeDown()
+        // The bar that's away has one too, which is nowhere.
+        until("no way to load it again") { self.app.buttons.matching(identifier: "Reload").allElementsBoundByIndex.contains { $0.isHittable } }
+        app.buttons.matching(identifier: "Reload").allElementsBoundByIndex.first { $0.isHittable }?.tap()
         until("the page didn’t load again without it", 20) { self.words["Small Page"].exists && !self.words["Changed by Tiny Test"].exists }
     }
 

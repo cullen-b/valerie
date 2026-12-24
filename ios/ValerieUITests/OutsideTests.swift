@@ -167,7 +167,8 @@ import XCTest
         share("Read Later")
         until("nothing was saved", 10) { self.app.staticTexts["Saved to your reading list"].exists }
         link("valerie://reading-list")
-        wait(app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1' OR label CONTAINS 'First'")).firstMatch)
+        // The bar has the address too, so only the list's own row counts.
+        wait(app.buttons["reading-item"].firstMatch)
         shot("shared-reading-list")
         app.buttons["Done"].firstMatch.tap()
         settle()

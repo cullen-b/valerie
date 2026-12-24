@@ -591,7 +591,7 @@ struct LoginSyncTests {
         let (folder, engine, key) = try await setUp()
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appending(path: "devices/\(id).passwords.enc"), phone = Logins(box: MemoryBox())
-        func sync(_ repo: String, _ agreed: String?) async throws -> Published { try await engine.syncPasswords(phone, after: engine.read(passwords: true), repo: repo, agreed: agreed, vaults: ["Personal"], device: "Phone") }
+        func sync(_ repo: String, _ agreed: String?) async throws -> ValerieCore.Published { try await engine.syncPasswords(phone, after: engine.read(passwords: true), repo: repo, agreed: agreed, vaults: ["Personal"], device: "Phone") }
         try phone.save(me, password: "mine", now: 5)
         try put([synced("theirs", 9)], "aaaaaaaaaaaa", folder, key)
         let reading = try await engine.read(passwords: true)

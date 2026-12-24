@@ -449,7 +449,7 @@ public final class Logins: Sendable {
     private func store(_ all: [String: SyncedLogin]) throws { try box.write(JSONEncoder().encode(Self.sorted(all))) }
 
     /// Whether this device knows of no login, not even a deleted one.
-    var isEmpty: Bool { get throws { try lock.withLock { try load() }.isEmpty } }
+    public var isEmpty: Bool { get throws { try lock.withLock { try load() }.isEmpty } }
 
     /// Every login, by site and then name.
     public func all() throws -> [Login] {
@@ -487,6 +487,32 @@ public final class Logins: Sendable {
         }
         all[login.id] = SyncedLogin(login, password: password, modified: stamp(after: all[login.id], now: now))
         return true
+    }
+
+    public struct Added: Sendable, Equatable {
+        public var new = 0, known = 0
+        /// Saved here with another password, which stays: nobody can say which one is newer.
+        public var different = 0
+        public init() {}
+    }
+
+    /// Saves many logins at once. One that’s here already is never replaced; one that you deleted here comes back. The others get no time,
+    /// because nobody knows how old they are: one that another device has saved or deleted wins, whatever is in the file.
+    public func add(_ passwords: [BrowserExport.Password], vault: String, now: Int = BrowserState.now()) throws -> Added {
+        try lock.withLock {
+            var all = try load(), out = Added()
+            for p in passwords {
+                let login = Login(vault: vault, origin: p.origin, username: p.username)
+                if let old = all[login.id], !old.deleted {
+                    if old.password == p.password { out.known += 1 } else { out.different += 1 }
+                } else {
+                    if all[login.id] == nil { all[login.id] = SyncedLogin(login, password: p.password, modified: 0) } else { _ = Self.put(login, p.password, in: &all, replacing: nil, now: now) }
+                    out.new += 1
+                }
+            }
+            if out.new > 0 { try store(all) }
+            return out
+        }
     }
 
     public enum Edited: Equatable, Sendable { case saved, nameTaken, changedMeanwhile }

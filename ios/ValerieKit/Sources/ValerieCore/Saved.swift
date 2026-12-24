@@ -191,5 +191,7 @@ extension InstalledExtension {
         agreedHosts = try c.get(.agreedHosts, [])
         given = try c.get(.given, [])
         givenHosts = try c.get(.givenHosts, [])
+        sites = (try? c.get(.sites, sites)) ?? sites
+        reader = try? c.decodeIfPresent(ReaderStyle.self, forKey: .reader)
     }
 }

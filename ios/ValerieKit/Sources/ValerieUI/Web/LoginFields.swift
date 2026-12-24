@@ -715,15 +715,16 @@ import WebKit
     }
 
     /// The settings turn Face ID off. Others can write those, so here it takes your yes, once.
-    var offersToStopAsking: Bool { !config.needsFaceID && !browser.device.opensLogins }
+    var offersToStopAsking: Bool { !config.needsFaceID && !agreedHere }
+    private var agreedHere: Bool { browser.device.opensLoginsOn.map { $0 == UIDevice.current.identifierForVendor?.uuidString } ?? false }
 
     func stopAsking() async {
-        if await isYou(String(localized: "Open passwords without asking from now on"), always: true), !config.needsFaceID { browser.device.opensLogins = true }
+        if await isYou(String(localized: "Open passwords without asking from now on"), always: true), !config.needsFaceID { browser.device.opensLoginsOn = UIDevice.current.identifierForVendor?.uuidString }
     }
 
     /// Face ID, Touch ID or the passcode, each time. Without a passcode nobody can show that it's them, so then it stays shut.
     func isYou(_ why: String, always: Bool = false) async -> Bool {
-        guard always || config.needsFaceID || !browser.device.opensLogins else { return true }
+        guard always || config.needsFaceID || !agreedHere else { return true }
         guard !asking else { return false }
         asking = true
         defer { asking = false }

@@ -25,6 +25,10 @@ pub const PHONE_COMMANDS: &[&str] = &[
 pub const PAGE_TOOLS: &[&str] =
     &["reader", "read_later", "translate", "ask_page", "send_tab", "extensions", "text_size", "dark_page", "ad_blocking", "desktop_site", "print", "save_pdf"];
 
+/// What `mobile.page_tools` can list, as the phone's `PageTool` has it.
+pub const PAGE_TOOLS: &[&str] =
+    &["reader", "read_later", "translate", "ask_page", "send_tab", "text_size", "dark_page", "ad_blocking", "desktop_site", "print", "save_pdf"];
+
 const WEEK: u64 = 7 * 24 * 3600;
 /// After a request, look for the next one this often and for this long: people try things step by step.
 pub const HOT_SECONDS: u64 = 10;
@@ -592,6 +596,12 @@ pub fn problems(m: &config::MobileConfig) -> Vec<String> {
         for i in b.places.iter().filter(|i| !["bar", "menu", "start"].contains(&i.as_str())) {
             out.push(format!("mobile: buttons: {:?} is in {i:?}; use bar, menu or start", b.name));
         }
+    }
+    if !(50.0..=300.0).contains(&m.text_size) {
+        out.push(format!("mobile: text_size is {}; use percent from 50 to 300", m.text_size));
+    }
+    for t in m.page_tools.iter().filter(|t| !PAGE_TOOLS.contains(&t.as_str())) {
+        out.push(format!("mobile: page_tools has {t:?}; use {}", PAGE_TOOLS.join(", ")));
     }
     if !(50.0..=300.0).contains(&m.text_size) {
         out.push(format!("mobile: text_size is {}; use percent from 50 to 300", m.text_size));

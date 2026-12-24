@@ -280,7 +280,7 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   Somebody who holds your phone could set up sync with a repo of their own. So logins only go to the repo and key they went to before
   (`SyncReading.home`, kept as `DeviceSettings.loginsGoTo`). With any other, `syncPasswords` sends and takes nothing while logins are saved here,
   and the tabs sync on. Valerie asks once, in words and then with Face ID; after a no, the list has a "Sync Passwords" button.
-  In the same way `face_id: false` waits for "Stop Asking on This Device" in the list (`opensLogins`), because others can write the settings;
+  In the same way `face_id: false` waits for "Stop Asking on This Device" in the list (`opensLoginsOn`), because others can write the settings;
   a request from the phone can't change `mobile.passwords` at all. Both need a passcode on the device.
   The list locks when you leave its last screen or the app. A page's cookies and logins are of one profile (`Page.profile`).
   Renaming a login sends a deletion of the old name; a computer keeps that name's one-time-code key, which exists nowhere else.
@@ -288,6 +288,11 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   the app, never by the page, only for exactly that origin over https (or on this device), in the page itself or a frame of the same origin.
   After your tap and Face ID, one password goes into that frame, and the script takes it only with that key. Copies stay on this device's
   clipboard for a minute. In tests, `VALERIE_LOCK=1` stands for a Face ID that says yes, `no` for one that doesn't, and `yes,no` for one after the other.
+- **Importing** (`ValerieCore/Importing.swift`, `Views/ImportView.swift`; `mobile.import_button`) reads the .zip that Safari exports (Settings, Apps,
+  Safari, Export; from iOS 26 on a button opens that), or another browser's bookmarks (.html) and passwords (.csv). Safari names its files in your
+  language, so a file's contents say what it is; payment cards are skipped. Bookmarks go in a folder among the kept tabs of a space you pick, at most
+  5000 at a time, without pages which that space has already. A password that's here already is never replaced. In tests, `VALERIE_IMPORT` is the file
+  that "Choose File…" takes.
 - **VPNs** (`ValerieCore/VPN.swift`, `ValerieUI/VPN.swift`, `vpn/`): Tailscale is a Go library that `scripts/build-vpn.sh` builds. Run that once
   before you open the project in Xcode; the other scripts run it themselves. `scripts/build-vpn.sh --licenses` also rewrites the licenses
   that the app shows, so use it after a change to `vpn/go.mod`. `VPNTests` uses `vpn/testnet`, a tailnet without an account.
@@ -402,6 +407,22 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   the tab count.
 
 `StageLayout` decides all of this from sizes and safe areas, and `LayoutTests` checks it for every shape and setting.
+
+## Tools for a page
+
+- **Page Tools** (hold the address, or the Tools button above the search field; `mobile.page_tools` picks and orders them) has the reader, Read Later, Translate, text
+  size, dark page, ad blocking, desktop site, print and Save as PDF. What you pick for a site there is kept on this device
+  (`DeviceSettings.sites`) and wins over the shared settings (`pages.dark_mode`, `content_blocking`, `sites`).
+- **Page scripts** (`Resources/page-tools.js`) come from the computer's `ui/content.js` through `ios/scripts/generate-page-scripts.py`, so cookie
+  banners (`privacy.cookie_banners`), finding the article and telling whether a page is dark work the same on both. A core test fails when the file is out of date.
+- **The reader** shows text and pictures only: `Article.html` has no scripts and forbids them. **The reading list** keeps whole articles in
+  `reading-<id>.json`, for reading without a connection. It stays on the device.
+- **Translate** uses Apple's translation on the device on iOS 18 and later, and the service in `translate.service` otherwise.
+- **Private tabs** ask for Face ID when you come back to the app (`mobile.private_tabs.lock`), and a cover hides them in the app switcher (`cover`).
+- **A page that was blocked** says so and offers Open Anyway. A page that crashes three times within a minute stays closed until you reload it.
+  From the third message in a row, a site's messages can be stopped.
+- **Windows on an iPad** (`Views/PageWindow.swift`, `mobile.page_windows`): Open in New Window, in the address's menu, gives the page a window of its own. It isn't a
+  tab there: its number is below zero, it's never saved or synced, and Move to Your Tabs brings it back. Only one window has the tabs.
 
 ## Outside the app
 

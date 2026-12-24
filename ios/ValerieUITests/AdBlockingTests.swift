@@ -146,12 +146,7 @@ import XCTest
 
     func testListsHideAndTheSwitchBringsBack() async throws {
         try await begin { "content_blocking: {lists: [\"\($0)/list.txt\"]}\nrules: [{hide: \"#mine\"}]" }
-        openTabs()
-        // The system's menus have a Settings of their own, which is nowhere on the screen.
-        let screen = app.windows.firstMatch.frame
-        app.buttons.matching(identifier: "Settings").allElementsBoundByIndex.last { $0.frame.width > 1 && screen.contains($0.frame) }?.tap()
-        wait(app.navigationBars["Settings"])
-        settle()
+        openAllSettings()
         let row = app.buttons["Ad Blocking"]
         for _ in 0..<5 where !(row.exists && row.isHittable) { app.windows.firstMatch.at(0.5, 0.8).press(forDuration: 0.05, thenDragTo: app.windows.firstMatch.at(0.5, 0.4)); settle() }
         row.tap()

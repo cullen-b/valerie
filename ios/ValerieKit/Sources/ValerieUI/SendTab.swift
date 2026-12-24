@@ -209,8 +209,10 @@ extension Browser {
         if UIApplication.shared.applicationState == .active { tellCame() }
     }
 
+    /// Waits while something hides the message or would replace it. Until you were told, the tab isn't archived.
     func tellCame() {
-        guard state.mail.hasNews else { return }
+        guard state.mail.hasNews, sheet == nil, commandBar == nil, preview == nil, tour == nil, toast == nil, !isSending, device.welcomed,
+              !(privateHidden && space.kind == .private), UIApplication.shared.applicationState != .background else { return }
         var came: [(from: String, id: TabID)] = []
         edit { came = $0.tellArrived() }
         guard let last = came.last, let text = state.news(came) else { return }
@@ -257,7 +259,7 @@ struct SendTabSheet: View {
                         } else {
                             ForEach(places, id: \.id) { d in row(d, id) }
                         }
-                    } footer: { if places.contains(where: { $0.takes_tabs == true }) { Text("It opens there behind the page, the next time that device syncs.") } }
+                    } footer: { if places.contains(where: { $0.takes_tabs == true }) { Text("It opens there behind the page, the next time that device syncs. It waits for a week.") } }
                     .listRowBackground(look.tile)
                 }
             }

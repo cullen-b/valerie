@@ -464,9 +464,9 @@ private struct LoginView: View {
         let desk: LoginDesk = browser.logins
         Form {
             Section {
-                row("Name", login.username.isEmpty ? Text("No name") : Text(verbatim: login.username), copies: login.username.isEmpty ? nil : { UIPasteboard.general.string = login.username; browser.feel(.snap) })
+                row("Name", login.username.isEmpty ? Text("No name") : Text(verbatim: login.username), copies: login.username.isEmpty ? nil : { UIPasteboard.general.string = login.username; browser.feel(.snap); return true })
                 HStack {
-                    row("Password", (password.map { Text(verbatim: $0).font(.body.monospaced()) } ?? Text(verbatim: "••••••••")), copies: { if let p = read() { desk.copy(p) } })
+                    row("Password", (password.map { Text(verbatim: $0).font(.body.monospaced()) } ?? Text(verbatim: "••••••••")), copies: { read().map(desk.copy) != nil })
                     Button { password = password == nil ? read() : nil } label: { Image(systemName: password == nil ? "eye" : "eye.slash").foregroundStyle(look.dim).target() }
                         .buttonStyle(.press).accessibilityLabel(password == nil ? "Show password" : "Hide password").accessibilityIdentifier("show-password")
                 }
@@ -496,10 +496,10 @@ private struct LoginView: View {
         .navigationTitle("Password").navigationBarTitleDisplayMode(.inline)
     }
 
-    private func row(_ name: String, _ text: Text, copies: (() -> Void)?) -> some View {
+    /// - Parameter copies: whether there was something to copy.
+    private func row(_ name: String, _ text: Text, copies: (() -> Bool)?) -> some View {
         Button {
-            copies?()
-            if copies != nil {
+            if copies?() == true {
                 copied = name
                 UIAccessibility.post(notification: .announcement, argument: String(localized: "Copied"))
             }
@@ -541,7 +541,12 @@ private struct LoginEditor: View {
                     LabeledContent("Name") { TextField("Name or email", text: $name).keyboardType(.emailAddress).accessibilityIdentifier("login-name") }
                     HStack {
                         LabeledContent("Password") {
-                            Group { if shows { TextField("Required", text: $password).font(.body.monospaced()) } else { SecureField("Required", text: $password) } }.accessibilityIdentifier("login-secret")
+                            // Never a SecureField: the system would ask to save the password in its own list too.
+                            if shows {
+                                TextField("Required", text: $password).font(.body.monospaced()).textContentType(.oneTimeCode).accessibilityIdentifier("login-secret")
+                            } else {
+                                Text(verbatim: password.isEmpty ? "" : "••••••••").foregroundStyle(look.dim).accessibilityLabel("Hidden")
+                            }
                         }
                         Button { shows.toggle() } label: { Image(systemName: shows ? "eye.slash" : "eye").foregroundStyle(look.dim).target() }
                             .buttonStyle(.press).accessibilityLabel(shows ? "Hide password" : "Show password")
@@ -575,6 +580,7 @@ private struct LoginEditor: View {
     private func begin() {
         guard vault.isEmpty else { return }
         vault = old?.vault ?? browser.config.logins.vaults(of: browser.profile(of: browser.space))[0]
+        shows = old == nil
         guard let old else { return }
         (site, name) = (old.site, old.username)
         do {

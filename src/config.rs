@@ -169,6 +169,13 @@ pub struct MobileConfig {
     pub extensions: bool,
     pub handoff: bool,
     pub outside: MobileOutsideConfig,
+    pub text_size: f64,
+    pub page_tools: Vec<String>,
+    pub private_tabs: MobilePrivateConfig,
+    pub picture_menu: bool,
+    pub history_button: bool,
+    pub reading_list: bool,
+    pub page_windows: bool,
     pub buttons: Vec<MobileButton>,
     pub gestures: MobileGesturesConfig,
     pub widgets: Vec<MobileWidget>,
@@ -186,6 +193,12 @@ pub struct MobileCustomizeConfig {
 pub struct MobileOnDeviceAiConfig {
     pub enabled: bool,
     pub suggestions: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobilePrivateConfig {
+    pub lock: bool,
+    pub cover: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

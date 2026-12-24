@@ -409,7 +409,7 @@ import XCTest
         let email = app.webViews.textFields["Email"], secret = app.webViews.secureTextFields["Password"]
         wait(email)
         email.tap()
-        email.typeText("me")
+        email.typeText("me@example.com")
         secret.tap()
         secret.typeText("private")
         app.webViews.buttons["Sign in"].tap()
@@ -462,7 +462,7 @@ import XCTest
         settle()
         passwordsLink().tap()
         wait(app.buttons["unlock-passwords"])
-        check(!app.buttons["add-password"].isEnabled, "the list was still open")
+        check(!app.buttons["add-password"].exists || !app.buttons["add-password"].isEnabled, "the list was still open")
 
         // The same from an editor, when you leave the app.
         try launch("passwords", fresh: false, synced: false)
@@ -531,7 +531,7 @@ import XCTest
         let ask = app.alerts["Sync your saved passwords?"]
         // The phone remembers the passphrase's key if another test unlocked this repo before.
         if !ask.waitForExistence(timeout: 8) {
-            openSettings()
+            openAllSettings()
             wait(app.buttons["Enter Passphrase"])
             app.buttons["Enter Passphrase"].tap()
             wait(app.secureTextFields["Passphrase"])
@@ -556,13 +556,6 @@ import XCTest
         until("the button stayed") { !self.app.buttons["sync-passwords"].exists }
     }
 
-    private func openSettings() {
-        openTabs()
-        app.buttons["Settings"].firstMatch.tap()
-        wait(app.navigationBars["Settings"])
-        settle()
-    }
-
     private func passwordsLink() -> XCUIElement {
         let link = app.buttons["Passwords"].firstMatch
         for _ in 0..<5 where !(link.exists && link.isHittable) { app.windows.firstMatch.at(0.5, 0.8).press(forDuration: 0.05, thenDragTo: app.windows.firstMatch.at(0.5, 0.4)); settle() }
@@ -570,7 +563,7 @@ import XCTest
     }
 
     private func openList() {
-        openSettings()
+        openAllSettings()
         passwordsLink().tap()
         wait(app.navigationBars["Passwords"])
     }
