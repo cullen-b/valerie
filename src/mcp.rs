@@ -1364,60 +1364,6 @@ fn on_a_tab(name: &str, args: &Value) -> bool {
 }
 
 fn dispatch_on(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>, json_out: bool) -> Result<Value, String> {
-    // Valerie's own chats talk about the page in front of you, so they aren't kept to theirs.
-    if who.own || who.session.is_empty() || !cached_config().mcp.stay_on_own_tab {
-        return dispatch_on(name, args, who, proxy, json_out);
-    }
-    let mut args = std::borrow::Cow::Borrowed(args);
-    if on_a_tab(name, &args) && args["tab"].is_null() {
-        let theirs = own_tab(&who.session, Instant::now());
-        // Closed in the meantime: the one in front, as for an agent that has none.
-        if let Some(t) = theirs.filter(|t| call(proxy, "tab_url", json!({ "tab": t })).is_ok_and(|u| u.is_string())) {
-            args.to_mut()["tab"] = json!(t);
-        }
-    }
-    let out = dispatch_on(name, &args, who, proxy, json_out);
-    let used = match (name, &out) {
-        ("open_tab", Ok(v)) => v["tab"].as_i64(),
-        ("activate_tab", _) => args["tab"].as_i64(),
-        _ if on_a_tab(name, &args) => args["tab"].as_i64(),
-        _ => None,
-    };
-    if let Some(t) = used {
-        uses_tab(&who.session, t, Instant::now());
-    }
-    out
-}
-
-/// The tab each connection used last, and when (mcp.stay_on_own_tab).
-static OWN_TABS: std::sync::Mutex<Vec<(String, i64, Instant)>> = std::sync::Mutex::new(Vec::new());
-/// An agent at work makes its next call well within this; after it, "the page" is again the one in front of the user.
-const OWN_TAB_FOR: Duration = Duration::from_secs(120);
-
-fn own_tab(session: &str, now: Instant) -> Option<i64> {
-    let mut all = OWN_TABS.lock().unwrap_or_else(|e| e.into_inner());
-    all.retain(|(_, _, at)| now.duration_since(*at) < OWN_TAB_FOR);
-    all.iter().find(|(s, _, _)| s == session).map(|(_, t, _)| *t)
-}
-
-fn uses_tab(session: &str, tab: i64, now: Instant) {
-    let mut all = OWN_TABS.lock().unwrap_or_else(|e| e.into_inner());
-    all.retain(|(s, _, _)| s != session);
-    all.push((session.to_string(), tab, now));
-}
-
-/// Whether this call works on a tab: the one it names, or else one that has to be picked.
-fn on_a_tab(name: &str, args: &Value) -> bool {
-    match name {
-        "navigate" => true,
-        // Ending a video finds the one being made by itself.
-        "record_video" => args["action"].as_str().is_none_or(|a| a == "start"),
-        "ask_user" => args["url"].is_null(),
-        _ => TAB_TOOLS.contains(&name) && args["url"].is_null(),
-    }
-}
-
-fn dispatch_on(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>, json_out: bool) -> Result<Value, String> {
     let_in(name, args, who, proxy)?;
     sites_allowed(name, args, proxy)?;
     allowed(name, args, who, proxy)?;
@@ -6973,30 +6919,6 @@ mod tests {
         assert_eq!(own_tab("own-a", t0 + OWN_TAB_FOR), None, "later it's the user's page again");
         let seat = |session: &str| Caller { session: session.into(), ..Default::default() }.seat();
         assert_eq!((seat("vg.1").as_str(), seat("stream-1").as_str(), seat("").as_str()), ("vg.1", "", ""));
-        assert!(on_a_tab("click", &json!({})) && on_a_tab("navigate", &json!({ "url": "https://a.com" })));
-        assert!(!on_a_tab("list_tabs", &json!({})) && !on_a_tab("record_video", &json!({ "action": "stop" })));
-    }
-
-    #[test]
-    fn a_video_says_each_step_but_never_what_is_typed() {
-        let say = |tool: &str, a: serde_json::Value, name: &str| super::step_words(tool, &a, name).unwrap_or_default();
-        assert_eq!(say("click", json!({}), "Save"), "Click “Save”");
-        assert_eq!(say("click", json!({ "button": "right" }), ""), "Right-click");
-        assert_eq!(say("type", json!({ "text": "hunter2" }), "Password"), "Type in “Password”");
-        assert_eq!(say("type", json!({ "fields": [{ "field": "Password", "text": "hunter2" }] }), ""), "Fill in the form");
-        assert_eq!(say("navigate", json!({ "url": "http://localhost:3000/a?key=1" }), ""), "Go to localhost:3000/a");
-        assert!(super::step_words("read_page", &json!({}), "").is_none());
-    }
-
-    #[test]
-    fn an_agent_stays_on_the_tab_it_used() {
-        use super::*;
-        let t0 = Instant::now();
-        uses_tab("own-a", 7, t0);
-        uses_tab("own-b", 9, t0);
-        uses_tab("own-a", 8, t0);
-        assert_eq!((own_tab("own-a", t0), own_tab("own-b", t0), own_tab("own-c", t0)), (Some(8), Some(9), None));
-        assert_eq!(own_tab("own-a", t0 + OWN_TAB_FOR), None, "later it's the user's page again");
         assert!(on_a_tab("click", &json!({})) && on_a_tab("navigate", &json!({ "url": "https://a.com" })));
         assert!(!on_a_tab("list_tabs", &json!({})) && !on_a_tab("record_video", &json!({ "action": "stop" })));
     }

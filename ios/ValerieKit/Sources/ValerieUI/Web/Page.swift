@@ -340,8 +340,6 @@ extension Page: WKNavigationDelegate {
         let scheme = url.scheme?.lowercased() ?? ""
         // A part of the page that an extension put there.
         if scheme == "webkit-extension" { return decisionHandler(action.targetFrame?.isMainFrame == false ? .allow : .cancel, preferences) }
-        // A part of the page that an extension put there.
-        if scheme == "webkit-extension" { return decisionHandler(action.targetFrame?.isMainFrame == false ? .allow : .cancel, preferences) }
         guard ["http", "https", "about", "data", "blob", "file", "javascript"].contains(scheme) else {
             decisionHandler(.cancel, preferences)
             return openElsewhere(url, tapped: action.navigationType == .linkActivated)
@@ -487,8 +485,6 @@ extension Page: WKUIDelegate {
     @discardableResult private func present(_ c: UIViewController) -> Bool {
         guard var top = web.window?.rootViewController else { return false }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-        // Shared to Valerie itself.
-        (c as? UIActivityViewController)?.completionWithItemsHandler = { [weak browser] _, done, _, _ in if done { browser?.takeShared() } }
         top.present(c, animated: true)
         return true
     }

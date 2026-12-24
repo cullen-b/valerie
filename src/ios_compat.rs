@@ -349,23 +349,3 @@ fn sends_tabs_like_the_phone() {
         assert!(!crate::sent_tabs::opens(&u), "{u}");
     }
 }
-
-/// `cargo test -- --ignored write_ios_logins` seals ios/fixtures/passwords.json as this app does, for the phone's tests to open.
-#[test]
-#[ignore]
-fn write_ios_logins() {
-    let key = crypt::unlock(&json("rust-key.json"), PASSPHRASE).unwrap();
-    let all: Vec<crate::passwords::Synced> = json("passwords.json");
-    std::fs::write(fixture("rust-passwords.json.enc"), crypt::seal(&key, &serde_json::to_vec(&all).unwrap())).unwrap();
-}
-
-#[test]
-fn opens_the_logins_the_phone_sealed() {
-    let want: Vec<crate::passwords::Synced> = json("passwords.json");
-    for (key, file) in [("swift-key.json", "swift-passwords.json.enc"), ("rust-key.json", "rust-passwords.json.enc")] {
-        let key = crypt::unlock(&json(key), PASSPHRASE).unwrap();
-        let plain = crypt::open(&key, &std::fs::read(fixture(file)).unwrap()).unwrap();
-        assert_eq!(serde_json::from_slice::<Vec<crate::passwords::Synced>>(&plain).unwrap(), want, "{file}");
-    }
-    assert!(want.iter().any(|e| e.deleted && e.password.is_empty()) && want.iter().any(|e| e.password.contains('☕')));
-}

@@ -170,13 +170,6 @@ pub struct MobileConfig {
     pub extensions: bool,
     pub handoff: bool,
     pub outside: MobileOutsideConfig,
-    pub text_size: f64,
-    pub page_tools: Vec<String>,
-    pub private_tabs: MobilePrivateConfig,
-    pub picture_menu: bool,
-    pub history_button: bool,
-    pub reading_list: bool,
-    pub page_windows: bool,
     pub buttons: Vec<MobileButton>,
     pub gestures: MobileGesturesConfig,
     pub widgets: Vec<MobileWidget>,
@@ -197,18 +190,6 @@ pub struct MobileOnDeviceAiConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MobilePrivateConfig {
-    pub lock: bool,
-    pub cover: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MobileOutsideConfig {
-    pub shortcuts: bool,
-    pub current_page: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MobileOutsideConfig {
     pub shortcuts: bool,
     pub current_page: bool,
@@ -218,13 +199,6 @@ pub struct MobileOutsideConfig {
 pub struct MobilePrivateConfig {
     pub lock: bool,
     pub cover: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MobilePasswordsConfig {
-    pub fill: bool,
-    pub offer_to_save: bool,
-    pub face_id: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1521,13 +1495,6 @@ pub struct ProjectsConfig {
     pub open: Vec<String>,
 }
 
-/// Spaces for projects (projects.rs).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ProjectsConfig {
-    pub own_localhost: bool,
-    pub open: Vec<String>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RememberAccountConfig {
     pub enabled: bool,
@@ -1684,19 +1651,6 @@ pub struct McpConfig {
     #[serde(default = "video_minutes")]
     pub video_minutes: u64,
     #[serde(default = "yes")]
-    pub quick_actions: bool,
-    /// An agent's page tools act on the tab it used last, not on the one in front of you.
-    #[serde(default = "yes")]
-    pub stay_on_own_tab: bool,
-    /// Agents may film a tab they're working in (record_video).
-    #[serde(default = "yes")]
-    pub record_video: bool,
-    /// Those videos show the address, each step in words and the pointer.
-    #[serde(default = "yes")]
-    pub video_captions: bool,
-    #[serde(default = "video_minutes")]
-    pub video_minutes: u64,
-    #[serde(default = "yes")]
     pub scripts: bool,
     /// Pages can offer agents tools of their own (WebMCP, `navigator.modelContext`), which page_tools and use_page_tool reach.
     #[serde(default = "yes")]
@@ -1736,10 +1690,6 @@ pub struct McpConfig {
 
 fn crawl_pages_at_once() -> usize {
     8
-}
-
-fn video_minutes() -> u64 {
-    5
 }
 
 fn video_minutes() -> u64 {

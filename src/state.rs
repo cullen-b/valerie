@@ -347,9 +347,6 @@ pub struct State {
     /// Tabs sent to other devices, and which of theirs came (sync.send_tabs).
     #[serde(default = "crate::sent_tabs::Mail::missing", deserialize_with = "crate::sent_tabs::or_nothing")]
     pub mail: crate::sent_tabs::Mail,
-    /// Tabs sent to other devices, and which of theirs came (sync.send_tabs).
-    #[serde(default, deserialize_with = "crate::sent_tabs::or_nothing")]
-    pub mail: crate::sent_tabs::Mail,
 }
 
 
@@ -1410,27 +1407,6 @@ mod tests {
         let mut s = State::default();
         s.spaces.push(Space { name: "A".into(), ..Default::default() });
         s
-    }
-
-    #[test]
-    fn many_tabs_closed_at_once_count_as_one_closing() {
-        let mut s = state();
-        s.limits.closed = 2;
-        let tab = |s: &mut State, n: u64| {
-            s.tabs.insert(n, Tab { id: n, ..Default::default() });
-            s.spaces[0].today.push(n);
-        };
-        (1..=9).for_each(|n| tab(&mut s, n));
-        s.close_tab(1, |_| false);
-        s.close_tab(2, |_| false);
-        s.close_together();
-        (3..=7).for_each(|n| drop(s.close_tab(n, |_| false)));
-        s.done_closing_together();
-        assert_eq!((s.closed.len(), s.last_closing()), (6, 5));
-        s.close_tab(8, |_| false);
-        assert_eq!((s.closed.len(), s.last_closing()), (6, 1));
-        s.close_tab(9, |_| false);
-        assert_eq!(s.closed.iter().map(|c| c.tab.id).collect::<Vec<_>>(), [8, 9]);
     }
 
     #[test]

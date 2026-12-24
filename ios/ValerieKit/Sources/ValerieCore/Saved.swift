@@ -172,26 +172,5 @@ extension InstalledExtension {
         agreedHosts = try c.get(.agreedHosts, [])
         given = try c.get(.given, [])
         givenHosts = try c.get(.givenHosts, [])
-        loginsGoTo = try c.decodeIfPresent(String.self, forKey: .loginsGoTo)
-        loginsStayFrom = try c.decodeIfPresent(String.self, forKey: .loginsStayFrom)
-        opensLogins = try c.get(.opensLogins, opensLogins)
-    }
-}
-
-extension InstalledExtension {
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(ExtensionManifest(name: try c.get(.title, "")), place: try c.decode(String.self, forKey: .place), market: try c.decodeIfPresent(String.self, forKey: .market), stamp: try c.get(.stamp, ""))
-        id = try c.decode(String.self, forKey: .id)
-        summary = try c.get(.summary, "")
-        version = try c.get(.version, "")
-        on = try c.get(.on, true)
-        inPrivate = try c.get(.inPrivate, false)
-        agreed = try c.get(.agreed, [])
-        agreedHosts = try c.get(.agreedHosts, [])
-        given = try c.get(.given, [])
-        givenHosts = try c.get(.givenHosts, [])
-        sites = (try? c.get(.sites, sites)) ?? sites
-        reader = try? c.decodeIfPresent(ReaderStyle.self, forKey: .reader)
     }
 }

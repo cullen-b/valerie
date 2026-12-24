@@ -3800,25 +3800,6 @@ pub fn key_held() -> bool {
     false
 }
 
-pub fn undo_pinch(wv: &WebView) {
-    #[cfg(target_os = "macos")]
-    mac::undo_pinch(wv);
-    #[cfg(not(target_os = "macos"))]
-    let _ = wv;
-}
-
-pub fn watch_key_repeats() {
-    #[cfg(target_os = "macos")]
-    mac::watch_key_repeats();
-}
-
-pub fn key_held() -> bool {
-    #[cfg(target_os = "macos")]
-    return mac::key_held();
-    #[cfg(not(target_os = "macos"))]
-    false
-}
-
 /// Ask sites for their own dark look (pages.dark_mode: always), or let them follow the computer.
 pub fn prefer_dark(wv: &WebView, dark: bool) {
     #[cfg(target_os = "macos")]

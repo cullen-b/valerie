@@ -216,21 +216,6 @@ public struct MobileConfig: Sendable, Equatable {
     /// Siri, the Shortcuts app and Control Center may use Valerie, and read the link and title of the page on screen.
     public var shortcuts = true
     public var shortcutsReadPage = true
-    /// How big websites are, in percent.
-    public var textSize = 100.0
-    /// What Page Tools offers, in order (`PAGE_TOOLS` in src/phone_requests.rs).
-    public enum PageTool: String, Sendable, CaseIterable {
-        case reader, readLater = "read_later", translate, askPage = "ask_page", sendTab = "send_tab", textSize = "text_size", darkPage = "dark_page"
-        case adBlocking = "ad_blocking", desktopSite = "desktop_site", print, savePDF = "save_pdf"
-    }
-    public var pageTools = PageTool.allCases
-    public var locksPrivate = true
-    public var coversPrivate = true
-    public var pictureMenu = true
-    public var linkPreview = true
-    public var historyButton = true
-    public var readingList = true
-    public var pageWindows = true
     public var buttons: [CustomButton] = []
     /// The command or the button's name for each gesture that does something.
     public var gestures: [PhoneGesture: String] = [:]
@@ -439,15 +424,6 @@ public struct AppConfig: Sendable, Equatable {
         m.handsOff = pick(["mobile", "handoff"], \.bool) ?? m.handsOff
         m.shortcuts = pick(["mobile", "outside", "shortcuts"], \.bool) ?? m.shortcuts
         m.shortcutsReadPage = pick(["mobile", "outside", "current_page"], \.bool) ?? m.shortcutsReadPage
-        m.textSize = min(300, max(50, pick(["mobile", "text_size"], \.double) ?? m.textSize))
-        m.pageTools = pick(["mobile", "page_tools"], \.strings).map { $0.compactMap(MobileConfig.PageTool.init) } ?? m.pageTools
-        m.locksPrivate = pick(["mobile", "private_tabs", "lock"], \.bool) ?? m.locksPrivate
-        m.coversPrivate = pick(["mobile", "private_tabs", "cover"], \.bool) ?? m.coversPrivate
-        m.pictureMenu = pick(["mobile", "picture_menu"], \.bool) ?? m.pictureMenu
-        m.linkPreview = pick(["mobile", "link_preview"], \.bool) ?? m.linkPreview
-        m.historyButton = pick(["mobile", "history_button"], \.bool) ?? m.historyButton
-        m.readingList = pick(["mobile", "reading_list"], \.bool) ?? m.readingList
-        m.pageWindows = pick(["mobile", "page_windows"], \.bool) ?? m.pageWindows
         var names = Set<String>()
         m.buttons = (raw["mobile"]["buttons"].list ?? []).compactMap(CustomButton.init).filter { names.insert($0.name).inserted }
         for g in PhoneGesture.allCases {

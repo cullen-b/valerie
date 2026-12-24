@@ -24,6 +24,7 @@ enum Defaults {
       unload_after_minutes: 240
       unload_while_window_open: false
       keep_unfinished: true
+      keep_back_history: true
       new_tab_position: bottom
       autoplay_in_background: false
       play_when_shown: true
@@ -221,16 +222,6 @@ enum Defaults {
       outside:
         shortcuts: true
         current_page: true
-      text_size: 100
-      page_tools: [reader, read_later, translate, ask_page, send_tab, text_size, dark_page, ad_blocking, desktop_site, print, save_pdf]
-      private_tabs:
-        lock: true
-        cover: true
-      picture_menu: true
-      link_preview: true
-      history_button: true
-      reading_list: true
-      page_windows: true
       buttons: []
       gestures:
         shake: off

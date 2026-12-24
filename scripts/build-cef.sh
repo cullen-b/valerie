@@ -104,17 +104,6 @@ again() {
 }
 copy_of() { git -C "$2" rev-parse -q --verify HEAD >/dev/null 2>&1 || { rm -rf "$2" "$2.part" && git clone -q "$1" "$2.part" && mv "$2.part" "$2"; }; }
 
-# Runs a download until it works: a dropped connection only costs a retry.
-again() {
-  local try
-  for try in $(seq 1 30); do
-    "$@" && return 0
-    say "trying again in 2 minutes ($try): $1 $2"; sleep 120 & wait $! || true
-  done
-  say "gave up: $*"; return 1
-}
-copy_of() { git -C "$2" rev-parse -q --verify HEAD >/dev/null 2>&1 || { rm -rf "$2" "$2.part" && git clone -q "$1" "$2.part" && mv "$2.part" "$2"; }; }
-
 # ---- Tools, at the versions that this CEF names ----
 if ! finished tools; then
   stage tools
@@ -131,19 +120,6 @@ if ! finished tools; then
 fi
 export PATH="$DT/python-bin:$PATH"
 PY="$DT/python-bin/python3"
-
-if [[ "$GN_DEFINES" == *angle_metal_toolchain_dir* ]] && ! "$METAL/metal" --version >/dev/null 2>&1; then
-  stage "shader compiler"
-  rm -rf "$ROOT/metal"; mkdir -p "$ROOT/metal/mnt"
-  again xcodebuild -downloadComponent MetalToolchain -exportPath "$ROOT/metal"
-  # That installs it for the whole Mac too, which nobody asked for.
-  xcodebuild -deleteComponent MetalToolchain
-  hdiutil attach -nobrowse -readonly -mountpoint "$ROOT/metal/mnt" "$ROOT"/metal/*.exportedBundle/Restore/*.dmg
-  ditto "$ROOT/metal/mnt/Metal.xctoolchain" "$ROOT/metal/Metal.xctoolchain"
-  hdiutil detach "$ROOT/metal/mnt"
-  rm -rf "$ROOT"/metal/*.exportedBundle "$ROOT/metal/mnt"
-  "$METAL/metal" --version
-fi
 
 if [[ "$GN_DEFINES" == *angle_metal_toolchain_dir* ]] && ! "$METAL/metal" --version >/dev/null 2>&1; then
   stage "shader compiler"

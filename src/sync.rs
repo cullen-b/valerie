@@ -68,11 +68,6 @@ pub struct DeviceTabs {
     pub sent: Vec<crate::sent_tabs::SentTab>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not", deserialize_with = "crate::sent_tabs::or_nothing")]
     pub takes_tabs: bool,
-    /// Tabs this device sends to others (`src/sent_tabs.rs`), and whether it opens what is sent to it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sent_tabs::each")]
-    pub sent: Vec<crate::sent_tabs::SentTab>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not", deserialize_with = "crate::sent_tabs::or_nothing")]
-    pub takes_tabs: bool,
     /// Only phones write it, so it tells a phone's file from a computer's.
     #[serde(default, skip_serializing)]
     pub mobile: Option<serde::de::IgnoredAny>,
@@ -859,22 +854,6 @@ mod tests {
         let out = run(&b.join("config"), &me_b, &opt(&b, Some(k3), false)).unwrap();
         let asks = |name: &str| out.devices.iter().find(|d| d.device == name).unwrap().asks.len();
         assert_eq!((asks("Phone"), asks("Stranger")), (1, 0));
-        let mut state = crate::state::State::default();
-        state.spaces.push(crate::state::Space { name: "Personal".into(), ..Default::default() });
-        assert_eq!(crate::sent_tabs::places(&out.devices, "bbbb").iter().map(|p| (p.id.as_str(), p.label.as_str())).collect::<Vec<_>>(), [("cccc", "Phone")]);
-        assert_eq!(state.receive_tabs(&out.devices, "bbbb", &[], true).iter().map(|(from, _)| from.as_str()).collect::<Vec<_>>(), ["Phone"]);
-        // B's own goes up with its file, once, and another machine reads it.
-        state.mail.send("https://back.example/", "Back", "aaaa", 5).unwrap();
-        let mut me = me_b.clone();
-        me.sent = state.mail.outgoing(5);
-        run(&b.join("config"), &me, &opt(&b, Some(k3), false)).unwrap();
-        let before = git(&bare, &["rev-list", "--count", "main"]);
-        run(&b.join("config"), &me, &opt(&b, Some(k3), false)).unwrap();
-        assert_eq!(git(&bare, &["rev-list", "--count", "main"]), before, "a sent tab made a commit twice");
-        assert!(!git(&bare, &["log", "-p", "--all", "--text"]).contains("back.example"), "a sent tab went up readable");
-        on(&a);
-        let out = run(&a.join("config"), &me_a, &opt(&a, Some(k3), false)).unwrap();
-        assert_eq!(out.devices.iter().flat_map(|d| &d.sent).filter(|t| t.to == "aaaa").map(|t| t.url.as_str()).collect::<Vec<_>>(), ["https://back.example/"]);
         let mut state = crate::state::State::default();
         state.spaces.push(crate::state::Space { name: "Personal".into(), ..Default::default() });
         assert_eq!(crate::sent_tabs::places(&out.devices, "bbbb").iter().map(|p| (p.id.as_str(), p.label.as_str())).collect::<Vec<_>>(), [("cccc", "Phone")]);

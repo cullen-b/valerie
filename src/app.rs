@@ -13366,15 +13366,6 @@ impl App {
                 }
                 return;
             }
-            "frames" => {
-                match self.target_tab(tab_arg).and_then(|t| self.views.get(&t).map(|v| (t, v))) {
-                    Some((t, v)) => crate::page_frames::list(v, t, move |frames| {
-                        let _ = reply.send(Ok(json!(frames.into_iter().map(|(n, url)| json!({ "n": n, "url": url })).collect::<Vec<_>>())));
-                    }),
-                    None => drop(reply.send(Ok(json!([])))),
-                }
-                return;
-            }
             "search_history" => {
                 let words: Vec<String> = args["query"].as_str().unwrap_or("").to_lowercase().split_whitespace().map(str::to_string).collect();
                 let limit = args["limit"].as_u64().unwrap_or(50).min(5000) as usize;
@@ -14466,8 +14457,6 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
     let mut app = App::new(&event_loop, config, base_config, chrome_deferred, proxy)?;
     // Before the first page: the compiled lists come after launch, but YouTube and the sites' own scripts needn't wait.
     app.set_blocking();
-    #[cfg(target_os = "macos")]
-    blocking::mac::look_up_early();
     #[cfg(target_os = "macos")]
     blocking::mac::look_up_early();
     #[cfg(target_os = "macos")]
@@ -16656,14 +16645,6 @@ impl App {
                     self.set_layout(&name);
                     self.welcome_send(&json!({ "type": "layout", "name": name }));
                 }
-            }
-            "shortcuts_like" => {
-                let Some(name) = m["name"].as_str().filter(|n| config::SHORTCUTS_LIKE.contains(n)) else { return };
-                match config::set_setting(&["shortcuts_like"], name) {
-                    Ok(()) => self.reload_config(),
-                    Err(e) => self.toast(&format!("Couldn't save that: {e:#}")),
-                }
-                self.welcome_send(&json!({ "type": "keys", "keys": self.keys_by_command(), "like": self.config.shortcuts_like }));
             }
             "shortcuts_like" => {
                 let Some(name) = m["name"].as_str().filter(|n| config::SHORTCUTS_LIKE.contains(n)) else { return };
