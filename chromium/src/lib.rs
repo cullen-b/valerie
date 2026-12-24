@@ -94,7 +94,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
-            pump::schedule(delay_ms);
+            pump::asked(delay_ms);
         }
 
         fn on_context_initialized(&self) {
