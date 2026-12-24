@@ -922,7 +922,7 @@ window.welcome = {
     else if (ev.type === "icon") { const ic = S.icon || (S.icon = { pick: "make", text: "" }); ic.state = ""; if (ev.ok) { ic.drawn = ev.icon; ic.about = ev.about; if (ic.pick === "new") ic.pick = "make"; } else ic.why = ev.why || "That didn't work."; }
     else if (ev.type === "icons") W.icons = ev.icons;
     else if (ev.type === "own_icon") { if (S.icon) { S.icon.choosing = false; S.icon.ownWhy = ev.why; } }
-    else if (ev.type === "icon_set") { W.icon = ev.custom ? ev.icon : null; W.icon_name = ev.name; const ic = S.icon; if (ic && ic.choosing && ev.custom) { ic.choosing = false; ic.had = ev.icon; ic.pick = "mine"; } const at = document.activeElement.dataset.icon; draw(); if (at) refocus("icon", at); return; }
+    else if (ev.type === "icon_set") { W.icon = ev.custom ? ev.icon : null; W.icon_name = ev.name; if (ev.reopened && S.icon) S.icon = iconState(S.icon); const ic = S.icon; if (ic && ic.choosing && ev.custom) { ic.choosing = false; ic.had = ev.icon; ic.pick = "mine"; } const at = document.activeElement.dataset.icon; draw(); if (at) refocus("icon", at); return; }
     draw();
   },
 };

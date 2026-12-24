@@ -16641,7 +16641,7 @@ impl App {
                 Err(e) => return crate::log::line("welcome", format!("welcome view: {e}")),
             }
         } else if let Some(v) = &self.welcome_view {
-            self.welcome_icon_now();
+            self.welcome_icon_now(true);
             let _ = v.evaluate_script("window.welcome && welcome.restart()");
             self.welcome_send(&json!({ "type": "colors", "colors": self.space_colors() }));
         }
@@ -16723,12 +16723,12 @@ impl App {
             return self.toast(&format!("Couldn't save the icon setting: {e}"));
         }
         self.reload_config();
-        self.welcome_icon_now();
+        self.welcome_icon_now(false);
     }
 
-    /// Tell the guide which icon is in use.
-    fn welcome_icon_now(&self) {
-        self.welcome_send(&json!({ "type": "icon_set", "icon": icon_data_url(self.app_icon_file().as_deref()), "custom": self.app_icon_file().is_some(), "name": self.app_icon_name() }));
+    /// Tell the guide which icon is in use; `reopened` makes its icon step start from that again.
+    fn welcome_icon_now(&self, reopened: bool) {
+        self.welcome_send(&json!({ "type": "icon_set", "icon": icon_data_url(self.app_icon_file().as_deref()), "custom": self.app_icon_file().is_some(), "name": self.app_icon_name(), "reopened": reopened }));
     }
 
     /// A picture the user chose, which the guide made into a square PNG: keep it in the config folder and use it.
