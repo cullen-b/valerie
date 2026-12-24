@@ -172,5 +172,8 @@ extension InstalledExtension {
         agreedHosts = try c.get(.agreedHosts, [])
         given = try c.get(.given, [])
         givenHosts = try c.get(.givenHosts, [])
+        loginsGoTo = try c.decodeIfPresent(String.self, forKey: .loginsGoTo)
+        loginsStayFrom = try c.decodeIfPresent(String.self, forKey: .loginsStayFrom)
+        opensLogins = try c.get(.opensLogins, opensLogins)
     }
 }

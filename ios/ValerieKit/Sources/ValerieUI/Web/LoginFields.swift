@@ -585,7 +585,7 @@ import WebKit
             offer = nil
             guard config.fills, let key = body["key"] as? String, let takes = body["password"] as? Bool else { return }
             do {
-                let found = try logins.offered(for: origin, in: config.offered(inSpace: space(of: page)))
+                let found = try logins.offered(for: origin, in: config.offered(for: page.profile))
                 if !found.isEmpty { offer = Offer(page: page, frame: message.frameInfo, origin: origin, key: key, takesPassword: takes, logins: found) }
             } catch { Self.log("reading the saved logins", error) }
         case "name":
@@ -605,8 +605,6 @@ import WebKit
               frame.isMainFrame || Logins.origin(of: page.web.url?.absoluteString ?? "") == site else { return nil }
         return site
     }
-
-    private func space(of page: Page) -> String { browser.state.place(of: page.id).map { browser.state.spaces[$0.space].name } ?? browser.space.name }
 
     // MARK: filling
 
@@ -651,7 +649,7 @@ import WebKit
 
     private func sent(_ typed: String, _ password: String, _ origin: String, _ page: Page) {
         let before = names.removeValue(forKey: page.id).flatMap { $0.origin == origin && ContinuousClock.now - $0.at < .seconds(600) ? $0.name : nil }
-        let vaults = config.vaults(ofSpace: space(of: page))
+        let vaults = config.vaults(of: page.profile)
         do {
             guard let o = try logins.offer(username: typed.isEmpty ? before ?? "" : typed, password: password, origin: origin, vaults: vaults), !declined.contains(o.login.id) else { return }
             let new = Saving(page: page, login: o.login, isNew: o.isNew, password: password, vaults: vaults)
@@ -704,19 +702,36 @@ import WebKit
         browser.feel(.snap)
     }
 
-    func unlock() async { if await isYou(String(localized: "See your saved passwords")) { open = true } }
+    /// Only for a screen that's still there when you've answered.
+    func unlock() async { if await isYou(String(localized: "See your saved passwords")), !screens.isEmpty { open = true } }
 
     func lock() { open = false }
 
+    func came(_ screen: UUID) { screens.insert(screen) }
+
+    func left(_ screen: UUID) {
+        screens.remove(screen)
+        if screens.isEmpty { lock() }
+    }
+
+    /// The settings turn Face ID off. Others can write those, so here it takes your yes, once.
+    var offersToStopAsking: Bool { !config.needsFaceID && !browser.device.opensLogins }
+
+    func stopAsking() async {
+        if await isYou(String(localized: "Open passwords without asking from now on"), always: true), !config.needsFaceID { browser.device.opensLogins = true }
+    }
+
     /// Face ID, Touch ID or the passcode, each time. Without a passcode nobody can show that it's them, so then it stays shut.
-    private func isYou(_ why: String) async -> Bool {
-        guard config.needsFaceID else { return true }
+    func isYou(_ why: String, always: Bool = false) async -> Bool {
+        guard always || config.needsFaceID || !browser.device.opensLogins else { return true }
         guard !asking else { return false }
         asking = true
         defer { asking = false }
         #if DEBUG
-        // Test runs can't answer Face ID: "no" stands for a face that isn't yours.
-        if let answer = ProcessInfo.processInfo.environment["VALERIE_LOCK"] { return answer != "no" }
+        if let answer = answers.first {
+            if answers.count > 1 { answers.removeFirst() }
+            return answer
+        }
         #endif
         do {
             needsPasscode = false

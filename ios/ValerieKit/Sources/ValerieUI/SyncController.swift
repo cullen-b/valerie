@@ -188,6 +188,35 @@ import ValerieCore
         await run()
     }
 
+    // MARK: logins on their way to a repo that never had them
+
+    /// In words first: somebody else may have set up this sync, and Face ID alone would only take your look at the screen.
+    private func askAboutLogins(_ home: String) {
+        guard browser.device.loginsStayFrom != home else { return }
+        Task {
+            // The sheet in which you set up sync goes away first.
+            try? await Task.sleep(for: .seconds(1))
+            guard loginsWait == home, ![browser.device.loginsStayFrom, browser.device.loginsGoTo].contains(home), question == nil, UIApplication.shared.applicationState == .active, let top = Downloads.top else { return }
+            let a = UIAlertController(title: String(localized: "Sync your saved passwords?"),
+                                      message: String(localized: "They would go to \(repo ?? ""), encrypted with its passphrase. Everybody who knows that passphrase and can open the repo could read them."), preferredStyle: .alert)
+            // Asked once. After a no, or a face that isn't yours, the list of passwords has a button for it.
+            a.addAction(UIAlertAction(title: String(localized: "Not Now"), style: .cancel) { [weak self] _ in self?.browser.device.loginsStayFrom = home })
+            a.addAction(UIAlertAction(title: String(localized: "Sync Passwords"), style: .default) { [weak self] _ in
+                self?.browser.device.loginsStayFrom = home
+                Task { await self?.syncLogins() }
+            })
+            question = a
+            top.present(a, animated: true)
+        }
+    }
+
+    func syncLogins() async {
+        guard let home = loginsWait, await browser.logins.isYou(String(localized: "Sync your saved passwords with \(repo ?? "")"), always: true), loginsWait == home else { return }
+        (browser.device.loginsGoTo, browser.device.loginsStayFrom, loginsWait) = (home, nil, nil)
+        await running?.value
+        await run()
+    }
+
     #if DEBUG
     /// Test runs share a readable folder.
     private static let asksUnsealed = ProcessInfo.processInfo.environment["VALERIE_ASK_UNSEALED"] != nil
@@ -227,8 +256,16 @@ import ValerieCore
             }
             if browser.config.logins.syncs {
                 do {
-                    _ = try await engine.syncPasswords(browser.logins.logins, after: found, vaults: Set(browser.config.logins.vaults), device: deviceName)
-                    browser.logins.synced()
+                    let done = try await engine.syncPasswords(browser.logins.logins, after: found, repo: place, agreed: browser.device.loginsGoTo, vaults: Set(browser.config.logins.vaults), device: deviceName)
+                    guard engine === self.engine else { return }
+                    loginsWait = done == .asks ? found.home(in: place) : nil
+                    switch done {
+                    case .asks: if let loginsWait { askAboutLogins(loginsWait) }
+                    case .withheld: if !found.readPasswords { soon(after: 0.5) }
+                    case .written, .unchanged:
+                        browser.device.loginsGoTo = found.home(in: place)
+                        browser.logins.synced()
+                    }
                 } catch let e as SyncProblem { throw e } catch is CancellationError { throw CancellationError() } catch {
                     // The tabs are in sync, and the passwords wait for a phone that's unlocked.
                     LoginDesk.log("syncing", error)

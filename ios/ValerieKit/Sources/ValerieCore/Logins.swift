@@ -448,6 +448,9 @@ public final class Logins: Sendable {
     private static func sorted(_ all: [String: SyncedLogin]) -> [SyncedLogin] { all.sorted { $0.key < $1.key }.map(\.value) }
     private func store(_ all: [String: SyncedLogin]) throws { try box.write(JSONEncoder().encode(Self.sorted(all))) }
 
+    /// Whether this device knows of no login, not even a deleted one.
+    var isEmpty: Bool { get throws { try lock.withLock { try load() }.isEmpty } }
+
     /// Every login, by site and then name.
     public func all() throws -> [Login] {
         try lock.withLock { try load() }.values.filter { !$0.deleted }.map(\.login).sorted { ($0.site, $0.username, $0.vault) < ($1.site, $1.username, $1.vault) }
@@ -471,13 +474,33 @@ public final class Logins: Sendable {
     public func save(_ login: Login, password: String, replacing old: Login? = nil, now: Int = BrowserState.now()) throws -> Bool {
         try lock.withLock {
             var all = try load()
-            if let old, old != login {
-                if let other = all[login.id], !other.deleted { return false }
-                all[old.id] = SyncedLogin(old, modified: Self.stamp(after: all[old.id], now: now), deleted: true)
-            }
-            all[login.id] = SyncedLogin(login, password: password, modified: Self.stamp(after: all[login.id], now: now))
+            guard Self.put(login, password, in: &all, replacing: old, now: now) else { return false }
             try store(all)
             return true
+        }
+    }
+
+    private static func put(_ login: Login, _ password: String, in all: inout [String: SyncedLogin], replacing old: Login?, now: Int) -> Bool {
+        if let old, old != login {
+            if let other = all[login.id], !other.deleted { return false }
+            all[old.id] = SyncedLogin(old, modified: stamp(after: all[old.id], now: now), deleted: true)
+        }
+        all[login.id] = SyncedLogin(login, password: password, modified: stamp(after: all[login.id], now: now))
+        return true
+    }
+
+    public enum Edited: Equatable, Sendable { case saved, nameTaken, changedMeanwhile }
+
+    /// Saves what you made of a login in the editor, which began with the password `seen`. One that you left alone stays as it is now,
+    /// also when a sync changed it meanwhile. One that you typed never replaces a change you haven't heard of.
+    public func edit(_ old: Login, to new: Login, password: String, seen: String, now: Int = BrowserState.now()) throws -> Edited {
+        try lock.withLock {
+            var all = try load()
+            let saved = all[old.id].flatMap { $0.deleted ? nil : $0.password }, typed = password != seen
+            if saved == nil && !seen.isEmpty || typed && ![seen, password].contains(saved ?? "") { return .changedMeanwhile }
+            guard Self.put(new, typed ? password : saved ?? password, in: &all, replacing: old, now: now) else { return .nameTaken }
+            try store(all)
+            return .saved
         }
     }
 
@@ -563,7 +586,7 @@ public struct LoginConfig: Sendable, Equatable {
     /// How long the offer to save stays.
     public private(set) var offerSeconds: Double
     private var profiles: [String]
-    private var profileOfSpace: [String: String] = [:]
+    private var namedBySpaces: Set<String>
     private var shared: [Shared]
 
     init(_ raw: YAMLValue) {
@@ -575,29 +598,43 @@ public struct LoginConfig: Sendable, Equatable {
         offerSeconds = min(600, max(5, p["save_prompt_seconds"].double ?? 30))
         profiles = (raw["profiles"].list ?? []).compactMap { $0["name"].string }
         shared = (p["shared"].list ?? []).compactMap { v in v["name"].string.map { Shared(name: $0, profiles: v["profiles"].strings ?? []) } }
-        for s in raw["spaces"].list ?? [] { if let name = s["name"].string, profileOfSpace[name] == nil { profileOfSpace[name] = s["profile"].string } }
+        namedBySpaces = Set((raw["spaces"].list ?? []).compactMap { $0["profile"].string })
     }
 
     /// Every vault, as computers sync them.
     public var vaults: [String] { profiles + shared.map(\.name).filter { !profiles.contains($0) } }
 
-    /// The vaults of a space, its own first: `profile_for` and `vaults_for` in src/app.rs.
-    public func vaults(ofSpace name: String) -> [String] {
-        let own = profileOfSpace[name] ?? profiles.first ?? "Default"
+    /// The vaults of a page's profile, its own first: `profile_for` and `vaults_for` on a computer. Here a space without a profile keeps
+    /// its cookies under its own name, and that's no vault: its logins are the first profile's.
+    public func vaults(of profile: String) -> [String] {
+        let own = profiles.contains(profile) || namedBySpaces.contains(profile) ? profile : profiles.first ?? profile
         return [own] + shared.filter { $0.profiles.contains(own) && $0.name != own }.map(\.name)
     }
 
     /// Those whose logins it's offered: with `passwords.other_spaces` the others' too, at the end.
-    public func offered(inSpace name: String) -> [String] {
-        let own = vaults(ofSpace: name)
+    public func offered(for profile: String) -> [String] {
+        let own = vaults(of: profile)
         return otherSpaces ? own + vaults.filter { !own.contains($0) } : own
+    }
+}
+
+extension AppConfig {
+    /// Whose cookies and logins a space's pages have. Mobile and private tabs have the first space's, so you don't sign in to the same
+    /// sites twice.
+    public func profile(of s: Space) -> String {
+        let c = spaces.first { $0.name == s.name && s.kind == .shared } ?? spaces.first
+        return c?.profile ?? c?.name ?? "Personal"
     }
 }
 
 extension SyncEngine {
     /// Merges every device's passwords into this one's and writes its own file when that changed. Never without encryption.
-    public func syncPasswords(_ logins: Logins, after reading: SyncReading, vaults: Set<String>, device: String) async throws -> Published {
-        guard let key = reading.key else { return .withheld }
+    /// - Parameter agreed: the `SyncReading.home` that logins went to before. Any other could be the repo of somebody who only holds
+    ///   your phone, so saved logins don't go there, and nothing comes from there, until you've shown that it's you.
+    public func syncPasswords(_ logins: Logins, after reading: SyncReading, repo: String, agreed: String?, vaults: Set<String>, device: String) async throws -> Published {
+        // Turned on while this reading was on its way: this device's own file may hold what it no longer knows.
+        guard reading.readPasswords, let key = reading.key else { return .withheld }
+        if reading.home(in: repo) != agreed, try !logins.isEmpty { return .asks }
         let path = "devices/\(deviceID).passwords.enc"
         var own: [SyncedLogin] = [], others: [[SyncedLogin]] = []
         for (name, sealed) in reading.passwords.sorted(by: { $0.key < $1.key }) {

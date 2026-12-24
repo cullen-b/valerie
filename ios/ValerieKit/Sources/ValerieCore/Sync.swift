@@ -87,6 +87,10 @@ public struct SyncReading: Sendable {
     public internal(set) var readPasswords = false
     /// This repo with this key, which logins only go to after you agreed to it; nil without the key.
     public func home(in repo: String) -> String? { key == nil ? nil : keyFile.map { "\(repo)\n\($0.salt)\n\($0.check)" } }
+    /// Whether those files were asked for: without it, "none" says nothing about what's there.
+    public internal(set) var readPasswords = false
+    /// This repo with this key, which logins only go to after you agreed to it; nil without the key.
+    public func home(in repo: String) -> String? { key == nil ? nil : keyFile.map { "\(repo)\n\($0.salt)\n\($0.check)" } }
     /// This phone's own file as it's there now.
     public var own: DeviceTabs? {
         mine.flatMap { m in [m, key.flatMap { try? Data(Crypt.open($0, m)) }].lazy.compactMap { $0.flatMap { try? JSONDecoder().decode(DeviceTabs.self, from: $0) } }.first }

@@ -451,14 +451,127 @@ import XCTest
         wait(app.staticTexts["Passwords you save show up here."])
     }
 
-    private func openList() {
+    /// The list locks when you go back to Settings, and an editor behind the lock can't be used. "yes,no": the second look isn't yours.
+    func testLocksWhenYouLeave() async throws {
+        more["VALERIE_LOCK"] = "yes,no"
+        try await begin()
+        openList()
+        until("the list stayed locked") { self.app.buttons["add-password"].isEnabled }
+        app.navigationBars["Passwords"].buttons.firstMatch.tap()
+        wait(app.navigationBars["Settings"])
+        settle()
+        passwordsLink().tap()
+        wait(app.buttons["unlock-passwords"])
+        check(!app.buttons["add-password"].isEnabled, "the list was still open")
+
+        // The same from an editor, when you leave the app.
+        try launch("passwords", fresh: false, synced: false)
+        openList()
+        until("the list stayed locked") { self.app.buttons["add-password"].isEnabled }
+        app.buttons["add-password"].tap()
+        wait(app.textFields["login-site"])
+        app.buttons["generate-password"].tap()
+        wait(app.textFields["login-secret"])
+        app.textFields["login-secret"].tap()
+        XCUIDevice.shared.press(.home)
+        settle(2)
+        app.activate()
+        wait(app.buttons["unlock-passwords"].firstMatch)
+        settle()
+        shot("editor-locked")
+        check(app.keyboards.count == 0, "the keyboard still types into the editor")
+        check(!app.textFields["login-secret"].exists, "the password shows behind the lock")
+        check(!app.navigationBars["New Password"].buttons["Save"].isEnabled, "it can be saved while locked")
+    }
+
+    /// Anybody who can write the settings could turn Face ID off, so that waits for your yes on this device.
+    func testFaceIDStaysUntilYouAgree() async throws {
+        let off = "mobile: {passwords: {face_id: false}}"
+        more["VALERIE_LOCK"] = "no"
+        try await begin(settings: off)
+        openList()
+        wait(app.buttons["unlock-passwords"])
+        more["VALERIE_LOCK"] = "yes"
+        try launch("passwords", fresh: false, synced: false, settings: off)
+        openList()
+        wait(app.buttons["stop-asking"])
+        shot("stop-asking")
+        app.buttons["stop-asking"].tap()
+        until("it still offers that") { !self.app.buttons["stop-asking"].exists }
+        settle()
+        more["VALERIE_LOCK"] = "no"
+        try launch("passwords", fresh: false, synced: false, settings: off)
+        openList()
+        until("it asks after you agreed") { self.app.buttons["add-password"].isEnabled }
+    }
+
+    /// fixtures/rust-key.json, as FirstRunTests has it.
+    private static let keyFile = """
+    {"version": 1, "kdf": "argon2id", "m_kib": 65536, "t": 3, "p": 1, "salt": "4ed13f037b1aebcb6b9547450b5eb23a",
+     "check": "564c52317c1b24cee41a5044a83a346d456dc3d3e4c5c1c5a4aae03c7cd6bed7d608121aed1d071c29aa5e36b09bb594ee04580a9947a626342f05ad"}
+    """
+
+    /// Passwords saved here don't go to a repo that's new to them before you agree.
+    func testAnotherRepoAsksFirst() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "another-repo"), devices = folder.appending(path: "devices")
+        try? FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: devices, withIntermediateDirectories: true)
+        try Data(Self.keyFile.utf8).write(to: folder.appending(path: "sync-key.json"))
+        func sent() -> Bool { (try? FileManager.default.contentsOfDirectory(atPath: devices.path))?.contains { $0.hasSuffix(".passwords.enc") } == true }
+        func tabsWent() -> Bool { (try? FileManager.default.contentsOfDirectory(atPath: devices.path))?.contains { $0.hasSuffix(".json.enc") } == true }
+
+        try await begin()
+        signIn()
+        wait(app.buttons["save-login"])
+        app.buttons["save-login"].tap()
+        until("the offer stayed") { !self.app.buttons["save-login"].exists }
+        more["VALERIE_SYNC_FOLDER"] = folder.path
+        more["VALERIE_LOCK"] = "yes"
+        try launch("passwords", fresh: false, synced: false)
+        let ask = app.alerts["Sync your saved passwords?"]
+        // The phone remembers the passphrase's key if another test unlocked this repo before.
+        if !ask.waitForExistence(timeout: 8) {
+            openSettings()
+            wait(app.buttons["Enter Passphrase"])
+            app.buttons["Enter Passphrase"].tap()
+            wait(app.secureTextFields["Passphrase"])
+            app.secureTextFields["Passphrase"].tap()
+            app.secureTextFields["Passphrase"].typeText("correct horse battery staple\n")
+        }
+        wait(ask, 30)
+        shot("sync-passwords")
+        check(tabsWent() && !sent(), "the passwords went before you agreed, or the tabs didn’t")
+        ask.buttons["Not Now"].tap()
+        settle(2)
+        check(!sent(), "the passwords went after a no")
+
+        // Asked once; after that the list has a button for it.
+        try launch("passwords", fresh: false, synced: false)
+        openList()
+        wait(app.buttons["sync-passwords"], 30)
+        check(!ask.exists, "asks again after a no")
+        shot("sync-passwords-later")
+        app.buttons["sync-passwords"].tap()
+        until("the passwords never went", 20) { sent() }
+        until("the button stayed") { !self.app.buttons["sync-passwords"].exists }
+    }
+
+    private func openSettings() {
         openTabs()
         app.buttons["Settings"].firstMatch.tap()
         wait(app.navigationBars["Settings"])
         settle()
+    }
+
+    private func passwordsLink() -> XCUIElement {
         let link = app.buttons["Passwords"].firstMatch
         for _ in 0..<5 where !(link.exists && link.isHittable) { app.windows.firstMatch.at(0.5, 0.8).press(forDuration: 0.05, thenDragTo: app.windows.firstMatch.at(0.5, 0.4)); settle() }
-        link.tap()
+        return link
+    }
+
+    private func openList() {
+        openSettings()
+        passwordsLink().tap()
         wait(app.navigationBars["Passwords"])
     }
 }

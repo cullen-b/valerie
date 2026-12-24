@@ -390,8 +390,9 @@ private struct Computer {
     var saved: [String: SyncedLogin] = [:]
     var times: [String: (modified: Int, deleted: Bool)] = [:]
 
-    mutating func save(_ password: String, at now: Int) { (saved[me.id], times[me.id]) = (synced(password, 0), (now, false)) }
-    mutating func delete(at now: Int) { (saved[me.id], times[me.id]) = (nil, (now, true)) }
+    private func later(than now: Int) -> Int { max(now, (times[me.id]?.modified ?? 0) + 1) }
+    mutating func save(_ password: String, at now: Int) { (saved[me.id], times[me.id]) = (synced(password, 0), (later(than: now), false)) }
+    mutating func delete(at now: Int) { (saved[me.id], times[me.id]) = (nil, (later(than: now), true)) }
 
     mutating func take(_ lists: [[SyncedLogin]]) {
         var best: [String: SyncedLogin] = [:]
@@ -483,6 +484,20 @@ struct LoginMergeTests {
         #expect(try phone.password(of: me) == "still works")
     }
 
+    @Test func aFastClockOnThePhoneDoesntUndoWhatAComputerDoes() throws {
+        for deletes in [false, true] {
+            let phone = Logins(box: MemoryBox())
+            var computer = Computer()
+            try phone.save(me, password: "ahead", now: 9000)
+            computer.take([try phone.merge(own: [], others: [], vaults: ["Personal"])])
+            #expect(computer.saved[me.id]?.password == "ahead")
+            if deletes { computer.delete(at: 100) } else { computer.save("newer", at: 100) }
+            let own = try phone.merge(own: [], others: [computer.file], vaults: ["Personal"])
+            computer.take([own])
+            #expect(try phone.password(of: me) == (deletes ? nil : "newer") && computer.saved[me.id]?.password == (deletes ? nil : "newer"))
+        }
+    }
+
     @Test func loginsFromBeforeTimesWereKept() throws {
         let phone = Logins(box: MemoryBox())
         #expect(try phone.merge(own: [], others: [[synced("a", 0)], [synced("b", 0)]], vaults: ["Personal"]) == [synced("a", 0)])
@@ -498,6 +513,8 @@ struct LoginMergeTests {
 
 struct LoginSyncTests {
     private let id = "ba9876543210"
+    /// The repo of `setUp`, as one that logins went to before.
+    private var home: String? { get throws { let kf = try json(Crypt.KeyFile.self, "rust-key.json"); return "me/sync\n\(kf.salt)\n\(kf.check)" } }
     private func setUp() async throws -> (URL, SyncEngine, Crypt.Key) {
         let folder = try temporaryFolder(), secrets = MemorySecrets(), kf = try json(Crypt.KeyFile.self, "rust-key.json")
         try FileManager.default.copyItem(at: fixture("rust-key.json"), to: folder.appending(path: "sync-key.json"))
@@ -536,9 +553,9 @@ struct LoginSyncTests {
         try Data("junk".utf8).write(to: folder.appending(path: "devices/bbbbbbbbbbbb.passwords.enc"))
         try put(["a": "new shape"], "cccccccccccc", folder, key)
         try Data("junk".utf8).write(to: folder.appending(path: "devices/\(id).passwords.enc"))
-        #expect(try await engine.syncPasswords(phone, after: engine.read(passwords: true), vaults: ["Personal"], device: "Phone") == .written)
+        #expect(try await engine.syncPasswords(phone, after: engine.read(passwords: true), repo: "me/sync", agreed: home, vaults: ["Personal"], device: "Phone") == .written)
         #expect(try own(folder, key).map(\.password).sorted() == ["mine", "theirs"])
-        #expect(try await engine.syncPasswords(phone, after: engine.read(passwords: true), vaults: ["Personal"], device: "Phone") == .unchanged)
+        #expect(try await engine.syncPasswords(phone, after: engine.read(passwords: true), repo: "me/sync", agreed: home, vaults: ["Personal"], device: "Phone") == .unchanged)
         let raw = try Data(contentsOf: folder.appending(path: "devices/\(id).passwords.enc"))
         #expect(raw.prefix(4) == Data("VLR1".utf8) && !raw.contains(Data("example.com".utf8)))
     }
@@ -548,25 +565,68 @@ struct LoginSyncTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         // Nothing anywhere: no file.
         let box = MemoryBox(), phone = Logins(box: box)
-        #expect(try await engine.syncPasswords(phone, after: engine.read(passwords: true), vaults: ["Personal"], device: "Phone") == .unchanged)
+        #expect(try await engine.syncPasswords(phone, after: engine.read(passwords: true), repo: "me/sync", agreed: home, vaults: ["Personal"], device: "Phone") == .unchanged)
         #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "devices/\(id).passwords.enc").path))
         // Set up anew: its own file gives back what it had, and stays as it was.
         try put([synced("was here", 5)], id, folder, key)
-        #expect(try await engine.syncPasswords(phone, after: engine.read(passwords: true), vaults: ["Personal"], device: "Phone") == .unchanged)
+        #expect(try await engine.syncPasswords(phone, after: engine.read(passwords: true), repo: "me/sync", agreed: home, vaults: ["Personal"], device: "Phone") == .unchanged)
         #expect(try phone.password(of: me) == "was here")
         // Locked, or a Keychain that doesn't answer: nothing is written.
         box.locked = true
-        await #expect(throws: MemoryBox.Locked.self) { try await engine.syncPasswords(phone, after: engine.read(passwords: true), vaults: ["Personal"], device: "Phone") }
+        await #expect(throws: MemoryBox.Locked.self) { try await engine.syncPasswords(phone, after: engine.read(passwords: true), repo: "me/sync", agreed: home, vaults: ["Personal"], device: "Phone") }
         #expect(try own(folder, key) == [synced("was here", 5)])
         // Something else than logins in the Keychain isn't taken for "none".
         (box.locked, box.data) = (false, Data("junk".utf8))
-        await #expect(throws: (any Error).self) { try await engine.syncPasswords(phone, after: engine.read(passwords: true), vaults: ["Personal"], device: "Phone") }
+        await #expect(throws: (any Error).self) { try await engine.syncPasswords(phone, after: engine.read(passwords: true), repo: "me/sync", agreed: home, vaults: ["Personal"], device: "Phone") }
         #expect(throws: (any Error).self) { try phone.save(me, password: "x") }
         #expect(box.data == Data("junk".utf8))
         // This phone's own file from a newer version stays.
         box.data = nil
         try put(["a": "new shape"], id, folder, key)
-        #expect(try await engine.syncPasswords(phone, after: engine.read(passwords: true), vaults: ["Personal"], device: "Phone") == .withheld)
+        #expect(try await engine.syncPasswords(phone, after: engine.read(passwords: true), repo: "me/sync", agreed: home, vaults: ["Personal"], device: "Phone") == .withheld)
+    }
+
+    /// Somebody who holds your phone could set up sync with a repo and a passphrase of their own.
+    @Test func anotherRepoOrKeyGetsNothingBeforeYouAgree() async throws {
+        let (folder, engine, key) = try await setUp()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "devices/\(id).passwords.enc"), phone = Logins(box: MemoryBox())
+        func sync(_ repo: String, _ agreed: String?) async throws -> Published { try await engine.syncPasswords(phone, after: engine.read(passwords: true), repo: repo, agreed: agreed, vaults: ["Personal"], device: "Phone") }
+        try phone.save(me, password: "mine", now: 5)
+        try put([synced("theirs", 9)], "aaaaaaaaaaaa", folder, key)
+        let reading = try await engine.read(passwords: true)
+        #expect(try reading.home(in: "me/sync") == home)
+        for agreed in [nil, reading.home(in: "me/other"), reading.home(in: "me/sync").map { $0 + "0" }] {
+            #expect(try await sync("me/sync", agreed) == .asks)
+        }
+        #expect(!FileManager.default.fileExists(atPath: file.path), "written before you agreed")
+        #expect(try phone.password(of: me) == "mine", "changed by a repo that you didn't agree to")
+        #expect(try await sync("me/sync", home) == .written)
+        #expect(try phone.password(of: me) == "theirs")
+        // With nothing to lose there's nothing to ask, but a deleted login still says where you had one.
+        let fresh = Logins(box: MemoryBox())
+        #expect(try await engine.syncPasswords(fresh, after: reading, repo: "me/sync", agreed: nil, vaults: ["Personal"], device: "Phone") != .asks)
+        let deleted = Logins(box: MemoryBox())
+        try deleted.save(me, password: "x", now: 5)
+        try deleted.delete(me, now: 6)
+        #expect(try await engine.syncPasswords(deleted, after: reading, repo: "me/sync", agreed: nil, vaults: ["Personal"], device: "Phone") == .asks)
+        // Without the key there's no repo to agree to.
+        let locked = try await SyncEngine(backend: FolderSyncBackend(folder: folder), secrets: MemorySecrets(), deviceID: id).read(passwords: true)
+        #expect(locked.home(in: "me/sync") == nil)
+    }
+
+    /// Turned on again while a reading without them was on its way.
+    @Test func aFileThatWasntReadIsntWrittenOver() async throws {
+        let (folder, engine, key) = try await setUp()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = Logins(box: MemoryBox())
+        try phone.save(me, password: "new", now: 9)
+        let old = [synced("only here", 5, Login(vault: "Personal", origin: "https://b.example.com", username: "me"))]
+        try put(old, id, folder, key)
+        #expect(try await engine.syncPasswords(phone, after: engine.read(), repo: "me/sync", agreed: home, vaults: ["Personal"], device: "Phone") == .withheld)
+        #expect(try own(folder, key) == old)
+        #expect(try await engine.syncPasswords(phone, after: engine.read(passwords: true), repo: "me/sync", agreed: home, vaults: ["Personal"], device: "Phone") == .written)
+        #expect(try own(folder, key).map(\.password).sorted() == ["new", "only here"])
     }
 
     @Test func passwordFilesAreOnlyReadWhenAskedFor() async throws {
@@ -577,7 +637,7 @@ struct LoginSyncTests {
         #expect(try await engine.read(passwords: true).passwords.count == 1)
         // Without the key nothing is opened or written.
         let locked = SyncEngine(backend: FolderSyncBackend(folder: folder), secrets: MemorySecrets(), deviceID: id)
-        #expect(try await locked.syncPasswords(Logins(box: MemoryBox()), after: locked.read(passwords: true), vaults: ["Personal"], device: "Phone") == .withheld)
+        #expect(try await locked.syncPasswords(Logins(box: MemoryBox()), after: locked.read(passwords: true), repo: "me/sync", agreed: home, vaults: ["Personal"], device: "Phone") == .withheld)
     }
 }
 
@@ -617,13 +677,43 @@ struct LoginTests {
         #expect(try logins.password(of: new) == "p" && logins.password(of: me) == "q")
     }
 
+    @Test func anOpenEditorDoesntUndoASync() throws {
+        let logins = Logins(box: MemoryBox()), new = Login(vault: "Personal", origin: me.origin, username: "new")
+        try logins.save(me, password: "old", now: 5)
+        // The name changed here, the password on a computer: both stay.
+        _ = try logins.merge(own: [], others: [[synced("from a computer", 9)]], vaults: ["Personal"])
+        #expect(try logins.edit(me, to: new, password: "old", seen: "old", now: 10) == .saved)
+        #expect(try logins.password(of: new) == "from a computer" && logins.password(of: me) == nil)
+        // Both changed the password: you hear of it first.
+        _ = try logins.merge(own: [], others: [[synced("again", 20, new)]], vaults: ["Personal"])
+        #expect(try logins.edit(new, to: new, password: "typed", seen: "from a computer", now: 21) == .changedMeanwhile)
+        #expect(try logins.password(of: new) == "again")
+        #expect(try logins.edit(new, to: new, password: "typed", seen: "again", now: 22) == .saved && logins.password(of: new) == "typed")
+        // Deleted meanwhile.
+        try logins.delete(new, now: 30)
+        #expect(try logins.edit(new, to: new, password: "typed", seen: "typed", now: 31) == .changedMeanwhile && logins.password(of: new) == nil)
+        #expect(try logins.edit(new, to: new, password: "typed", seen: "", now: 32) == .saved && logins.password(of: new) == "typed")
+        try logins.save(me, password: "p", now: 40)
+        #expect(try logins.edit(me, to: new, password: "p", seen: "p", now: 41) == .nameTaken && logins.password(of: me) == "p")
+    }
+
+    @Test func cookiesAndLoginsHaveOneProfile() {
+        let c = AppConfig(yaml: "profiles: [{name: Me}, {name: Job}]\nspaces: [{name: Office, profile: Job}, {name: Home}]\npasswords: {other_spaces: false}")
+        func space(_ name: String, _ kind: Space.Kind) -> Space { var s = Space(name: name); s.kind = kind; return s }
+        // Mobile and private tabs have the first space's, which isn't the first profile here.
+        for s in [space("Office", .shared), space("Mobile", .mobile), space("Private", .private), space("Home", .mobile)] {
+            #expect(c.profile(of: s) == "Job" && c.logins.offered(for: c.profile(of: s)) == ["Job"], "\(s.name)")
+        }
+        #expect(c.profile(of: space("Home", .shared)) == "Home" && c.logins.vaults(of: "Home") == ["Me"], "a space without a profile keeps its cookies")
+    }
+
     @Test func settingsAndVaults() {
         let c = AppConfig(yaml: "profiles: [{name: Me}, {name: Job}]\nspaces: [{name: Home}, {name: Office, profile: Job}]\npasswords: {shared: [{name: Both, profiles: [Me, Job]}, {name: Team, profiles: [Job]}]}").logins
-        #expect(c.vaults == ["Me", "Job", "Both", "Team"] && c.vaults(ofSpace: "Home") == ["Me", "Both"] && c.vaults(ofSpace: "Office") == ["Job", "Both", "Team"])
-        #expect(c.vaults(ofSpace: "Mobile") == ["Me", "Both"] && c.offered(inSpace: "Home") == ["Me", "Both", "Job", "Team"])
+        #expect(c.vaults == ["Me", "Job", "Both", "Team"] && c.vaults(of: "Home") == ["Me", "Both"] && c.vaults(of: "Job") == ["Job", "Both", "Team"])
+        #expect(c.vaults(of: "Me") == ["Me", "Both"] && c.offered(for: "Me") == ["Me", "Both", "Job", "Team"])
         #expect(c.enabled && c.fills && c.offersToSave && c.needsFaceID && c.syncs && c.offerSeconds == 30)
         let off = AppConfig(yaml: "passwords: {enabled: false, other_spaces: false}\nmobile: {passwords: {face_id: false}}").logins
-        #expect(!off.enabled && !off.fills && !off.offersToSave && !off.syncs && !off.needsFaceID && off.offered(inSpace: "Personal") == ["Personal"])
+        #expect(!off.enabled && !off.fills && !off.offersToSave && !off.syncs && !off.needsFaceID && off.offered(for: "Personal") == ["Personal"])
         #expect(!AppConfig(yaml: "sync: {encrypt: false}").logins.syncs && !AppConfig(yaml: "sync: {passwords: false}").logins.syncs)
         #expect(!AppConfig(yaml: "mobile: {passwords: {fill: false}}").logins.fills && !AppConfig(yaml: "mobile: {passwords: {offer_to_save: false}}").logins.offersToSave)
     }

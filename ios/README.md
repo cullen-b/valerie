@@ -263,11 +263,19 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   logins of `passwords:` on a computer. They're one Keychain item that opens only while the device is unlocked and is in no backup and not in
   iCloud. iOS keeps it when the app is deleted, and Stop Syncing leaves it too. With `sync.encrypt` and `sync.passwords`, each device writes
   `devices/<id>.passwords.enc`, and the newest change wins, also a deletion. Two changes in the same second would leave two computers apart, so the
-  phone picks one and gives it a later time. A file that doesn't open is skipped, and with a locked Keychain nothing is written.
+  phone picks one and gives it a later time. A change made here is always later than the one it replaces, whatever another device's clock said.
+  A file that doesn't open is skipped, and with a locked Keychain, or when the files weren't read, nothing is written.
+  Somebody who holds your phone could set up sync with a repo of their own. So logins only go to the repo and key they went to before
+  (`SyncReading.home`, kept as `DeviceSettings.loginsGoTo`). With any other, `syncPasswords` sends and takes nothing while logins are saved here,
+  and the tabs sync on. Valerie asks once, in words and then with Face ID; after a no, the list has a "Sync Passwords" button.
+  In the same way `face_id: false` waits for "Stop Asking on This Device" in the list (`opensLogins`), because others can write the settings;
+  a request from the phone can't change `mobile.passwords` at all. Both need a passcode on the device.
+  The list locks when you leave its last screen or the app. A page's cookies and logins are of one profile (`Page.profile`).
+  Renaming a login sends a deletion of the old name; a computer keeps that name's one-time-code key, which exists nowhere else.
   A page's script lives in a world of its own. It says that you tapped a sign-in field, with a key made for that tap. The logins are shown by
   the app, never by the page, only for exactly that origin over https (or on this device), in the page itself or a frame of the same origin.
   After your tap and Face ID, one password goes into that frame, and the script takes it only with that key. Copies stay on this device's
-  clipboard for a minute. In tests, `VALERIE_LOCK=1` stands for a Face ID that says yes, and `no` for one that doesn't.
+  clipboard for a minute. In tests, `VALERIE_LOCK=1` stands for a Face ID that says yes, `no` for one that doesn't, and `yes,no` for one after the other.
 - **VPNs** (`ValerieCore/VPN.swift`, `ValerieUI/VPN.swift`, `vpn/`): Tailscale is a Go library that `scripts/build-vpn.sh` builds. Run that once
   before you open the project in Xcode; the other scripts run it themselves. `scripts/build-vpn.sh --licenses` also rewrites the licenses
   that the app shows, so use it after a change to `vpn/go.mod`. `VPNTests` uses `vpn/testnet`, a tailnet without an account.
