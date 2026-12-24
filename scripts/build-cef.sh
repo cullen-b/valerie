@@ -145,6 +145,19 @@ if [[ "$GN_DEFINES" == *angle_metal_toolchain_dir* ]] && ! "$METAL/metal" --vers
   "$METAL/metal" --version
 fi
 
+if [[ "$GN_DEFINES" == *angle_metal_toolchain_dir* ]] && ! "$METAL/metal" --version >/dev/null 2>&1; then
+  stage "shader compiler"
+  rm -rf "$ROOT/metal"; mkdir -p "$ROOT/metal/mnt"
+  again xcodebuild -downloadComponent MetalToolchain -exportPath "$ROOT/metal"
+  # That installs it for the whole Mac too, which nobody asked for.
+  xcodebuild -deleteComponent MetalToolchain
+  hdiutil attach -nobrowse -readonly -mountpoint "$ROOT/metal/mnt" "$ROOT"/metal/*.exportedBundle/Restore/*.dmg
+  ditto "$ROOT/metal/mnt/Metal.xctoolchain" "$ROOT/metal/Metal.xctoolchain"
+  hdiutil detach "$ROOT/metal/mnt"
+  rm -rf "$ROOT"/metal/*.exportedBundle "$ROOT/metal/mnt"
+  "$METAL/metal" --version
+fi
+
 # ---- Chromium's source, without its history. A dropped connection only costs a retry. ----
 if ! finished source; then
   stage source

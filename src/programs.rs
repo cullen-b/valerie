@@ -855,6 +855,20 @@ mod tests {
         assert_eq!(at_port(from), None, "gone with the program");
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_caller_without_a_name_is_known_by_its_port() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = server.local_addr().unwrap().port().to_string();
+        let mut nc = std::process::Command::new("/usr/bin/nc").args(["127.0.0.1", &to]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let (_open, from) = server.accept().map(|(s, a)| (s, a.port())).unwrap();
+        let (first, again) = (at_port(from), at_port(from));
+        let _ = nc.kill();
+        let _ = nc.wait();
+        assert_eq!((first, again), (Some(nc.id() as i32), Some(nc.id() as i32)));
+        assert_eq!(at_port(from), None, "gone with the program");
+    }
+
     #[test]
     fn callers_are_named_by_what_people_know() {
         let term = [p("/bin/zsh", &["-zsh"]), p("/usr/bin/login", &[]), p("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", &[])];

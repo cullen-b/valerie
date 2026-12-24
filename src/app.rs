@@ -13366,6 +13366,15 @@ impl App {
                 }
                 return;
             }
+            "frames" => {
+                match self.target_tab(tab_arg).and_then(|t| self.views.get(&t).map(|v| (t, v))) {
+                    Some((t, v)) => crate::page_frames::list(v, t, move |frames| {
+                        let _ = reply.send(Ok(json!(frames.into_iter().map(|(n, url)| json!({ "n": n, "url": url })).collect::<Vec<_>>())));
+                    }),
+                    None => drop(reply.send(Ok(json!([])))),
+                }
+                return;
+            }
             "search_history" => {
                 let words: Vec<String> = args["query"].as_str().unwrap_or("").to_lowercase().split_whitespace().map(str::to_string).collect();
                 let limit = args["limit"].as_u64().unwrap_or(50).min(5000) as usize;
