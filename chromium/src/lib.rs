@@ -4,6 +4,7 @@
 //! what an older side doesn't know it ignores. `ABI` changes only when the functions here do.
 #![cfg(target_os = "macos")]
 
+mod devtools;
 mod full;
 mod mac_app;
 mod menu;

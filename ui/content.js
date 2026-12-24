@@ -602,15 +602,18 @@ addEventListener("mouseup", (e) => {
 }, true);
 
 // ---------- shadow-DOM UI host (hints, find bar, toasts) ----------
+// The host's own style, kept inside its shadow root: an inline `all` fills the page's Elements panel with every property there is.
+const HOST_CSS = `:host { all: initial !important; position: fixed !important; inset: 0 !important; pointer-events: none !important; z-index: 2147483647 !important; }
+    :host([hidden]) { visibility: hidden !important; }`;
 let shadow = null;
 function ui() {
   if (shadow && shadow.host.isConnected) return shadow;
   const host = document.createElement("valerie-ui");
-  host.style.cssText = "all: initial; position: fixed; inset: 0; pointer-events: none; z-index: 2147483647;";
   (document.documentElement || document.body).appendChild(host);
   shadow = host.attachShadow({ mode: "closed" });
   const st = document.createElement("style");
   st.textContent = `
+    ${HOST_CSS}
     * { font: 600 11px/1 -apple-system, system-ui, sans-serif; }
     .hint { position: fixed; left: 0; top: 0; will-change: transform; padding: 2px 4px; border-radius: 4px; background: ${cfg.accent || "#9d8cff"}; color: #fff;
             letter-spacing: .5px; box-shadow: 0 2px 6px rgba(0,0,0,.35); text-transform: uppercase; }

@@ -961,7 +961,7 @@ mod agents_ui;
 #[path = "local_sites.rs"]
 mod local_sites;
 #[path = "local_sign_in.rs"]
-mod local_sign_in;
+pub mod local_sign_in;
 #[path = "pull_requests.rs"]
 pub(crate) mod pull_requests;
 #[path = "same_page.rs"]
@@ -1869,6 +1869,19 @@ fn hex_rgba(hex: &str) -> [f64; 4] {
     if h.len() >= 6 { [c(0), c(2), c(4), 0.95] } else { [0.62, 0.55, 1.0, 0.95] }
 }
 
+fn toggle_devtools(view: &WebView) {
+    if view.is_devtools_open() {
+        view.close_devtools();
+    } else {
+        view.open_devtools();
+    }
+}
+
+/// Whether pages load addresses with this scheme themselves; others belong to other apps.
+fn opens_here(scheme: &str) -> bool {
+    matches!(scheme, "http" | "https" | "about" | "data" | "blob" | "file" | "valerie" | "webkit-extension" | "chrome-extension")
+}
+
 fn scheme_of(url: &str) -> String {
     url.split(':').next().unwrap_or("").to_ascii_lowercase()
 }
@@ -2655,6 +2668,7 @@ impl App {
         let sign_in_windows = self.config.links.sign_in_windows;
         let account_sites = self.account_sites().to_vec();
         let popup_floating = self.config.links.popup_look == "floating";
+        let sign_ins_come_back = self.config.projects.sign_ins_come_back;
         let blocked_proxy = self.proxy.clone();
         let (camera, microphone) = (self.config.permissions.camera.clone(), self.config.permissions.microphone.clone());
         let location = self.config.permissions.location.clone();
@@ -2745,7 +2759,20 @@ impl App {
                     #[cfg(target_os = "macos")]
                     if let Some(webview) = platform::popup_window(&*features.opener.webview, &*features.opener.target_configuration, (w, h), features.position.filter(|_| platform::test_windows().is_none()).map(|p| (p.x, p.y)), popup_floating) {
                         let opener = platform::popup_at(objc2::rc::Retained::as_ptr(&features.opener.webview) as *const () as usize).map_or(target, Target::Popup);
-                        send(&blocked_proxy, UserEvent::PopupOpened { target: opener, id: platform::note_popup(&*webview) });
+                        let id = platform::note_popup(&*webview);
+                        send(&blocked_proxy, UserEvent::PopupOpened { target: opener, id });
+                        let sign_in = sign_ins_come_back.then(|| local_sign_in::SignIn::opened_by(&platform::address(&*features.opener.webview)));
+                        let proxy = blocked_proxy.clone();
+                        platform::on_popup_navigation(&*webview, move |url, main| {
+                            if main && sign_in.as_ref().is_some_and(|s| !s.may_go(Target::Popup(id), &url, |ev| send(&proxy, ev))) {
+                                return false;
+                            }
+                            let ours = opens_here(&scheme_of(&url));
+                            if !ours {
+                                send(&proxy, UserEvent::ExternalScheme { target, url });
+                            }
+                            ours
+                        });
                         return NewWindowResponse::Create { webview };
                     }
                     #[cfg(target_os = "windows")]
@@ -2805,23 +2832,17 @@ impl App {
                     _ => wry::PermissionResponse::Default,
                 }
             });
-        let sign_in = self.config.projects.sign_ins_come_back.then(local_sign_in::SignIn::default);
+        let sign_in = sign_ins_come_back.then(local_sign_in::SignIn::default);
         let navigate = std::rc::Rc::new(move |url: String| {
                 let scheme = scheme_of(&url);
                 #[cfg(target_os = "macos")]
-                if let Some(back) = sign_in.as_ref().filter(|_| wry::is_page_navigating()).and_then(|s| {
-                    s.going(&url, |home, other, ports| {
-                        local_sign_in::look(home, other, ports.clone());
-                        send(&p5, UserEvent::LeftLocalSite { target, home, other, ports });
-                    })
-                }) {
-                    send(&p5, UserEvent::BackFromSignIn { target, url: back });
+                if sign_in.as_ref().is_some_and(|s| wry::is_page_navigating() && !s.may_go(target, &url, |ev| send(&p5, ev))) {
                     return false;
                 }
                 if routing::account_in(&account_sites, &url).is_some() {
                     send(&p5, UserEvent::SiteAccount { target, url: url.clone() });
                 }
-                if matches!(scheme.as_str(), "http" | "https" | "about" | "data" | "blob" | "file" | "valerie" | "webkit-extension" | "chrome-extension") {
+                if opens_here(&scheme) {
                     return true;
                 }
                 send(&p5, UserEvent::ExternalScheme { target, url });
@@ -2887,11 +2908,13 @@ impl App {
                     user_agent: (!agent.is_empty()).then_some(agent),
                     send: Box::new(move |ev| send(&p, ev)),
                     navigate,
+                    sign_ins_come_back,
                     popup: new_window,
                     permission,
                     download: download.clone(),
                     downloaded: downloaded.clone(),
                     cookies,
+                    bring_logins: self.config.pages.engine == "chromium" && self.config.pages.bring_logins_to_chromium,
                 }))
             }
             None => built,
@@ -9731,7 +9754,7 @@ impl App {
                 Command::Forward { tab: None } => return drop(l.view.go_forward()),
                 Command::Reload { tab: None } => return drop(l.view.reload()),
                 Command::HardReload { tab: None } => return platform::hard_reload(&l.view),
-                Command::DevTools => return l.view.open_devtools(),
+                Command::DevTools => return toggle_devtools(&l.view),
                 Command::Stop => return self.stop_loading(Target::Little(id, l.page)),
                 Command::ToggleMute { tab: None } => return drop(l.view.evaluate_script("window.__valerie && __valerie.media(\"mute\")")),
                 Command::ToggleMedia { tab: None } => return drop(l.view.evaluate_script("window.__valerie && __valerie.media(\"toggle\")")),
@@ -11239,7 +11262,7 @@ impl App {
             }
             Command::DevTools => {
                 if let Some(v) = self.state.active_tab().and_then(|t| self.views.get(&t)) {
-                    v.open_devtools();
+                    toggle_devtools(v);
                 }
             }
             Command::OpenLittleWindow { url } => {
@@ -11322,7 +11345,7 @@ impl App {
                 }
                 self.start_agent_with(format!("Customize: {short}"), request, None, None, true);
             }
-            Command::OpenSiteInChromium | Command::OpenSiteInWebkit | Command::DownloadChromium | Command::RemoveChromium => self.chromium_command(cmd),
+            Command::OpenSiteInChromium | Command::OpenSiteInWebkit | Command::OpenEverySiteInChromium | Command::OpenEverySiteInWebkit | Command::DownloadChromium | Command::RemoveChromium => self.chromium_command(cmd),
             Command::AnswerProgram { .. } | Command::StopProgram { .. } | Command::StopAllAgents | Command::LetAgentsCarryOn { .. } | Command::ShowAgents => self.agents_command(cmd),
             Command::StopAgent { name } => {
                 self.close_bar();

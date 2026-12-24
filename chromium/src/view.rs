@@ -1,5 +1,5 @@
 //! One Chromium page: its CEF handlers, what it reports to Valerie, and what Valerie can ask of it.
-use crate::{blocked, decide, event, full, menu};
+use crate::{blocked, decide, devtools, event, full, menu};
 use cef::*;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -19,7 +19,7 @@ pub(crate) struct View {
     /// Kept until Chromium has really closed the page, whatever Valerie does with its window in the meantime.
     pub(crate) parent: Option<Retained<AnyObject>>,
     /// In Chromium's full browser (full.rs).
-    full: bool,
+    pub(crate) full: bool,
     /// What was asked before the page existed.
     waiting: Vec<Value>,
     closing: bool,
@@ -256,9 +256,8 @@ fn run(id: u64, b: &Browser, c: Value) {
         }
         "extension" => full::press(id, b, text("extension"), c["x"].as_f64().unwrap_or_default(), c["y"].as_f64().unwrap_or_default()),
         "devtools" if on("open") => {
-            let window = WindowInfo::default();
             let at = c["x"].as_i64().zip(c["y"].as_i64()).map(|(x, y)| Point { x: x as i32, y: y as i32 });
-            host.show_dev_tools(Some(&window), None, Some(&BrowserSettings::default()), at.as_ref());
+            devtools::open(id, &host, at);
         }
         "devtools" => host.close_dev_tools(),
         "find" => host.find(Some(&text("text").into()), on("forward") as i32, on("match_case") as i32, on("next") as i32),
@@ -501,6 +500,20 @@ wrap_life_span_handler! {
             }
             emit(self.id, json!({ "on": "popup", "popup": id }));
             0
+        }
+
+        fn on_before_dev_tools_popup(
+            &self,
+            browser: Option<&mut Browser>,
+            _window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            extra_info: Option<&mut Option<DictionaryValue>>,
+            _use_default_window: Option<&mut i32>,
+        ) {
+            if self.id < FIRST_POPUP && own_page(self.id, &browser) {
+                devtools::coming(self.id, client, extra_info);
+            }
         }
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
@@ -825,7 +838,7 @@ fn permission_names(asked: u32) -> Vec<&'static str> {
 }
 
 wrap_download_handler! {
-    struct Downloads {
+    pub(crate) struct Downloads {
         id: u64,
     }
 

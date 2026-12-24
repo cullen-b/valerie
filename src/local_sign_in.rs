@@ -1,6 +1,6 @@
 //! Sign-ins come back to the copy of a project that they started in (`projects.sign_ins_come_back`). A provider knows one
 //! port, mostly 3000, while a second copy runs on another. A child of app.rs (declared there) so it can use the App.
-use super::{local_sites, App, Target};
+use super::{local_sites, App, Target, UserEvent};
 use crate::projects;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -62,6 +62,20 @@ pub struct SignIn {
 }
 
 impl SignIn {
+    /// For a pop-up window, which starts where the page that opened it is.
+    pub fn opened_by(page: &str) -> Self {
+        SignIn { last: Cell::new(url::Url::parse(page).ok().filter(|u| projects::is_local(u.as_str()))), ..Self::default() }
+    }
+
+    /// The page of `target` goes to `url`. False: it goes back to where its sign-in started instead.
+    pub fn may_go(&self, target: Target, url: &str, send: impl Fn(UserEvent)) -> bool {
+        let back = self.going(url, |home, other, ports| {
+            look(home, other, ports.clone());
+            send(UserEvent::LeftLocalSite { target, home, other, ports });
+        });
+        back.map(|url| send(UserEvent::BackFromSignIn { target, url })).is_none()
+    }
+
     /// The page goes to `url`. Gives the address to go to instead, if that's another. `left(home, other, ports)` finds
     /// out who runs on the two ports.
     pub fn going(&self, url: &str, left: impl FnOnce(u16, u16, Arc<Mutex<Ports>>)) -> Option<String> {
@@ -163,7 +177,8 @@ pub fn look(home: u16, other: u16, ports: Arc<Mutex<Ports>>) {
 impl App {
     /// Ask a page that is on its way to a sign-in whether it uses the port that the sign-in comes back to.
     pub(super) fn left_local_site(&self, target: Target, home: u16, other: u16, ports: Arc<Mutex<Ports>>) {
-        let Some(v) = self.view_for(target) else { return };
+        // A pop-up's own page is the provider's: the one that opened it knows.
+        let Some(v) = self.view_for(self.opener(target)) else { return };
         // The list holds 250 requests: a full one may have left it out. Another page here says nothing about it.
         let js = format!(
             "(() => {{ if ((location.port || '80') !== '{home}') return 'gone'; const all = performance.getEntriesByType('resource'); \
@@ -188,10 +203,16 @@ impl App {
     }
 
     pub(super) fn back_from_sign_in(&self, target: Target, url: &str) {
-        if let Some(v) = self.view_for(target) {
-            let port = |u: &str| url::Url::parse(u).ok().and_then(|u| u.port_or_known_default()).unwrap_or_default();
-            crate::log::line("projects", format!("a sign-in came back to localhost:{} where it started, not to the port that the site gave (projects.sign_ins_come_back)", port(url)));
-            let _ = v.load_url(url);
+        let port = url::Url::parse(url).ok().and_then(|u| u.port_or_known_default()).unwrap_or_default();
+        crate::log::line("projects", format!("a sign-in came back to localhost:{port} where it started, not to the port that the site gave (projects.sign_ins_come_back)"));
+        match target {
+            // Going there by itself keeps its tie to the page that opened it, which waits for its answer.
+            Target::Popup(_) => self.run_in(target, &format!("location.replace({})", serde_json::json!(url))),
+            _ => {
+                if let Some(v) = self.view_for(target) {
+                    let _ = v.load_url(url);
+                }
+            }
         }
     }
 }
@@ -240,6 +261,17 @@ mod tests {
         assert_eq!(go(&s, "http://localhost:3000/dashboard", f).as_deref(), Some("http://127.0.0.1:3012/dashboard"));
         assert_eq!(go(&s, "http://localhost:4000/", f), None);
         assert_eq!(go(&s, "http://localhost:3000/dashboard", f), None);
+    }
+
+    #[test]
+    fn a_pop_up_comes_back_to_the_page_that_opened_it() {
+        let f = (Who::Another(true), Some(false));
+        let s = SignIn::opened_by("http://localhost:3012/login");
+        assert_eq!(go(&s, "about:blank", f), None);
+        go(&s, ASK, f);
+        assert_eq!(go(&s, BACK, f).as_deref(), Some("http://localhost:3012/api/auth/callback/github?code=c&state=s"));
+        let s = SignIn::opened_by("https://example.com/");
+        assert_eq!((go(&s, ASK, f), go(&s, BACK, f)), (None, None));
     }
 
     #[test]

@@ -2239,7 +2239,7 @@ const go = (y) => scrollTo({ left: x0, top: y, behavior: "instant" }), wait = (m
 return (async () => {
   for (let y = 0, n = 0; y < se.scrollHeight && n < 60; y += innerHeight * 0.85, n++) { go(y); await wait(90); }
   go(se.scrollHeight); await wait(250); go(y0); await wait(150);
-  document.querySelectorAll("valerie-ui").forEach((e) => (e.style.visibility = "hidden"));
+  document.querySelectorAll("valerie-ui").forEach((e) => (e.hidden = true));
   return true;
 })();"#;
 
@@ -2247,7 +2247,7 @@ return (async () => {
 pub fn full_page(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) -> Result<Vec<u8>, String> {
     let _ = eval(proxy, tab, BEFORE_FULL_PAGE);
     let shot = call_wait(proxy, "screenshot", json!({ "tab": tab, "full_page": true }), 60);
-    let _ = eval(proxy, tab, r#"document.querySelectorAll("valerie-ui").forEach((e) => (e.style.visibility = "")); return true;"#);
+    let _ = eval(proxy, tab, r#"document.querySelectorAll("valerie-ui").forEach((e) => (e.hidden = false)); return true;"#);
     let b64 = shot?["__image_png"].as_str().map(str::to_string).ok_or("no picture came back")?;
     unbase64(&b64).ok_or_else(|| "the picture came back damaged".to_string())
 }

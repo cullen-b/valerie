@@ -14,10 +14,11 @@ let shadow = null;
 function ui() {
   if (shadow && shadow.host.isConnected) return shadow;
   const host = document.createElement("valerie-ui"), accent = CFG.accent || "#9d8cff";
-  host.style.cssText = "all: initial; position: fixed; inset: 0; pointer-events: none; z-index: 2147483647;";
   (document.documentElement || document.body).appendChild(host);
   shadow = host.attachShadow({ mode: "closed" });
   const css = `
+    :host { all: initial !important; position: fixed !important; inset: 0 !important; pointer-events: none !important; z-index: 2147483647 !important; }
+    :host([hidden]) { visibility: hidden !important; }
     * { font: 600 11px/1 -apple-system, system-ui, sans-serif; }
     .menu { position: fixed; min-width: 220px; max-height: calc(100vh - 8px); overflow-y: auto; box-sizing: border-box; padding: 5px; border-radius: 10px;
             background: rgba(24,24,32,.97); pointer-events: auto; box-shadow: 0 10px 28px rgba(0,0,0,.35); }

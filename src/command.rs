@@ -375,6 +375,9 @@ pub enum Command {
     /// Open this site in Chromium, or in WebKit, from now on (`sites: { <site>: { engine: chromium } }`).
     OpenSiteInChromium,
     OpenSiteInWebkit,
+    /// Open every site in Chromium, or in WebKit, from now on (`pages: { engine: chromium }`).
+    OpenEverySiteInChromium,
+    OpenEverySiteInWebkit,
     /// Get Chromium, or take it off this computer with what its sites kept.
     DownloadChromium,
     RemoveChromium,
@@ -1081,7 +1084,7 @@ impl Command {
 
 /// Whether a command works on this computer: some use parts only macOS has (Safari, its share sheet, its location service).
 pub fn on_this_system(name: &str) -> bool {
-    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "forget_site_camera" | "share_page" | "copy_image" | "open_site_in_chromium" | "open_site_in_webkit" | "download_chromium" | "remove_chromium" | "local_sites" | "same_page" | "switch_site_and_pull_request")
+    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "forget_site_camera" | "share_page" | "copy_image" | "open_site_in_chromium" | "open_site_in_webkit" | "open_every_site_in_chromium" | "open_every_site_in_webkit" | "download_chromium" | "remove_chromium" | "local_sites" | "same_page" | "switch_site_and_pull_request")
 }
 
 /// Whether agents are refused the command called `name` (`Command::agent_forbidden`), tried with and without options.
@@ -1207,6 +1210,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("toggle_keep_awake", "Keep This Site Awake (its tabs never sleep to free memory)"),
     ("open_site_in_chromium", "Open This Site in Chromium"),
     ("open_site_in_webkit", "Open This Site in WebKit"),
+    ("open_every_site_in_chromium", "Open Every Site in Chromium"),
+    ("open_every_site_in_webkit", "Open Every Site in WebKit"),
     ("download_chromium", "Download Chromium… (for sites that work better in it)"),
     ("remove_chromium", "Remove Chromium… (and what its sites kept)"),
     ("clear_site_data", "Clear Site Data for This Site (signs you out of it)"),

@@ -712,11 +712,12 @@ pages:
                            # their move for them, the way a bot would. false = no SKIP. true | false
   engine: webkit           # Mac with Apple silicon: the engine that shows sites. one of: webkit (built into macOS, light on battery,
                            # runs extensions) | chromium (Chrome's engine, a separate download that Valerie asks about first).
-                           # One site at a time: `engine` in `sites:`, or "Open This Site in Chromium" in the command bar.
+                           # One site at a time: `engine` in `sites:`, or "Open This Site in Chromium" in the command bar
+                           # ("Open Every Site in Chromium" sets this one).
                            # Chromium here can't play copy-protected films (those sites stay in WebKit) and has its own
                            # logins. Extensions run in both (`extensions.in_chromium`). Little windows, private windows and Peek follow this too
-  bring_logins_to_chromium: true # "Open This Site in Chromium" copies the site's cookies over, so you stay signed in (most
-                           # sites). false = you sign in again there. true | false
+  bring_logins_to_chromium: true # "Open This Site in Chromium" copies the site's cookies over, and `engine: chromium` every
+                           # site's, once, so you stay signed in (most sites). false = you sign in again there. true | false
   http_sign_in: true       # Mac: the name and password box for sites that ask the old way (HTTP sign-in: routers, staging
                            # sites, intranets). false = such sites only show their "401" page. true | false
   client_certificates: true # Mac: a site that asks for a certificate of yours (company sign-in, smart cards) gets the one you

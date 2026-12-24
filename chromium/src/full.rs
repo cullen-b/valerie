@@ -3,14 +3,15 @@
 //! the unseen window, and its popup opens beside Valerie's.
 use crate::view::{self, with};
 use cef::*;
-use objc2::ffi::{class_addMethod, objc_getAssociatedObject, objc_setAssociatedObject, OBJC_ASSOCIATION_ASSIGN, OBJC_ASSOCIATION_RETAIN_NONATOMIC};
+use objc2::ffi::{class_addMethod, class_replaceMethod, objc_getAssociatedObject, objc_setAssociatedObject, OBJC_ASSOCIATION_ASSIGN, OBJC_ASSOCIATION_RETAIN_NONATOMIC};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{class, msg_send, sel};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering::Relaxed};
 
 type This = *mut AnyObject;
 
@@ -18,11 +19,16 @@ static ON: AtomicBool = AtomicBool::new(false);
 /// Whether extensions may start the desktop apps they belong to.
 static NATIVE_APPS: AtomicBool = AtomicBool::new(true);
 static OURS: u8 = 0;
+/// What WebContentsViewCocoa did for setFrameSize: before `keep_pages_in_place`.
+static SET_SIZE: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 static PARENT: u8 = 0;
 
 thread_local! {
     /// Browsers asked for whose window may still turn up.
     static MAKING: Cell<usize> = const { Cell::new(0) };
+    static TOOLS: Cell<usize> = const { Cell::new(0) };
+    /// Around pages with DevTools in their tab, by the page's view.
+    static ROOM: RefCell<HashMap<*const AnyObject, [f64; 4]>> = RefCell::new(HashMap::new());
     /// The page in front, for extensions that ask for the active tab.
     static FRONT: Cell<Option<u64>> = const { Cell::new(None) };
     /// The extensions' ids, in the order of their buttons.
@@ -91,7 +97,6 @@ pub fn settled(profile: &str, context: Option<&RequestContext>) -> bool {
             return false;
         }
     }
-    roomy_devtools(c);
     if !NATIVE_APPS.load(Relaxed) {
         let all = list_value_create();
         if let (Some(l), Some(mut v)) = (&all, value_create()) {
@@ -114,7 +119,7 @@ pub fn settled(profile: &str, context: Option<&RequestContext>) -> bool {
 }
 
 /// Chrome opens DevTools at 640 × 640 the first time, which hides most of its tabs. Afterwards it remembers what you made of it.
-fn roomy_devtools(c: &RequestContext) {
+pub fn roomy_devtools(c: &RequestContext) {
     let (name, app) = ("browser.app_window_placement", "DevToolsApp");
     let placed = c.preference(Some(&name.into())).and_then(|v| v.dictionary()).and_then(|d| d.copy(0)).or_else(dictionary_value_create);
     let (Some(mut placed), Some(mut place), Some(mut v)) = (placed, dictionary_value_create(), value_create()) else { return };
@@ -149,19 +154,25 @@ unsafe fn is_ours(w: This) -> bool {
 }
 
 unsafe fn unseen(w: This) -> bool {
-    MAKING.get() > 0 || is_ours(w)
+    let titled = || { let style: usize = msg_send![w, styleMask]; style & 1 != 0 };
+    is_ours(w) || (MAKING.get() > 0 && (*w).class().name() == c"BrowserNativeWidgetWindow") || (TOOLS.get() > 0 && titled())
+}
+
+thread_local! {
+    /// What these did in Chromium's windows before `keep_windows_unseen`.
+    static WAS: RefCell<HashMap<Sel, Imp>> = RefCell::new(HashMap::new());
 }
 
 unsafe extern "C-unwind" fn order(this: This, cmd: Sel, how: isize, other: isize) {
-    if how == 0 || !unseen(this) {
-        let f: unsafe extern "C-unwind" fn(This, Sel, isize, isize) = std::mem::transmute(class!(NSWindow).instance_method(cmd).expect("NSWindow has it").implementation());
+    if let Some(f) = WAS.with_borrow(|w| w.get(&cmd).copied()).filter(|_| how == 0 || !unseen(this)) {
+        let f: unsafe extern "C-unwind" fn(This, Sel, isize, isize) = std::mem::transmute(f);
         f(this, cmd, how, other);
     }
 }
 
 unsafe extern "C-unwind" fn show(this: This, cmd: Sel, sender: This) {
-    if !unseen(this) {
-        let f: unsafe extern "C-unwind" fn(This, Sel, This) = std::mem::transmute(class!(NSWindow).instance_method(cmd).expect("NSWindow has it").implementation());
+    if let Some(f) = WAS.with_borrow(|w| w.get(&cmd).copied()).filter(|_| !unseen(this)) {
+        let f: unsafe extern "C-unwind" fn(This, Sel, This) = std::mem::transmute(f);
         f(this, cmd, sender);
     }
 }
@@ -169,13 +180,14 @@ unsafe extern "C-unwind" fn show(this: This, cmd: Sel, sender: This) {
 fn keep_windows_unseen() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| unsafe {
-        let Some(c) = AnyClass::get(c"BrowserNativeWidgetWindow") else { return };
-        let c = (c as *const AnyClass).cast_mut();
-        let f: unsafe extern "C-unwind" fn(This, Sel, isize, isize) = order;
-        class_addMethod(c, sel!(orderWindow:relativeTo:), std::mem::transmute(f), c"v@:qq".as_ptr());
-        let f: unsafe extern "C-unwind" fn(This, Sel, This) = show;
-        for s in [sel!(makeKeyAndOrderFront:), sel!(orderFront:), sel!(toggleFullScreen:)] {
-            class_addMethod(c, s, std::mem::transmute(f), c"v@:@".as_ptr());
+        let Some(c) = AnyClass::get(c"NativeWidgetMacNSWindow") else { return };
+        let order: unsafe extern "C-unwind" fn(This, Sel, isize, isize) = order;
+        let show: unsafe extern "C-unwind" fn(This, Sel, This) = show;
+        let (order, show): (Imp, Imp) = (std::mem::transmute(order), std::mem::transmute(show));
+        for (name, new, kinds) in [(sel!(orderWindow:relativeTo:), order, c"v@:qq"), (sel!(makeKeyAndOrderFront:), show, c"v@:@"), (sel!(orderFront:), show, c"v@:@"), (sel!(toggleFullScreen:), show, c"v@:@")] {
+            let was = c.instance_method(name).expect("every window has it").implementation();
+            WAS.with_borrow_mut(|w| w.insert(name, was));
+            class_replaceMethod((c as *const AnyClass).cast_mut(), name, new, kinds.as_ptr());
         }
     });
 }
@@ -187,22 +199,46 @@ pub fn window(bounds: &Rect) -> WindowInfo {
     WindowInfo { runtime_style: RuntimeStyle::CHROME, bounds: bounds.clone(), hidden: 1, ..Default::default() }
 }
 
+/// DevTools come in another kind of window.
+pub fn making_tools() {
+    keep_windows_unseen();
+    TOOLS.set(TOOLS.get() + 1);
+}
+
+pub fn made_tools() {
+    TOOLS.set(TOOLS.get().saturating_sub(1));
+}
+
 pub fn made() {
     MAKING.set(MAKING.get().saturating_sub(1));
 }
 
-fn window_of(b: &Browser) -> This {
+pub fn window_of(b: &Browser) -> This {
     let handle = b.host().map(|h| h.window_handle() as This).unwrap_or(std::ptr::null_mut());
     if handle.is_null() { handle } else { unsafe { msg_send![handle, window] } }
 }
 
-unsafe fn inside(at: This, class: &str) -> This {
+pub unsafe fn inside(at: This, class: &str) -> This {
     if (*at).class().name().to_string_lossy().contains(class) {
         return at;
     }
     let all: This = msg_send![at, subviews];
     let n: usize = msg_send![all, count];
     (0..n).map(|i| inside(msg_send![all, objectAtIndex: i], class)).find(|v| !v.is_null()).unwrap_or(std::ptr::null_mut())
+}
+
+/// From now on this window never shows.
+pub unsafe fn hide(w: This) {
+    let mark: Retained<AnyObject> = msg_send![class!(NSObject), new];
+    objc_setAssociatedObject(w, (&raw const OURS).cast(), Retained::as_ptr(&mark).cast_mut(), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    let _: () = msg_send![w, orderOut: std::ptr::null::<AnyObject>()];
+    let _: () = msg_send![w, setExcludedFromWindowsMenu: true];
+}
+
+pub unsafe fn unhide(w: This) {
+    objc_setAssociatedObject(w, (&raw const OURS).cast(), std::ptr::null_mut(), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    let _: () = msg_send![w, setExcludedFromWindowsMenu: false];
+    let _: () = msg_send![w, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
 }
 
 wrap_task! {
@@ -227,10 +263,7 @@ unsafe fn move_page(id: u64, tries: u32) {
         }
         return;
     }
-    let mark: Retained<AnyObject> = msg_send![class!(NSObject), new];
-    objc_setAssociatedObject(w, (&raw const OURS).cast(), Retained::as_ptr(&mark).cast_mut(), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    let _: () = msg_send![w, orderOut: std::ptr::null::<AnyObject>()];
-    let _: () = msg_send![w, setExcludedFromWindowsMenu: true];
+    hide(w);
     made();
     put(v, &parent);
     if FRONT.get() == Some(id) {
@@ -241,20 +274,50 @@ unsafe fn move_page(id: u64, tries: u32) {
 unsafe extern "C-unwind" fn set_size(this: This, cmd: Sel, mut size: NSSize) {
     let above: This = msg_send![this, superview];
     if !above.is_null() && above == objc_getAssociatedObject(this, (&raw const PARENT).cast()).cast_mut().cast() {
-        let all: NSRect = msg_send![above, bounds];
-        size = all.size;
+        size = area(&*this, &*above).size;
     }
-    let f: unsafe extern "C-unwind" fn(This, Sel, NSSize) = std::mem::transmute(class!(NSView).instance_method(cmd).expect("NSView has it").implementation());
-    f(this, cmd, size);
+    let was = SET_SIZE.load(Relaxed);
+    if !was.is_null() {
+        let was: unsafe extern "C-unwind" fn(This, Sel, NSSize) = std::mem::transmute(was);
+        was(this, cmd, size);
+    }
 }
 
 unsafe extern "C-unwind" fn set_origin(this: This, cmd: Sel, mut at: NSPoint) {
     let above: This = msg_send![this, superview];
     if !above.is_null() && above == objc_getAssociatedObject(this, (&raw const PARENT).cast()).cast_mut().cast() {
-        at = NSPoint::new(0.0, 0.0);
+        at = area(&*this, &*above).origin;
     }
     let f: unsafe extern "C-unwind" fn(This, Sel, NSPoint) = std::mem::transmute(class!(NSView).instance_method(cmd).expect("NSView has it").implementation());
     f(this, cmd, at);
+}
+
+/// The unseen window hides its views as it goes. In Valerie's view the page shows when that does.
+unsafe extern "C-unwind" fn set_hidden(this: This, cmd: Sel, hide: Bool) {
+    let above: This = msg_send![this, superview];
+    let ours = !above.is_null() && above == objc_getAssociatedObject(this, (&raw const PARENT).cast()).cast_mut().cast();
+    let f: unsafe extern "C-unwind" fn(This, Sel, Bool) = std::mem::transmute(class!(NSView).instance_method(cmd).expect("NSView has it").implementation());
+    f(this, cmd, Bool::new(hide.as_bool() && !ours));
+}
+
+/// Where a page's view goes in Valerie's: all of it, less the room that DevTools keep around the page.
+pub unsafe fn area(v: &AnyObject, above: &AnyObject) -> NSRect {
+    let all: NSRect = msg_send![above, bounds];
+    let flipped: bool = msg_send![above, isFlipped];
+    let [left, top, right, bottom] = ROOM.with_borrow(|m| m.get(&(v as *const AnyObject)).copied()).unwrap_or_default();
+    let size = NSSize::new((all.size.width - left - right).max(0.0), (all.size.height - top - bottom).max(0.0));
+    NSRect::new(NSPoint::new(left, if flipped { top } else { bottom }), size)
+}
+
+/// Leaves that much around a page: left, top, right, bottom.
+pub fn keep_room(v: &AnyObject, room: [f64; 4]) {
+    ROOM.with_borrow_mut(|m| if room == [0.0; 4] { m.remove(&(v as *const AnyObject)) } else { m.insert(v, room) });
+}
+
+/// Valerie's view gives this one up.
+pub unsafe fn let_go(v: &AnyObject) {
+    objc_setAssociatedObject((v as *const AnyObject).cast_mut(), (&raw const PARENT).cast(), std::ptr::null_mut(), OBJC_ASSOCIATION_ASSIGN);
+    let _: () = msg_send![v, removeFromSuperview];
 }
 
 /// The unseen window still lays the page's view out as if it were inside. In Valerie's view it fills that, whatever it's told.
@@ -263,13 +326,17 @@ fn keep_pages_in_place(class: &AnyClass) {
     ONCE.call_once(|| unsafe {
         let c = (class as *const AnyClass).cast_mut();
         let f: unsafe extern "C-unwind" fn(This, Sel, NSSize) = set_size;
-        class_addMethod(c, sel!(setFrameSize:), std::mem::transmute(f), c"v@:{CGSize=dd}".as_ptr());
+        let was = class.instance_method(sel!(setFrameSize:)).expect("every view has it").implementation();
+        SET_SIZE.store(was as *mut (), Relaxed);
+        class_replaceMethod(c, sel!(setFrameSize:), std::mem::transmute(f), c"v@:{CGSize=dd}".as_ptr());
         let f: unsafe extern "C-unwind" fn(This, Sel, NSPoint) = set_origin;
         class_addMethod(c, sel!(setFrameOrigin:), std::mem::transmute(f), c"v@:{CGPoint=dd}".as_ptr());
+        let f: unsafe extern "C-unwind" fn(This, Sel, Bool) = set_hidden;
+        class_addMethod(c, sel!(setHidden:), std::mem::transmute(f), c"v@:B".as_ptr());
     });
 }
 
-unsafe fn put(v: This, parent: &AnyObject) {
+pub unsafe fn put(v: This, parent: &AnyObject) {
     if let Some(c) = AnyClass::get(c"WebContentsViewCocoa") {
         keep_pages_in_place(c);
     }
@@ -280,8 +347,8 @@ unsafe fn put(v: This, parent: &AnyObject) {
         let _: () = msg_send![v, removeFromSuperview];
         let _: () = msg_send![parent, addSubview: v];
     }
-    let bounds: NSRect = msg_send![parent, bounds];
-    let _: () = msg_send![v, setFrame: bounds];
+    let _: () = msg_send![v, setFrame: area(&*v, parent)];
+    let _: () = msg_send![v, setHidden: false];
     let _: () = msg_send![v, setAutoresizingMask: 18usize]; // as wide and high as its parent
 }
 

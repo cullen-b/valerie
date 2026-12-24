@@ -6,15 +6,18 @@
 #   scripts/build-cef.sh stop      stop it; "start" carries on where it was
 #   scripts/build-cef.sh run       run it here, in the foreground
 # Everything (source, tools, caches, log) is in CEF_BUILD_ROOT, default ~/Library/Caches/valerie-cef-build. Nothing is installed
-# elsewhere. Needs an Apple silicon Mac with Xcode, 16 GB of memory and about 100 GB of disk; takes many hours.
-# JOBS (6) is how many compilers run at once: fewer when memory is short. MIN_FREE_GB (45): it stops when less disk is left.
+# elsewhere. Needs an Apple silicon Mac with Xcode, 16 GB of memory and about 100 GB of disk; takes hours, but minutes for a new
+# patch while CEF_BUILD_ROOT is kept.
+# JOBS (one for each core) is how many compilers run at once: fewer when memory is short. NICE (0) is their priority; 15 leaves the
+# Mac to other work and takes about twice as long. MIN_FREE_GB (45): it stops when less disk is left.
 # The recipe is CEF's own (tools/automate/automate-git.py, https://chromiumembedded.github.io/cef/automated_build_setup.html),
 # in stages that can each be repeated.
 set -euo pipefail
 ROOT="${CEF_BUILD_ROOT:-$HOME/Library/Caches/valerie-cef-build}"
-JOBS="${JOBS:-6}"
+JOBS="${JOBS:-$(sysctl -n hw.ncpu)}"
+NICE="${NICE:-0}"
 MIN_FREE_GB="${MIN_FREE_GB:-45}"
-MIN_FREE_MEM="${MIN_FREE_MEM:-30}" # percent; other jobs on the build Mac need 30 to start
+MIN_FREE_MEM="${MIN_FREE_MEM:-20}" # percent
 LOG="$ROOT/build.log" PIDFILE="$ROOT/build.pid" RECIPE="$ROOT/recipe"
 
 running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
@@ -83,9 +86,9 @@ set -m # each command gets a process group, so that all of it can be stopped
 CHILD=
 trap '[ -n "$CHILD" ] && kill -INT -- -$CHILD 2>/dev/null; sleep 5; say stopped; echo "stopped" >> "$ROOT/stage"; exit 130' TERM INT
 
-# Runs one command at low priority, and ends everything when the disk fills up.
+# Runs one command, and ends everything when the disk fills up.
 gently() {
-  nice -n 15 "$@" & CHILD=$!
+  nice -n "$NICE" "$@" & CHILD=$!
   while kill -0 $CHILD 2>/dev/null; do
     if [ "$(free_gb)" -lt "$MIN_FREE_GB" ]; then say "less than $MIN_FREE_GB GB of disk left: stopping"; kill -- -$CHILD; echo "stopped: disk" >> "$ROOT/stage"; exit 3; fi
     sleep 15 & wait $! || true
@@ -196,7 +199,7 @@ if ! finished built; then
   while :; do
     until on_power && [ "$(free_mem)" -ge 15 ]; do say "waiting: on battery, or memory is short"; sleep 300 & wait $! || true; done
     say "compiling with $jobs at once, $(free_mem)% of memory and $(free_gb) GB of disk free"
-    nice -n 15 third_party/ninja/ninja -C "$OUT" -j "$jobs" cefclient & CHILD=$!
+    nice -n "$NICE" third_party/ninja/ninja -C "$OUT" -j "$jobs" cefclient & CHILD=$!
     low=0 high=0 again=
     while kill -0 $CHILD 2>/dev/null; do
       sleep 30 & wait $! || true

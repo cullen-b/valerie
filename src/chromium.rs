@@ -60,6 +60,22 @@ pub fn profile_folder(profile: &str) -> String {
     crate::platform::profile_id(profile).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// In a profile's folder once WebKit's logins came along (`pages.engine: chromium`), so they do that once.
+fn logins_mark(profile: &str) -> PathBuf {
+    profiles().join(profile_folder(profile)).join("valerie-brought-logins")
+}
+
+pub fn has_logins(profile: &str) -> bool {
+    logins_mark(profile).exists()
+}
+
+pub fn keep_logins(profile: &str) {
+    let mark = logins_mark(profile);
+    if let Err(e) = mark.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&mark, "")) {
+        crate::log::line("chromium", format!("couldn't note that the logins came along: {e}"));
+    }
+}
+
 /// The version that's installed and its app, looked up once and again after a change.
 static INSTALLED: RwLock<Option<Option<(String, PathBuf)>>> = RwLock::new(None);
 

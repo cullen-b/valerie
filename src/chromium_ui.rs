@@ -19,6 +19,8 @@ pub(super) struct State {
     logins: HashMap<TabId, Vec<Value>>,
     /// The tab that opens in Chromium once it's downloaded.
     wanted_by: Option<TabId>,
+    /// Every site opens in it then.
+    wanted_everywhere: bool,
     downloading: bool,
     looked_for_update: bool,
 }
@@ -140,6 +142,8 @@ impl App {
         match cmd {
             Command::OpenSiteInChromium => self.open_site_in("chromium"),
             Command::OpenSiteInWebkit => self.open_site_in("webkit"),
+            Command::OpenEverySiteInChromium => self.open_every_site_in("chromium"),
+            Command::OpenEverySiteInWebkit => self.open_every_site_in("webkit"),
             Command::DownloadChromium => match chromium::installed() {
                 Some((version, _)) if chromium::update_waiting().is_none() => self.toast(&format!("Chromium {version} is installed. \"Open This Site in Chromium\" uses it")),
                 _ => self.offer_chromium(),
@@ -166,7 +170,7 @@ impl App {
         let Some(site) = site_of(&url).filter(|_| url.starts_with("http")) else { return self.toast("This page always opens in WebKit") };
         let chromium = engine == "chromium";
         if chromium && chromium::installed().is_none() {
-            self.chromium.wanted_by = Some(tab);
+            (self.chromium.wanted_by, self.chromium.wanted_everywhere) = (Some(tab), false);
             return self.offer_chromium();
         }
         if let Err(e) = config::set_setting(&["sites", &site, "engine"], engine) {
@@ -188,6 +192,53 @@ impl App {
             return crate::chromium_view::webkit_cookies(v, &url, move |cookies| send(&p, UserEvent::Chromium(Event::Logins(tab, cookies))));
         }
         self.change_engine(tab);
+    }
+
+    /// Every site opens in an engine from now on, open tabs included.
+    fn open_every_site_in(&mut self, engine: &str) {
+        let chromium = engine == "chromium";
+        if chromium && chromium::installed().is_none() {
+            self.chromium.wanted_everywhere = true;
+            return self.offer_chromium();
+        }
+        if self.config.pages.engine == engine {
+            return self.toast(&format!("Every site opens in {} already", name(chromium)));
+        }
+        if let Err(e) = config::set_setting(&["pages", "engine"], engine) {
+            return self.toast(&format!("Couldn't save that: {e}"));
+        }
+        self.reload_config();
+        if self.config.pages.engine != engine {
+            return self.toast("Another file in your config decides this");
+        }
+        if chromium && !self.wants_chromium("https://example.com/") {
+            return self.toast("Chromium couldn't start (the log says why). Restart Valerie to try again");
+        }
+        let url_of = |app: &Self, id: TabId| app.state.tabs.get(&id).map(|t| t.url.clone()).unwrap_or_default();
+        let (active, panes) = (self.state.active_tab(), self.panes());
+        // What you typed, a call or music there stays: such a page changes when it next loads.
+        let (kept, change): (Vec<TabId>, Vec<TabId>) = self.views.keys().copied().filter(|id| self.wrong_engine(*id, &url_of(self, *id))).partition(|id| self.unfinished(id));
+        for id in change {
+            let url = url_of(self, id);
+            if panes.contains(&id) || active == Some(id) {
+                self.rebuild_page(id);
+            } else {
+                self.drop_view_for(id, &url);
+                self.unload(id);
+            }
+        }
+        self.render();
+        let logins = match (chromium, self.config.pages.bring_logins_to_chromium) {
+            (true, true) => ", with your logins",
+            (true, false) => ". It keeps its own logins, so you may need to sign in",
+            _ => "",
+        };
+        let kept = match kept.len() {
+            0 => String::new(),
+            1 => ". A tab in use changes when you reload it".into(),
+            n => format!(". {n} tabs in use change when you reload them"),
+        };
+        self.toast(&format!("Every site opens in {} from now on{logins}{kept}", name(chromium)));
     }
 
     /// What a tab takes along when its next page, `url`, opens in Chromium and this one is in WebKit. Chromium can't read
@@ -242,7 +293,8 @@ impl App {
         }
         let Some(release) = chromium::release() else { return self.toast("This version of Valerie has no Chromium to download yet") };
         let body = format!(
-            "Valerie shows pages with WebKit, the engine that's part of macOS. Chromium is the engine in Chrome, and some sites work better in it. Only the sites you choose use it.\n\nIt's a {} MB download and takes about 300 MB on disk. It can't play films with copy protection (Netflix, Disney+), and it doesn't run the Safari extensions that come with apps, only ones from the Chrome Web Store.",
+            "Valerie shows pages with WebKit, the engine that's part of macOS. Chromium is the engine in Chrome, and some sites work better in it. {}\n\nIt's a {} MB download and takes about 300 MB on disk. It can't play films with copy protection (Netflix, Disney+), and it doesn't run the Safari extensions that come with apps, only ones from the Chrome Web Store.",
+            if self.chromium.wanted_everywhere || self.config.pages.engine == "chromium" { "Every site will use it, with the logins you have now." } else { "Only the sites you choose use it." },
             release.megabytes()
         );
         let p = self.proxy.clone();
@@ -340,7 +392,7 @@ impl App {
             Event::Progress(percent) => self.toast(&format!("Downloading Chromium: {percent}%")),
             Event::Downloaded { result, asked } => {
                 self.chromium.downloading = false;
-                let waiting = self.chromium.wanted_by.take();
+                let (waiting, everywhere) = (self.chromium.wanted_by.take(), std::mem::take(&mut self.chromium.wanted_everywhere));
                 match result {
                     Err(e) => {
                         crate::log::line("chromium", format!("couldn't install: {e}"));
@@ -353,7 +405,9 @@ impl App {
                         if asked {
                             self.toast("Chromium is installed. \"Open This Site in Chromium\" uses it");
                         }
-                        if asked && waiting.is_some() && waiting == self.state.active_tab() {
+                        if asked && everywhere {
+                            self.open_every_site_in("chromium");
+                        } else if asked && waiting.is_some() && waiting == self.state.active_tab() {
                             self.open_site_in("chromium");
                         }
                     }

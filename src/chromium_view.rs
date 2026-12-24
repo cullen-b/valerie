@@ -6,6 +6,7 @@
 pub mod gestures;
 
 use crate::app::chromium_ui::from_page;
+use crate::app::local_sign_in::SignIn;
 use crate::app::{Target, UserEvent};
 use block2::{Block, RcBlock};
 use objc2::rc::Retained;
@@ -29,6 +30,8 @@ pub struct Handlers {
     pub send: Box<dyn Fn(UserEvent)>,
     /// False: don't go there.
     pub navigate: Rc<dyn Fn(String) -> bool>,
+    /// For its pop-ups: `projects.sign_ins_come_back`.
+    pub sign_ins_come_back: bool,
     /// The size of a window of its own. None: Valerie opened it as a tab, or blocked it.
     pub popup: Rc<dyn Fn(&str, Option<(f64, f64)>, bool) -> Option<(f64, f64)>>,
     pub permission: std::sync::Arc<dyn Fn(wry::PermissionKind) -> wry::PermissionResponse + Send + Sync>,
@@ -36,6 +39,8 @@ pub struct Handlers {
     pub downloaded: Rc<dyn Fn(String, Option<std::path::PathBuf>, bool)>,
     /// The site's login from WebKit, put in place before the page loads.
     pub cookies: Vec<Value>,
+    /// Every site opens here: the profile's first page brings all of WebKit's logins along.
+    pub bring_logins: bool,
 }
 
 type Reply = Box<dyn FnOnce(Result<Value, String>)>;
@@ -111,6 +116,7 @@ struct Popup {
     id: u64,
     url: String,
     title: String,
+    sign_in: Option<Rc<SignIn>>,
     waiting: HashMap<i64, Reply>,
     /// Streaming mode's script in it, as Chromium numbers them.
     cover: Option<String>,
@@ -481,15 +487,18 @@ extern "C" fn event(id: u64, text: *const c_char) {
             if let Some(cookies) = p.first_cookies.take() {
                 let load = json!({ "do": "load", "url": p.url.borrow().clone(), "headers": p.first_headers.take() });
                 let page = p.clone();
-                put_cookies(&p, cookies, move |n| {
-                    if n > 0 {
-                        crate::log::line("chromium", format!("brought {n} cookies along from WebKit"));
-                    }
-                    match crate::streaming::source() {
-                        Some(js) => cover(&page, &js, move || tell(id, load)),
-                        None => tell(id, load),
-                    }
-                });
+                let site = move || {
+                    put_cookies(&page.clone(), cookies, move |n| {
+                        if n > 0 {
+                            crate::log::line("chromium", format!("brought {n} cookies along from WebKit"));
+                        }
+                        match crate::streaming::source() {
+                            Some(js) => cover(&page, &js, move || tell(id, load)),
+                            None => tell(id, load),
+                        }
+                    })
+                };
+                bring_logins(&p, Box::new(site));
             }
         }
         if what != "start" || at("url") == "about:blank" {
@@ -580,7 +589,8 @@ extern "C" fn event(id: u64, text: *const c_char) {
         "popup" => {
             if let Some(popup) = v["popup"].as_u64() {
                 let named = crate::platform::next_popup_id();
-                POPUPS.with_borrow_mut(|m| m.insert(popup, Popup { opener: id, id: named, url: String::new(), title: String::new(), waiting: HashMap::new(), cover: None }));
+                let sign_in = p.on.sign_ins_come_back.then(|| Rc::new(SignIn::opened_by(&p.url.borrow())));
+                POPUPS.with_borrow_mut(|m| m.insert(popup, Popup { opener: id, id: named, url: String::new(), title: String::new(), sign_in, waiting: HashMap::new(), cover: None }));
                 (p.on.send)(UserEvent::PopupOpened { target: p.on.target, id: named });
                 for source in scripts(p.view).iter().filter_map(|(source, main_only)| late(source, *main_only)) {
                     ask_frame(popup, &[], "Page.enable", json!({}));
@@ -596,6 +606,7 @@ extern "C" fn event(id: u64, text: *const c_char) {
                 (p.on.send)(UserEvent::NewWindow { target: p.on.target, url });
             }
         }
+        "devtools" => p.devtools.set(yes("open")),
         "copy" => copy_text(&at("text")),
         "copy_element" => crate::ext_more::page_item_clicked(p.view),
         "view_source" => (p.on.send)(UserEvent::Chromium(crate::app::chromium_ui::Event::Source(p.on.target))),
@@ -649,8 +660,11 @@ extern "C" fn decide(id: u64, text: *const c_char) -> *const c_char {
     let url = v["url"].as_str().unwrap_or_default().to_string();
     let answer = match v["ask"].as_str().unwrap_or_default() {
         "navigate" => {
-            wry::set_page_navigating(id == p.id && v["main"] == true);
-            let go = (p.on.navigate)(url.clone());
+            let main = v["main"] == true;
+            wry::set_page_navigating(id == p.id && main);
+            let popup = POPUPS.with_borrow(|m| m.get(&id).filter(|_| main).map(|w| (w.id, w.sign_in.clone())));
+            let back = popup.is_some_and(|(named, s)| s.is_some_and(|s| !s.may_go(Target::Popup(named), &url, |ev| (p.on.send)(ev))));
+            let go = !back && (p.on.navigate)(url.clone());
             if go && id == p.id {
                 add_filters(&p, &url, v["main"] == true, false);
             }
@@ -1291,7 +1305,7 @@ fn load_url(p: &Rc<Page>, url: &str, headers: Vec<(String, String)>) {
         p.first_host.replace(crate::filters::host_of(url).to_ascii_lowercase());
         scripts.extend(crate::blocking::page_script(url, true).map(|s| (s, false)));
     }
-    let blank = !cookies.is_empty() || crate::streaming::source().is_some();
+    let blank = !cookies.is_empty() || crate::streaming::source().is_some() || logins_to_bring(p);
     p.blank_first.set(blank);
     if blank {
         p.first_headers.replace(headers.clone());
@@ -1925,6 +1939,84 @@ pub fn clear_profile(profile: &str, cookies: bool) {
             say(&p, "Network.clearBrowserCookies", json!({}));
         }
         say(&p, "Network.clearBrowserCache", json!({}));
+    }
+}
+
+thread_local!(static BRINGING: RefCell<HashMap<String, Vec<Box<dyn FnOnce()>>>> = RefCell::default());
+
+/// Whether WebKit's logins still have to come to this page's profile.
+fn logins_to_bring(p: &Page) -> bool {
+    p.on.bring_logins && !p.on.profile.is_empty() && !crate::chromium::has_logins(&p.on.profile)
+}
+
+/// Brings them, once a profile, and then goes on. Other pages of the profile wait too: they'd open signed out.
+fn bring_logins(p: &Rc<Page>, then: Box<dyn FnOnce()>) {
+    if !logins_to_bring(p) {
+        return then();
+    }
+    let profile = p.on.profile.clone();
+    let first = BRINGING.with_borrow_mut(|b| {
+        let waiting = b.entry(profile.clone()).or_default();
+        waiting.push(then);
+        waiting.len() == 1
+    });
+    if !first {
+        return;
+    }
+    let done = Rc::new(move |brought: Option<usize>| {
+        match brought {
+            Some(n) => {
+                crate::chromium::keep_logins(&profile);
+                crate::log::line("chromium", format!("brought all {n} cookies of a profile along from WebKit"));
+            }
+            None => crate::log::line("chromium", "couldn't bring the logins along from WebKit yet"),
+        }
+        for go in BRINGING.with_borrow_mut(|b| b.remove(&profile)).unwrap_or_default() {
+            go();
+        }
+    });
+    // Its tab may close meanwhile, and nothing answers then.
+    let (slow, waits) = (done.clone(), p.on.profile.clone());
+    crate::platform::later(10_000, move || {
+        if BRINGING.with_borrow(|b| b.contains_key(&waits)) {
+            slow(None);
+        }
+    });
+    let page = p.clone();
+    every_cookie(p.view, move |all| {
+        call(&page.clone(), "Network.getAllCookies", json!({}), move |r| {
+            let Ok(has) = r else { return done(None) };
+            let key = |c: &Value| {
+                let domain = c["domain"].as_str().map(str::to_string).unwrap_or_else(|| crate::filters::host_of(c["url"].as_str().unwrap_or_default()).to_string());
+                (c["name"].as_str().unwrap_or_default().to_string(), domain.trim_start_matches('.').to_ascii_lowercase(), c["path"].as_str().unwrap_or("/").to_string())
+            };
+            // A site that was in Chromium before has a newer login there.
+            let has: std::collections::HashSet<_> = has["cookies"].as_array().into_iter().flatten().map(key).collect();
+            let new = all.into_iter().filter(|c| !has.contains(&key(c))).collect();
+            let id = page.id;
+            put_cookies(&page, new, move |n| done(PAGES.with_borrow(|p| p.contains_key(&id)).then_some(n)));
+        });
+    });
+}
+
+/// All the cookies that WebKit keeps in a view's profile, the way Chromium takes them.
+fn every_cookie(view: This, done: impl FnOnce(Vec<Value>) + 'static) {
+    let done = Cell::new(Some(done));
+    let got = RcBlock::new(move |all: *mut AnyObject| {
+        let Some(done) = done.take() else { return };
+        let n: usize = unsafe { msg_send![all, count] };
+        let one = |i: usize| unsafe {
+            let c: This = msg_send![all, objectAtIndex: i];
+            let host = text(msg_send![c, domain]).trim_start_matches('.').to_ascii_lowercase();
+            cookie(c, host.as_str().into())
+        };
+        done((0..n).filter_map(one).collect());
+    });
+    unsafe {
+        let config: This = msg_send![view, configuration];
+        let store: This = msg_send![config, websiteDataStore];
+        let jar: This = msg_send![store, httpCookieStore];
+        let _: () = msg_send![jar, getAllCookies: &*got];
     }
 }
 

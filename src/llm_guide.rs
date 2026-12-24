@@ -170,7 +170,7 @@ changed in plain words. Some translations:
 | "This site stops updating when I'm on another tab" (dashboards, trading, chat, a live stream) | `sites: {{ example.com: {{ slow_in_background: false }} }}`, then reopen its tab; everywhere `pages.slow_background_tabs: false` |
 | "I can't fill in this site's PDF form" | `sites: {{ example.com: {{ pdf_viewer: false }} }}` opens its PDFs in the system's own view; everywhere `pages.pdf_viewer: false` |
 | "This site breaks or says something went wrong only in Valerie" | try `sites: {{ example.com: {{ strict_sites: off }} }}` (Valerie's own styles stay out of it), then `ad_blocking: false`, `cookie_banners: off` and `user_agent: chrome` for that site, one at a time |
-| "Use Chrome's engine" / "open this site in Chromium" / "this site needs Chrome" | `sites: {{ example.com: {{ engine: chromium }} }}` for one site, `pages.engine: chromium` for all of them; `webkit` goes back. The `open_site_in_chromium` and `open_site_in_webkit` commands switch the current tab and remember its site. Read "Chromium for some sites" first: it's a download, and it can't do everything |
+| "Use Chrome's engine" / "open this site in Chromium" / "this site needs Chrome" | `sites: {{ example.com: {{ engine: chromium }} }}` for one site, `pages.engine: chromium` for all of them; `webkit` goes back. The `open_site_in_chromium` and `open_site_in_webkit` commands switch the current tab and remember its site; `open_every_site_in_chromium` and `open_every_site_in_webkit` switch everything, open tabs included. Read "Chromium for some sites" first: it's a download, and it can't do everything |
 | "Let me past certificate errors" / "never let me past them" | `pages.visit_anyway: true` / `false` (Mac: "Visit anyway" under Advanced on the error page, confirmed in a dialog, trusted until Valerie quits) |
 | "Valerie didn't offer my password" / "add a password" | "Add Password…" in the command bar asks for the site, username and password. To use one that isn't offered, type "fill in" and the site's name there, or run "Fill In Password…" (`passwords.fill_from_command_bar`; it also copies the password, `passwords.fill_copies_password`, and asks before giving it to another site, `passwords.ask_before_other_site`). Agents save one with the `add_password` tool, which asks the user; leave `password` out so they type it themselves |
 | "Don't touch sign-in boxes inside frames" | `passwords.in_frames: false` (on a Mac, Valerie also saves and fills logins in boxes that a page shows from another site; not yet on pages in Chromium) |
@@ -282,7 +282,8 @@ If a wish needs something no setting covers, a boost (CSS for one site) or a plu
   or goes back to it, with its running localhost sites and pull request as tabs; localhost pages there keep cookies of their
   own (`projects.own_localhost`), so two projects on one port don't sign each other out. `projects.open` picks the tabs.
   A sign-in that starts on one localhost port and is sent back to another (providers often know only localhost:3000, and a
-  second worktree runs on 3012) returns to the port it started on (`projects.sign_ins_come_back`).
+  second worktree runs on 3012) returns to the port it started on, in a pop-up
+  window too (`projects.sign_ins_come_back`).
   A localhost tab says which branch or project it runs from (`sidebar.local_site_label: branch | folder | none`), and
   `list_tabs` gives agents its `project` folder and `branch`. The `local_sites` command lists all that runs on this
   computer. `pull_requests` lists your open pull requests and the ones waiting for your review, with their checks and reviews
@@ -812,8 +813,9 @@ installed, those sites open in WebKit. Vim keys, link hints, find, plugins, boos
 browser tools work in both. Say this before you switch someone, because it can't do everything:
 - **Films with copy protection**: it has no Widevine, so Netflix, Spotify and the like stay in WebKit unless the site has
   `engine: chromium` of its own. Other video and sound plays, H.264, HEVC and AAC included.
-- **Logins** are kept apart from WebKit's. The command copies the site's cookies over (`pages.bring_logins_to_chromium`); most sites
-  stay signed in, and some ask again. With `pages.engine: chromium` nothing is copied, and the user signs in again.
+- **Logins** are kept apart from WebKit's. The command copies the site's cookies over (`pages.bring_logins_to_chromium`), and
+  `pages.engine: chromium` copies every site's, once for each profile; most sites stay signed in, and some ask again. Nothing is
+  copied back when a site returns to WebKit.
 - **Extensions** from the Chrome Web Store and unpacked ones run there too, on Chrome's own code (`extensions.in_chromium`), so what
   Safari's engine lacks works. Safari extensions that come with an app only run in WebKit. See "Browser extensions" below.
 - **Passkeys** come from your phone, as in WebKit (`passwords.phone_passkeys`).

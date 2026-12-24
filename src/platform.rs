@@ -214,8 +214,10 @@ pub fn open_in_editor(path: &std::path::Path, editor: &str, terminal: &str) -> R
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use objc2::msg_send;
-    use objc2::runtime::AnyObject;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
+    use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
+    use objc2_foundation::NSString;
     use wry::{WebView, WebViewExtMacOS};
 
     /// A page's WKWebView: a tab's (wry's WebView) or a pop-up window's.
@@ -260,6 +262,61 @@ mod mac {
     /// The id of the pop-up whose web view is at `address` (wry's "valerie-view"), if it is one.
     pub fn popup_at(address: usize) -> Option<u64> {
         POPUPS.with_borrow(|p| p.iter().find(|(_, v)| v.load().is_some_and(|v| objc2::rc::Retained::as_ptr(&v) as usize == address)).map(|(id, _)| *id))
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "ValeriePopupNavigation"]
+        #[ivars = Box<dyn Fn(String, bool) -> bool>]
+        struct PopupNavigation;
+
+        impl PopupNavigation {
+            #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+            fn decide(&self, _view: *mut AnyObject, action: *mut AnyObject, answer: &block2::Block<dyn Fn(isize)>) {
+                const CANCEL: isize = 0;
+                const ALLOW: isize = 1;
+                const DOWNLOAD: isize = 2;
+                let (url, main, download) = unsafe {
+                    let request: *mut AnyObject = msg_send![action, request];
+                    let frame: *mut AnyObject = msg_send![action, targetFrame];
+                    let main: bool = !frame.is_null() && msg_send![frame, isMainFrame];
+                    let download: bool = msg_send![action, shouldPerformDownload];
+                    (address_of(request), main, download)
+                };
+                answer.call((if download { DOWNLOAD } else if (self.ivars())(url, main) { ALLOW } else { CANCEL },));
+            }
+        }
+
+        unsafe impl NSObjectProtocol for PopupNavigation {}
+    );
+
+    /// `may(address, whole page)` says whether a pop-up window goes somewhere. It lives as long as the pop-up's page.
+    pub fn on_popup_navigation(webview: &impl objc2::Message, may: impl Fn(String, bool) -> bool + 'static) {
+        static KEY: u8 = 0;
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let view = webview as *const _ as *mut AnyObject;
+        unsafe {
+            let this: Retained<PopupNavigation> = msg_send![super(PopupNavigation::alloc(mtm).set_ivars(Box::new(may))), init];
+            let _: () = msg_send![view, setNavigationDelegate: &*this];
+            // WebKit doesn't keep its delegates.
+            objc2::ffi::objc_setAssociatedObject(view, (&raw const KEY).cast(), Retained::as_ptr(&this) as *mut AnyObject, objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+
+    /// The address that a web view shows, or "".
+    pub fn address(webview: &impl objc2::Message) -> String {
+        unsafe { address_of(webview as *const _ as *mut AnyObject) }
+    }
+
+    /// The URL of a web view or a request.
+    unsafe fn address_of(it: *mut AnyObject) -> String {
+        let url: *mut AnyObject = msg_send![it, URL];
+        if url.is_null() {
+            return String::new();
+        }
+        let text: Option<Retained<NSString>> = msg_send![url, absoluteString];
+        text.map(|t| t.to_string()).unwrap_or_default()
     }
 
     /// An open pop-up window's page. Hold it only for the moment: it keeps the page alive.
@@ -5139,7 +5196,7 @@ pub fn local_timestamp() -> String {
 
 /// Make `alert()`, `confirm()` and `prompt()` in web pages show real dialogs (pass any webview Valerie made).
 #[cfg(target_os = "macos")]
-pub use mac::{forget_page_history, give_keys, hold_keys, jpeg, later, leave_freely, leaves_at_once, may_close, mute, next_popup_id, note_popup, on_main, page_history, page_says, page_sheet, passkey_panel, popup, popup_at, popup_window, restore_page_history, resubmitting, PasskeyPanel, PopupPage};
+pub use mac::{address, forget_page_history, give_keys, hold_keys, jpeg, later, leave_freely, leaves_at_once, may_close, mute, next_popup_id, note_popup, on_main, on_popup_navigation, page_history, page_says, page_sheet, passkey_panel, popup, popup_at, popup_window, restore_page_history, resubmitting, PasskeyPanel, PopupPage};
 #[cfg(not(target_os = "macos"))]
 pub fn page_history(_wv: &wry::WebView) -> Option<Vec<u8>> {
     None

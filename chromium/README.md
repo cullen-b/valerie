@@ -15,6 +15,12 @@ extensions that can run here (`extensions.in_chromium`), each page is a full bro
 page itself (`src/full.rs`). Popups, right-click menus, printing and tabs that an extension opens go through Valerie. Without such
 extensions, pages open in the small browser as before.
 
+## Developer tools
+
+CEF opens Chrome's DevTools only in a window of their own, and tells them that they can't dock. `src/devtools.rs` tells them that they
+can, moves their view into the tab behind the page, and puts the page where they leave room for it, as Chrome does. Which side they're
+on is up to their own menu.
+
 ## Our own CEF
 
 CEF's standard download plays no H.264, HEVC or AAC, which x.com, Twitch, Reddit and most news sites use. So we build CEF ourselves
@@ -30,7 +36,8 @@ source. In 156.0.35: who decodes H.264 and AAC. Waiting for the next build, so n
   text expanders and shortcuts in other apps. Chrome has this too.
 
 After a new version: put it in `version.json` (`version`, `cef`, and the `url` and `sha256` of the archive), run
-`scripts/build-cef.sh start` on a Mac with 100 GB free, wait some hours, upload the archive, then run the workflow.
+`scripts/build-cef.sh start` on a Mac with 100 GB free, wait a few hours (minutes for a new patch, if the build folder is still there),
+upload the archive, then run the workflow.
 
 ## Who decodes what
 
