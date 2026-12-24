@@ -259,6 +259,15 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   language, so a file's contents say what it is; payment cards are skipped. Bookmarks go in a folder among the kept tabs of a space you pick, at most
   5000 at a time, without pages which that space has already. A password that's here already is never replaced. In tests, `VALERIE_IMPORT` is the file
   that "Choose File…" takes.
+- **Passwords** (`ValerieCore/Logins.swift`, `Web/LoginFields.swift`, `Views/LoginBar.swift`, `Views/PasswordsView.swift`; `mobile.passwords`) are the
+  logins of `passwords:` on a computer. They're one Keychain item that opens only while the device is unlocked and is in no backup and not in
+  iCloud. iOS keeps it when the app is deleted, and Stop Syncing leaves it too. With `sync.encrypt` and `sync.passwords`, each device writes
+  `devices/<id>.passwords.enc`, and the newest change wins, also a deletion. Two changes in the same second would leave two computers apart, so the
+  phone picks one and gives it a later time. A file that doesn't open is skipped, and with a locked Keychain nothing is written.
+  A page's script lives in a world of its own. It says that you tapped a sign-in field, with a key made for that tap. The logins are shown by
+  the app, never by the page, only for exactly that origin over https (or on this device), in the page itself or a frame of the same origin.
+  After your tap and Face ID, one password goes into that frame, and the script takes it only with that key. Copies stay on this device's
+  clipboard for a minute. In tests, `VALERIE_LOCK=1` stands for a Face ID that says yes, and `no` for one that doesn't.
 - **VPNs** (`ValerieCore/VPN.swift`, `ValerieUI/VPN.swift`, `vpn/`): Tailscale is a Go library that `scripts/build-vpn.sh` builds. Run that once
   before you open the project in Xcode; the other scripts run it themselves. `scripts/build-vpn.sh --licenses` also rewrites the licenses
   that the app shows, so use it after a change to `vpn/go.mod`. `VPNTests` uses `vpn/testnet`, a tailnet without an account.

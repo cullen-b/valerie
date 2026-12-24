@@ -208,6 +208,13 @@ pub struct MobilePasswordsConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MobilePasswordsConfig {
+    pub fill: bool,
+    pub offer_to_save: bool,
+    pub face_id: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MobileButton {
     pub name: String,

@@ -227,6 +227,16 @@ import ValerieCore
             }
             if browser.config.logins.syncs {
                 do {
+                    _ = try await engine.syncPasswords(browser.logins.logins, after: found, vaults: Set(browser.config.logins.vaults), device: deviceName)
+                    browser.logins.synced()
+                } catch let e as SyncProblem { throw e } catch is CancellationError { throw CancellationError() } catch {
+                    // The tabs are in sync, and the passwords wait for a phone that's unlocked.
+                    LoginDesk.log("syncing", error)
+                }
+                guard engine === self.engine else { return }
+            }
+            if browser.config.logins.syncs {
+                do {
                     // Nothing saved here yet: agreed before others' logins come in, so that an upload that fails doesn't ask later.
                     if found.readPasswords, let home = found.home(in: place), (try? browser.logins.logins.isEmpty) == true { browser.device.loginsGoTo = home }
                     let done = try await engine.syncPasswords(browser.logins.logins, after: found, repo: place, agreed: browser.device.loginsGoTo, vaults: Set(browser.config.logins.vaults), device: deviceName)
