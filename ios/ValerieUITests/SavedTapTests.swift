@@ -7,7 +7,7 @@ import XCTest
     private var folder: URL!
     /// How long a tap waits for a second one.
     private var pause = 0.3
-    private let names = ["Pinned one", "Pinned two", "Kept one", "Kept two", "Kyoto", "Porto", "Favorite", "Mobile one", "Mobile two"]
+    private let names = ["Pinned one", "Pinned two", "Kept one", "Kept two", "Kyoto", "Porto", "Favorite", "Mobile one", "Mobile two", "New one", "New two"]
     private func path(_ name: String) -> String { "/" + name.lowercased().replacingOccurrences(of: " ", with: "-") }
 
     private func begin(_ settings: String = ", double_tap_saved_tab: close", space: String = "Personal", open: Bool = true) async throws {
@@ -196,6 +196,42 @@ import XCTest
         wait(app.buttons["Remove"], 5)
         shot("saved-tile-menu")
         check(tiles.count == 2 && !text("Mobile one").exists && !barOpen, "the start page isn’t there")
+    }
+
+    /// Goes to a page from the address in the bar.
+    private func go(to name: String) {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch.tap()
+        wait(app.textFields["address"])
+        settle()
+        app.textFields["address"].typeText(site.address + path(name) + "\n")
+        until("\(name) doesn’t open", 15) { !self.barOpen && self.text(name).exists }
+        settle()
+    }
+
+    /// From a saved tab the address opens a new tab, and the saved one stays on its page. From any other tab it goes there itself.
+    func testAddressOnASavedTab() async throws {
+        try await begin("")
+        visit("Pinned one")
+        go(to: "New one")
+        list()
+        _ = middle("New one")
+        check(row("New one").isSelected, "the new tab isn’t on screen")
+        shot("saved-address-new-tab")
+        putListAway()
+        expect("Pinned one", closed: false, "the address opened a new tab")
+        visit("New one")
+        go(to: "New two")
+        list()
+        _ = middle("New two")
+        check(row("New two").exists && !row("New one").exists, "an ordinary tab didn’t go there itself")
+    }
+
+    func testAddressChangesASavedTab() async throws {
+        try await begin(", address_on_saved_tab: this_tab")
+        visit("Pinned one")
+        let count = app.buttons["tabs"].label
+        go(to: "New one")
+        check(app.buttons["tabs"].label == count, "a new tab opened: \(app.buttons["tabs"].label), not \(count)")
     }
 
     func testPinned() async throws {

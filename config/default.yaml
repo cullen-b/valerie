@@ -1601,6 +1601,8 @@ mobile:
   double_tap_tab: menu     # what two quick taps on any other tab do. one of: menu | off
   double_tap_wait: 0.3     # seconds from the first tap in which the second one counts, 0.1 to 2. One tap loads the page at once and shows
                            # it after this wait. There's no wait for tabs whose setting above is off
+  address_on_saved_tab: new_tab # tap the address on a pinned or kept tab or a favorite, then search or go somewhere: where that opens. one of:
+                           # new_tab (the saved tab stays on its page) | this_tab. Other tabs always go there themselves
   haptics: full            # small taps you feel as you use the app. one of: full | light (only when something is saved, finished or
                            # failed, and at the point of a swipe where letting go does it) | off. true means full, false means off
   live_tabs: 4             # how many pages stay loaded at once, from 1 to 20; older ones come back where you left them

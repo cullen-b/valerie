@@ -32,6 +32,11 @@ struct LinkTapSettingTests {
         #expect(AppConfig.standard.mobile.doubleTapWait == 0.3 && wait("0.5") == 0.5 && wait("0") == 0.1 && wait("9") == 2)
     }
 
+    @Test func whereASavedTabsAddressGoes() {
+        func opens(_ s: String) -> Bool { AppConfig(yaml: "mobile: {address_on_saved_tab: \(s)}").mobile.savedAddressOpensTab }
+        #expect(AppConfig.standard.mobile.savedAddressOpensTab && opens("new_tab") && !opens("this_tab") && opens("elsewhere"))
+    }
+
     @Test func whatCanBeShared() {
         for a in ["https://example.com/a?b=c", "http://8.8.8.8/", "https://xn--bcher-kva.example/"] { #expect(Routing.shareable(a) != nil, "\(a)") }
         for a in ["about:blank", "file:///a", "http://localhost:3000", "http://mac.local/", "http://nas/", "http://192.168.1.4/", "http://127.0.0.1:80/",

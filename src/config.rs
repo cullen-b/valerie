@@ -139,6 +139,7 @@ pub struct MobileConfig {
     pub double_tap_saved_tab: String,
     pub double_tap_tab: String,
     pub double_tap_wait: f64,
+    pub address_on_saved_tab: String,
     #[serde(deserialize_with = "haptics_level")]
     pub haptics: String,
     pub live_tabs: u32,

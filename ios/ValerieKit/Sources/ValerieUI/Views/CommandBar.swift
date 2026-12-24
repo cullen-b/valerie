@@ -320,7 +320,8 @@ private struct CommandBar: View {
     }
 
     private func choose(_ item: CommandItem?) {
-        let newTab = mode == .newTab || browser.activeTab == nil
+        let staysSaved = browser.config.mobile.savedAddressOpensTab && browser.activeTab.map(browser.state.isSaved) == true
+        let newTab = mode == .newTab || browser.activeTab == nil || staysSaved
         guard let item else { return browser.commandBar = nil }
         switch item.kind {
         case .filter, .compare:

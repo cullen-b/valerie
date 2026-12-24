@@ -121,6 +121,8 @@ public struct MobileConfig: Sendable, Equatable {
     public var doubleTapTab = TabTap.menu
     /// Seconds from the first tap on a tab in which a second one counts, before the tab opens.
     public var doubleTapWait = 0.3
+    /// What you look for from a saved tab's address opens in a new tab, and the saved one stays on its page.
+    public var savedAddressOpensTab = true
     public var haptics = HapticLevel.full
     public var liveTabs = 4
     /// From the bar to the bottom edge of an upright screen, clear of the system's swipe that leaves the app.
@@ -393,6 +395,7 @@ public struct AppConfig: Sendable, Equatable {
         m.doubleTapSavedTab = pick(["mobile", "double_tap_saved_tab"], MobileConfig.TabTap.init) ?? m.doubleTapSavedTab
         m.doubleTapTab = pick(["mobile", "double_tap_tab"], MobileConfig.TabTap.init).flatMap { $0 == .close ? nil : $0 } ?? m.doubleTapTab
         m.doubleTapWait = min(2, max(0.1, pick(["mobile", "double_tap_wait"], \.double) ?? m.doubleTapWait))
+        m.savedAddressOpensTab = pick(["mobile", "address_on_saved_tab"]) { $0.string.flatMap { ["new_tab": true, "this_tab": false][$0] } } ?? m.savedAddressOpensTab
         m.haptics = pick(["mobile", "haptics"], HapticLevel.init) ?? m.haptics
         m.liveTabs = min(20, max(1, Int(pick(["mobile", "live_tabs"], \.double) ?? Double(m.liveTabs))))
         m.downloadsFolder = pick(["mobile", "downloads", "folder"]) { $0.string.flatMap { ["downloads": true, "valerie": false][$0] } } ?? m.downloadsFolder

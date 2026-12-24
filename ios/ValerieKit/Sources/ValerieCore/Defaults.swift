@@ -171,6 +171,7 @@ enum Defaults {
       double_tap_saved_tab: menu
       double_tap_tab: menu
       double_tap_wait: 0.3
+      address_on_saved_tab: new_tab
       haptics: full
       live_tabs: 4
       downloads:

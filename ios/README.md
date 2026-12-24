@@ -526,6 +526,8 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
   tab list, the sidebar button, the tab count, and the address in the bar or the sidebar. One tap never waits. It acts at once, and
   when a second comes down within 0.4 seconds of it and 24 points, `SecondTap` takes it before anything that the first one put there, and the
   list goes back to how it was.
+- **The address of a saved tab** (`mobile.address_on_saved_tab`: `new_tab` or `this_tab`): what you search for or go to from there opens
+  in a new tab, and the pinned or kept tab or favorite stays on its page. Return on the untouched address still loads the page again.
 - **Two taps on a tab** open its menu (`TabMenu`), over the page and the list that you had: `mobile.double_tap_tab` (`menu` or `off`), and
   `mobile.double_tap_saved_tab` (`menu`, `close` or `off`) for pinned and kept tabs and favorites, in the list, a folder or on the Mobile start
   page. With `close` they close the page as the − does, and the tab stays saved. The first tap lights up the row and starts to load
