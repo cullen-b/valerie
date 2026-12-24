@@ -62,6 +62,7 @@ mod window_layout;
 mod github;
 mod ai;
 mod update;
+mod usage;
 mod market;
 mod log;
 mod triage;

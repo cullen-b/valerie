@@ -156,6 +156,7 @@ extension DeviceSettings {
         loginsStayFrom = try c.decodeIfPresent(String.self, forKey: .loginsStayFrom)
         opensLoginsOn = try? c.decodeIfPresent(String.self, forKey: .opensLoginsOn)
         reader = try? c.decodeIfPresent(ReaderStyle.self, forKey: .reader)
+        usage = (try? c.get(.usage, usage)) ?? usage
     }
 }
 

@@ -349,6 +349,21 @@ Vivaldi, Safari (needs Full Disk Access) and Firefox.
 
 Run "Make Valerie the Default Browser" from the command bar once the app is in /Applications.
 
+## Usage numbers (off unless you opt in)
+
+We'd like to know how many people use Valerie, so the last step of the welcome guide asks. Valerie sends nothing unless you opt in, and works
+the same whatever you choose. There are two ways to opt in, for each computer and phone on its own:
+
+- **Without a user ID**: at most once on a day that you use Valerie, it sends `{"app":"mac","days":3}`, where `days` is how many days it
+  has been since the last time.
+- **With a random user ID**: `{"app":"mac","days":3,"id":"8f14e45f…"}`. Your synced devices share the ID, so your Mac and iPhone count as
+  one person. We like this one a little more, but we really don't care which you pick.
+
+We never get sites, searches, tabs, settings, names or locations. The counter keeps daily totals and, for an ID, the last day it was used (for 31
+days at most). It doesn't read or save internet addresses, though Cloudflare, which hosts it, sees them like any host does. "Usage Numbers" in the
+command bar, or in Settings on the phone, changes your mind and shows the exact messages. Don't take our word for it: have your own agent read
+`src/usage.rs`, `ios/ValerieKit/Sources/ValerieCore/Usage.swift` and `usage/`.
+
 ## Develop
 
 `VALERIE_UI_DIR=ui cargo run` loads the HTML/JS UI from disk, so UI changes only need a relaunch. `cargo test`

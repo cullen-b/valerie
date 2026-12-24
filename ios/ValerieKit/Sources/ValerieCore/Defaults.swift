@@ -314,6 +314,9 @@ enum Defaults {
       index: "https://raw.githubusercontent.com/cullen-b/valerie-plugins/main/index.json"
       repo: cullen-b/valerie-plugins
       offer_to_share: true
+    usage_numbers:
+      share: nothing
+      ask_at_setup: true
     triage:
       file_issues: true
       repo: cullen-b/valerie

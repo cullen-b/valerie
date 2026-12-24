@@ -82,6 +82,8 @@ struct SettingsView: View {
                 if browser.agents.isOn { AgentRow().listRowBackground(look.tile) }
                 if Browser.canBeDefault { DefaultBrowserRow().listRowBackground(look.tile) }
 
+                Section { NavigationLink("Usage Numbers") { UsageNumbersView() } }.listRowBackground(look.tile)
+
                 Section {
                     Button("Take the Tour") {
                         dismiss()

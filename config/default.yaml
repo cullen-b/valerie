@@ -1453,6 +1453,15 @@ saved_settings:
                            # Change History)
   in_command_bar: true     # list each saved set in the command bar ("Switch to Settings: Demo"). true | false
 
+# Usage numbers: Valerie's makers would like to know how many people use it, and nothing else. Off until you opt in, for each
+# computer and phone on its own ("Usage Numbers" in the command bar, or in Settings on the phone, shows the exact messages).
+usage_numbers:
+  share: nothing           # one of: nothing | without_id (at most once on a day you use Valerie: "mac", and how many days since
+                           # the last time) | with_id (that plus a random ID, which your synced devices share, so that you count as
+                           # one person). The command writes this in this-mac.yaml; in config.yaml it goes for all your computers.
+                           # A phone only does what you pick on that phone
+  ask_at_setup: true       # ask as the last step of the welcome guide, and of the setup on a phone. true | false
+
 # A line at the very bottom of the "Saved Settings" page, with a link to chip in (payme.cullenbaker.com). Each time you open
 # the page it's another one of these messages. Computers only: Apple doesn't allow such links in iPhone apps.
 support_link:

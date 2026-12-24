@@ -228,6 +228,7 @@ import ValerieCore
             let sent = sends ? browser.state.mail.outgoing() : []
             if !sent.isEmpty { me.sent = sent }
             if sends { me.takes_tabs = true }
+            if sealed { me.usage_id = browser.device.usage.idToSync }
             browser.colors.sending(colors)
             browser.sending(me)
             let published = try await engine.publish(me, after: found, encrypted: browser.config.syncEncrypted)

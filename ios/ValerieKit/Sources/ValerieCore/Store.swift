@@ -39,8 +39,10 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     public var opensLoginsOn: String?
     /// How you set the reader; nil: as the settings have it.
     public var reader: ReaderStyle?
+    /// Whether Valerie may count you, which it may not unless you opt in (Usage.swift).
+    public var usage = Usage()
 
-    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater, aiOff, noModelIn, sites, adLists, adListsOff, neverSave, loginsGoTo, loginsStayFrom, opensLoginsOn, reader }
+    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater, aiOff, noModelIn, sites, adLists, adListsOff, neverSave, loginsGoTo, loginsStayFrom, opensLoginsOn, reader, usage }
     public init() {}
 
     /// The time you open the app on which you're asked once more.

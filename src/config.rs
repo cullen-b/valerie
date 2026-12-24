@@ -89,6 +89,7 @@ pub struct Config {
     pub change_history: ChangeHistoryConfig,
     pub saved_settings: SavedSettingsConfig,
     pub support_link: SupportLinkConfig,
+    pub usage_numbers: UsageNumbersConfig,
     pub task_manager: TaskManagerConfig,
 }
 
@@ -373,6 +374,13 @@ pub struct TaskManagerConfig {
 pub struct SavedSettingsConfig {
     pub keep_changes: bool,
     pub in_command_bar: bool,
+}
+
+/// Opt-in numbers about how many people use Valerie (`src/usage.rs`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UsageNumbersConfig {
+    pub share: String,
+    pub ask_at_setup: bool,
 }
 
 /// The line with a link to chip in, at the bottom of the Saved Settings page (never on the phone: App Review 3.1.1).

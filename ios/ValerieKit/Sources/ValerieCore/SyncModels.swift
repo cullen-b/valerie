@@ -84,6 +84,8 @@ public struct DeviceTabs: Codable, Sendable, Equatable {
     public var colors: [SpaceColor]?
     /// The names of this Mac's shortcuts. Only computers write it.
     public var shortcuts: [String]?
+    /// The random ID that your devices share, if you opted in to one (Usage.swift). Only in encrypted files.
+    public var usage_id: String?
     /// Tabs this device sends to others, and whether it opens what they send (SentTabs.swift).
     public var sent: [SentTab]?
     public var takes_tabs: Bool?
@@ -107,6 +109,7 @@ public struct DeviceTabs: Codable, Sendable, Equatable {
         answers = (try? c.decodeIfPresent([Answer].self, forKey: .answers)) ?? nil
         colors = (try? c.decodeIfPresent([SpaceColor].self, forKey: .colors)) ?? nil
         shortcuts = (try? c.decodeIfPresent([String].self, forKey: .shortcuts)) ?? nil
+        usage_id = (try? c.decodeIfPresent(String.self, forKey: .usage_id)) ?? nil
         sent = (try? c.decodeIfPresent(Each<SentTab>.self, forKey: .sent))?.all
         takes_tabs = (try? c.decodeIfPresent(Bool.self, forKey: .takes_tabs)) ?? nil
     }

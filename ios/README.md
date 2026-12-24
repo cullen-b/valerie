@@ -307,8 +307,12 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   menu. A private tab's downloads leave the list with it; the files stay.
 - **The Mobile space** is in an extra `mobile` field that computers ignore, so it's shared between phones and never
   shows up as a space on a computer. Its open tabs do appear in the computer's command bar.
-- **The privacy manifest** (`Valerie/PrivacyInfo.xcprivacy`) says that nothing is tracked or collected. Its one entry, reading
-  file details, is for libsodium. Yams and swift-sodium aren't on Apple's list of packages that have to bring their own.
+- **The privacy manifest** (`Valerie/PrivacyInfo.xcprivacy`) says that nothing is tracked, and that a user ID and "product
+  interaction" are collected for analytics: that's what the usage numbers send for people who opt in. The app's privacy answers in App
+  Store Connect have to say the same. Its other entry, reading file details, is for libsodium. Yams and swift-sodium aren't on Apple's list of packages that have to bring their own.
+- **Usage numbers** (`ValerieCore/Usage.swift`, `Views/UsageNumbers.swift`) are off until you opt in, at the end of the setup or in
+  Settings. The file says everything that is sent; the counter is in `usage/`. Debug builds never send anything, and only ask when a test
+  sets `VALERIE_USAGE_COUNTER`.
 - **Logs** are in the app's `Library/Application Support/logs`, for 7 days. They hold failures and timings, never secrets.
 - **Report a Bug** (`ValerieCore/BugReport.swift`, `Views/ReportBug.swift`) comes with a shake (`mobile.gestures.shake`), in Settings and in the
   search field (`mobile.report_button`). You see all of it and pick what goes along. A classic token or an app sign-in posts the issue itself. The

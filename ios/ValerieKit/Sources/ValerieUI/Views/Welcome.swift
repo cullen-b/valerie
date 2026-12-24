@@ -5,7 +5,7 @@ import ValerieCore
 /// First launch: choose a way to sync or none, pick your spaces' colors, with sync say whether agents may notify you, say whether Valerie is your
 /// default browser, and you're in. Then the tour.
 struct Welcome: View {
-    private enum Step: Equatable { case choose, sync(SyncRoute), colors, ready, notify, defaultBrowser }
+    private enum Step: Equatable { case choose, sync(SyncRoute), colors, ready, notify, defaultBrowser, usage }
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @State private var step = Step.choose
@@ -24,7 +24,11 @@ struct Welcome: View {
                         case .colors: colors
                         case .ready: ready
                         case .notify: NotifyAsk { afterNotify() }
-                        case .defaultBrowser: DefaultBrowserAsk { done() }
+                        case .defaultBrowser: DefaultBrowserAsk {
+                                browser.device.askedDefaultAtSetup = true
+                                afterDefault()
+                            }
+                        case .usage: UsageAsk { done() }
                         }
                     }
                     .frame(maxWidth: 460).padding(.horizontal, 26).padding(.top, 20).padding(.bottom, 18)
@@ -32,7 +36,7 @@ struct Welcome: View {
                 }
                 .scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
             }
-            .id(step == .choose ? 0 : step == .ready ? 2 : step == .colors ? 5 : step == .defaultBrowser ? 3 : step == .notify ? 4 : 1)
+            .id(step == .choose ? 0 : step == .ready ? 2 : step == .colors ? 5 : step == .defaultBrowser ? 3 : step == .notify ? 4 : step == .usage ? 6 : 1)
             .transition(.opacity)
         }
         .foregroundStyle(look.text)
@@ -105,12 +109,17 @@ struct Welcome: View {
 
     /// Asks about the default browser, once, where it can be.
     private func afterNotify() {
-        if browser.asksDefaultAtSetup { step = .defaultBrowser } else { done() }
+        if browser.asksDefaultAtSetup { step = .defaultBrowser } else { afterDefault() }
+    }
+
+    /// The very last question: whether Valerie may count you.
+    private func afterDefault() {
+        if browser.asksUsageAtSetup { step = .usage } else { done() }
     }
 
     private func done() {
-        if step == .defaultBrowser { browser.device.askedDefaultAtSetup = true }
         withAnimation(Motion.move) { browser.device.welcomed = true }
+        browser.countUse()
         if browser.config.mobile.tour { browser.startTour() }
     }
 }

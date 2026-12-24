@@ -33,6 +33,8 @@ import WebKit
     var coloring: String?
     /// What you held for "Change This…", in words.
     var askAbout = ""
+    /// A message for the usage numbers is on its way (Views/UsageNumbers.swift).
+    @ObservationIgnored var counting = false
     /// What you wrote in "Report a Bug", until it's sent.
     var reportDraft = ""
     /// What the filter's sheet starts with.
@@ -1039,6 +1041,7 @@ import WebKit
         endLostDrag()
         // Before anything old is archived.
         tellCame()
+        countUse()
         var gone: [TabID] = []
         edit { s in
             if let id = s.spaces[s.activeSpace].active { s.tabs[id]?.lastActive = BrowserState.now() }

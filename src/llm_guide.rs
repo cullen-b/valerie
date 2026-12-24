@@ -241,6 +241,7 @@ changed in plain words. Some translations:
 | "⌘K then ⌘S" style shortcuts | a key sequence in `keybindings`: `"CmdOrCtrl+K CmdOrCtrl+S": sync` |
 | "Put that back" / "undo what you just did" | the `undo_customization` command |
 | "Make it look like it did last week" / "go back to before that redesign" | find it with `"{exe}" changes`, then the `go_back_to_change` command |
+| "What does Valerie send about me?" / "stop counting me" / "opt in to usage numbers" | `usage_numbers.share`: `nothing` (the default), `without_id` or `with_id`. Never turn it on unless the person asks for it in so many words. "Usage Numbers" in the command bar shows the exact messages; the code is `src/usage.rs` and `usage/` in Valerie's repo, and you're welcome to check it for them |
 | "Hide the $5 / support line at the bottom of Saved Settings" | `support_link.show: false` (its words are `support_link.messages`) |
 | "Save my setup" / "make a fun one to demo and let me switch back" | saved settings: `save_settings` `{{"name": "Everyday"}}`, change things, `save_settings` `{{"name": "Demo"}}`; `switch_settings` `{{"name": "Everyday"}}` goes back (see "Saved settings" above) |
 

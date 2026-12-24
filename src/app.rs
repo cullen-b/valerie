@@ -8511,6 +8511,7 @@ impl App {
         let mut me = sync::DeviceTabs {
             sent: self.tabs_sent.clone(),
             takes_tabs: sends,
+            usage_id: if self.config.sync.encrypt { crate::usage::id_to_sync(&self.config.usage_numbers.share) } else { None },
             asks: Vec::new(),
             shortcuts: Vec::new(),
             mobile: None,
@@ -9171,6 +9172,8 @@ impl App {
         if self.window_focused && !self.main_hidden && platform::hands_off_seconds() < 60.0 && self.state.see_arrived(t) {
             self.dirty = true;
         }
+        let in_use = self.window_focused && !self.main_hidden && platform::hands_off_seconds() < 60.0;
+        crate::usage::check(&self.config.usage_numbers.share, &self.remote, in_use, t);
         let archive_secs = (self.config.tabs.archive_after_hours * 3600.0) as u64;
         if archive_secs > 0 {
             let old: Vec<TabId> = self.state.old_tabs(archive_secs, t).into_iter().filter(|id| !self.unfinished(id)).collect();
@@ -10078,6 +10081,12 @@ impl App {
                 self.open_welcome();
                 self.welcome_only = Some("icon".into());
                 self.welcome_send(&json!({ "type": "only", "step": "icon" }));
+            }
+            Command::UsageNumbers => {
+                self.close_bar();
+                self.open_welcome();
+                self.welcome_only = Some("usage".into());
+                self.welcome_send(&json!({ "type": "only", "step": "usage" }));
             }
             Command::ConnectAiApps => {
                 self.open_welcome();
@@ -14275,7 +14284,7 @@ const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("Tabs", &["duplicate_tab", "send_tab", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
     ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "delete_space", "rename_space", "space_colors"]),
     ("Window", &["downloads", "show_downloads", "extensions", "task_manager", "show_agents"]),
-    ("Help", &["welcome", "make_icon", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
+    ("Help", &["welcome", "make_icon", "usage_numbers", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
 ];
 
 fn browser_menu(name: &str) -> Option<&'static str> {
@@ -16768,6 +16777,11 @@ impl App {
         }
     }
 
+    fn usage_for_guide(&self) -> Value {
+        let u = &self.config.usage_numbers;
+        crate::usage::for_guide(&u.share, u.ask_at_setup)
+    }
+
     /// What the guide needs to draw itself: agents on this computer, sync, browsers to import from, shortcuts.
     /// One shortcut for each command that has any.
     fn keys_by_command(&self) -> Value {
@@ -16790,6 +16804,7 @@ impl App {
         json!({
             "key_sets": config::SHORTCUTS_LIKE, "keys_like": self.config.shortcuts_like,
             "colors": self.space_colors(),
+            "usage": self.usage_for_guide(),
             "layouts": window_layout::gallery(), "on_screen": self.win_layout_name,
             "version": crate::update::current(), "agents": agents, "default_agent": self.config.agents.default,
             "models": self.agent_models(), "free_models": crate::ai::FREE_MODELS, "effort": self.config.chats.effort,
@@ -16864,6 +16879,16 @@ impl App {
                     self.toast(&e);
                 }
                 self.welcome_send(&json!({ "type": "colors", "colors": self.space_colors() }));
+            }
+            "share_usage" => {
+                let share = crate::usage::Share::from(m["share"].as_str().unwrap_or(""));
+                if let Err(e) = config::set_this_mac_setting(&["usage_numbers", "share"], share.name()) {
+                    crate::log::line("usage", format!("couldn't save usage_numbers.share: {e:#}"));
+                    self.toast(&format!("Couldn't save that: {e}"));
+                }
+                self.reload_config();
+                crate::usage::chosen();
+                self.welcome_send(&json!({ "type": "usage", "usage": self.usage_for_guide() }));
             }
             "shortcuts_like" => {
                 let Some(name) = m["name"].as_str().filter(|n| config::SHORTCUTS_LIKE.contains(n)) else { return };

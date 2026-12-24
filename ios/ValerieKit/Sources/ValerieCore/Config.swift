@@ -266,6 +266,7 @@ public struct AppConfig: Sendable, Equatable {
     public private(set) var shortcuts: [Shortcut]
     public private(set) var web: WebConfig
     public private(set) var reports: ReportConfig
+    public private(set) var asksUsageAtSetup: Bool
 
     public static let standard = AppConfig(yaml: "")
 
@@ -315,6 +316,7 @@ public struct AppConfig: Sendable, Equatable {
         shortcuts = Shortcut.all(raw["keybindings"])
         web = WebConfig(raw)
         reports = ReportConfig(raw["triage"], or: d["triage"])
+        asksUsageAtSetup = pick(["usage_numbers", "ask_at_setup"], \.bool) ?? true
 
         var themes: [String: Theme] = [:]
         for (name, t) in raw["themes"].map ?? [:] { themes[name] = Theme(t) }

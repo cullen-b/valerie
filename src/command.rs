@@ -732,6 +732,8 @@ pub enum Command {
     InstallCommandLineTool,
     /// Add Valerie to the AI apps on this computer (Claude Code, Codex, Cursor, …) so their agents can use it.
     ConnectAiApps,
+    /// Choose whether Valerie may count you, and see exactly what it would send.
+    UsageNumbers,
     /// Open a file from the downloads list (the command bar shows them). Never available to pages or agents.
     OpenDownload {
         index: usize,
@@ -973,6 +975,8 @@ impl Command {
                 | Command::AllowFromOtherMachines
                 // Changes other apps' settings: the person's call.
                 | Command::ConnectAiApps
+                // Only a person opts in.
+                | Command::UsageNumbers
                 // Who may use Valerie is decided by the person, not by the programs that would like to.
                 | Command::AnswerProgram { .. }
                 | Command::StopProgram { .. }
@@ -1133,6 +1137,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("welcome", "Welcome Tour (set up AI and sync, make Valerie yours, see what it does)"),
     ("space_colors", "Space Colors… (pick a color for each space)"),
     ("make_icon", "Change App Icon… (pick one, use your own picture, or have your AI draw it)"),
+    ("usage_numbers", "Usage Numbers… (choose whether Valerie may count you; off unless you opt in)"),
     ("plugin_marketplace", "Plugins (marketplace: browse, install and share plugins and extensions)"),
     ("share_plugin", "Share Plugin (put one of your plugins or extensions in the marketplace)"),
     ("toggle_site_notifications", "Notifications from This Site: Allow / Block"),

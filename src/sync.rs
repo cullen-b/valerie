@@ -71,6 +71,9 @@ pub struct DeviceTabs {
     pub sent: Vec<crate::sent_tabs::SentTab>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not", deserialize_with = "crate::sent_tabs::or_nothing")]
     pub takes_tabs: bool,
+    /// The random ID that your devices share, if you opted in to one (`src/usage.rs`). Only in encrypted files.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::sent_tabs::or_nothing")]
+    pub usage_id: Option<String>,
     /// Only phones write it, so it tells a phone's file from a computer's.
     #[serde(default, skip_serializing)]
     pub mobile: Option<serde::de::IgnoredAny>,
@@ -391,6 +394,7 @@ fn read_theirs(dir: &Path, me: &DeviceTabs, opt: &Options, st: &mut State, chang
                 d.answers.clear();
                 d.sent.clear();
                 d.takes_tabs = false;
+                d.usage_id = None;
                 out.devices.push(d);
             }
         }
