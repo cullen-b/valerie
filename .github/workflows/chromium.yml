@@ -41,7 +41,7 @@ jobs:
       VALERIE_NOTARY_TEAM: 69JL3L3WVB
     steps:
       - uses: actions/checkout@v4
-      - run: brew install ninja
+      - run: brew install ninja && rustup target add aarch64-apple-darwin
       - name: Signing key
         env:
           P12: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}

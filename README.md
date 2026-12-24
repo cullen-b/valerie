@@ -3,7 +3,9 @@
 A homemade browser: **Rust-native, configured with a text file, synced (encrypted) through GitHub, and drivable by AI
 agents**, with a coding workspace for the agent you already use.
 Arc's best ideas (spaces, pinned tabs and folders, the command bar, little windows, Air Traffic Control, split
-view) on top of the system web engine, so on macOS you get Safari's engine and its speed and battery life.
+view) on top of the system web engine, so on macOS you get Safari's engine and its speed and battery life. A site that
+works better in Chrome can open in Chromium instead ("Open This Site in Chromium", an optional download for Macs with Apple
+silicon; [chromium/README.md](chromium/README.md)).
 
 See [PLAN.md](PLAN.md) for the architecture, the engine decision and the roadmap.
 
