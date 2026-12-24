@@ -89,6 +89,10 @@ struct SettingsView: View {
                         dismiss()
                         browser.startTour()
                     }
+                    Button("What’s New") {
+                        dismiss()
+                        browser.openNews()
+                    }
                     if browser.config.mobile.reportButton { Button("Report a Bug") { browser.reportBug() } }
                 } footer: {
                     if browser.config.mobile.reportButton, browser.shakeReports { Text("You can also shake your \(UIDevice.current.localizedModel) to report a bug.") }

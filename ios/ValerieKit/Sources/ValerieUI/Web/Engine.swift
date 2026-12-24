@@ -7,6 +7,7 @@ import WebKit
 /// What every page shares: a data store per profile and the web view settings.
 final class Engine {
     let taps = LinkTaps()
+    let news = WhatsNewPage()
     private var stores: [String: WKWebsiteDataStore] = [:]
     private var privateStore: WKWebsiteDataStore?
     /// The way to a tailnet, for every store: the ones there are and the ones still to come.
@@ -54,6 +55,7 @@ final class Engine {
         let c = WKWebViewConfiguration()
         if #available(iOS 18.4, *) { c.webExtensionController = extensions as? WKWebExtensionController }
         c.websiteDataStore = store
+        c.setURLSchemeHandler(news, forURLScheme: "valerie")
         c.applicationNameForUserAgent = Self.userAgentName
         c.allowsInlineMediaPlayback = true
         c.allowsPictureInPictureMediaPlayback = true

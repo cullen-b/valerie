@@ -267,6 +267,8 @@ public struct AppConfig: Sendable, Equatable {
     public private(set) var web: WebConfig
     public private(set) var reports: ReportConfig
     public private(set) var asksUsageAtSetup: Bool
+    public private(set) var whatsNewOpens: Bool
+    public private(set) var whatsNewUsageCard: Bool
 
     public static let standard = AppConfig(yaml: "")
 
@@ -317,6 +319,8 @@ public struct AppConfig: Sendable, Equatable {
         web = WebConfig(raw)
         reports = ReportConfig(raw["triage"], or: d["triage"])
         asksUsageAtSetup = pick(["usage_numbers", "ask_at_setup"], \.bool) ?? true
+        whatsNewOpens = pick(["whats_new", "open_after_update"], \.bool) ?? true
+        whatsNewUsageCard = pick(["whats_new", "usage_card"], \.bool) ?? true
 
         var themes: [String: Theme] = [:]
         for (name, t) in raw["themes"].map ?? [:] { themes[name] = Theme(t) }

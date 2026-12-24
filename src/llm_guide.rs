@@ -247,6 +247,7 @@ changed in plain words. Some translations:
 | "Put that back" / "undo what you just did" | the `undo_customization` command |
 | "Make it look like it did last week" / "go back to before that redesign" | find it with `"{exe}" changes`, then the `go_back_to_change` command |
 | "What does Valerie send about me?" / "stop counting me" / "opt in to usage numbers" | `usage_numbers.share`: `nothing` (the default), `without_id` or `with_id`. Never turn it on unless the person asks for it in so many words. "Usage Numbers" in the command bar shows the exact messages; the code is `src/usage.rs` and `usage/` in Valerie's repo, and you're welcome to check it for them |
+| "What changed in this update?" / "stop opening What's New" / "hide the card about usage numbers" | "What's New" in the command bar (`valerie://page/whats-new`) says what each update brought. After an update with something to see it opens as a background tab, at most once a day: `whats_new.open_after_update: false` stops that, `whats_new.usage_card: false` hides the card. On the phone it's in Settings |
 | "Hide the $5 / support line at the bottom of Saved Settings" | `support_link.show: false` (its words are `support_link.messages`) |
 | "Save my setup" / "make a fun one to demo and let me switch back" | saved settings: `save_settings` `{{"name": "Everyday"}}`, change things, `save_settings` `{{"name": "Demo"}}`; `switch_settings` `{{"name": "Everyday"}}` goes back (see "Saved settings" above) |
 

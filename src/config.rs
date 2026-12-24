@@ -93,6 +93,7 @@ pub struct Config {
     pub saved_settings: SavedSettingsConfig,
     pub support_link: SupportLinkConfig,
     pub usage_numbers: UsageNumbersConfig,
+    pub whats_new: WhatsNewConfig,
     pub task_manager: TaskManagerConfig,
 }
 
@@ -384,6 +385,13 @@ pub struct SavedSettingsConfig {
 pub struct UsageNumbersConfig {
     pub share: String,
     pub ask_at_setup: bool,
+}
+
+/// The What's New page (`src/whats_new.rs`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WhatsNewConfig {
+    pub open_after_update: bool,
+    pub usage_card: bool,
 }
 
 /// The line with a link to chip in, at the bottom of the Saved Settings page (never on the phone: App Review 3.1.1).
@@ -2280,6 +2288,14 @@ pub fn config_path() -> PathBuf {
 /// Settings for this computer only: merged over config.yaml, never synced.
 pub fn this_mac_path() -> PathBuf {
     config_dir().join("this-mac.yaml")
+}
+
+/// Whether your own files name this setting, whatever they say.
+pub fn is_set(section: &str, key: &str) -> bool {
+    [config_path(), this_mac_path()].iter().any(|p| {
+        let v = std::fs::read_to_string(p).ok().and_then(|t| serde_yaml::from_str::<Value>(&t).ok());
+        v.is_some_and(|v| v.get(section).is_some_and(|s| s.get(key).is_some()))
+    })
 }
 
 /// `set_setting` for this computer only (this-mac.yaml).

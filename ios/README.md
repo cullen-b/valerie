@@ -314,6 +314,9 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 - **Usage numbers** (`ValerieCore/Usage.swift`, `Views/UsageNumbers.swift`) are off until you opt in, at the end of the setup or in
   Settings. The file says everything that is sent; the counter is in `usage/`. Debug builds never send anything, and only ask when a test
   sets `VALERIE_USAGE_COUNTER`.
+- **What's New** (`ValerieCore/WhatsNew.swift`, `ValerieUI/WhatsNewPage.swift`) is a tab at `valerie://page/whats-new`, the only page of its
+  own that the app serves. `Resources/whats-new.html` and the notes in `whats-new.json` are the Mac's too. After an update with a new note it
+  goes among the tabs without coming to the front, at most once a day (`whats_new`). Debug builds only do that when a test sets `VALERIE_WHATS_NEW`.
 - **Logs** are in the app's `Library/Application Support/logs`, for 7 days. They hold failures and timings, never secrets.
 - **Report a Bug** (`ValerieCore/BugReport.swift`, `Views/ReportBug.swift`) comes with a shake (`mobile.gestures.shake`), in Settings and in the
   search field (`mobile.report_button`). You see all of it and pick what goes along. A classic token or an app sign-in posts the issue itself. The

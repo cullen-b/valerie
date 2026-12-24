@@ -72,6 +72,7 @@ mod github;
 mod ai;
 mod update;
 mod usage;
+mod whats_new;
 mod market;
 mod log;
 mod triage;

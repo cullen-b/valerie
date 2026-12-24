@@ -949,10 +949,10 @@ fn brief_page(uri: &wry::http::Uri, proxy: &std::sync::Mutex<EventLoopProxy<User
 }
 
 /// Built-in pages: what Valerie shows at valerie://page/<name> unless the config folder's pages/ has one by that name.
-const BUILT_IN_PAGES: &[&str] = &["downloads", "history", "changes", "saved-settings", "task-manager", "casino", "report-issue", agents_ui::PAGE];
+const BUILT_IN_PAGES: &[&str] = &["downloads", "history", "changes", "saved-settings", "task-manager", "casino", "report-issue", crate::whats_new::PAGE, agents_ui::PAGE];
 
 /// Tools only built-in pages (and pages that list them) can use: they act on files Valerie downloaded.
-const PAGE_OPS: &[&str] = &["open_download", "reveal_download", "forget_download", "list_changes", "go_back_to_change", "list_saved_settings", "save_settings", "switch_settings", "delete_saved_settings", "list_tasks", "end_tab_process", "host_game", "stop_hosting", "game_frames", "hosting_status"];
+const PAGE_OPS: &[&str] = &["open_download", "reveal_download", "forget_download", "list_changes", "go_back_to_change", "list_saved_settings", "save_settings", "switch_settings", "delete_saved_settings", "list_tasks", "end_tab_process", "host_game", "stop_hosting", "game_frames", "hosting_status", "whats_new", "whats_new_seen", "whats_new_usage"];
 
 #[path = "task_manager.rs"]
 mod task_manager;
@@ -1691,6 +1691,7 @@ pub fn ui(name: &str) -> String {
         "pages/agents.html" => include_str!("../ui/pages/agents.html"),
         "pages/report-issue.html" => include_str!("../ui/pages/report-issue.html"),
         "pages/task-manager.html" => include_str!("../ui/pages/task-manager.html"),
+        "pages/whats-new.html" => include_str!("../ios/ValerieKit/Sources/ValerieUI/Resources/whats-new.html"),
         "pages/casino.html" => concat!(include_str!("../ui/pages/casino.html"), "<script>", include_str!("../ui/casino.js"), "</script>"),
         _ => "",
     }
@@ -3505,6 +3506,9 @@ impl App {
                 // Tell a background-opened page that just appeared, so held media starts even if WebKit's visibility lags.
                 if self.background_opened.remove(id) {
                     let _ = v.evaluate_script("window.__valerie && __valerie.shown()");
+                    if self.state.tabs.get(id).is_some_and(|t| crate::whats_new::is_page(&t.url)) {
+                        crate::whats_new::seen();
+                    }
                 }
             }
         }
@@ -9600,6 +9604,11 @@ impl App {
         }
         let in_use = self.window_focused && !self.main_hidden && platform::hands_off_seconds() < 60.0;
         crate::usage::check(&self.config.usage_numbers.share, &self.remote, in_use, t);
+        if (in_use || crate::whats_new::testing()) && self.welcome_view.is_none() && crate::whats_new::opens_now(self.config.whats_new.open_after_update, self.new_install(), t) {
+            if let Err(e) = self.open_page(crate::whats_new::PAGE, false) {
+                crate::log::line("whats-new", e);
+            }
+        }
         let archive_secs = (self.config.tabs.archive_after_hours * 3600.0) as u64;
         if archive_secs > 0 {
             let old: Vec<TabId> = self.state.old_tabs(archive_secs, t).into_iter().filter(|id| !self.unfinished(id)).collect();
@@ -10546,12 +10555,7 @@ impl App {
                 self.welcome_only = Some("icon".into());
                 self.welcome_send(&json!({ "type": "only", "step": "icon" }));
             }
-            Command::UsageNumbers => {
-                self.close_bar();
-                self.open_welcome();
-                self.welcome_only = Some("usage".into());
-                self.welcome_send(&json!({ "type": "only", "step": "usage" }));
-            }
+            Command::UsageNumbers => self.show_usage_numbers(),
             Command::ConnectAiApps => {
                 self.open_welcome();
                 self.welcome_only = Some("connect".into());
@@ -10567,13 +10571,14 @@ impl App {
                     None => self.toast("That file is no longer there"),
                 }
             }
-            Command::Downloads | Command::History | Command::ChangeHistory | Command::SavedSettings | Command::TaskManager | Command::OpenPage { .. } => {
+            Command::Downloads | Command::History | Command::ChangeHistory | Command::SavedSettings | Command::TaskManager | Command::WhatsNew | Command::OpenPage { .. } => {
                 let name = match &cmd {
                     Command::Downloads => "downloads".to_string(),
                     Command::History => "history".to_string(),
                     Command::ChangeHistory => "changes".to_string(),
                     Command::SavedSettings => "saved-settings".to_string(),
                     Command::TaskManager => "task-manager".to_string(),
+                    Command::WhatsNew => crate::whats_new::PAGE.to_string(),
                     Command::OpenPage { name } => name.trim().to_string(),
                     _ => unreachable!(),
                 };
@@ -14809,7 +14814,7 @@ const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("Tabs", &["duplicate_tab", "send_tab", "snooze_tab", "snoozed_tabs", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
     ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "local_sites", "pull_requests", "same_page", "switch_site_and_pull_request", "delete_space", "rename_space", "space_colors"]),
     ("Window", &["downloads", "show_downloads", "extensions", "task_manager", "show_agents"]),
-    ("Help", &["welcome", "make_icon", "usage_numbers", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
+    ("Help", &["welcome", "whats_new", "make_icon", "usage_numbers", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
 ];
 
 fn browser_menu(name: &str) -> Option<&'static str> {
@@ -17306,6 +17311,18 @@ impl App {
         }
     }
 
+    fn show_usage_numbers(&mut self) {
+        self.close_bar();
+        self.open_welcome();
+        self.welcome_only = Some("usage".into());
+        self.welcome_send(&json!({ "type": "only", "step": "usage" }));
+    }
+
+    /// Nobody has been through the welcome guide here yet.
+    fn new_install(&self) -> bool {
+        self.config.welcome && !self.state.welcome_done
+    }
+
     fn usage_for_guide(&self) -> Value {
         let u = &self.config.usage_numbers;
         crate::usage::for_guide(&u.share, u.ask_at_setup)
@@ -19128,6 +19145,14 @@ impl App {
         if built_in && name == "report-issue" && matches!(tool.as_str(), "report_context" | "send_report" | "diagnose_report") {
             return self.report_op(target, id, &tool, &args);
         }
+        // WebKit can call a page visible that is still behind others.
+        if tool == "whats_new_seen" && built_in {
+            let on_screen = !matches!(target, Target::Tab(t) if !self.shown_panes.contains(&t)) && !self.main_hidden;
+            if on_screen {
+                crate::whats_new::seen();
+            }
+            return self.plugin_reply(target, &id, Ok(json!(on_screen)));
+        }
         if PAGE_OPS.contains(&tool.as_str()) && (built_in || self.state.plugin_grants.get(&who) == Some(&wanted)) {
             let r = self.page_op(&tool, &args);
             return self.plugin_reply(target, &id, r);
@@ -19169,6 +19194,18 @@ impl App {
             "go_back_to_change" => self.go_back_to_change(args["id"].as_str().unwrap_or("")).map(|why| json!(why)),
             "list_saved_settings" | "save_settings" | "switch_settings" | "delete_saved_settings" => self.saved_settings_op(op, args),
             "list_tasks" => Ok(self.task_list()),
+            "whats_new" => {
+                let u = &self.config.usage_numbers;
+                let may_ask = self.config.whats_new.usage_card && crate::usage::Share::from(&u.share) == crate::usage::Share::Nothing && !config::is_set("usage_numbers", "share");
+                Ok(crate::whats_new::for_page(self.new_install(), may_ask))
+            }
+            "whats_new_usage" => {
+                crate::whats_new::asked();
+                if args["answer"] == "choices" {
+                    self.show_usage_numbers();
+                }
+                Ok(json!("done"))
+            }
             "end_tab_process" => self.end_tab_process(args),
             "host_game" if !self.config.pages.game_invites => Err("inviting friends to the games is off (pages.game_invites)".into()),
             "host_game" => {

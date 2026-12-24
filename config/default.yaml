@@ -1508,6 +1508,12 @@ usage_numbers:
                            # A phone only does what you pick on that phone
   ask_at_setup: true       # ask as the last step of the welcome guide, and of the setup on a phone. true | false
 
+# The "What's New" page: what each update brought, in a few words. The notes come with Valerie, so reading them contacts nobody.
+whats_new:
+  open_after_update: true  # after an update with something to see, open it as a tab in the background, at most once a day.
+                           # true | false (false = only when you open it: "What's New" in the command bar, or in Settings on a phone)
+  usage_card: true         # until you have answered, a card on that page says that you can opt in to usage numbers. true | false
+
 # A line at the very bottom of the "Saved Settings" page, with a link to chip in (payme.cullenbaker.com). Each time you open
 # the page it's another one of these messages. Computers only: Apple doesn't allow such links in iPhone apps.
 support_link:

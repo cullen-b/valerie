@@ -378,6 +378,12 @@ Vivaldi, Safari (needs Full Disk Access) and Firefox.
 
 Run "Make Valerie the Default Browser" from the command bar once the app is in /Applications.
 
+## What's New
+
+After an update with something to see, "What's New" opens as a tab in the background, at most once a day, and says it in a few words. It's also
+in the command bar, and in Settings on the phone. The notes come with Valerie, so reading them contacts nobody. `whats_new.open_after_update:
+false` stops the tab.
+
 ## Usage numbers (off unless you opt in)
 
 We'd like to know how many people use Valerie, so the last step of the welcome guide asks. Valerie sends nothing unless you opt in, and works

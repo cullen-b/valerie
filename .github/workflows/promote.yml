@@ -48,7 +48,8 @@ jobs:
           {
             if [ -n "$SUMMARY" ]; then echo "$SUMMARY"; echo; fi
             echo "## What's new"
-            git log --no-merges --format='- %s' ${PREV:+$PREV..}"$TAG" | cut -c1-400
+            python3 scripts/whats-new.py "${PREV:-$TAG~1}" "$TAG"
+            if [ -n "$PREV" ]; then echo; echo "[Every change](https://github.com/$GITHUB_REPOSITORY/compare/$PREV...$TAG)"; fi
           } > notes.md
           cat notes.md
       - name: Make it the stable release

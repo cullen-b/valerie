@@ -4,7 +4,7 @@ the phone and the desktop can't drift apart. `--check` only says whether the fil
 import pathlib, re, sys
 
 KEYS = ["search_engine", "new_tab_url", "start_page", "liquid_glass", "tabs", "privacy", "profiles", "spaces", "routes", "content_blocking",
-        "sync", "mobile", "themes", "keybindings", "reader_view", "translate", "plugin_marketplace", "usage_numbers", "triage"]
+        "sync", "mobile", "themes", "keybindings", "reader_view", "translate", "plugin_marketplace", "usage_numbers", "whats_new", "triage"]
 repo = pathlib.Path(__file__).resolve().parents[2]
 out = repo / "ios/ValerieKit/Sources/ValerieCore/Defaults.swift"
 

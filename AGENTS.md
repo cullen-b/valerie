@@ -79,6 +79,20 @@ Valerie writes a daily log to the data folder's `logs/` (`valerie paths` prints 
 the owner reports a failure. When you add code where something can fail without the user seeing why, log it with
 `crate::log::line("<area>", …)` (every toast is already logged). Never log secrets (tokens, passwords, keys).
 
+## What's New: write a note with every change that people can see (owner, 2026-12-24)
+
+After an update, people read what's new on Valerie's own page (`valerie://page/whats-new`, on the Mac and the phone). GitHub's
+release page shows the same notes. So when you finish a change that people can see, put a note at the top of
+`ios/ValerieKit/Sources/ValerieUI/Resources/whats-new.json`, in the same commit:
+
+- `id` (small letters, digits and `-`, never used before), `date` (today, `YYYY-MM-DD`), `on` (`["mac"]`, `["ios"]` or both),
+  `title` (up to 60 characters) and `text` (up to 240).
+- One or two plain sentences: what they can do now, and where to find it. No commit titles, setting names or hype.
+- One note for a feature, not one for each commit. Better wording goes into the same note with the same `id`: a new `id` makes it
+  new again for everybody.
+- No note for fixes nobody noticed, tests or refactoring. A release without a note says "Fixes and polish."
+- A new note opens the page as a background tab, at most once a day. The page draws its art from the `id`.
+
 ## The plugin marketplace
 
 - Lives in its own repo, `cullen-b/valerie-plugins`: `plugins/<name>/` (a `plugin.yaml`) and `extensions/<name>/` (an

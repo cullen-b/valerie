@@ -62,6 +62,7 @@ public struct RootView: View {
                 case .passwords: ListSheet { PasswordsView() }
                 case .extensions: ListSheet { ExtensionsView(showsButtons: true) }
                 case .report: ReportSheet()
+                case .usage: ListSheet { UsageNumbersView() }
                 }
             }
             .environment(browser).environment(\.look, look).tint(look.accentText)
@@ -84,7 +85,7 @@ public struct RootView: View {
             browser.cameOnScreen()
             // The app can start in front already, and then `phase` never changes to active.
             browser.agents.cameBack()
-            if phase == .active { browser.tellCame() }
+            if phase == .active { browser.tellCame(); browser.tellNews() }
         }
     }
 }

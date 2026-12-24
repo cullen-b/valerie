@@ -7,7 +7,7 @@ import WebKit
 /// The app's model: the tabs and spaces, the pages that are loaded, and what's open on top of them.
 @Observable public final class Browser {
     enum Sheet: Identifiable, Equatable {
-        case settings, spaceColors, sync, scanner, voice, downloads, defaultBrowser, customize, filter, compare, askPage, pageTools, reader, readingList, history, passwords, extensions, sendTab, watching, report
+        case settings, spaceColors, sync, scanner, voice, downloads, defaultBrowser, customize, filter, compare, askPage, pageTools, reader, readingList, history, passwords, extensions, sendTab, watching, report, usage
         var id: Self { self }
     }
 
@@ -170,6 +170,7 @@ import WebKit
         pictures = PictureStore(folder: folder.appending(path: "tabs"))
         downloads.browser = self
         extensions = ExtensionDesk(self)
+        engine.news.browser = self
         readSaved()
         logins = LoginDesk(self)
         vpn.begin(self)
@@ -1042,6 +1043,7 @@ import WebKit
         // Before anything old is archived.
         tellCame()
         countUse()
+        tellNews()
         var gone: [TabID] = []
         edit { s in
             if let id = s.spaces[s.activeSpace].active { s.tabs[id]?.lastActive = BrowserState.now() }

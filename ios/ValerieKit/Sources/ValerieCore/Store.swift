@@ -41,8 +41,10 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     public var reader: ReaderStyle?
     /// Whether Valerie may count you, which it may not unless you opt in (Usage.swift).
     public var usage = Usage()
+    /// Which news you've had (WhatsNew.swift); nil before a version that has any.
+    public var news: WhatsNew?
 
-    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater, aiOff, noModelIn, sites, adLists, adListsOff, neverSave, loginsGoTo, loginsStayFrom, opensLoginsOn, reader, usage }
+    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater, aiOff, noModelIn, sites, adLists, adListsOff, neverSave, loginsGoTo, loginsStayFrom, opensLoginsOn, reader, usage, news }
     public init() {}
 
     /// The time you open the app on which you're asked once more.

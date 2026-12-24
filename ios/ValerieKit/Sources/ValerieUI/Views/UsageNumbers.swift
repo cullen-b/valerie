@@ -32,7 +32,8 @@ extension Browser {
     private static let counter: URL? = Usage.counter
     #endif
 
-    var asksUsageAtSetup: Bool { config.asksUsageAtSetup && Self.counter != nil }
+    var countsUse: Bool { Self.counter != nil }
+    var asksUsageAtSetup: Bool { config.asksUsageAtSetup && countsUse }
 }
 
 /// The three choices, and what we think of them.

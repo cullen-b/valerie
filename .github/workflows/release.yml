@@ -208,11 +208,15 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v4
         with: { name: macos, path: dist }
-      - name: Release notes (commits since the last release; for stable, since the last stable one)
+      - name: Release notes (what's new since the last release; for stable, since the last stable one)
         run: |
           if [ "$PUBLISH_TO" = stable ]; then PREV=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true); fi
           [ -n "${PREV:-}" ] || PREV=$(git tag --list 'v*' --sort=-v:refname | head -1)
-          { echo "## What's new"; git log --no-merges --format='- %s' ${PREV:+$PREV..}HEAD | head -40 | cut -c1-300; } > notes.md
+          {
+            echo "## What's new"
+            python3 scripts/whats-new.py "${PREV:-HEAD~1}" HEAD
+            if [ -n "${PREV:-}" ]; then echo; echo "[Every change](https://github.com/$GITHUB_REPOSITORY/compare/$PREV...v$VERSION)"; fi
+          } > notes.md
           cat notes.md
       - name: latest.json (what installed copies update from)
         run: |

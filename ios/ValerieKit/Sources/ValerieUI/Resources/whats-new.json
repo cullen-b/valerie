@@ -1,0 +1,20 @@
+[
+  { "id": "whats-new", "date": "2026-12-24", "on": ["mac", "ios"], "title": "What’s New", "text": "This page. When an update brings something worth knowing, it waits for you in a tab in the background, at most once a day. You can also open it whenever you like." },
+  { "id": "chrome-extensions", "date": "2026-12-24", "on": ["mac"], "title": "Chrome Web Store extensions in Chromium", "text": "Sites that you open in Chromium now run your Chrome Web Store extensions, React DevTools included. Run “Download Chromium” to get it." },
+  { "id": "same-page", "date": "2026-12-24", "on": ["mac"], "title": "Localhost, preview or production", "text": "“This Page on Localhost, Preview or Production” opens the page you’re on in your project’s other copies." },
+  { "id": "pull-requests", "date": "2026-12-24", "on": ["mac"], "title": "Pull requests when they’re ready", "text": "“Pull Requests” lists yours and the ones waiting for your review, with their checks. Snooze one, and it comes back when its checks finish." },
+  { "id": "streaming-mode", "date": "2026-12-24", "on": ["mac"], "title": "Streaming Mode", "text": "Covers emails, phone numbers and keys on your screen while you share it. Turn it on from the command bar." },
+  { "id": "github-sign-in", "date": "2026-12-24", "on": ["ios"], "title": "Sign in with GitHub to sync", "text": "Setting up sync now takes a short code on GitHub’s own page. You no longer have to make a token." },
+  { "id": "app-icons", "date": "2026-12-24", "on": ["mac", "ios"], "title": "Sixteen app icons", "text": "Compass, Wheel, Groovy, Pixel and more. On a Mac, run “Change App Icon”, where you can also use your own picture. On a phone, it’s App Icon in Settings." },
+  { "id": "space-colors", "date": "2026-12-24", "on": ["mac", "ios"], "title": "A color for every space", "text": "Pick one for each space, and tell them apart at a glance. Look for Space Colors in the command bar, or in Settings on a phone." },
+  { "id": "report-a-bug", "date": "2026-12-24", "on": ["ios"], "title": "Shake to report a bug", "text": "Something off? Shake your phone and send it by GitHub or email. It’s also in Settings." },
+  { "id": "ask-page", "date": "2026-12-23", "on": ["ios"], "title": "Ask about the page you’re on", "text": "Apple’s own model answers on your phone, so nothing you read leaves it. Hold the address to find it in Page Tools." },
+  { "id": "send-tab", "date": "2026-12-23", "on": ["mac", "ios"], "title": "Send a tab to your other devices", "text": "Start reading on one, and carry on with another. Both need to sync with the same passphrase." },
+  { "id": "phone-passkeys", "date": "2026-12-23", "on": ["mac"], "title": "Passkeys from your phone", "text": "Sign in on your Mac with a passkey that’s on your phone: scan the code with its camera and confirm there." },
+  { "id": "phone-passwords", "date": "2026-12-23", "on": ["ios"], "title": "Your passwords, behind Face ID", "text": "Saved passwords fill in on your phone, new ones can be saved, and they sync encrypted." },
+  { "id": "phone-extensions", "date": "2026-12-23", "on": ["ios"], "title": "Extensions on your phone", "text": "Add browser extensions from a file or from Valerie’s marketplace, under Extensions in Settings." },
+  { "id": "agents-at-work", "date": "2026-12-23", "on": ["mac", "ios"], "title": "Watch your agents work", "text": "Follow the tabs that your agents use, with pictures, from your iPhone. When one needs you, it can ask you there." },
+  { "id": "faster-agents", "date": "2026-12-23", "on": ["mac"], "title": "Agents work about five times faster", "text": "They also miss less on a page, and can fill in forms that come from another site." },
+  { "id": "chromium", "date": "2026-12-22", "on": ["mac"], "title": "Chromium for the sites that need it", "text": "An optional download opens one site, or every site, in Chromium instead of WebKit." },
+  { "id": "vpn", "date": "2026-12-22", "on": ["ios"], "title": "Tailscale inside Valerie", "text": "It connects as you open its links. Spaces can also switch your other VPNs, under VPN in Settings." }
+]

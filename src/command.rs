@@ -778,6 +778,8 @@ pub enum Command {
     ConnectAiApps,
     /// Choose whether Valerie may count you, and see exactly what it would send.
     UsageNumbers,
+    /// The What's New page: what each update brought (valerie://page/whats-new).
+    WhatsNew,
     /// Open a file from the downloads list (the command bar shows them). Never available to pages or agents.
     OpenDownload {
         index: usize,
@@ -1190,6 +1192,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("welcome", "Welcome Tour (set up AI and sync, make Valerie yours, see what it does)"),
     ("space_colors", "Space Colors… (pick a color for each space)"),
     ("make_icon", "Change App Icon… (pick one, use your own picture, or have your AI draw it)"),
+    ("whats_new", "What's New (features and improvements in the latest updates)"),
     ("usage_numbers", "Usage Numbers… (choose whether Valerie may count you; off unless you opt in)"),
     ("plugin_marketplace", "Plugins (marketplace: browse, install and share plugins and extensions)"),
     ("share_plugin", "Share Plugin (put one of your plugins or extensions in the marketplace)"),

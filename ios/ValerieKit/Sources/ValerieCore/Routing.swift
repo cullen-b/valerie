@@ -127,6 +127,8 @@ public enum Routing {
 
     /// The site as people know it: the host without "www.".
     public static func site(_ url: String) -> String {
+        // Valerie's own page isn't a site.
+        guard !url.lowercased().hasPrefix("valerie:") else { return "" }
         let host = URLComponents(string: url)?.host ?? ""
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }

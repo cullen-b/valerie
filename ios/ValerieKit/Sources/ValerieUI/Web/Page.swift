@@ -340,6 +340,8 @@ extension Page: WKNavigationDelegate {
         let scheme = url.scheme?.lowercased() ?? ""
         // A part of the page that an extension put there.
         if scheme == "webkit-extension" { return decisionHandler(action.targetFrame?.isMainFrame == false ? .allow : .cancel, preferences) }
+        // A website can't put it in a frame.
+        if WhatsNewPage.isPage(url) { return decisionHandler(action.targetFrame?.isMainFrame == true ? .allow : .cancel, preferences) }
         guard ["http", "https", "about", "data", "blob", "file", "javascript"].contains(scheme) else {
             decisionHandler(.cancel, preferences)
             return openElsewhere(url, tapped: action.navigationType == .linkActivated)

@@ -320,6 +320,9 @@ enum Defaults {
     usage_numbers:
       share: nothing
       ask_at_setup: true
+    whats_new:
+      open_after_update: true
+      usage_card: true
     triage:
       file_issues: true
       repo: cullen-b/valerie
