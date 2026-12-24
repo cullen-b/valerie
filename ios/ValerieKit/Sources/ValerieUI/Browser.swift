@@ -7,7 +7,7 @@ import WebKit
 /// The app's model: the tabs and spaces, the pages that are loaded, and what's open on top of them.
 @Observable public final class Browser {
     enum Sheet: Identifiable, Equatable {
-        case settings, sync, scanner, voice, downloads, defaultBrowser, customize, filter, compare, askPage, pageTools, reader, readingList, history, passwords, extensions, sendTab, watching
+        case settings, spaceColors, sync, scanner, voice, downloads, defaultBrowser, customize, filter, compare, askPage, pageTools, reader, readingList, history, passwords, extensions, sendTab, watching
         var id: Self { self }
     }
 
@@ -27,6 +27,10 @@ import WebKit
     var device = DeviceSettings() { didSet { if device != oldValue { store.save(device, "device.json"); updateBlocking(); if device.welcomed, !oldValue.welcomed { tellCameSoon() } } } }
     /// What you asked your computer's AI to change, and the code that you let run here.
     var asks = Asks() { didSet { if asks != oldValue { store.save(asks, "asks.json") } } }
+    /// The colors you picked for spaces here, until the settings that sync have them.
+    var colors = SpaceColors() { didSet { if colors != oldValue { store.save(colors, "colors.json") } } }
+    /// The space whose color you asked for in its menu.
+    var coloring: String?
     /// What you held for "Change This…", in words.
     var askAbout = ""
     /// What the filter's sheet starts with.
@@ -194,6 +198,7 @@ import WebKit
         devices = store.load([DeviceTabs].self, "devices.json") ?? []
         device = store.load(DeviceSettings.self, "device.json") ?? DeviceSettings()
         asks = store.load(Asks.self, "asks.json") ?? Asks()
+        colors = store.load(SpaceColors.self, "colors.json") ?? SpaceColors()
         readingList = store.load(ReadingList.self, "reading.json") ?? ReadingList()
         s.reconcile(with: config)
         _ = s.archiveOldTabs(config: config)
@@ -213,6 +218,7 @@ import WebKit
     func theme(at i: Int) -> Theme {
         guard state.spaces.indices.contains(i) else { return .midnight }
         let s = state.spaces[i]
+        if let set = SpaceColors.setting(s), let picked = colors[set] { return config.theme(picked) }
         return switch s.kind {
         case .mobile: config.theme(config.mobile.spaceTheme)
         case .private: .privateTabs
@@ -313,6 +319,7 @@ import WebKit
             let next = AppConfig(yaml: yaml)
             if next != config {
                 config = next
+                colors.settle(with: next)
                 // Turned off again later, it takes your yes again.
                 if next.logins.needsFaceID { device.opensLoginsOn = nil }
                 applyScripts()

@@ -63,6 +63,9 @@ pub struct DeviceTabs {
     /// The names of this Mac's shortcuts, for a phone to pick from (`mobile.vpn.shortcut_list`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shortcuts: Vec<String>,
+    /// Colors that you picked for spaces on this phone, until a computer has them in the settings (`mobile.space_colors`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sent_tabs::each")]
+    pub colors: Vec<crate::phone_requests::PhoneColor>,
     /// Tabs this device sends to others (`src/sent_tabs.rs`), and whether it opens what is sent to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sent_tabs::each")]
     pub sent: Vec<crate::sent_tabs::SentTab>,

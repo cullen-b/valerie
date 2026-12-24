@@ -191,6 +191,8 @@ enum Defaults {
       tour: true
       ask_notifications: true
       ask_default_browser: true
+      space_colors: true
+      ask_space_colors: true
       customize:
         enabled: true
         hold_menu: true

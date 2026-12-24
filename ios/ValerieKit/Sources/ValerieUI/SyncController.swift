@@ -215,9 +215,12 @@ import ValerieCore
             var me = browser.state.deviceTabs(name: deviceName, id: browser.device.id)
             let asks = sealed ? browser.asks.outgoing() : []
             if !asks.isEmpty { me.asks = asks }
+            let colors = browser.colors.outgoing(browser.config)
+            if !colors.isEmpty { me.colors = colors }
             let sent = sends ? browser.state.mail.outgoing() : []
             if !sent.isEmpty { me.sent = sent }
             if sends { me.takes_tabs = true }
+            browser.colors.sending(colors)
             browser.sending(me)
             let published = try await engine.publish(me, after: found, encrypted: browser.config.syncEncrypted)
             guard engine === self.engine else { return }
@@ -246,8 +249,8 @@ import ValerieCore
                 guard engine === self.engine else { return }
             }
             lookForAnswers()
-            // Asked, called off or sent while this was on its way.
-            if sealed && browser.asks.outgoing() != asks || sends && browser.state.mail.outgoing() != sent { soon(after: 0.5) }
+            // Asked, called off, picked or sent while this was on its way.
+            if sealed && browser.asks.outgoing() != asks || sends && browser.state.mail.outgoing() != sent || browser.colors.outgoing(browser.config) != colors { soon(after: 0.5) }
             browser.device.lastSync = BrowserState.now()
             failures = 0
             status = .idle

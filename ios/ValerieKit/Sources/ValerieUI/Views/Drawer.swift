@@ -243,6 +243,7 @@ struct SpaceIcons: View {
             } else {
                 if i > 0 { Button("Move Earlier", systemImage: "arrow.backward") { shift(i, -1) } }
                 if i < count - 1 { Button("Move Later", systemImage: "arrow.forward") { shift(i, 1) } }
+                if browser.config.mobile.spaceColors { Button("Color…", systemImage: "paintpalette") { browser.pickColors(for: i) } }
                 ChangeThis("the space \(s.name): its icon, colors or look")
             }
         }

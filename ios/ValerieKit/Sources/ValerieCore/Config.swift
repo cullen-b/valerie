@@ -180,6 +180,9 @@ public struct MobileConfig: Sendable, Equatable {
     public var askNotifications = true
     /// Ask once while setting up, and once more later, whether Valerie should be the default browser.
     public var askDefaultBrowser = true
+    /// Pick the spaces' colors on the phone, and while setting it up.
+    public var spaceColors = true
+    public var asksSpaceColors = true
     /// Ask your computer's AI for changes to Valerie, and from the menus of what you want changed.
     public var customizes = true
     public var customizeInMenus = true
@@ -401,6 +404,8 @@ public struct AppConfig: Sendable, Equatable {
         m.tour = pick(["mobile", "tour"], \.bool) ?? m.tour
         m.askNotifications = pick(["mobile", "ask_notifications"], \.bool) ?? m.askNotifications
         m.askDefaultBrowser = pick(["mobile", "ask_default_browser"], \.bool) ?? m.askDefaultBrowser
+        m.spaceColors = pick(["mobile", "space_colors"], \.bool) ?? m.spaceColors
+        m.asksSpaceColors = pick(["mobile", "ask_space_colors"], \.bool) ?? m.asksSpaceColors
         m.customizes = pick(["mobile", "customize", "enabled"], \.bool) ?? m.customizes
         m.customizeInMenus = pick(["mobile", "customize", "hold_menu"], \.bool) ?? m.customizeInMenus
         m.customizeInTour = pick(["mobile", "customize", "in_tour"], \.bool) ?? m.customizeInTour

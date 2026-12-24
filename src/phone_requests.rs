@@ -90,6 +90,17 @@ pub struct Change {
     pub to: Value,
 }
 
+/// The color of a space that somebody picked on their phone, as the phone's file has it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhoneColor {
+    pub set: Vec<String>,
+    pub to: Value,
+    /// What the setting said until then, as far as the phone knew: a computer where it says something else by now keeps that.
+    pub from: Vec<Value>,
+    pub at: u64,
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Reply {
     pub summary: String,
@@ -111,6 +122,8 @@ pub enum Job {
 pub struct Desk {
     answers: Vec<Answer>,
     kept: Vec<Kept>,
+    /// The newest color taken from each phone for each space, so that an old one doesn't come back.
+    colors: std::collections::HashMap<String, u64>,
     /// Ids this computer is working on now.
     #[serde(skip)]
     running: Vec<String>,
@@ -216,6 +229,27 @@ impl Desk {
         (jobs, news)
     }
 
+    /// The colors in phones' files that this computer hasn't dealt with yet and that still fit its settings, oldest first.
+    pub fn colors_to_take(&mut self, devices: &[DeviceTabs], c: &Config) -> Vec<Change> {
+        let mut all: Vec<(&str, &PhoneColor)> = devices.iter().flat_map(|d| d.colors.iter().map(|x| (d.id.as_str(), x))).collect();
+        all.retain(|(id, x)| is_color(&x.set) && self.colors.get(&format!("{id} {}", x.set.join("."))).is_none_or(|t| x.at > *t));
+        if all.is_empty() {
+            return Vec::new();
+        }
+        let Ok(now) = settings() else { return Vec::new() };
+        all.sort_by_key(|(_, x)| x.at);
+        let mut out: Vec<Change> = Vec::new();
+        for (id, x) in all {
+            self.colors.insert(format!("{id} {}", x.set.join(".")), x.at);
+            let is = plain(out.iter().rev().find(|o| o.set == x.set).map(|o| &o.to).or(at(&now, &x.set)));
+            if is != plain(Some(&x.to)) && x.from.iter().any(|f| plain(Some(f)) == is) && color_ok(&x.to, c) {
+                out.push(Change { set: x.set.clone(), to: x.to.clone() });
+            }
+        }
+        self.save();
+        out
+    }
+
     pub fn working_on(&self, id: &str) -> bool {
         self.running.iter().any(|r| r == id)
     }
@@ -312,6 +346,31 @@ fn allowed(path: &[String]) -> bool {
         ["spaces", _, "theme" | "icon"] | ["spaces", _, "settings", "liquid_glass" | "search_engine"] => true,
         _ => false,
     }
+}
+
+fn is_color(set: &[String]) -> bool {
+    matches!(set.iter().map(String::as_str).collect::<Vec<_>>().as_slice(), ["mobile", "space", "theme"] | ["spaces", _, "theme"])
+}
+
+/// A theme's name, or colors of your own as `#rrggbb`: they end up in style sheets, so nothing else passes.
+pub fn color_ok(to: &Value, c: &Config) -> bool {
+    let hex = |v: &str| v.len() == 7 && v.starts_with('#') && v[1..].bytes().all(|b| b.is_ascii_hexdigit());
+    match serde_yaml::from_value(to.clone()) {
+        Ok(config::ThemeRef::Named(n)) => c.theme_names().contains(&n),
+        Ok(config::ThemeRef::Inline(t)) => {
+            ["dark", "light"].contains(&t.mode.as_str()) && (1..=2).contains(&t.background.len()) && t.background.iter().chain([&t.accent]).chain(&t.foreground).all(|v| hex(v))
+        }
+        Err(_) => false,
+    }
+}
+
+/// A theme to compare: a part that's empty is the same as one that isn't there.
+fn plain(v: Option<&Value>) -> Value {
+    let mut v = v.cloned().unwrap_or_default();
+    if let Some(m) = v.as_mapping_mut() {
+        m.retain(|_, x| !x.is_null());
+    }
+    v
 }
 
 fn prompt(c: &Config, user: &Value, ask: &Ask, before: &str) -> String {
@@ -455,7 +514,7 @@ fn put_space(text: &str, name: &str, path: &[&str], value: &Value) -> Option<Str
 /// Write the changes to config.yaml, or none of them when one isn't allowed or Valerie couldn't load the result.
 /// Returns the file before and after, and each setting's value until now and from now on.
 #[allow(clippy::type_complexity)]
-fn write_changes(changes: &[Change]) -> Result<(String, String, Vec<(Vec<String>, Value, Value)>)> {
+pub fn write_changes(changes: &[Change]) -> Result<(String, String, Vec<(Vec<String>, Value, Value)>)> {
     let file = config::config_path();
     let before = std::fs::read_to_string(&file).unwrap_or_default();
     let whole = Config::merged_shared(&before)?;
@@ -765,6 +824,40 @@ mod tests {
             write_changes(&[change("mobile.bar.save_button", "false")]).unwrap();
             let c = Config::load().unwrap();
             assert!(!c.mobile.tour && !c.mobile.bar.save_button);
+        });
+    }
+
+    #[test]
+    fn takes_a_color_from_the_phone_once() {
+        let start = "# mine\nspaces:\n  - name: Home\n    theme: midnight   # calm\n  - name: Work\n";
+        with_config(start, || {
+            let color = |set: &str, to: &str, from: &str, at: u64| {
+                let c = change(set, to);
+                PhoneColor { set: c.set, to: c.to, from: serde_yaml::from_str(from).unwrap(), at }
+            };
+            let phone = |colors: Vec<PhoneColor>| [DeviceTabs { colors, ..device("p", vec![], vec![]) }];
+            let c = Config::load().unwrap();
+            let mut d = Desk::default();
+            let own = "{ mode: light, background: ['#ffeedd', '#eeddcc'], accent: '#aa5500' }";
+            let new = d.colors_to_take(&phone(vec![color("spaces.Home.theme", "forest", "[midnight]", 5), color("spaces.Work.theme", own, "[null]", 6), color("mobile.space.theme", "ocean", "[rose]", 7)]), &c);
+            assert_eq!(new.len(), 3);
+            write_changes(&new).unwrap();
+            let c = Config::load().unwrap();
+            assert_eq!((c.theme(c.spaces[0].theme.as_ref()).accent, c.theme(c.spaces[1].theme.as_ref()).accent, c.theme(Some(&c.mobile.space.theme)).accent), ("#5fd39a".into(), "#aa5500".into(), "#4cc2ff".into()));
+            assert!(file().starts_with("# mine\n"));
+            // Changed back here before the phone looked again: its old pick stays out, a newer one comes in.
+            write_changes(&[change("spaces.Home.theme", "midnight")]).unwrap();
+            assert!(d.colors_to_take(&phone(vec![color("spaces.Home.theme", "forest", "[midnight]", 5)]), &c).is_empty());
+            // Somebody chose another one here meanwhile.
+            assert!(d.colors_to_take(&phone(vec![color("spaces.Home.theme", "grape", "[forest]", 8)]), &c).is_empty());
+            assert_eq!(d.colors_to_take(&phone(vec![color("spaces.Home.theme", "grape", "[forest, midnight]", 9)]), &c).len(), 1);
+            // As the phone writes it.
+            let file = r##"{"device":"p","updated":1,"spaces":[],"colors":[5,{"at":30,"from":[null],"set":["spaces","Home","theme"],"to":"x"},{"at":30,"from":[{"accent":"#aa5500","background":["#ffeedd","#eeddcc"],"mode":"light"}],"set":["spaces","Work","theme"],"to":{"accent":"#ffffff","background":["#000000","#111111"],"mode":"dark"}}]}"##;
+            assert_eq!(d.colors_to_take(&[serde_json::from_str(file).unwrap()], &c).len(), 1);
+            // Nothing but colors, and nothing that could get out of a style sheet.
+            for (set, to) in [("mobile.tour", "false"), ("spaces.Home.icon", "x"), ("spaces.Home.theme", "nope"), ("spaces.Home.theme", "{ background: ['red;}'], accent: '#aa5500' }"), ("spaces.Home.theme", "null")] {
+                assert!(d.colors_to_take(&phone(vec![color(set, to, "[midnight, true, null]", 20)]), &c).is_empty(), "{set} {to}");
+            }
         });
     }
 

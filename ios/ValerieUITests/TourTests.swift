@@ -11,7 +11,7 @@ import XCTest
         wait(app.secureTextFields["GitHub token"])
         settle(0.6)
         shot("welcome-sync")
-        app.buttons["Start Without Sync"].tap()
+        startWithoutSync()
         wait(app.buttons["Skip"])
         app.buttons["Skip"].tap()
         wait(app.buttons["Search or go to a site"].firstMatch)

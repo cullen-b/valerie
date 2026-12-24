@@ -16,6 +16,13 @@ import XCTest
         for f in phoneFiles { try? FileManager.default.removeItem(at: f) }
     }
 
+    /// From the first screen, or the one for sync, past the colors.
+    func startWithoutSync() {
+        app.buttons["Start Without Sync"].tap()
+        wait(app.buttons["Start Browsing"])
+        app.buttons["Start Browsing"].tap()
+    }
+
     /// What phones wrote to the demo sync folder (its computer's file starts with 0123).
     var phoneFiles: [URL] {
         let folder = (ownSync ?? env["SYNC"]).map { URL(filePath: $0).appending(path: "devices") }

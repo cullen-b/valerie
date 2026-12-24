@@ -80,6 +80,8 @@ public struct DeviceTabs: Codable, Sendable, Equatable {
     /// What this phone asks computers for, and what this computer says about it (Asks.swift).
     public var asks: [Ask]?
     public var answers: [Answer]?
+    /// Colors that you picked for spaces on this phone (SpaceColors.swift).
+    public var colors: [SpaceColor]?
     /// The names of this Mac's shortcuts. Only computers write it.
     public var shortcuts: [String]?
     /// Tabs this device sends to others, and whether it opens what they send (SentTabs.swift).
@@ -103,6 +105,7 @@ public struct DeviceTabs: Codable, Sendable, Equatable {
         mobile = (try? c.decodeIfPresent(SyncedSpace.self, forKey: .mobile)) ?? nil
         asks = (try? c.decodeIfPresent([Ask].self, forKey: .asks)) ?? nil
         answers = (try? c.decodeIfPresent([Answer].self, forKey: .answers)) ?? nil
+        colors = (try? c.decodeIfPresent([SpaceColor].self, forKey: .colors)) ?? nil
         shortcuts = (try? c.decodeIfPresent([String].self, forKey: .shortcuts)) ?? nil
         sent = (try? c.decodeIfPresent(Each<SentTab>.self, forKey: .sent))?.all
         takes_tabs = (try? c.decodeIfPresent(Bool.self, forKey: .takes_tabs)) ?? nil

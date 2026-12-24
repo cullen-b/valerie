@@ -53,6 +53,8 @@ struct SettingsView: View {
                 }
                 .listRowBackground(look.tile)
 
+                if browser.config.mobile.spaceColors { Section { NavigationLink("Space Colors") { SpaceColorsView() } }.listRowBackground(look.tile) }
+
                 if browser.config.mobile.customizes || !browser.config.mobile.code.isEmpty { Section { NavigationLink("Customize Valerie") { CustomizeView() } }.listRowBackground(look.tile) }
 
                 Section {

@@ -926,6 +926,8 @@ const PAGE_OPS: &[&str] = &["open_download", "reveal_download", "forget_download
 mod task_manager;
 #[path = "agents_ui.rs"]
 mod agents_ui;
+#[path = "space_colors.rs"]
+mod space_colors;
 #[path = "logins_ui.rs"]
 mod logins_ui;
 #[path = "passkeys_ui.rs"]
@@ -2220,16 +2222,7 @@ impl App {
         if let Some(t) = self.win_layout.as_ref().and_then(|l| l.theme.clone()) {
             return t;
         }
-        if let Some(n) = self.state.spaces.get(i).and_then(|s| s.theme.clone()) {
-            return self.config.theme(Some(&ThemeRef::Named(n)));
-        }
-        match self.space_cfg(i).and_then(|s| s.theme.as_ref()) {
-            Some(t) => self.config.theme(Some(t)),
-            None => {
-                let names = self.config.theme_names();
-                self.config.theme(Some(&ThemeRef::Named(names[i % names.len()].clone())))
-            }
-        }
+        self.space_theme(i)
     }
 
     /// The profile a site is assigned to in `site_profiles`, if any.
@@ -6260,6 +6253,7 @@ impl App {
         }
         e.push(Some(("Rename Space…".into(), json!({ "cmd": "prompt", "label": "Rename space", "value": name, "field": "name",
             "then": { "cmd": "rename_space", "space": name } }))));
+        e.push(Some(("Space Color…".into(), json!({ "cmd": "space_colors", "space": name }))));
         e.push(Some(("New Space…".into(), json!({ "cmd": "prompt", "label": "New space name", "field": "name", "then": { "cmd": "new_space" } }))));
         if self.state.spaces.len() > 1 {
             e.push(None);
@@ -8520,6 +8514,7 @@ impl App {
             asks: Vec::new(),
             shortcuts: Vec::new(),
             mobile: None,
+            colors: Vec::new(),
             answers: self.phone_sent.clone(),
             device: self.config.device_name(),
             id: config::device_id(),
@@ -9915,12 +9910,18 @@ impl App {
                 self.switch_space(a);
                 self.toast(&format!("Removed {sname}"));
             }
-            Command::SetSpaceTheme { theme } => {
+            Command::SetSpaceTheme { theme, space } => {
                 self.close_bar();
-                self.state.space_mut().theme = Some(theme);
-                self.dirty = true;
-                self.render();
-                self.refresh_content_config();
+                let space = space.unwrap_or_else(|| self.space_name(self.state.active_space));
+                if let Err(e) = self.set_space_color(Some(&space), &json!(theme)) {
+                    self.toast(&e);
+                }
+            }
+            Command::SpaceColors { space } => {
+                self.close_bar();
+                self.open_welcome();
+                self.welcome_only = Some("colors".into());
+                self.welcome_send(&json!({ "type": "only", "step": "colors", "space": space }));
             }
             Command::SplitView { tab, with } => {
                 let Some(a) = with.filter(|w| self.state.tabs.contains_key(w)).or_else(|| self.state.active_tab()) else { return };
@@ -12339,6 +12340,7 @@ impl App {
                         self.render();
                         self.tell_tabs_came(&came);
                         self.after_sync(out.held_plugins, out.held_programs, out.has_passphrase, out.locked, out.passwords_changed, out.chats_changed);
+                        self.take_phone_colors();
                         self.look_at_phone_requests();
                     }
                     Err(e) => {
@@ -14268,7 +14270,7 @@ const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("History", &["back", "forward", "reopen_closed_tab", "history", "clear_site_data", "clear_cache", "clear_cache_and_cookies", "clear_everything"]),
     ("Bookmarks", &["toggle_favorite", "review_saved_tabs"]),
     ("Tabs", &["duplicate_tab", "send_tab", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
-    ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "delete_space", "rename_space"]),
+    ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "delete_space", "rename_space", "space_colors"]),
     ("Window", &["downloads", "show_downloads", "extensions", "task_manager", "show_agents"]),
     ("Help", &["welcome", "make_icon", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
 ];
@@ -16636,6 +16638,7 @@ impl App {
             }
         } else if let Some(v) = &self.welcome_view {
             let _ = v.evaluate_script("window.welcome && welcome.restart()");
+            self.welcome_send(&json!({ "type": "colors", "colors": self.space_colors() }));
         }
         self.welcome_open = true;
         self.layout();
@@ -16729,6 +16732,7 @@ impl App {
             .collect();
         json!({
             "key_sets": config::SHORTCUTS_LIKE, "keys_like": self.config.shortcuts_like,
+            "colors": self.space_colors(),
             "layouts": window_layout::gallery(), "on_screen": self.win_layout_name,
             "version": crate::update::current(), "agents": agents, "default_agent": self.config.agents.default,
             "models": self.agent_models(), "free_models": crate::ai::FREE_MODELS, "effort": self.config.chats.effort,
@@ -16793,6 +16797,16 @@ impl App {
                     self.set_layout(&name);
                     self.welcome_send(&json!({ "type": "layout", "name": name }));
                 }
+            }
+            "space_color" => {
+                let space = if m["mobile"] == true { None } else { m["space"].as_str() };
+                if m["mobile"] != true && space.is_none() {
+                    return;
+                }
+                if let Err(e) = self.set_space_color(space, &m["theme"]) {
+                    self.toast(&e);
+                }
+                self.welcome_send(&json!({ "type": "colors", "colors": self.space_colors() }));
             }
             "shortcuts_like" => {
                 let Some(name) = m["name"].as_str().filter(|n| config::SHORTCUTS_LIKE.contains(n)) else { return };

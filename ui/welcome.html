@@ -40,6 +40,22 @@ body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sa
 .wpages { background: color-mix(in srgb, var(--accent) 24%, transparent); }
 @keyframes enter { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
 @keyframes enterBack { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
+.spacecards { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
+.spacecard { all: unset; box-sizing: border-box; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 6px 6px 10px; border-radius: 16px; border: 1px solid transparent; cursor: default; }
+.spacecard:hover { background: var(--card); } .spacecard.on { border-color: var(--accent); background: var(--card); }
+.spacecard .pic { height: 104px; border-radius: 11px; padding: 12px; margin-bottom: 6px; display: flex; flex-direction: column; gap: 12px; outline: 1px solid rgba(255,255,255,.1); outline-offset: -1px; }
+.spacecard .ic { font-size: 17px; line-height: 1; font-weight: 650; } .spacecard .lines { display: grid; gap: 7px; }
+.spacecard .lines i { height: 6px; border-radius: 3px; background: currentColor; opacity: .3; } .spacecard .lines i:nth-child(2) { width: 72%; } .spacecard .lines i:nth-child(3) { width: 54%; }
+.spacecard b, .spacecard small { padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .spacecard small { color: var(--dim); font-size: 12.5px; }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; margin: 22px 0 18px; }
+.swatch { all: unset; position: relative; display: flex; flex-direction: column; align-items: center; gap: 7px; min-width: 0; padding: 8px 4px; border-radius: 12px; text-align: center; overflow-wrap: anywhere; font-size: 13px; font-weight: 500; color: var(--dim); cursor: default; }
+button.swatch, button.spacecard { justify-content: flex-start; }
+.swatch:hover { background: var(--card); color: var(--fg); } .swatch.on { color: var(--fg); }
+.swatch .dotted { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; outline: 1px solid rgba(255,255,255,.16); outline-offset: -1px; transition: box-shadow .15s; }
+.swatch .dotted i { width: 16px; height: 16px; border-radius: 50%; } .swatch.on .dotted { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent); }
+.swatch .any { background: conic-gradient(#ff7a7a, #ffc46b, #7ee08a, #5cc8ff, #a78bff, #ff7ab6, #ff7a7a); }
+.swatch input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; }
+.spacecard:focus-visible, .swatch:focus-visible, .swatch:focus-within:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .kicker { font-size: 12px; font-weight: 650; letter-spacing: .9px; text-transform: uppercase; color: var(--accent); margin-bottom: 8px; }
 h1 { font-size: 40px; line-height: 1.08; letter-spacing: -1.1px; margin: 0 0 12px; font-weight: 720; }
 h2 { font-size: 22px; letter-spacing: -.4px; margin: 0 0 8px; }
@@ -178,7 +194,7 @@ function btn(text, cls, on) { const b = el("button", cls, text); b.onclick = on;
 
 let W = null;                      // data from Valerie
 const S = { step: 0, dir: 1, agents: {}, setup: {}, chosen: "", free: null, sync: null, key: null, only: "", imported: {}, qi: 0, answers: {}, request: "", custom: null, model: {}, effort: "" };
-const STEPS = ["hello", "permissions", "import", "ai", "sync", "yours", "window", "tour", "icon"];
+const STEPS = ["hello", "permissions", "import", "ai", "sync", "yours", "window", "colors", "tour", "icon"];
 const IS_MAC = /Mac/.test(navigator.platform);
 
 // ---------- shortcut labels from the user's keybindings ----------
@@ -636,8 +652,83 @@ function windowStep(root) {
   root.append(el("h2", "section", "Shortcuts you already know"), el("p", "note plain", "Use the keys of the browser you're coming from. Valerie's own stay where they don't clash."), chips);
 }
 
+// ---------- a color for each space ----------
+const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const hex = (c) => "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const lum = (c) => { const [r, g, b] = c.map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+// A whole theme from one color, as Theme(from:light:) on the phone makes it.
+function themeFrom(color, light) {
+  const c = rgb(color), [b1, b2] = light ? [mix([255, 255, 255], c, 0.12), mix([255, 255, 255], c, 0.26)] : [mix([12, 11, 16], c, 0.14), mix([12, 11, 16], c, 0.28)];
+  let a = c;
+  for (let i = 0; i < 24 && contrast(a, b2) < (light ? 3 : 4.5); i++) a = mix(a, light ? [0, 0, 0] : [255, 255, 255], 0.1);
+  return { mode: light ? "light" : "dark", background: [hex(b1), hex(b2)], accent: hex(a) };
+}
+// The guide is always dark, so a light theme's accent is lifted until it reads there.
+function glowOf(t) { if (!/^#[0-9a-f]{6}$/i.test(t.accent)) return t.accent; let a = rgb(t.accent); for (let i = 0; i < 24 && contrast(a, [11, 10, 16]) < 4.5; i++) a = mix(a, [255, 255, 255], 0.1); return hex(a); }
+const gradient = (t) => `linear-gradient(160deg, ${t.background[0]}, ${t.background[1] || t.background[0]})`;
+const spaceId = (s) => (s.mobile ? "mobile:" : "space:") + s.name;
+function chosenSpace() { const l = W.colors.spaces; return l.find((s) => spaceId(s) === S.space) || l.find((s) => !s.mobile && s.name === S.space) || l[W.colors.here] || l[0]; }
+let colorTimer = 0;
+// Drawing the step again makes new buttons: the keyboard stays where it was.
+function refocus(key, value) { const b = [...document.querySelectorAll(`#stage [data-${key}]`)].find((x) => x.dataset[key] === value); if (b) b.focus({ preventScroll: true }); }
+function paint(sp, theme, pick) {
+  clearTimeout(colorTimer); S.coloring = false;
+  sp.theme = theme; sp.pick = pick; draw();
+  send({ t: "space_color", space: sp.name, mobile: sp.mobile, theme: pick || theme });
+}
+function colorsStep(root) {
+  const sp = chosenSpace(), t = sp.theme, light = t.mode === "light";
+  if (!S.only) root.append(el("div", "kicker", "Step 6 · Your colors"));
+  root.append(el("h1", null, "A color for each space"),
+    el("p", "lead", "Pick a space, then its color, so you always know where you are." + (S.only ? "" : " Change it any time: type Space Colors in the command bar.")));
+  const row = el("div", "spacecards"); row.setAttribute("role", "group"); row.setAttribute("aria-label", "Spaces");
+  W.colors.spaces.forEach((s) => {
+    const b = el("button", "spacecard" + (s === sp ? " on" : "")), pic = el("div", "pic"), name = el("b", null, s.name);
+    b.setAttribute("aria-pressed", String(s === sp)); b.dataset.space = spaceId(s);
+    pic.style.background = gradient(s.theme); pic.setAttribute("aria-hidden", "true");
+    const icon = el("span", "ic", s.icon || s.name[0]); icon.style.color = s.theme.accent;
+    const lines = el("div", "lines"); lines.style.color = s.theme.foreground || (s.theme.mode === "light" ? "#23201c" : "#ecebf5"); lines.append(el("i"), el("i"), el("i"));
+    pic.append(icon, lines); b.append(pic, name);
+    if (s.mobile) b.append(el("small", null, "On your phone"));
+    b.onclick = () => { S.space = spaceId(s); draw(); refocus("space", spaceId(s)); };
+    row.append(b);
+  });
+  const sw = el("div", "swatches"); sw.setAttribute("role", "group"); sw.setAttribute("aria-label", "Color of " + sp.name);
+  W.colors.themes.forEach((c) => {
+    const on = sp.pick === c.name, b = el("button", "swatch" + (on ? " on" : "")), dot = el("span", "dotted");
+    dot.style.background = gradient(c.theme); const i = el("i"); i.style.background = c.theme.accent; dot.append(i);
+    b.append(dot, el("span", null, c.name[0].toUpperCase() + c.name.slice(1))); b.setAttribute("aria-pressed", String(on)); b.dataset.color = c.name;
+    b.onclick = () => { paint(sp, c.theme, c.name); refocus("color", c.name); };
+    sw.append(b);
+  });
+  const own = el("label", "swatch" + (sp.pick ? "" : " on")), dot = el("span", "dotted any"), input = el("input");
+  input.type = "color"; input.value = /^#[0-9a-f]{6}$/i.test(t.accent) ? t.accent : "#9d8cff"; input.setAttribute("aria-label", "Your own color for " + sp.name);
+  if (!sp.pick) { dot.className = "dotted"; dot.style.background = gradient(t); const i = el("i"); i.style.background = t.accent; dot.append(i); }
+  // The system's color window belongs to this field, so the step isn't drawn again under it: only the cards follow.
+  input.oninput = () => {
+    const th = themeFrom(input.value, light), sp = chosenSpace(); sp.theme = th; sp.pick = null;
+    const card = [...row.children].find((b) => b.dataset.space === spaceId(sp));
+    card.querySelector(".pic").style.background = gradient(th); card.querySelector(".ic").style.color = th.accent;
+    dot.className = "dotted"; dot.style.background = gradient(th);
+    sw.querySelectorAll(".swatch").forEach((b) => { b.classList.toggle("on", b === own); if (b !== own) b.setAttribute("aria-pressed", "false"); });
+    document.documentElement.style.setProperty("--accent", glowOf(th));
+    S.coloring = true; clearTimeout(colorTimer);
+    colorTimer = setTimeout(() => send({ t: "space_color", space: sp.name, mobile: sp.mobile, theme: th }), 350);
+  };
+  input.onchange = () => { S.coloring = false; draw(); };
+  own.append(dot, el("span", null, "Your own"), input); sw.append(own);
+  root.append(row, sw);
+  if (!sp.pick) {
+    const modes = el("div", "chips"); modes.setAttribute("role", "group"); modes.setAttribute("aria-label", "Background");
+    [["Dark", false], ["Light", true]].forEach(([n, l]) => { const b = btn(n, "pick" + (l === light ? " on" : ""), () => paint(sp, themeFrom(t.accent, l), null)); b.setAttribute("aria-pressed", String(l === light)); modes.append(b); });
+    root.append(modes);
+  }
+}
+
 function tourStep(root) {
-  root.append(el("div", "kicker", "Step 6 · The tour"), el("h1", null, "What Valerie can do"),
+  root.append(el("div", "kicker", `Step ${W.colors && W.colors.step ? 7 : 6} · The tour`), el("h1", null, "What Valerie can do"),
     el("p", "lead", "The big ones, with their shortcuts. Try any of them, or come back to this tour any time from the command bar: Welcome Tour."));
   const g = el("div", "grid");
   for (const f of FEATURES) {
@@ -655,7 +746,7 @@ function tourStep(root) {
 // ---------- the icon: keep Valerie's, or have your AI draw one ----------
 function iconStep(root) {
   const ic = S.icon || (S.icon = { pick: W.icon ? "mine" : "keep", had: W.icon, text: "" });
-  if (!S.only) root.append(el("div", "kicker", "Step 7 · Your icon"));
+  if (!S.only) root.append(el("div", "kicker", `Step ${W.colors && W.colors.step ? 8 : 7} · Your icon`));
   root.append(el("h1", null, "Keep Valerie's icon, or make your own?"),
     el("p", "lead", "Describe an icon and your AI draws it" + (W.icon_keeps_v ? ", always with a V for Valerie" : "") + ". Change it again any time: Make My Own App Icon in the command bar."));
   const grid = el("div", "layouts");
@@ -694,7 +785,7 @@ function iconStep(root) {
 }
 
 // ---------- frame ----------
-function visibleSteps() { return S.only ? [S.only] : STEPS.filter((s) => (s !== "import" || (W && W.imports && W.imports.length)) && (s !== "permissions" || S.askAccess) && (s !== "icon" || W.icon_step)); }
+function visibleSteps() { return S.only ? [S.only] : STEPS.filter((s) => (s !== "import" || (W && W.imports && W.imports.length)) && (s !== "permissions" || S.askAccess) && (s !== "icon" || W.icon_step) && (s !== "colors" || (W.colors && W.colors.step))); }
 function go(i) {
   const vs = visibleSteps();
   if (vs[S.step] === "ai" && i > S.step && !chosenWorks() && !S.skippedAi) return confirmSkipAi();
@@ -707,10 +798,13 @@ function draw() {
   if (pane !== !!S.paneShown) { S.paneShown = pane; send({ t: "agent_pane", show: pane }); }
   const top = $("#top"); top.replaceChildren();
   vs.forEach((_, i) => top.append(el("div", "dot" + (i === S.step ? " on" : i < S.step ? " past" : ""))));
+  // On the color step the guide itself wears the color, and everywhere else the one of the space you're in.
+  const wear = W.colors && (name === "colors" ? chosenSpace() : W.colors.spaces[W.colors.here]);
+  if (wear) document.documentElement.style.setProperty("--accent", glowOf(wear.theme));
   const stage = $("#stage"), keep = stage.scrollTop, same = stage.dataset.step === name;
   const root = el("section", "step" + (S.dir < 0 ? " back" : ""));
   if (same) root.style.animation = "none";
-  ({ hello, permissions: permissionsStep, import: importStep, ai: aiStep, sync: syncStep, yours: yoursStep, window: windowStep, tour: tourStep, icon: iconStep, connect: (r) => connectSection(r, true) })[name](root);
+  ({ hello, permissions: permissionsStep, import: importStep, ai: aiStep, sync: syncStep, yours: yoursStep, window: windowStep, colors: colorsStep, tour: tourStep, icon: iconStep, connect: (r) => connectSection(r, true) })[name](root);
   stage.replaceChildren(root); stage.dataset.step = name; if (same) stage.scrollTop = keep;
   const foot = $("#foot"); foot.replaceChildren();
   const last = S.step === vs.length - 1;
@@ -734,7 +828,7 @@ function draw() {
 document.getElementById("drag").addEventListener("mousedown", (e) => { if (e.button === 0) send(e.detail === 2 ? { t: "title_double_click" } : { t: "drag" }); });
 document.addEventListener("keydown", (e) => {
   if ($("#modal")) { if (e.key === "Escape") $("#modal").remove(); return; }
-  if (e.target.matches("input, textarea")) return;
+  if (e.target.matches("input, textarea") || (e.key === "Enter" && e.target.matches("button"))) return;
   if (e.key === "ArrowRight" || e.key === "Enter") { const b = [...document.querySelectorAll("#foot button")].pop(); if (b && !b.disabled) b.click(); }
   if (e.key === "ArrowLeft" && S.step > 0) go(S.step - 1);
 });
@@ -777,7 +871,8 @@ window.welcome = {
       if (ev.state !== "failed" && !ev.changed && S.key && S.key.mode && S.key.state !== "working") return;
       S.key = ev;
     }
-    else if (ev.type === "only") { S.only = ev.step; S.step = 0; }
+    else if (ev.type === "colors") { W.colors = ev.colors; if (S.coloring) return; }
+    else if (ev.type === "only") { S.only = ev.step; S.step = 0; if (ev.step === "colors") S.space = ev.space || null; }
     else if (ev.type === "ai_apps") { W.ai_apps = ev.apps; S.connectError = ev.failed && ev.failed.length ? ev.failed.join("; ") : ""; }
     else if (ev.type === "customized") S.custom = { state: "done", ok: ev.ok, summary: ev.summary };
     else if (ev.type === "icon") { const ic = S.icon || (S.icon = { pick: "make", text: "" }); ic.state = ""; if (ev.ok) { ic.drawn = ev.icon; ic.about = ev.about; if (ic.pick === "new") ic.pick = "make"; } else ic.why = ev.why || "That didn't work."; }

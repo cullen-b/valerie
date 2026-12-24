@@ -253,6 +253,8 @@ welcome_permissions: true  # Mac only: a welcome step that offers Full Disk Acce
                            # Settings (only shown while Valerie doesn't have it). true | false
 welcome_agent_setup: true  # welcome guide: your AI sets Valerie up in a live chat beside the guide, moving over what it
                            # finds in your other browsers. false = five questions, then it works out of sight. true | false
+welcome_space_colors: true # a welcome step to pick a color for each space ("Space Colors" in the command bar shows it any time).
+                           # true | false
 
 command_bar:
   hide_commands: []        # commands to leave out of the command bar, by name or words, e.g. [next_layout, "Print"];
@@ -1654,6 +1656,9 @@ mobile:
                            # (mcp.ask_on_phone). true | false (false doesn't ask then; Settings on the phone can always turn them on)
   ask_default_browser: true # ask whether Valerie should be the phone's default browser: once while setting up, and again the 8th time
                            # you open it. true | false (false never asks; Settings on the phone can always make it the default)
+  space_colors: true       # "Space Colors" in Settings and in the menu of a space's icon: pick a color for each space on the phone.
+                           # Your computers take it over, so it's the same everywhere. true | false
+  ask_space_colors: true   # pick those colors while setting up the phone, too. true | false
   customize:               # ask your computer's AI to change Valerie from the phone: type "!" and what you want in the search field ("!make the
                            # bar smaller"). It needs sync with a passphrase and a computer that's on (see agents.phone_requests)
     enabled: true          # true | false

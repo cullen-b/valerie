@@ -2,13 +2,14 @@
 import SwiftUI
 import ValerieCore
 
-/// First launch: choose a way to sync or none, with sync say whether agents may notify you, say whether Valerie is your
+/// First launch: choose a way to sync or none, pick your spaces' colors, with sync say whether agents may notify you, say whether Valerie is your
 /// default browser, and you're in. Then the tour.
 struct Welcome: View {
-    private enum Step: Equatable { case choose, sync(SyncRoute), ready, notify, defaultBrowser }
+    private enum Step: Equatable { case choose, sync(SyncRoute), colors, ready, notify, defaultBrowser }
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
     @State private var step = Step.choose
+    @State private var space: Int?
 
     var body: some View {
         ZStack {
@@ -20,6 +21,7 @@ struct Welcome: View {
                         switch step {
                         case .choose: choose
                         case .sync(let route): sync(route)
+                        case .colors: colors
                         case .ready: ready
                         case .notify: NotifyAsk { afterNotify() }
                         case .defaultBrowser: DefaultBrowserAsk { done() }
@@ -30,7 +32,7 @@ struct Welcome: View {
                 }
                 .scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
             }
-            .id(step == .choose ? 0 : step == .ready ? 2 : step == .defaultBrowser ? 3 : step == .notify ? 4 : 1)
+            .id(step == .choose ? 0 : step == .ready ? 2 : step == .colors ? 5 : step == .defaultBrowser ? 3 : step == .notify ? 4 : 1)
             .transition(.opacity)
         }
         .foregroundStyle(look.text)
@@ -43,7 +45,7 @@ struct Welcome: View {
         Text("How do you want to start?").font(.title3).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 26)
         Choices {
             ForEach(SyncRoute.available) { r in Choice(r.title, r.detail, symbol: r.symbol) { step = .sync(r) } }
-            Choice("Start Without Sync", "Nothing to set up. Sync is in Settings if you ever want it.", symbol: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone") { finish() }
+            Choice("Start Without Sync", "Nothing to set up. Sync is in Settings if you ever want it.", symbol: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone") { alone() }
         }
     }
 
@@ -52,10 +54,33 @@ struct Welcome: View {
             .foregroundStyle(look.dim).buttonStyle(.press)
         Text(route.title).font(.title.weight(.bold)).accessibilityAddTraits(.isHeader).padding(.top, 2).padding(.bottom, 10)
         route.form { step = .ready }
-        Button("Start Without Sync") { finish() }.font(.body.weight(.medium)).foregroundStyle(look.dim).frame(maxWidth: .infinity, minHeight: 48).buttonStyle(.press).padding(.top, 6)
+        Button("Start Without Sync") { alone() }.font(.body.weight(.medium)).foregroundStyle(look.dim).frame(maxWidth: .infinity, minHeight: 48).buttonStyle(.press).padding(.top, 6)
+    }
+
+    private var picksColors: Bool { browser.config.mobile.spaceColors && browser.config.mobile.asksSpaceColors }
+    private var picker: some View {
+        SpaceColorPicker(chosen: Binding(get: { space ?? browser.state.activeSpace }, set: { space = $0 })).padding(.bottom, 26)
+    }
+
+    @ViewBuilder private var colors: some View {
+        Text("Pick your colors").font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
+        Text("Each space keeps its own tabs. Tap one, then the color you want for it.").font(.body).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 24)
+            .fixedSize(horizontal: false, vertical: true)
+        picker
+        WideButton("Start Browsing", prominent: true) { finish() }
     }
 
     @ViewBuilder private var ready: some View {
+        if picksColors {
+            Text("Your spaces are here").font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
+            Text("They stay the same here and on your computer from now on. Tap one to change its color.").font(.body).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 24)
+                .fixedSize(horizontal: false, vertical: true)
+            picker
+            WideButton("Start Browsing", prominent: true) { finish() }
+        } else { icons }
+    }
+
+    @ViewBuilder private var icons: some View {
         HStack(spacing: 14) {
             ForEach(Array(browser.state.spaces.prefix(6).enumerated()), id: \.offset) { i, s in
                 let t = browser.theme(at: i)
@@ -70,6 +95,9 @@ struct Welcome: View {
             .fixedSize(horizontal: false, vertical: true)
         WideButton("Start Browsing", prominent: true) { finish() }
     }
+
+    /// Without sync.
+    private func alone() { if picksColors { step = .colors } else { finish() } }
 
     private func finish() {
         if browser.agents.asksAtSetup { step = .notify } else { afterNotify() }

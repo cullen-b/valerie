@@ -241,8 +241,16 @@ pub enum Command {
         #[serde(default)]
         confirm: bool,
     },
+    /// `space`: default the one you're in.
     SetSpaceTheme {
         theme: String,
+        #[serde(default)]
+        space: Option<String>,
+    },
+    /// Pick a color for each space, starting with `space` (default the one you're in).
+    SpaceColors {
+        #[serde(default)]
+        space: Option<String>,
     },
     /// Show `tab` beside `with` (default: the tab you're on) in split view; they stay a group in the sidebar.
     SplitView {
@@ -1123,6 +1131,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("restart", "Restart Valerie (use a newly installed version)"),
     ("check_for_updates", "Check for Updates"),
     ("welcome", "Welcome Tour (set up AI and sync, make Valerie yours, see what it does)"),
+    ("space_colors", "Space Colors… (pick a color for each space)"),
     ("make_icon", "Make My Own App Icon (your AI draws it, or go back to Valerie's)"),
     ("plugin_marketplace", "Plugins (marketplace: browse, install and share plugins and extensions)"),
     ("share_plugin", "Share Plugin (put one of your plugins or extensions in the marketplace)"),
@@ -1217,7 +1226,7 @@ pub const WITH_ARGS: &[(&str, &str)] = &[
     ("rename_space", "{ name, space? }"),
     ("move_space", "{ to, name? }  (to: its new place among the spaces, 0 = first; name: default the one you're in)"),
     ("delete_space", "{ name?, confirm? }  (its tabs are archived)"),
-    ("set_space_theme", "{ theme }"),
+    ("set_space_theme", "{ theme, space? }  (a theme's name; space: default the one you're in)"),
     ("split_view", "{ tab?, with? }  (show tab beside with, default the tab you're on)"),
     ("unsplit", "{ tab? }"),
     ("focus_pane", "{ direction: left | right }  (outside split view: back / forward)"),

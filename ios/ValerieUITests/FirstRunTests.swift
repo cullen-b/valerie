@@ -178,7 +178,7 @@ import XCTest
         wait(app.buttons["Open GitHub"])
         app.buttons["Back"].tap()
         wait(app.buttons["Start Without Sync"])
-        app.buttons["Start Without Sync"].tap()
+        startWithoutSync()
         wait(tourNext)
     }
 
@@ -214,7 +214,7 @@ import XCTest
         wait(app.buttons["Start Without Sync"], 40)
         settle()
         shot("first-choose")
-        app.buttons["Start Without Sync"].tap()
+        startWithoutSync()
         check(walkTheTour("tour").last == "Make a wish", "the tour doesn’t end with asking for changes")
         app.terminate()
         try launch("alone", fresh: false, welcomed: false, synced: false, space: nil)
@@ -254,12 +254,12 @@ import XCTest
         more["VALERIE_AGENT_FOLDER"] = folder.path
         try launch("notify-off", welcomed: false, synced: false, settings: "mobile: { ask_notifications: false }")
         wait(app.buttons["Start Without Sync"], 40)
-        app.buttons["Start Without Sync"].tap()
+        startWithoutSync()
         wait(tourNext)
         app.terminate()
         try launch("notify", welcomed: false, synced: false)
         wait(app.buttons["Start Without Sync"], 40)
-        app.buttons["Start Without Sync"].tap()
+        startWithoutSync()
         let asked = allowNotifications()
         wait(tourNext)
         app.buttons["Skip"].tap()
@@ -273,11 +273,54 @@ import XCTest
         check(app.staticTexts["Agents’ requests"].exists, "allowed, but Settings doesn’t say so")
     }
 
+    /// A color for the Mobile space while setting up, another one later from Settings, and both are still there after a restart.
+    func testPickingColors() throws {
+        func color(_ name: String) -> XCUIElement { app.buttons["color-" + name] }
+        try launch("colors", welcomed: false, synced: false, space: nil, settings: "mobile: { tour: false }")
+        wait(app.buttons["Start Without Sync"], 40)
+        app.buttons["Start Without Sync"].tap()
+        wait(color("rose"))
+        check(color("rose").isSelected && app.buttons["color-space-Mobile"].isSelected, "it doesn’t start with the Mobile space")
+        settle()
+        shot("first-colors")
+        check(app.buttons["Start Browsing"].isHittable, "the way on is off the screen")
+        color("ocean").tap()
+        until("Ocean wasn’t picked") { color("ocean").isSelected && !color("rose").isSelected }
+        app.buttons["color-space-Work"].tap()
+        color("sand").tap()
+        until("Sand wasn’t picked") { color("sand").isSelected }
+        settle()
+        shot("first-colors-picked")
+        app.buttons["Start Browsing"].tap()
+        openSettings()
+        shot("first-colors-settings")
+        app.terminate()
+        try launch("colors", fresh: false, welcomed: false, synced: false, space: nil, settings: "mobile: { tour: false }")
+        openSettings()
+        app.buttons["Space Colors"].tap()
+        wait(color("ocean"))
+        check(color("ocean").isSelected, "the Mobile space lost its color")
+        settle()
+        shot("space-colors")
+        app.buttons["color-space-Work"].tap()
+        until("the Work space lost its color") { color("sand").isSelected }
+        settle()
+        shot("space-colors-light")
+    }
+
+    /// With `mobile.ask_space_colors: false` there's no step for it.
+    func testNoColorStep() throws {
+        try launch("plain", welcomed: false, synced: false, settings: "mobile: { ask_space_colors: false }")
+        wait(app.buttons["Start Without Sync"], 40)
+        app.buttons["Start Without Sync"].tap()
+        wait(tourNext)
+    }
+
     /// With `mobile.tour: false` you're in right away.
     func testNoTour() throws {
         try launch("quiet", welcomed: false, synced: false, settings: "mobile: { tour: false }")
         wait(app.buttons["Start Without Sync"], 40)
-        app.buttons["Start Without Sync"].tap()
+        startWithoutSync()
         until("the first screen stayed") { !self.app.buttons["Start Without Sync"].exists }
         settle(3)
         check(!tourNext.exists, "it took the tour anyway")
@@ -288,7 +331,7 @@ import XCTest
         wait(app.buttons["Start Without Sync"], 40)
         settle()
         shot("large-choose")
-        app.buttons["Start Without Sync"].tap()
+        startWithoutSync()
         walkTheTour("large")
     }
 
