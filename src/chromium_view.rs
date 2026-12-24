@@ -601,7 +601,7 @@ fn fill_window(p: &Rc<Page>, on: bool) {
             if went && is_full {
                 let _: () = msg_send![window, toggleFullScreen: std::ptr::null_mut::<AnyObject>()];
             }
-            (p.on.send)(UserEvent::PageFullscreen);
+            (p.on.send)(UserEvent::PageFullscreen { view: 0, on: false });
         }
     }
 }

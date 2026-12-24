@@ -83,7 +83,9 @@ pub enum UserEvent {
     /// The floating video's return button was pressed, in this webview (see `platform::is_webview`).
     VideoReturn(usize),
     /// A page's full screen changed what layout has to do (see platform::on_page_fullscreen).
-    PageFullscreen,
+    PageFullscreen { view: usize, on: bool },
+    /// The sidebar slid in at the window's edge a moment ago: is the mouse still in this window?
+    EdgeLeft,
     /// Time to make the hidden little window that waits for the next link (`little_window.keep_one_ready`).
     PrepareLittle,
     /// A little window's bar finished sliding out or away.
@@ -554,6 +556,8 @@ pub struct App {
     announce_reload: bool,
     /// Whether Valerie's window is the one in front (notifications for things you'd otherwise miss).
     window_focused: bool,
+    /// What's running now was asked for by an agent (or another program), not by you.
+    for_agent: bool,
     /// Windows and Linux: a page is filling the window, and whether the window was full screen before it did.
     page_filling_window: Option<bool>,
     /// Sites asked about notifications this session (a site gets asked once).
@@ -1924,7 +1928,7 @@ impl App {
         }
         {
             let p = proxy.clone();
-            platform::on_page_fullscreen(&chrome, move || send(&p, UserEvent::PageFullscreen));
+            platform::on_page_fullscreen(&chrome, move |view, on| send(&p, UserEvent::PageFullscreen { view, on }));
         }
         trace("  state loaded");
         state.limits = crate::state::Limits { history: config.history.max_pages, archive: config.history.max_archived_tabs, closed: config.history.max_closed_tabs, hide_codes: config.history.hide_sign_in_codes, no_imported_history: !config.history.import };
@@ -2056,6 +2060,7 @@ impl App {
             settings_seen: settings_text(),
             announce_reload: false,
             window_focused: true,
+            for_agent: false,
             page_filling_window: None,
             notify_asked: Default::default(),
             location_waiting: Vec::new(),
@@ -3245,7 +3250,27 @@ impl App {
         self.layout_anim(0.0)
     }
 
-    fn page_fullscreen_changed(&mut self) {
+    /// `view`: the page's web view (0 off the Mac); `on`: it's about to fill the screen.
+    fn page_fullscreen_changed(&mut self, view: usize, on: bool) {
+        if cfg!(target_os = "macos") {
+            if on {
+                // One page fills the screen at a time, as in other browsers.
+                for v in self.views.values().filter(|v| !platform::is_webview(v, view) && platform::in_page_fullscreen(v)) {
+                    platform::leave_page_fullscreen(v, false);
+                }
+                return;
+            }
+            #[cfg(target_os = "macos")]
+            crate::quick_fullscreen::finish();
+            self.fetch_stranded_pages();
+            // WebKit puts the page back where it was. If you've gone to another tab since, that's on top of it.
+            let panes = self.panes();
+            if let Some(v) = self.views.iter().find(|(id, v)| !panes.contains(id) && platform::is_webview(v, view)).map(|(_, v)| v) {
+                platform::set_occlusion_detection(v, true);
+                let _ = v.set_visible(false);
+                self.focus_active();
+            }
+        }
         if !cfg!(target_os = "macos") {
             let filling = self.views.values().any(platform::in_page_fullscreen);
             match (filling, self.page_filling_window) {
@@ -3263,6 +3288,36 @@ impl App {
             }
         }
         self.layout();
+    }
+
+    /// WebKit loses a page that asked for full screen twice in a row: on its way out it goes back to WebKit's own, now
+    /// hidden, window and its tab stays blank. This puts such pages where they belong.
+    fn fetch_stranded_pages(&self) {
+        for v in self.views.values().filter(|v| platform::stranded_in_fullscreen(v)) {
+            platform::move_view_to(v, &self.window);
+            platform::send_to_back(v);
+            if !self.chrome_floating {
+                platform::send_to_back(&self.chrome);
+            }
+        }
+        if let Some(p) = self.peek.as_ref().filter(|p| platform::stranded_in_fullscreen(&p.view)) {
+            platform::move_view_to(&p.view, &self.window);
+        }
+        for (id, l) in self.littles.iter().filter(|(_, l)| platform::stranded_in_fullscreen(&l.view)) {
+            platform::move_view_to(&l.view, &l.window);
+            self.layout_little(*id);
+        }
+    }
+
+    /// Puts away the sidebar that slid in at the window's edge.
+    fn hide_sidebar_peek(&mut self) {
+        if self.sidebar_peek {
+            self.sidebar_peek = false;
+            let secs = self.anim_secs();
+            self.layout_anim(secs);
+            self.render();
+            self.refresh_pane_config();
+        }
     }
 
     /// Where the command bar's view goes: the whole window, so the page dims behind the bar. On Linux a view inside a
@@ -4826,6 +4881,7 @@ impl App {
             });
             let _ = l.bar.evaluate_script(&format!("window.little && little.render({vm})"));
         }
+        self.sync_extension_tabs();
     }
 
     fn toast(&self, msg: &str) {
@@ -4858,6 +4914,12 @@ impl App {
             return;
         }
         self.hide_tab_preview();
+        // Going to another tab yourself ends a page's full screen (it would cover the tab); an agent's switch leaves it be.
+        if !self.for_agent && self.config.pages.tab_switch_ends_full_screen {
+            for (_, v) in self.views.iter().filter(|(id, v)| **id != tab && platform::in_page_fullscreen(v)) {
+                platform::leave_page_fullscreen(v, false);
+            }
+        }
         self.chats_open = false;
         self.market_open = false;
         // A tab preloaded on hover becomes a normal one now (and its visit counts from here).
@@ -8143,6 +8205,7 @@ impl App {
         platform::fade_in(&view, self.anim_secs());
         let _ = focus_view(&view);
         self.peek = Some(PeekView { view, url: url.to_string(), tab: self.state.active_tab() });
+        self.sync_extension_tabs();
         if self.config.escape_hints {
             let _ = self.peek.as_ref().map(|p| p.view.evaluate_script(&format!("setTimeout(() => window.__valerie && __valerie.toast('Peek · esc to close · {} to open as tab'), 400)", if cfg!(target_os = "macos") { "⌘O" } else { "Ctrl+O" })));
         }
@@ -8152,6 +8215,7 @@ impl App {
         if self.peek.take().is_none() {
             return;
         }
+        self.sync_extension_tabs();
         self.undim_panes();
     }
 
@@ -9203,6 +9267,8 @@ impl App {
                 // Going to another tab or space hides it with its tab (peek.stays_with_tab); they put it back.
                 Command::ActivateTab { .. } | Command::GoToTab { .. } | Command::NextTab | Command::PrevTab | Command::LastTab | Command::SwitchSpace { .. } | Command::NextSpace | Command::PrevSpace
                     if self.config.peek.stays_with_tab => {}
+                // Its popup is about the page in the Peek.
+                Command::ExtensionAction { options: false, .. } => {}
                 // Anything else that changes what's on screen dismisses the preview first.
                 _ => self.close_peek(),
             }
@@ -11241,13 +11307,19 @@ impl App {
                 }
             }
             (Source::Chrome, "mod_held") | (Source::Page(Target::Tab(_)), "mod_held") => self.show_tab_numbers(m["on"].as_bool() == Some(true)),
-            (Source::Chrome, "unpeek") | (Source::Page(Target::Tab(_)), "unpeek") => {
-                if self.sidebar_peek {
-                    self.sidebar_peek = false;
-                    let secs = self.anim_secs();
-                    self.layout_anim(secs);
-                    self.render();
-                    self.refresh_pane_config();
+            (Source::Chrome, "unpeek") | (Source::Page(Target::Tab(_)), "unpeek") => self.hide_sidebar_peek(),
+            // The page left full screen a while ago. WebKit can keep it on its full screen window even so, when a site
+            // asked for full screen twice in a row (a quick double click on a video's button).
+            (Source::Page(target), "full_screen_over") => {
+                if let Some(v) = self.view_for(target).filter(|v| platform::in_page_fullscreen(v)) {
+                    crate::log::line("fullscreen", "the page had left full screen but its window stayed: closed it");
+                    platform::leave_page_fullscreen(v, true);
+                    // WebKit moves the page back a moment later and tells nobody.
+                    let (p, view) = (self.proxy.clone(), platform::webview_id(v));
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        send(&p, UserEvent::PageFullscreen { view, on: false });
+                    });
                 }
             }
             (Source::Page(Target::Tab(_)), "edge") => {
@@ -11266,6 +11338,12 @@ impl App {
                     self.layout_anim(secs);
                     self.render();
                     self.refresh_pane_config();
+                    // On its way to a display (or window) beside this one the mouse is gone already, and nothing here hears of it.
+                    let p = self.proxy.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(600));
+                        send(&p, UserEvent::EdgeLeft);
+                    });
                 }
             }
             (Source::Chrome, "tab_menu") => {
@@ -12090,7 +12168,12 @@ impl App {
                 }
                 self.show_main();
             }
-            UserEvent::PageFullscreen => self.page_fullscreen_changed(),
+            UserEvent::PageFullscreen { view, on } => self.page_fullscreen_changed(view, on),
+            UserEvent::EdgeLeft => {
+                if self.sidebar_peek && platform::mouse_outside(&self.window) {
+                    self.hide_sidebar_peek();
+                }
+            }
             UserEvent::VideoReturn(id) => {
                 let tab = self.views.iter().find(|(_, v)| platform::is_webview(v, id)).map(|(t, _)| *t);
                 crate::log::line("video", &format!("floating video's return button: tab {tab:?}"));
@@ -12124,7 +12207,11 @@ impl App {
                     self.dispatch(cmd, elwt);
                 }
             }
-            UserEvent::Mcp(req) => self.handle_mcp(req, elwt),
+            UserEvent::Mcp(req) => {
+                self.for_agent = true;
+                self.handle_mcp(req, elwt);
+                self.for_agent = false;
+            }
             UserEvent::Tick => self.tick(),
             UserEvent::Chromium(ev) => self.chromium_event(ev),
             UserEvent::TabNumbersOff => self.show_tab_numbers(false),
@@ -13688,6 +13775,7 @@ impl App {
                 self.window_focused = f;
                 if f {
                     self.focused_little = None;
+                    self.sync_extension_tabs();
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
@@ -13729,7 +13817,10 @@ impl App {
                     }
                 }
             }
-            WindowEvent::Focused(true) => self.focused_little = Some(id),
+            WindowEvent::Focused(true) => {
+                self.focused_little = Some(id);
+                self.sync_extension_tabs();
+            }
             _ => {}
         }
     }
@@ -14184,6 +14275,14 @@ const BROWSER_MENUS: &[(&str, &[&str])] = &[
 
 fn browser_menu(name: &str) -> Option<&'static str> {
     BROWSER_MENUS.iter().find(|(_, names)| names.contains(&name)).map(|(menu, _)| *menu)
+}
+
+/// Marks a page that isn't a tab of the sidebar (a Peek, a little window) among the tabs extensions know.
+const EXTENSION_PAGE: u64 = 1 << 63;
+
+/// Such a page's number for extensions: the same for as long as the page is open.
+fn extension_page(view: &WebView) -> u64 {
+    platform::webview_id(view) as u64 | EXTENSION_PAGE
 }
 
 /// Where a test copy's windows go (`platform::test_windows`): a display other than the main one, if there is one.
@@ -17970,6 +18069,24 @@ impl App {
     fn extension_asked(&mut self, ask: crate::extensions::Ask) {
         use crate::extensions::Ask;
         match ask {
+            Ask::Activate(page) if page & EXTENSION_PAGE != 0 => {
+                if let Some(l) = self.littles.values().find(|l| extension_page(&l.view) == page) {
+                    l.window.set_focus();
+                }
+            }
+            Ask::Close(page) if page & EXTENSION_PAGE != 0 => {
+                if self.peek.as_ref().is_some_and(|p| extension_page(&p.view) == page) {
+                    self.close_peek();
+                } else if let Some((id, more)) = self.littles.iter().find(|(_, l)| extension_page(&l.view) == page).map(|(id, l)| (*id, !l.others.is_empty())) {
+                    if more {
+                        self.little_close_tab(id);
+                    } else if !self.main_hidden || self.littles.len() > 1 {
+                        self.littles.remove(&id);
+                        self.focused_little = self.focused_little.filter(|f| *f != id);
+                        self.sync_extension_tabs();
+                    }
+                }
+            }
             Ask::Activate(tab) => self.activate(tab),
             Ask::Close(tab) => self.close(tab),
             Ask::Open { url, active, reply } => {
@@ -18000,7 +18117,7 @@ impl App {
         let mut ids = self.state.order(self.state.active_space, false);
         ids.retain(|t| self.views.contains_key(t));
         ids.extend(self.views.keys().filter(|t| !ids.contains(t) && self.state.tabs.contains_key(t)).copied().collect::<Vec<_>>());
-        let seen: Vec<crate::extensions::Seen> = ids
+        let mut seen: Vec<crate::extensions::Seen> = ids
             .iter()
             .filter_map(|id| {
                 let t = self.state.tabs.get(id)?;
@@ -18014,8 +18131,24 @@ impl App {
                 Some(crate::extensions::Seen { id: *id, url: &t.url, title: &t.title, loading: t.loading, view, opener: t.opener })
             })
             .collect();
-        crate::extensions::sync(&seen, self.state.active_tab());
+        // A Peek and little windows are tabs to an extension too (never a private window).
+        #[cfg(target_os = "macos")]
+        {
+            use wry::WebViewExtMacOS;
+            let littles = self.littles.values().filter(|l| !l.private && l.url.starts_with("http")).map(|l| (&l.view, l.url.as_str(), l.title.as_str(), l.loading));
+            for (v, url, title, loading) in self.peek.iter().map(|p| (&p.view, p.url.as_str(), "", false)).chain(littles) {
+                let view = Some(objc2::rc::Retained::as_ptr(&v.webview()) as *mut std::ffi::c_void);
+                seen.push(crate::extensions::Seen { id: extension_page(v), url, title, loading, view, opener: None });
+            }
+        }
+        crate::extensions::sync(&seen, self.page_for_extensions());
         crate::extensions::log_errors();
+    }
+
+    /// The page you're on, as extensions know it: the little window in front, else the open Peek, else the tab.
+    fn page_for_extensions(&self) -> Option<u64> {
+        let little = self.focused_little.and_then(|id| self.littles.get(&id)).filter(|l| !l.private && l.url.starts_with("http"));
+        little.map(|l| extension_page(&l.view)).or_else(|| self.peek.as_ref().map(|p| extension_page(&p.view))).or_else(|| self.state.active_tab())
     }
 
     fn extension_action(&mut self, name: &str, options: bool) {
@@ -18058,10 +18191,18 @@ impl App {
         {
             use wry::WebViewExtMacOS;
             let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
-            let (x, y, w, _) = self.content_area(size.width, size.height);
-            let v = self.chrome.webview();
+            self.sync_extension_tabs();
+            let page = self.page_for_extensions();
+            let little = self.focused_little.and_then(|id| self.littles.get(&id)).filter(|l| page == Some(extension_page(&l.view)));
+            let (v, x, y) = match little {
+                Some(l) => (l.view.webview(), l.window.inner_size().to_logical::<f64>(l.window.scale_factor()).width - 60.0, 8.0),
+                None => {
+                    let (x, y, w, _) = if self.peek.is_some() { self.peek_rect() } else { self.content_area(size.width, size.height) };
+                    (self.chrome.webview(), x + w - 60.0, y + 8.0)
+                }
+            };
             let ptr = objc2::rc::Retained::as_ptr(&v) as *mut objc2::runtime::AnyObject;
-            if let Err(e) = crate::extensions::show_action(name, self.state.active_tab(), ptr, x + w - 60.0, y + 8.0, toggle) {
+            if let Err(e) = crate::extensions::show_action(name, page, ptr, x, y, toggle) {
                 self.toast(&format!("{name}: {e}"));
             }
         }

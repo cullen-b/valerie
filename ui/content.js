@@ -2092,6 +2092,11 @@ function applyBoostCss() {
 }
 if (document.documentElement) applyBoostCss(); else document.addEventListener("DOMContentLoaded", applyBoostCss);
 
+// ---------- full screen that the page left but its window didn't ----------
+document.addEventListener("fullscreenchange", () => {
+  if (window === top && !document.fullscreenElement) setTimeout(() => { if (!document.fullscreenElement) post({ t: "full_screen_over" }); }, 2000);
+});
+
 // ---------- reveal the hidden sidebar when the mouse touches the screen edge ----------
 // Only a deliberate push toward the edge counts: when the sidebar hides, the page slides under a resting mouse.
 let edgeAt = 0, edgeArmedAt = 0, grabAt = 0, splitPill = false;

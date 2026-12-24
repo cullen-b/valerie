@@ -1047,9 +1047,10 @@ mod mac {
         }
     }
 
-    /// Show the extension's popup for the `active` tab next to `x, y` in the view (or click its button if it has no
-    /// popup). `toggle`: close it when it's already showing.
-    pub fn show_action(name: &str, active: Option<u64>, view: *mut AnyObject, x: f64, y: f64, toggle: bool) -> Result<(), String> {
+    /// Show the extension's popup for the `active` tab next to `x, y` in the view.
+    /// `pressed`: you pressed its button, which also closes a popup that shows. WebKit hears about it, so the extension may
+    /// use the page (activeTab), loads the popup afresh and asks to show it; without that it keeps the old one for ever.
+    pub fn show_action(name: &str, active: Option<u64>, view: *mut AnyObject, x: f64, y: f64, pressed: bool) -> Result<(), String> {
         let ctx = context(name).ok_or("that extension isn't loaded")?;
         let tab = bridge::tab_object(active);
         unsafe {
@@ -1058,23 +1059,30 @@ mod mac {
                 return Err("it has no button".into());
             }
             let popup: bool = msg_send![action, presentsPopup];
-            if !popup {
+            if pressed {
+                if popup {
+                    // Asking for the popover loads the popup, so only ask when one shows.
+                    let popover: Option<Retained<AnyObject>> = if any_popup_open() { msg_send![action, popupPopover] } else { None };
+                    let shown = popover.filter(|p| msg_send![&**p, isShown]);
+                    // Also when it doesn't show: WebKit opens nothing while it believes that one does.
+                    if msg_send![action, respondsToSelector: sel!(closePopup)] {
+                        let _: () = msg_send![action, closePopup];
+                    }
+                    if let Some(p) = shown {
+                        if msg_send![&*p, isShown] {
+                            let _: () = msg_send![&*p, close];
+                        }
+                        return Ok(());
+                    }
+                }
                 let _: () = msg_send![&*ctx, performActionForTab: tab];
                 return Ok(());
             }
-            let popover: *mut AnyObject = msg_send![action, popupPopover];
+            let popover: *mut AnyObject = if popup { msg_send![action, popupPopover] } else { std::ptr::null_mut() };
             if popover.is_null() {
                 return Err("its popup couldn't be opened".into());
             }
-            let shown: bool = msg_send![popover, isShown];
-            if shown {
-                if toggle {
-                    if msg_send![action, respondsToSelector: sel!(closePopup)] {
-                        let _: () = msg_send![action, closePopup];
-                    } else {
-                        let _: () = msg_send![popover, close];
-                    }
-                }
+            if msg_send![popover, isShown] {
                 return Ok(());
             }
             let rect = objc2_foundation::NSRect::new(objc2_foundation::NSPoint::new(x, y), objc2_foundation::NSSize::new(1.0, 1.0));

@@ -1734,11 +1734,12 @@ mod mac {
         }
     }
 
-    /// WebKit moves a page into its own window for full screen. `f` hears when it's back in Valerie's window.
-    pub fn on_page_fullscreen(wv: &WebView, f: Box<dyn Fn() + Send + Sync>) {
+    /// WebKit moves a page into its own window for full screen. `f` hears which page is about to go (true) and which is
+    /// back in Valerie's window (false).
+    pub fn on_page_fullscreen(wv: &WebView, f: Box<dyn Fn(usize, bool) + Send + Sync>) {
         use objc2::runtime::{AnyClass, Imp, Sel};
         use objc2::sel;
-        static BACK: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+        static BACK: std::sync::OnceLock<Box<dyn Fn(usize, bool) + Send + Sync>> = std::sync::OnceLock::new();
         // WebKit has just moved the page and nothing animates yet: rounded corners would stay on the video.
         unsafe extern "C-unwind" fn will_enter(_: *mut AnyObject, _: Sel, wv: *mut AnyObject) {
             crate::log::line("fullscreen", "page entering full screen");
@@ -1747,12 +1748,15 @@ mod mac {
                 let _: () = msg_send![layer, setCornerRadius: 0.0f64];
                 let _: () = msg_send![layer, setMasksToBounds: false];
             }
+            if let Some(f) = BACK.get() {
+                f(wv as usize, true);
+            }
         }
-        unsafe extern "C-unwind" fn did_exit(_: *mut AnyObject, _: Sel, _wv: *mut AnyObject) {
+        unsafe extern "C-unwind" fn did_exit(_: *mut AnyObject, _: Sel, wv: *mut AnyObject) {
             crate::log::line("fullscreen", "page back in the window");
             crate::quick_fullscreen::finish();
             if let Some(f) = BACK.get() {
-                f();
+                f(wv as usize, false);
             }
         }
         if BACK.set(f).is_err() {
@@ -1815,6 +1819,45 @@ mod mac {
             let state: isize = msg_send![v, fullscreenState];
             state != 0
         }
+    }
+
+    /// Ends the page's full screen, as Escape does. `stuck`: the page itself has left already and only WebKit's window
+    /// hasn't, so WebKit's own exit would wait for the page for ever.
+    /// (closeAllMediaPresentations leaves the page behind in a hidden window, and its tab blank.)
+    pub fn leave_page_fullscreen(wv: &WebView, stuck: bool) {
+        use objc2::sel;
+        unsafe {
+            let window: *mut AnyObject = msg_send![ptr(wv), window];
+            if window.is_null() {
+                return;
+            }
+            let controller: *mut AnyObject = msg_send![window, windowController];
+            if stuck && !controller.is_null() && msg_send![controller, respondsToSelector: sel!(exitFullScreenImmediately)] {
+                let _: () = msg_send![controller, exitFullScreenImmediately];
+            } else {
+                let _: () = msg_send![window, cancelOperation: std::ptr::null_mut::<AnyObject>()];
+            }
+        }
+    }
+
+    /// In WebKit's full screen window although it isn't in full screen (any more).
+    pub fn stranded_in_fullscreen(wv: &WebView) -> bool {
+        use objc2::runtime::AnyClass;
+        let window: *mut AnyObject = unsafe { msg_send![ptr(wv), window] };
+        let Some(class) = AnyClass::get(c"WebCoreFullScreenWindow") else { return false };
+        !window.is_null() && unsafe { msg_send![window, isKindOfClass: class] } && !in_page_fullscreen(wv)
+    }
+
+    /// Whether the mouse is somewhere else than in this window.
+    pub fn mouse_outside(window: &tao::window::Window) -> bool {
+        use objc2_foundation::{NSPoint, NSRect};
+        use tao::platform::macos::WindowExtMacOS;
+        let (frame, at): (NSRect, NSPoint) = unsafe { (msg_send![window.ns_window() as *mut AnyObject, frame], msg_send![objc2::class!(NSEvent), mouseLocation]) };
+        at.x < frame.origin.x || at.x > frame.origin.x + frame.size.width || at.y < frame.origin.y || at.y > frame.origin.y + frame.size.height
+    }
+
+    pub fn webview_id(wv: &WebView) -> usize {
+        ptr(wv) as usize
     }
 
     pub fn is_webview(wv: &WebView, id: usize) -> bool {
@@ -5218,12 +5261,12 @@ small{{display:block;margin-top:26px;font:12px/1.4 ui-monospace,monospace;opacit
 pub static QUICK_FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 #[cfg(not(target_os = "macos"))]
-static FULLSCREEN_CHANGED: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+static FULLSCREEN_CHANGED: std::sync::OnceLock<Box<dyn Fn(usize, bool) + Send + Sync>> = std::sync::OnceLock::new();
 
 #[cfg(not(target_os = "macos"))]
 fn fullscreen_changed() {
     if let Some(f) = FULLSCREEN_CHANGED.get() {
-        f();
+        f(0, false);
     }
 }
 
@@ -5231,13 +5274,46 @@ fn fullscreen_changed() {
 thread_local!(static FULL_SCREEN_PAGES: std::cell::RefCell<Vec<webkit2gtk::WebView>> = const { std::cell::RefCell::new(Vec::new()) });
 
 /// `f` runs when Valerie has to lay out again for a page's full screen: on the Mac when the page is back in Valerie's
-/// window, elsewhere when a page starts or stops filling the window.
+/// window (or about to leave it: `f` gets its web view and which), elsewhere when a page starts or stops filling the window.
 #[allow(unused_variables)]
-pub fn on_page_fullscreen(wv: &WebView, f: impl Fn() + Send + Sync + 'static) {
+pub fn on_page_fullscreen(wv: &WebView, f: impl Fn(usize, bool) + Send + Sync + 'static) {
     #[cfg(target_os = "macos")]
     mac::on_page_fullscreen(wv, Box::new(f));
     #[cfg(not(target_os = "macos"))]
     let _ = FULLSCREEN_CHANGED.set(Box::new(f));
+}
+
+/// Ends a page's full screen (the Mac only: elsewhere the page's own view fills the window).
+#[allow(unused_variables)]
+pub fn leave_page_fullscreen(wv: &WebView, stuck: bool) {
+    #[cfg(target_os = "macos")]
+    mac::leave_page_fullscreen(wv, stuck);
+}
+
+/// WebKit left this page behind in its full screen window (the Mac only).
+#[allow(unused_variables)]
+pub fn stranded_in_fullscreen(wv: &WebView) -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::stranded_in_fullscreen(wv);
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// Whether the mouse has left this window (false where Valerie can't tell).
+#[allow(unused_variables)]
+pub fn mouse_outside(window: &tao::window::Window) -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::mouse_outside(window);
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// A number for this web view, its own for as long as it's open.
+pub fn webview_id(wv: &WebView) -> usize {
+    #[cfg(target_os = "macos")]
+    return mac::webview_id(wv);
+    #[cfg(not(target_os = "macos"))]
+    return wv as *const WebView as usize;
 }
 
 /// The engine's own word, not the page's: a page can't claim full screen without a real request.

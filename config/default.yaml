@@ -652,6 +652,8 @@ pages:
   quick_full_screen: true  # a page's full screen (a video's button) fills the whole screen straight away: no slide to a
                            # separate desktop on the Mac, and over the whole window everywhere. false = the system's own way:
                            # the Mac's slide; on Windows and Linux the video stays inside the tab's area
+  tab_switch_ends_full_screen: true  # Mac: going to another tab yourself (a shortcut, a link) ends a page's full screen, so you
+                           # see that tab. An agent's switch never does. false = the video stays over everything until you leave it
   error_page: true         # Mac: when a site doesn't load (offline, a mistyped address, a site that's down), a page says
                            # why, with Try Again; it loads by itself when you're back online. false = the tab stays as it was.
                            # (Windows and Linux show their system's own error page either way.) true | false

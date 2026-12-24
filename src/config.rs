@@ -1391,6 +1391,8 @@ pub struct PagesConfig {
     #[serde(default = "yes")]
     pub remember_google_account: bool,
     pub quick_full_screen: bool,
+    /// Going to another tab ends a page's full screen.
+    pub tab_switch_ends_full_screen: bool,
     pub error_page: bool,
     pub offline_game: bool,
     pub offline_game_pick: String,
