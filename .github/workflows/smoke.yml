@@ -1,0 +1,35 @@
+name: Smoke test
+# Opens a release's app on one macOS version. release.yml starts this (scripts/smoke-on-github.py) as a run of its own, because
+# GitHub often has no Apple silicon Mac to lend: a run that never got one can be asked for again without the release failing.
+run-name: "Smoke test ${{ inputs.os }} ${{ inputs.ask }}"
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: "The runner, such as macos-26"
+        required: true
+      run:
+        description: "The release run whose app to open"
+        required: true
+      sha:
+        description: "Its commit"
+        required: true
+      ask:
+        description: "A name that tells this run from others"
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  smoke:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.sha }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: macos, path: dist, run-id: "${{ inputs.run }}", github-token: "${{ github.token }}" }
+      - run: ditto -x -k dist/Valerie-macos.zip "$RUNNER_TEMP/app"
+      - run: scripts/smoke-macos.sh "$RUNNER_TEMP/app/Valerie.app"
