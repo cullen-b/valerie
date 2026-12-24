@@ -7,7 +7,7 @@ public struct Shortcut: Sendable, Equatable, Identifiable {
         case space(Int), tab(Int), lastTab
         // Only for `mobile.buttons` and `mobile.gestures`.
         case home, savePage, share, desktopSite, scan, speak, clearToday, scrollTop, scrollBottom, customize, filterPage, compareTabs
-        case pageTools, reader, readLater, readingList, translate, darkPage, printPage, savePDF, biggerText, smallerText, normalText, adBlocking, history, askPage, sendTab, passwords, extensions
+        case pageTools, reader, readLater, readingList, translate, darkPage, printPage, savePDF, biggerText, smallerText, normalText, adBlocking, history, askPage, sendTab, passwords, extensions, report
 
         fileprivate static let desktop: [String: Command] = [
             "new_tab": .newTab, "close_tab": .closeTab, "reopen_closed_tab": .reopenTab, "new_private_window": .privateTab, "copy_url": .copyLink,
@@ -22,6 +22,7 @@ public struct Shortcut: Sendable, Equatable, Identifiable {
             "speak": .speak, "clear_today": .clearToday, "scroll_top": .scrollTop, "scroll_bottom": .scrollBottom, "customize": .customize,
             "filter_page": .filterPage, "compare_tabs": .compareTabs, "page_tools": .pageTools, "read_later": .readLater, "reading_list": .readingList,
             "save_pdf": .savePDF, "toggle_ad_blocking": .adBlocking, "ask_page": .askPage, "send_tab": .sendTab, "passwords": .passwords,
+            "submit_issue": .report,
         ]
 
         /// The names that buttons and gestures use (`PHONE_COMMANDS` in src/phone_requests.rs).

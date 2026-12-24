@@ -18,7 +18,7 @@ pub const PHONE_COMMANDS: &[&str] = &[
     "forward", "find_in_page", "sync", "open_config", "downloads", "next_tab", "prev_tab", "next_space", "prev_space", "unsplit", "home", "save_page", "share",
     "desktop_site", "scan", "speak", "clear_today", "scroll_top", "scroll_bottom", "customize", "filter_page", "compare_tabs",
     "page_tools", "reader_view", "read_later", "reading_list", "translate_page", "toggle_dark_page", "print", "save_pdf", "zoom_in",
-    "zoom_out", "zoom_reset", "toggle_ad_blocking", "history", "ask_page", "send_tab", "passwords", "extensions",
+    "zoom_out", "zoom_reset", "toggle_ad_blocking", "history", "ask_page", "send_tab", "passwords", "extensions", "submit_issue",
 ];
 
 /// What `mobile.page_tools` can list, as the phone's `PageTool` has it.

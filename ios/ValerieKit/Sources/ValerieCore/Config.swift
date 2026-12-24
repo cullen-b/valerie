@@ -211,6 +211,8 @@ public struct MobileConfig: Sendable, Equatable {
     public var linkPreview = true
     public var historyButton = true
     public var importButton = true
+    /// "Report a Bug" in Settings and in the search field.
+    public var reportButton = true
     public var iconChoice = true
     public var readingList = true
     public var pageWindows = true
@@ -262,6 +264,7 @@ public struct AppConfig: Sendable, Equatable {
     public private(set) var offerPasskeys: Bool?
     public private(set) var shortcuts: [Shortcut]
     public private(set) var web: WebConfig
+    public private(set) var reports: ReportConfig
 
     public static let standard = AppConfig(yaml: "")
 
@@ -310,6 +313,7 @@ public struct AppConfig: Sendable, Equatable {
         closedTabGoesHome = raw["sidebar"]["closed_tab_goes_home"].bool ?? true
         shortcuts = Shortcut.all(raw["keybindings"])
         web = WebConfig(raw)
+        reports = ReportConfig(raw["triage"], or: d["triage"])
 
         var themes: [String: Theme] = [:]
         for (name, t) in raw["themes"].map ?? [:] { themes[name] = Theme(t) }
@@ -423,6 +427,7 @@ public struct AppConfig: Sendable, Equatable {
         m.historyButton = pick(["mobile", "history_button"], \.bool) ?? m.historyButton
         m.iconChoice = pick(["mobile", "icon_choice"], \.bool) ?? m.iconChoice
         m.importButton = pick(["mobile", "import_button"], \.bool) ?? m.importButton
+        m.reportButton = pick(["mobile", "report_button"], \.bool) ?? m.reportButton
         m.readingList = pick(["mobile", "reading_list"], \.bool) ?? m.readingList
         m.pageWindows = pick(["mobile", "page_windows"], \.bool) ?? m.pageWindows
         m.extensions = pick(["mobile", "extensions"], \.bool) ?? m.extensions

@@ -7,7 +7,7 @@ import WebKit
 /// The app's model: the tabs and spaces, the pages that are loaded, and what's open on top of them.
 @Observable public final class Browser {
     enum Sheet: Identifiable, Equatable {
-        case settings, spaceColors, sync, scanner, voice, downloads, defaultBrowser, customize, filter, compare, askPage, pageTools, reader, readingList, history, passwords, extensions, sendTab, watching
+        case settings, spaceColors, sync, scanner, voice, downloads, defaultBrowser, customize, filter, compare, askPage, pageTools, reader, readingList, history, passwords, extensions, sendTab, watching, report
         var id: Self { self }
     }
 
@@ -33,6 +33,8 @@ import WebKit
     var coloring: String?
     /// What you held for "Change This…", in words.
     var askAbout = ""
+    /// What you wrote in "Report a Bug", until it's sent.
+    var reportDraft = ""
     /// What the filter's sheet starts with.
     @ObservationIgnored var filterText = ""
     /// The tab you're sending to another device.
@@ -826,6 +828,7 @@ import WebKit
         case .askPage: askPage()
         case .sendTab: sendTab()
         case .passwords: if config.logins.enabled { sheet = .passwords }
+        case .report: reportBug()
         case .extensions:
             if extensions.works { sheet = .extensions } else { say(ExtensionDesk.hasEngine ? "Extensions are off in your settings" : "Extensions need iOS 18.4 or later") }
         }

@@ -1494,6 +1494,8 @@ plugin_marketplace:
 triage:
   file_issues: true        # the AI can send the bug report as a GitHub issue from your GitHub account (you see the text and say yes first); false = it only shows you the text to post. true | false
   repo: cullen-b/valerie   # where bug reports go: a GitHub repo, owner/name
+  email: cullen@bakerterminal.com # where "Report a Bug" on the phone writes an email to when it isn't signed in to GitHub. An address;
+                           # "" = no email
   log_hours: 24            # "Submit a Ticket / Issue" (type "ticket" or "issue" in the command bar) offers to attach this many
                            # hours of Valerie's log. A number of hours (0 = no log box)
   ai_diagnosis: true       # that form's "Have my AI look into it first" box starts ticked when you have an AI set up: your AI
@@ -1697,6 +1699,8 @@ mobile:
   icon_choice: true        # "App Icon" in Settings: other colors and fun drawings for Valerie's icon on the Home Screen. true | false
   import_button: true      # "Import from Another Browser" in Settings: bookmarks, reading list, history and passwords from the .zip that Safari
                            # exports, or from another browser's bookmarks (.html) and passwords (.csv). true | false
+  report_button: true      # "Report a Bug" in Settings, and in the search field when you type "bug" or "report": it goes to triage.repo on GitHub, or
+                           # to triage.email, and you pick what's sent along. true | false (see gestures.shake for shaking)
   reading_list: true       # "Read Later" keeps a page's text on the phone, to read without internet. true | false
   page_windows: true       # on an iPad, "Open in New Window" gives a tab a window of its own. true | false
   extensions: true         # browser extensions on the phone (iOS 18.4 or later): added on the phone itself, from plugin_marketplace or a .zip
@@ -1715,14 +1719,14 @@ mobile:
                            # share | desktop_site | scan | speak | clear_today | scroll_top | scroll_bottom | customize |
                            # filter_page | compare_tabs | page_tools | reader_view | read_later | reading_list | translate_page |
                            # toggle_dark_page | print | save_pdf | zoom_in | zoom_out | zoom_reset | toggle_ad_blocking | history |
-                           # ask_page | send_tab | passwords | extensions; or one of
+                           # ask_page | send_tab | passwords | extensions | submit_issue (report a bug); or one of
                            # { open: address, in: new_tab | this_tab | background } | { space: name } | { copy: text } | { script: JavaScript to run in
                            # the page }. Addresses and texts can hold {url}, {title} and {site} of the page (after a ? in an address
                            # they're written the way addresses need it). E.g.
                            # - { name: Archive, icon: archivebox, in: [bar], do: { open: "https://archive.ph/{url}" } }
                            # - { name: Morning, icon: sun.max, in: [start], do: [{ open: "https://news.ycombinator.com", in: background }, { space: Work }] }
   gestures:                # what these do: a command from the list above, or the name of one of your buttons. off = nothing
-    shake: off             # shake the phone
+    shake: submit_issue    # shake the phone (submit_issue: report a bug)
     three_finger_tap: off  # tap a page with three fingers
     three_finger_swipe_up: off # swipe up on a page with three fingers
     three_finger_swipe_down: off # swipe down on a page with three fingers

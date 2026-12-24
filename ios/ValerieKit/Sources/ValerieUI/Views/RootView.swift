@@ -61,6 +61,7 @@ public struct RootView: View {
                 case .history: ListSheet { HistoryView() }
                 case .passwords: ListSheet { PasswordsView() }
                 case .extensions: ListSheet { ExtensionsView(showsButtons: true) }
+                case .report: ReportSheet()
                 }
             }
             .environment(browser).environment(\.look, look).tint(look.accentText)

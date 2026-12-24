@@ -87,7 +87,7 @@ struct CustomizeTests {
         var other = m.scripts[0]
         other.sites = ["*"]
         #expect(other.asCode.id != m.scripts[0].asCode.id, "more sites need another OK")
-        #expect(AppConfig.standard.mobile.customizes && AppConfig.standard.mobile.gestures.isEmpty)
+        #expect(AppConfig.standard.mobile.customizes && AppConfig.standard.mobile.gestures == [.shake: "submit_issue"])
     }
 
     @Test func fillsInThePageAndTheDay() {

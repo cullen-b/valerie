@@ -56,7 +56,7 @@ public struct History: Codable, Sendable, Equatable {
 
 /// One row of the command bar.
 public struct CommandItem: Sendable, Identifiable, Equatable {
-    public enum Kind: Sendable, Equatable { case go(isAddress: Bool), tab(TabID), saved(TabID), history, synced(device: String), suggestion, closed(TabID), button, customize, filter, compare }
+    public enum Kind: Sendable, Equatable { case go(isAddress: Bool), tab(TabID), saved(TabID), history, synced(device: String), suggestion, closed(TabID), button, customize, filter, compare, report }
     public var kind: Kind
     public var title: String
     public var url: String
@@ -75,6 +75,7 @@ public struct CommandItem: Sendable, Identifiable, Equatable {
         case .customize: "customize"
         case .filter: "filter"
         case .compare: "compare"
+        case .report: "report"
         }
     }
 
@@ -108,7 +109,7 @@ public struct CommandSearch: Sendable {
         case .synced: 6
         case .closed: 4
         case .button: 28
-        case .customize, .filter, .compare: 0
+        case .customize, .filter, .compare, .report: 0
         case .suggestion: 0
         }
     }
@@ -162,6 +163,12 @@ public struct CommandSearch: Sendable {
             }
         }
         return often?.0
+    }
+
+    /// Whether what you typed is the beginning of a name for "Report a Bug".
+    public static func meansReport(_ typed: String) -> Bool {
+        let t = typed.trimmingCharacters(in: .whitespaces).lowercased()
+        return t.count > 2 && ["report a bug", "report a problem", "bug report", "submit a ticket", "submit an issue", "ticket", "issue", "send feedback", "feedback"].contains { $0.hasPrefix(t) }
     }
 
     /// How many rows of saved sites fit by the empty field, with the list still showing some pages. `room` is what's free above

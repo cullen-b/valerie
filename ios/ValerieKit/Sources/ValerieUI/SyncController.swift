@@ -45,6 +45,14 @@ import ValerieCore
     var isOn: Bool { engine != nil }
     var deviceName: String { browser.device.name.isEmpty ? UIDevice.current.name : browser.device.name }
 
+    /// The sign-in that sync uses, if there is one.
+    var gitHubToken: String? {
+        #if DEBUG
+        if let t = ProcessInfo.processInfo.environment["VALERIE_GITHUB_TOKEN"] { return t }
+        #endif
+        return browser.device.repo == nil ? nil : keychain.get(Keychain.githubService, Self.account)
+    }
+
     func connectIfPossible() {
         let backend: (any SyncBackend)? = if let folder {
             FolderSyncBackend(folder: folder)

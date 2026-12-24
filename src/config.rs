@@ -168,6 +168,7 @@ pub struct MobileConfig {
     pub link_preview: bool,
     pub history_button: bool,
     pub import_button: bool,
+    pub report_button: bool,
     pub icon_choice: bool,
     pub reading_list: bool,
     pub page_windows: bool,
@@ -1791,6 +1792,9 @@ pub struct MarketplaceConfig {
 pub struct TriageConfig {
     pub file_issues: bool,
     pub repo: String,
+    /// Where the phone's "Report a Bug" sends an email when it isn't signed in to GitHub.
+    #[serde(default)]
+    pub email: String,
     /// "Submit a Ticket / Issue": hours of Valerie's log the form attaches.
     #[serde(default = "log_hours")]
     pub log_hours: u64,

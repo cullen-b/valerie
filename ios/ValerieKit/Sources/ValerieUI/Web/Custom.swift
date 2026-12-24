@@ -38,6 +38,7 @@ struct OwnGestures: UIViewRepresentable {
         private let browser: Browser
         private var added: [(PhoneGesture, UIGestureRecognizer)] = []
         private var shakes: (any NSObjectProtocol)?
+        private var typing = false
 
         init(_ b: Browser) {
             browser = b
@@ -46,6 +47,9 @@ struct OwnGestures: UIViewRepresentable {
             (tap.numberOfTouchesRequired, up.numberOfTouchesRequired, down.numberOfTouchesRequired, up.direction, down.direction) = (3, 3, 3, .up, .down)
             added = [(.threeFingerTap, tap), (.threeFingerSwipeUp, up), (.threeFingerSwipeDown, down)]
             added.forEach { $1.delegate = self }
+            for (name, up) in [(UIResponder.keyboardWillShowNotification, true), (UIResponder.keyboardDidHideNotification, false)] {
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.typing = up } }
+            }
         }
 
         required init?(coder: NSCoder) { nil }
@@ -64,6 +68,9 @@ struct OwnGestures: UIViewRepresentable {
 
         private var busy: Bool { browser.sheet != nil || browser.commandBar != nil || !browser.device.welcomed || browser.tour != nil }
 
+        /// A bug can be in a sheet too. While you type, a shake is the system's "Undo Typing".
+        private var shakeReports: Bool { browser.shakeReports && !typing && browser.sheet != .report && browser.device.welcomed && browser.tour == nil }
+
         override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             !busy && added.first { $1 === g }.map { browser.config.mobile.action(for: $0.0) != nil } ?? false
         }
@@ -73,7 +80,7 @@ struct OwnGestures: UIViewRepresentable {
         @objc private func did(_ g: UIGestureRecognizer) { if let which = added.first(where: { $1 === g }) { act(which.0) } }
 
         private func act(_ g: PhoneGesture) {
-            guard !busy, let does = browser.config.mobile.action(for: g) else { return }
+            guard g == .shake && browser.shakeReports ? shakeReports : !busy, let does = browser.config.mobile.action(for: g) else { return }
             browser.feel(.snap)
             browser.run(does)
         }

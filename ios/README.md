@@ -307,6 +307,10 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 - **The privacy manifest** (`Valerie/PrivacyInfo.xcprivacy`) says that nothing is tracked or collected. Its one entry, reading
   file details, is for libsodium. Yams and swift-sodium aren't on Apple's list of packages that have to bring their own.
 - **Logs** are in the app's `Library/Application Support/logs`, for 7 days. They hold failures and timings, never secrets.
+- **Report a Bug** (`ValerieCore/BugReport.swift`, `Views/ReportBug.swift`) comes with a shake (`mobile.gestures.shake`), in Settings and in the
+  search field (`mobile.report_button`). You see all of it and pick what goes along. A classic token or an app sign-in posts the issue itself. The
+  fine-grained tokens that the setup makes can't write to a public repo of somebody else, so with those GitHub's page opens with everything
+  filled in. Without a sign-in it's an email to `triage.email`. A long log loses its oldest lines, never your words.
 
 ## Where things are
 

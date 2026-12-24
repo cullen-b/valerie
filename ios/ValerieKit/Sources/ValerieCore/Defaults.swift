@@ -217,6 +217,7 @@ enum Defaults {
       history_button: true
       icon_choice: true
       import_button: true
+      report_button: true
       reading_list: true
       page_windows: true
       extensions: true
@@ -226,7 +227,7 @@ enum Defaults {
         current_page: true
       buttons: []
       gestures:
-        shake: off
+        shake: submit_issue
         three_finger_tap: off
         three_finger_swipe_up: off
         three_finger_swipe_down: off
@@ -312,6 +313,13 @@ enum Defaults {
       index: "https://raw.githubusercontent.com/cullen-b/valerie-plugins/main/index.json"
       repo: cullen-b/valerie-plugins
       offer_to_share: true
+    triage:
+      file_issues: true
+      repo: cullen-b/valerie
+      email: cullen@bakerterminal.com
+      log_hours: 24
+      ai_diagnosis: true
+      offer_ticket: true
     """#
 
     /// config/fraud-checks.txt: what filter lists block but sign-in and checkout pages need.

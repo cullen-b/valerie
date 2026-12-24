@@ -257,6 +257,7 @@ private struct CommandBar: View {
             rows.insert(CommandItem(kind: .customize, title: "", url: ""), at: 1)
         }
         if let job = modelJob { rows.insert(job, at: 1) }
+        if browser.config.mobile.reportButton, CommandSearch.meansReport(query) { rows.insert(CommandItem(kind: .report, title: "", url: ""), at: 1) }
         if let hit {
             rows.removeAll { $0.id == hit.id || $0.url == hit.url }
             rows.insert(hit, at: 0)
@@ -328,6 +329,7 @@ private struct CommandBar: View {
             browser.commandBar = nil
             browser.showTabs(false)
             return item.kind == .filter ? browser.filterPage(item.title) : browser.compareTabs()
+        case .report: return browser.reportBug()
         case .customize, .button:
             browser.commandBar = nil
             if item.kind == .button { return browser.config.mobile.buttons.first { $0.name == item.title }.map(browser.run) ?? () }
@@ -374,6 +376,7 @@ private struct ResultRow: View {
         case .customize: Image(systemName: "wand.and.stars").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
         case .filter: Image(systemName: "line.3.horizontal.decrease").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
         case .compare: Image(systemName: "tablecells").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
+        case .report: Image(systemName: "ladybug").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
         case .button: OwnIcon(icon: browser.config.mobile.buttons.first { $0.name == item.title }?.icon ?? "", size: 16).foregroundStyle(look.accentText)
         default: SiteIcon(url: item.url, title: item.title, size: 24, fetches: fetches)
         }
@@ -394,6 +397,7 @@ private struct ResultRow: View {
         case .customize: item.title.isEmpty ? String(localized: "Customize Valerie") : item.title
         case .filter: item.title.isEmpty ? String(localized: "Filter This Page") : item.title
         case .compare: String(localized: "Compare Tabs")
+        case .report: String(localized: "Report a Bug")
         default: [item.url, Routing.site(item.url)].contains(item.title) || item.title.isEmpty ? Routing.name(item.url) : item.title
         }
     }
@@ -406,6 +410,7 @@ private struct ResultRow: View {
         case .button: String(localized: "Your button")
         case .filter: item.title.isEmpty ? String(localized: "Keep or hide what you describe") : String(localized: "Filter This Page")
         case .compare: String(localized: "Prices and other facts side by side")
+        case .report: String(localized: "Tell us what went wrong with Valerie")
         default: Routing.site(item.url)
         }
     }

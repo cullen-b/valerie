@@ -339,7 +339,7 @@ nonisolated final class Site: @unchecked Sendable {
             guard words.count > 1 else { return c.cancel() }
             let path = String(words[1]), page = pages[path]
             lock.withLock { log.append(Ask(path: path, at: Date())) }
-            let body = Data(((path.hasSuffix(".txt") ? "" : "<!doctype html><meta charset=utf-8>") + (page ?? "Nothing here")).utf8)
+            let body = Data(((path.hasSuffix(".txt") || path.hasPrefix("/repos/") ? "" : "<!doctype html><meta charset=utf-8>") + (page ?? "Nothing here")).utf8)
             let reply = Data("HTTP/1.1 \(page == nil ? "404 Not Found" : "200 OK")\r\nContent-Type: text/html\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8) + body
             queue.asyncAfter(deadline: .now() + (path == "/two" ? slow : 0)) { c.send(content: reply, completion: .contentProcessed { _ in c.cancel() }) }
         }
