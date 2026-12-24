@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Valerie: the world's last browser</title>
-<meta name="description" content="A fast browser where every color, shortcut, menu and layout is a setting. Change it in one file, or ask your AI to. Free and open source.">
+<meta name="description" content="A fast browser where every color, shortcut, menu and layout is a setting. Change it in one file, or ask your AI to. Free.">
 <meta property="og:title" content="Valerie: the world's last browser">
 <meta property="og:description" content="Every color, shortcut, menu and layout is a setting. Change it in one file, or ask your AI to.">
 <meta property="og:image" content="https://cullen-b.github.io/valerie/icon.png">
@@ -656,7 +656,7 @@ Lisbon weather · Design review
         <div><dt>Rust</dt><dd>modern and efficient.</dd></div>
       </dl>
       <div class="ctas"><a class="btn primary" data-dl href="https://github.com/cullen-b/valerie/releases/latest/download/Valerie.dmg">Download for Mac</a><a class="btn" href="#install">Other ways</a></div>
-      <p class="fine" id="ver">Free and open source.</p>
+      <p class="fine" id="ver">Free.</p>
       <div class="hint"><i></i>Scroll down and watch it change.</div>
     </div></div>
   </section>
@@ -708,7 +708,7 @@ Lisbon weather · Design review
 
   <section class="get" id="install">
     <h2>Get Valerie</h2>
-    <p>Free and open source.</p>
+    <p>It's free.</p>
     <div class="ctas"><a class="btn primary" data-dl href="https://github.com/cullen-b/valerie/releases/latest/download/Valerie.dmg">Download for Mac</a></div>
     <p class="fine">Needs macOS 14 or later. Windows and Linux are coming after the Mac release.</p>
     <div class="ways">
@@ -1110,7 +1110,7 @@ for (const b of $$(".cmd button")) b.onclick = () => {
 };
 
 fetch("https://api.github.com/repos/cullen-b/valerie/releases/latest").then((r) => (r.ok ? r.json() : null)).then((r) => {
-  if (r && r.tag_name) $("#ver").textContent = `Version ${r.tag_name.replace(/^v/, "")}. Free and open source.`;
+  if (r && r.tag_name) $("#ver").textContent = `Version ${r.tag_name.replace(/^v/, "")}. Free.`;
 }).catch(() => {});
 
 showSpace();
