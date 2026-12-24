@@ -1,12 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-<defs><linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="1024"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eceff3"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f0483c"/><stop offset="1" stop-color="#d8302a"/></linearGradient><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2fb457"/><stop offset="1" stop-color="#178a40"/></linearGradient><linearGradient id="y" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd23c"/><stop offset="1" stop-color="#fbb70d"/></linearGradient><linearGradient id="u" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b93f8"/><stop offset="1" stop-color="#1b63dc"/></linearGradient><clipPath id="c"><circle cx="512" cy="512" r="420"/></clipPath></defs>
+<defs><linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="76" x2="0" y2="948"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e4e8ee"/></linearGradient><linearGradient id="r" gradientUnits="userSpaceOnUse" x1="0" y1="76" x2="0" y2="948"><stop offset="0" stop-color="#f7564a"/><stop offset="1" stop-color="#d92b25"/></linearGradient><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="76" x2="0" y2="948"><stop offset="0" stop-color="#34bd5c"/><stop offset="1" stop-color="#128040"/></linearGradient><linearGradient id="y" gradientUnits="userSpaceOnUse" x1="0" y1="76" x2="0" y2="948"><stop offset="0" stop-color="#ffdb4d"/><stop offset="1" stop-color="#fbb00a"/></linearGradient><linearGradient id="u" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5aa2ff"/><stop offset="1" stop-color="#1a5fe0"/></linearGradient><clipPath id="c"><circle cx="512" cy="512" r="436"/></clipPath></defs>
 <rect width="1024" height="1024" fill="url(#b)"/>
 <g clip-path="url(#c)">
 <rect width="1024" height="1024" fill="url(#r)"/>
-<path d="M100 -60L512 880V1024H0V-60Z" fill="url(#g)"/>
-<path d="M924 -60L512 880V1024H1024V-60Z" fill="url(#y)"/>
+<path d="M94 -40L512 838V1024H0V-40Z" fill="url(#g)"/>
+<path d="M930 -40L512 838V1024H1024V-40Z" fill="url(#y)"/>
 </g>
-<path d="M100 -60L512 880L924 -60" fill="none" stroke="url(#b)" stroke-width="84" stroke-linejoin="round"/>
-<rect x="470" y="860" width="84" height="164" fill="url(#b)"/>
-<circle cx="512" cy="424" r="122" fill="url(#b)"/><circle cx="512" cy="424" r="96" fill="url(#u)"/>
+<path d="M249 286L512 838L775 286" fill="none" stroke="#ffffff" stroke-width="88" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="512" cy="452" r="122" fill="url(#u)"/>
 </svg>
