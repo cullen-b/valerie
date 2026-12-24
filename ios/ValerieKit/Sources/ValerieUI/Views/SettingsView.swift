@@ -11,8 +11,6 @@ struct SettingsView: View {
     @State private var leaving = false
     @State private var setup = false
     @State private var height = PresentationDetent.medium
-    @State private var turn: Int?
-    private static var turns = Int.random(in: 0..<1000)
 
     private static let engines: [(name: String, url: String)] = [
         ("Google", "https://www.google.com/search?q=%s"), ("DuckDuckGo", "https://duckduckgo.com/?q=%s"), ("Bing", "https://www.bing.com/search?q=%s"),
@@ -96,19 +94,12 @@ struct SettingsView: View {
                     Text(verbatim: "Valerie \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))")
                 }
                 .listRowBackground(look.tile)
-
-                if let turn, !browser.config.supportMessages.isEmpty {
-                    let messages = browser.config.supportMessages
-                    Section {} footer: { support(messages[turn % messages.count]) }
-                }
             }
             .scrollContentBackground(.hidden).background(Backdrop().ignoresSafeArea())
             .navigationDestination(isPresented: $setup) { SyncPage { dismiss() } }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        // Another message each time Settings opens, but the same one after a page inside it.
-        .onAppear { if turn == nil { Self.turns += 1; turn = Self.turns } }
         .presentationDetents([.medium, .large], selection: $height).presentationDragIndicator(.visible)
         // What shows below the page while the sheet grows.
         .presentationBackground { Backdrop().ignoresSafeArea() }
@@ -118,20 +109,6 @@ struct SettingsView: View {
         .confirmationDialog("Stop syncing this \(UIDevice.current.localizedModel)?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Stop Syncing", role: .destructive) { browser.sync.disconnect() }
         } message: { Text("Your tabs stay on this \(UIDevice.current.localizedModel) and on your other devices.") }
-    }
-
-    private func support(_ message: String) -> some View {
-        VStack(spacing: 0) {
-            Text(verbatim: message).foregroundStyle(look.dim)
-            Button {
-                dismiss()
-                browser.open("https://payme.cullenbaker.com/")
-            } label: {
-                Text(verbatim: "payme.cullenbaker.com").underline().foregroundStyle(look.text).frame(minHeight: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).accessibilityAddTraits(.isLink).accessibilityIdentifier("support-link")
-        }
-        .font(.footnote).multilineTextAlignment(.center).frame(maxWidth: .infinity)
     }
 
     /// Opens the setup. It isn't a link, because its row goes away while the setup is still open.

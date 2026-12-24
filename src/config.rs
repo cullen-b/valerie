@@ -370,7 +370,7 @@ pub struct SavedSettingsConfig {
     pub in_command_bar: bool,
 }
 
-/// The line with a link to chip in, at the bottom of Settings (phone) and the Saved Settings page.
+/// The line with a link to chip in, at the bottom of the Saved Settings page (never on the phone: App Review 3.1.1).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SupportLinkConfig {
     pub show: bool,

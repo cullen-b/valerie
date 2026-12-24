@@ -259,8 +259,6 @@ public struct AppConfig: Sendable, Equatable {
     public private(set) var offerPasskeys: Bool?
     public private(set) var shortcuts: [Shortcut]
     public private(set) var web: WebConfig
-    /// What the line at the bottom of Settings may say; empty = no line.
-    public private(set) var supportMessages: [String]
 
     public static let standard = AppConfig(yaml: "")
 
@@ -309,7 +307,6 @@ public struct AppConfig: Sendable, Equatable {
         closedTabGoesHome = raw["sidebar"]["closed_tab_goes_home"].bool ?? true
         shortcuts = Shortcut.all(raw["keybindings"])
         web = WebConfig(raw)
-        supportMessages = pick(["support_link", "show"], \.bool) ?? true ? pick(["support_link", "messages"], \.strings) ?? [] : []
 
         var themes: [String: Theme] = [:]
         for (name, t) in raw["themes"].map ?? [:] { themes[name] = Theme(t) }

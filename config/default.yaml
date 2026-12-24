@@ -1451,10 +1451,10 @@ saved_settings:
                            # Change History)
   in_command_bar: true     # list each saved set in the command bar ("Switch to Settings: Demo"). true | false
 
-# A line at the very bottom of Settings on the phone and of the "Saved Settings" page on a computer, with a link to chip in
-# (payme.cullenbaker.com). Each time you open them it's another one of these messages.
+# A line at the very bottom of the "Saved Settings" page, with a link to chip in (payme.cullenbaker.com). Each time you open
+# the page it's another one of these messages. Computers only: Apple doesn't allow such links in iPhone apps.
 support_link:
-  show: true               # true | false (false hides it everywhere)
+  show: true               # true | false
   messages:                # what it says, in plain text; [] hides it too
     - "Valerie will be free forever, but $5 a year goes a long way towards my AI subscriptions."
     - "You scrolled all the way down here. The browser is free forever; $5 a year keeps the AI that helps build it fed."
