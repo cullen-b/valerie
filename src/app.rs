@@ -2362,14 +2362,16 @@ impl App {
             }
         }
         // A tab no one sees (an agent's, or one fetch_page reads): pages there still draw (content.js timerFrames).
+        #[cfg(target_os = "macos")]
+        if !matches!(target, Target::Panel(_) | Target::Popup(_)) {
+            c["swipe_sides"] = json!(self.config.gestures.swipe_to_go_back && self.view_for(target).is_some_and(crate::chromium_view::shows));
+        }
         if let Target::Tab(id) = target {
             c["unseen_tab"] = json!(self.state.web_tabs.contains(&id));
             // gestures.swipe_back_closes_tab: a link's tab, swiped back from its first page, closes.
             #[cfg(target_os = "macos")]
             {
-                let chromium = self.view_for(target).is_some_and(crate::chromium_view::shows);
-                c["swipe_sides"] = json!(chromium && self.config.gestures.swipe_to_go_back);
-                c["keep_scroll"] = json!(chromium && self.config.tabs.keep_back_history);
+                c["keep_scroll"] = json!(self.config.tabs.keep_back_history && self.view_for(target).is_some_and(crate::chromium_view::shows));
             }
             c["swipe_closes"] = json!(self.config.gestures.swipe_back_closes_tab && self.config.gestures.swipe_to_go_back && self.swipe_close_to(id).is_some());
         }
@@ -2845,27 +2847,24 @@ impl App {
                 send(&p, UserEvent::Downloaded { ok, path, url, open })
             });
         #[cfg(target_os = "macos")]
-        let built = match target {
-            Target::Tab(id) => match self.chromium_logins(id) {
-                Some(cookies) => {
-                    use wry::WebViewBuilderExtMacos;
-                    let (p, agent) = (self.proxy.clone(), self.page_agent(url, true));
-                    built.with_view_class(crate::chromium_view::next_view(crate::chromium_view::Handlers {
-                        target,
-                        profile: self.view_profiles.get(&id).cloned().unwrap_or_default(),
-                        user_agent: (!agent.is_empty()).then_some(agent),
-                        send: Box::new(move |ev| send(&p, ev)),
-                        navigate,
-                        popup: new_window,
-                        permission,
-                        download: download.clone(),
-                        downloaded: downloaded.clone(),
-                        cookies,
-                    }))
-                }
-                None => built,
-            },
-            _ => built,
+        let built = match self.chromium_next(target) {
+            Some((profile, cookies)) => {
+                use wry::WebViewBuilderExtMacos;
+                let (p, agent) = (self.proxy.clone(), self.page_agent(url, true));
+                built.with_view_class(crate::chromium_view::next_view(crate::chromium_view::Handlers {
+                    target,
+                    profile,
+                    user_agent: (!agent.is_empty()).then_some(agent),
+                    send: Box::new(move |ev| send(&p, ev)),
+                    navigate,
+                    popup: new_window,
+                    permission,
+                    download: download.clone(),
+                    downloaded: downloaded.clone(),
+                    cookies,
+                }))
+            }
+            None => built,
         };
         let built = if shared_protocol { built } else {
             built.with_download_started_handler(move |url, path| download(url, path)).with_download_completed_handler(move |url, path, ok| downloaded(url, path, ok))
@@ -6696,7 +6695,9 @@ impl App {
             Some(l) => {
                 platform::set_occlusion_detection(&l.view, self.config.pages.pause_when_covered);
                 let _ = l.view.set_visible(true);
-                let _ = l.view.load_url(url);
+                if !self.other_engine(&l.view, url) {
+                    let _ = l.view.load_url(url);
+                }
                 // Made a while ago: the usual size may have changed since.
                 let (w, h) = self.little_size();
                 l.window.set_inner_size(LogicalSize::new(w, h));
@@ -6724,6 +6725,10 @@ impl App {
         self.littles.insert(id, Little { url: url.to_string(), title: String::new(), space, zoom, bar_out, bar_over: false, sliding: false, bar_wanted: None, loading: url != LITTLE_BLANK, last_mouse_y: None, ..l });
         self.layout_little(id);
         self.focused_little = Some(id);
+        // The one that was ready is always in WebKit.
+        if self.littles.get(&id).is_some_and(|l| self.other_engine(&l.view, url)) {
+            self.little_change_engine(id, 0, url);
+        }
         self.render_little(id);
         self.watch_little_tops();
         self.prepare_little_later();
@@ -6792,6 +6797,7 @@ impl App {
             }
             built
         };
+        self.choose_window_engine(url, if private { "" } else { &profile });
         let view = if private {
             // Cookies and storage that live only as long as the window; no profile, no extensions.
             self.protocol_taken.set(false);
@@ -6821,17 +6827,28 @@ impl App {
     /// A new tab in little window `id` (`little_window.tabs`): `input` (an address or a search), or an empty one asking
     /// where to go.
     fn little_new_tab(&mut self, id: WindowId, input: Option<String>) {
-        let Some(l) = self.littles.get(&id) else { return };
         let url = match input.filter(|u| !u.trim().is_empty()) {
             Some(u) => self.rewrite(&self.address(&u)),
             None => LITTLE_BLANK.to_string(),
         };
-        let n = l.order.iter().max().map_or(0, |m| m + 1);
+        let Some(n) = self.littles.get(&id).map(|l| l.order.iter().max().map_or(0, |m| m + 1)) else { return };
+        let Some((view, zoom)) = self.little_page(id, n, &url) else { return };
+        let Some(l) = self.littles.get_mut(&id) else { return };
+        let at = l.order.iter().position(|&p| p == l.page).map_or(l.order.len(), |i| i + 1);
+        l.order.insert(at, n);
+        l.others.push(LittlePage { n, view, url, title: String::new(), zoom });
+        self.little_show_tab(id, n);
+    }
+
+    /// A page for a little window that's open already, hidden until it's shown, and its zoom.
+    fn little_page(&mut self, id: WindowId, n: u32, url: &str) -> Option<(WebView, f64)> {
+        let l = self.littles.get(&id)?;
         let s = l.window.inner_size().to_logical::<f64>(l.window.scale_factor());
         let (private, profile) = (l.private, l.profile.clone());
+        self.choose_window_engine(url, &profile);
         let place = |app: &Self, b: WebViewBuilder<'_>| {
             let w = &app.littles[&id].window;
-            app.page_builder(b, Target::Little(id, n), &url).with_visible(false).with_bounds(rect(0.0, LITTLE_BAR, s.width, (s.height - LITTLE_BAR).max(1.0))).child_of(w)
+            app.page_builder(b, Target::Little(id, n), url).with_visible(false).with_bounds(rect(0.0, LITTLE_BAR, s.width, (s.height - LITTLE_BAR).max(1.0))).child_of(w)
         };
         let view = if private {
             self.protocol_taken.set(false);
@@ -6842,18 +6859,52 @@ impl App {
         };
         let view = match view {
             Ok(v) => v,
-            Err(e) => return crate::log::line("little-window", format!("couldn't make a tab: {e}")),
+            Err(e) => {
+                crate::log::line("little-window", format!("couldn't make a page: {e}"));
+                return None;
+            }
         };
         self.apply_rules_to(&view);
         let zoom = self.default_zoom();
         if zoom != 1.0 {
             let _ = view.zoom(zoom);
         }
+        Some((view, zoom))
+    }
+
+    /// Goes to `url` in the tab a little window shows, in the engine that address opens in.
+    fn little_go(&mut self, id: WindowId, url: &str) {
         let Some(l) = self.littles.get_mut(&id) else { return };
-        let at = l.order.iter().position(|&p| p == l.page).map_or(l.order.len(), |i| i + 1);
-        l.order.insert(at, n);
-        l.others.push(LittlePage { n, view, url, title: String::new(), zoom });
-        self.little_show_tab(id, n);
+        l.url = url.to_string();
+        let n = l.page;
+        if self.other_engine(&self.littles[&id].view, url) {
+            return self.little_change_engine(id, n, url);
+        }
+        let view = &self.littles[&id].view;
+        let _ = view.load_url(url);
+        let _ = focus_view(view);
+    }
+
+    /// Opens `url` in place of a little window's tab, whose page is in the other engine.
+    fn little_change_engine(&mut self, id: WindowId, n: u32, url: &str) {
+        let Some((view, zoom)) = self.little_page(id, n, url) else { return };
+        let Some(l) = self.littles.get_mut(&id) else { return };
+        let old = if n == l.page {
+            (l.url, l.title, l.zoom, l.loading, l.last_mouse_y) = (url.to_string(), String::new(), zoom, true, None);
+            let _ = view.set_visible(true);
+            Some(std::mem::replace(&mut l.view, view))
+        } else {
+            l.others.iter_mut().find(|p| p.n == n).map(|p| {
+                (p.url, p.title, p.zoom) = (url.to_string(), String::new(), zoom);
+                std::mem::replace(&mut p.view, view)
+            })
+        };
+        drop(old);
+        self.layout_little(id);
+        if let Some(l) = self.littles.get(&id).filter(|l| l.page == n && self.focused_little == Some(id)) {
+            let _ = focus_view(&l.view);
+        }
+        self.render_little(id);
     }
 
     /// Whether a little window's page and bar catch ⌘T (Ctrl+T) themselves: tabs are on and keybindings leaves the key free.
@@ -7022,7 +7073,7 @@ impl App {
     /// (`little_window.open_without_reloading`). Gives the window back when the page can't move.
     fn adopt_little(&mut self, id: WindowId, l: Little, space: usize) -> Result<(), Little> {
         let same_page = self.config.little_window.open_without_reloading
-            && !self.wants_chromium(&l.url)
+            && !self.other_engine(&l.view, &l.url)
             && l.profile == self.profile_for(space)
             && (space == l.space || self.plugin_init_scripts(space) == self.plugin_init_scripts(l.space));
         if !same_page || l.url.is_empty() || l.url == LITTLE_BLANK || !platform::move_view_to(&l.view, &self.window) {
@@ -7043,7 +7094,8 @@ impl App {
         }
         self.zoom_applied.insert(tab, self.zoom_for(tab));
         self.view_profiles.insert(tab, self.profile_for(space));
-        self.view_agents.insert(tab, self.agent_for_url(&url));
+        let in_chromium = self.moved_to_tab(tab, &view);
+        self.view_agents.insert(tab, self.page_agent(&url, in_chromium));
         // Its settings were a little window's (the top bar's hover edge); now it's a tab's.
         let _ = view.evaluate_script(&format!("window.__valerie && __valerie.configure({})", self.page_config_for(Target::Tab(tab), &self.page_config())));
         self.views.insert(tab, view);
@@ -8368,6 +8420,7 @@ impl App {
         let (x, y, w, h) = self.peek_rect();
         let profile = self.own_profile(url, self.state.active_space).unwrap_or_else(|| self.profile_for(self.state.active_space));
         let slow = self.config.pages.slow_background_tabs;
+        self.choose_window_engine(url, &profile);
         let built = self.with_profile(&profile, None, slow, |app, base| {
             app.page_builder(base, Target::Peek, url).with_visible(true).with_bounds(rect(x, y, w, h)).child_of(&app.window)
         });
@@ -11770,11 +11823,7 @@ impl App {
             (Source::LittleBar(id), "go") => {
                 let Some(text) = m["text"].as_str().map(str::trim).filter(|t| !t.is_empty()) else { return };
                 let url = self.rewrite(&self.address(text));
-                if let Some(l) = self.littles.get_mut(&id) {
-                    l.url = url.clone();
-                    let _ = l.view.load_url(&url);
-                    let _ = focus_view(&l.view);
-                }
+                self.little_go(id, &url);
                 self.render_little(id);
             }
             (Source::LittleBar(id), "show_tab") => {
@@ -12469,6 +12518,7 @@ impl App {
                     self.dirty = true;
                     self.render();
                 }
+                Target::Little(id, n) if !finished && self.littles.get(&id).and_then(|l| l.view_of(n)).is_some_and(|v| self.other_engine(v, &url)) => self.little_change_engine(id, n, &url),
                 Target::Little(id, n) => {
                     if self.littles.contains_key(&id) {
                         trace(if finished { "little page finished" } else { "little page started" });
@@ -12489,6 +12539,7 @@ impl App {
                     self.render_little(id);
                 }
                 Target::Panel(_) | Target::Popup(_) => {}
+                Target::Peek if !finished && self.peek.as_ref().is_some_and(|p| self.other_engine(&p.view, &url)) => self.open_peek(&url),
                 Target::Peek => {
                     if let Some(p) = self.peek.as_mut() {
                         p.url = url.clone();

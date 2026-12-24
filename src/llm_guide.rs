@@ -810,8 +810,9 @@ browser tools work in both. Say this before you switch someone, because it can't
 - **Logins** are kept apart from WebKit's. The command copies the site's cookies over (`pages.bring_logins_to_chromium`); most sites
   stay signed in, and some ask again. With `pages.engine: chromium` nothing is copied, and the user signs in again.
 - **Extensions** and passkeys don't work there.
-- Little windows, private windows, Peek and Valerie's own pages always use WebKit. A tab that goes from Chromium to WebKit loses its
-  Back history, and a form that a tab was sending when it changed engine arrives as a plain visit.
+- Valerie's own pages always use WebKit. Little windows, private windows and Peek follow the same settings as tabs, and share their
+  profile's logins; a private window keeps its own and forgets them. A tab that goes from Chromium to WebKit loses its Back
+  history, and a form that a tab was sending when it changed engine arrives as a plain visit.
 - `user_agent: chrome` for a site also names Google Chrome in the headers that Chrome sends about itself; without it, Chromium says
   that it's Chromium.
 - Ads inside another site's frame are blocked, but not hidden. The task manager lists

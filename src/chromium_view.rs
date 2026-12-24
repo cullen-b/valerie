@@ -1390,9 +1390,7 @@ fn load_again(this: This, hard: bool) {
     // Blocking was turned off for the site whose filters came with the view: only a new one is without them.
     let url = p.url.borrow().clone();
     if !p.first_host.borrow().is_empty() && !crate::blocking::on_for(&url) {
-        if let Target::Tab(tab) = p.on.target {
-            return (p.on.send)(UserEvent::Chromium(crate::app::chromium_ui::Event::Rebuild(tab)));
-        }
+        return (p.on.send)(UserEvent::Chromium(crate::app::chromium_ui::Event::Rebuild(p.on.target)));
     }
     tell(p.id, json!({ "do": "reload", "hard": hard }));
 }

@@ -713,7 +713,7 @@ pages:
                            # runs extensions) | chromium (Chrome's engine, a separate download that Valerie asks about first).
                            # One site at a time: `engine` in `sites:`, or "Open This Site in Chromium" in the command bar.
                            # Chromium here can't play copy-protected films (those sites stay in WebKit), runs no extensions,
-                           # and has its own logins. Little windows, private windows and Peek always use WebKit
+                           # and has its own logins. Little windows, private windows and Peek follow this too
   bring_logins_to_chromium: true # "Open This Site in Chromium" copies the site's cookies over, so you stay signed in (most
                            # sites). false = you sign in again there. true | false
   http_sign_in: true       # Mac: the name and password box for sites that ask the old way (HTTP sign-in: routers, staging

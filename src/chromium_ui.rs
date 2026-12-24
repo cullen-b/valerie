@@ -1,7 +1,7 @@
 //! The app's side of Chromium for chosen sites: which engine a tab gets, the commands that switch it, and the download.
 //! A child of app.rs (declared there) so it can use the App. chromium.rs installs it; chromium_view.rs shows its pages.
 
-use super::{platform, routing, send, site_of, App, UserEvent};
+use super::{platform, routing, send, site_of, App, Target, UserEvent};
 use crate::chromium;
 use crate::command::{Command, TabId};
 use crate::config;
@@ -13,6 +13,8 @@ use std::collections::HashMap;
 pub(super) struct State {
     /// The tabs whose page Chromium shows, each with cookies to bring along until its page is made.
     tabs: HashMap<TabId, RefCell<Vec<Value>>>,
+    /// The profile of the little window's or Peek's page that Chromium shows next ("" = a private window's).
+    next: RefCell<Option<String>>,
     /// WebKit's cookies for a tab that's about to change engines.
     logins: HashMap<TabId, Vec<Value>>,
     /// The tab that opens in Chromium once it's downloaded.
@@ -24,8 +26,8 @@ pub(super) struct State {
 pub enum Event {
     /// The cookies that WebKit keeps for a tab's site.
     Logins(TabId, Vec<Value>),
-    /// Make a tab's page again, in a new view.
-    Rebuild(TabId),
+    /// Make a page again, in a new view.
+    Rebuild(Target),
     Download,
     /// How much has arrived, 0 to 100.
     Progress(u64),
@@ -69,9 +71,45 @@ impl App {
         false
     }
 
-    /// The cookies to bring along, once.
-    pub(super) fn chromium_logins(&self, tab: TabId) -> Option<Vec<Value>> {
-        self.chromium.tabs.get(&tab).map(RefCell::take)
+    /// The same for the page that's made next in a little window or Peek.
+    pub(super) fn choose_window_engine(&self, url: &str, profile: &str) {
+        #[cfg(target_os = "macos")]
+        let chromium = self.wants_chromium(url) && crate::chromium_view::start();
+        #[cfg(not(target_os = "macos"))]
+        let chromium = false;
+        let _ = url;
+        self.chromium.next.replace(chromium.then(|| profile.to_string()));
+    }
+
+    /// For the page being made, if Chromium shows it: its profile, and the cookies to bring along, once.
+    pub(super) fn chromium_next(&self, target: Target) -> Option<(String, Vec<Value>)> {
+        match target {
+            Target::Tab(id) => self.chromium.tabs.get(&id).map(|c| (self.view_profiles.get(&id).cloned().unwrap_or_default(), c.take())),
+            Target::Little(..) | Target::Peek => self.chromium.next.take().map(|profile| (profile, vec![])),
+            Target::Panel(_) | Target::Popup(_) => None,
+        }
+    }
+
+    /// Whether a little window's or Peek's page would open `url` in the engine it isn't in (`wrong_engine` for tabs).
+    pub(super) fn other_engine(&self, view: &wry::WebView, url: &str) -> bool {
+        #[cfg(target_os = "macos")]
+        return url.starts_with("http") && !routing::needs_its_opener(url) && self.wants_chromium(url) != crate::chromium_view::shows(view);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (view, url);
+            false
+        }
+    }
+
+    /// A little window's live page became a tab's. Whether it's in Chromium.
+    pub(super) fn moved_to_tab(&mut self, tab: TabId, view: &wry::WebView) -> bool {
+        #[cfg(target_os = "macos")]
+        if crate::chromium_view::shows(view) {
+            self.chromium.tabs.insert(tab, RefCell::default());
+            return true;
+        }
+        let _ = (tab, view);
+        false
     }
 
     /// The user agent a page is made with. Chromium says what it is unless you chose one yourself.
@@ -241,13 +279,43 @@ impl App {
         });
     }
 
+    /// Chromium was removed: what little windows and Peek show opens in WebKit.
+    fn windows_leave_chromium(&mut self) {
+        let mut pages = vec![];
+        for (id, l) in &self.littles {
+            pages.extend(l.order.iter().filter(|n| l.view_of(**n).is_some_and(|v| self.other_engine(v, if **n == l.page { &l.url } else { l.others.iter().find(|p| p.n == **n).map_or("", |p| &p.url) }))).map(|n| (*id, *n)));
+        }
+        for (id, n) in pages {
+            if let Some(url) = self.littles.get_mut(&id).and_then(|l| l.page_mut(n)).map(|(url, _)| url.clone()) {
+                self.little_change_engine(id, n, &url);
+            }
+        }
+        self.parked_peeks.clear();
+        if let Some(url) = self.peek.as_ref().filter(|p| self.other_engine(&p.view, &p.url)).map(|p| p.url.clone()) {
+            self.open_peek(&url);
+        }
+    }
+
     pub(super) fn chromium_event(&mut self, ev: Event) {
         match ev {
             Event::Logins(tab, cookies) => {
                 self.chromium.logins.insert(tab, cookies);
                 self.change_engine(tab);
             }
-            Event::Rebuild(tab) => self.rebuild_page(tab),
+            Event::Rebuild(target) => match self.adopted_target(target) {
+                Target::Tab(tab) => self.rebuild_page(tab),
+                Target::Little(id, n) => {
+                    if let Some(url) = self.littles.get_mut(&id).and_then(|l| l.page_mut(n)).map(|(url, _)| url.clone()) {
+                        self.little_change_engine(id, n, &url);
+                    }
+                }
+                Target::Peek => {
+                    if let Some(url) = self.peek.as_ref().map(|p| p.url.clone()) {
+                        self.open_peek(&url);
+                    }
+                }
+                Target::Panel(_) | Target::Popup(_) => {}
+            },
             Event::Download => {
                 self.download_chromium(true);
                 self.toast("Downloading Chromium…");
@@ -289,6 +357,7 @@ impl App {
                         self.ensure_view(tab);
                     }
                 }
+                self.windows_leave_chromium();
                 self.layout();
                 self.focus_active();
                 self.render();
