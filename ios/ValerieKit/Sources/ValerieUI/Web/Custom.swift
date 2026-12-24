@@ -9,11 +9,12 @@ extension Page {
         guard let browser else { return }
         let own = browser.config.mobile.scripts.filter { browser.asks.allowed.contains($0.asCode.id) }.flatMap(\.sources)
         let hides = SiteRule.script(browser.config.rules)
-        let c = web.configuration.userContentController, all = c.userScripts
+        // WebKit's list is a live one: whatever stays has to be copied out before it's emptied, or a release build reads past its end and crashes.
+        let c = web.configuration.userContentController, all = c.userScripts, others = all.filter { !$0.source.hasPrefix(CustomScript.mark) }
         let ours = browser.pageScript
         guard all.filter({ $0.source.hasPrefix(CustomScript.mark) }).map(\.source) != [ours] + [hides].compactMap(\.self) + own.map(\.code) else { return }
         c.removeAllUserScripts()
-        all.filter { !$0.source.hasPrefix(CustomScript.mark) }.forEach(c.addUserScript)
+        others.forEach(c.addUserScript)
         c.addUserScript(WKUserScript(source: ours, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
         if let hides { c.addUserScript(WKUserScript(source: hides, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: WKWebView.own)) }
         for s in own { c.addUserScript(WKUserScript(source: s.code, injectionTime: s.atStart ? .atDocumentStart : .atDocumentEnd, forMainFrameOnly: true, in: WKWebView.own)) }
