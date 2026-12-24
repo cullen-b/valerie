@@ -2487,10 +2487,11 @@ impl App {
     }
 
     /// Rebuild open pages (so new plugin start scripts are in them): pages on screen reload, others load when shown.
-    fn rebuild_views(&mut self) {
+    /// `webkit_only`: for extensions, which come and go in WebKit's pages while they're open. Chromium's have what it started with.
+    fn rebuild_views(&mut self, webkit_only: bool) {
         let panes = self.panes();
         // What you typed, a call or music there stays: such a page gets the new scripts when it next loads.
-        let (kept, ids): (Vec<TabId>, Vec<TabId>) = self.views.keys().copied().partition(|id| self.unfinished(id));
+        let (kept, ids): (Vec<TabId>, Vec<TabId>) = self.views.keys().copied().filter(|id| !(webkit_only && self.in_chromium(*id))).partition(|id| self.unfinished(id));
         if !kept.is_empty() {
             crate::log::line("page", format!("left {} page(s) in use as they were; changed plugins and extensions reach them when they reload", kept.len()));
         }
@@ -2816,7 +2817,7 @@ impl App {
                 if routing::account_in(&account_sites, &url).is_some() {
                     send(&p5, UserEvent::SiteAccount { target, url: url.clone() });
                 }
-                if matches!(scheme.as_str(), "http" | "https" | "about" | "data" | "blob" | "file" | "valerie" | "webkit-extension") {
+                if matches!(scheme.as_str(), "http" | "https" | "about" | "data" | "blob" | "file" | "valerie" | "webkit-extension" | "chrome-extension") {
                     return true;
                 }
                 send(&p5, UserEvent::ExternalScheme { target, url });
@@ -7310,7 +7311,7 @@ impl App {
         let print = self.init_fingerprint();
         if print != self.init_print {
             self.init_print = print;
-            self.rebuild_views();
+            self.rebuild_views(false);
         }
         let text = std::fs::read_to_string(config::config_path()).unwrap_or_default();
         let loaded = Config::merged(&text).and_then(|base| {
@@ -13014,6 +13015,7 @@ impl App {
             UserEvent::ExtensionLoaded { name, result, announce } => {
                 self.ext_loading = self.ext_loading.saturating_sub(1);
                 match result {
+                    Ok(()) if announce && crate::chromium_extensions::needs_restart() => self.toast(&format!("Extension loaded: {name}. Pages in Chromium have it after you restart Valerie")),
                     Ok(()) if announce => self.toast(&format!("Extension loaded: {name}")),
                     Ok(()) => crate::log::line("extensions", format!("{name} loaded")),
                     Err(e) => self.toast(&format!("Extension {name}: {e}")),
@@ -13021,7 +13023,7 @@ impl App {
                 // Pages made before this don't have it: once the last one's in, rebuild them (on screen now, the rest
                 // when they're shown).
                 if self.ext_loading == 0 && !crate::extensions::loaded().is_empty() {
-                    self.rebuild_views();
+                    self.rebuild_views(true);
                 }
                 // Turned off while it was still loading.
                 self.unload_unwanted_extensions();
@@ -15111,6 +15113,7 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
         && !urls.iter().any(|u| u == "valerie://show");
     crate::chromium::tidy();
     let mut app = App::new(&event_loop, config, base_config, chrome_deferred, proxy)?;
+    app.extensions_for_chromium();
     // Before the first page: the compiled lists come after launch, but YouTube and the sites' own scripts needn't wait.
     app.set_blocking();
     #[cfg(target_os = "macos")]
@@ -18569,6 +18572,7 @@ impl App {
         if !self.config.extensions.enabled || !crate::extensions::supported() {
             return;
         }
+        self.extensions_for_chromium();
         let loaded = crate::extensions::loaded();
         for e in crate::extensions::find(&crate::extensions::dir(&self.config.extensions)) {
             if loaded.contains(&e.name) || !self.extension_on(&e.name) {
@@ -18596,6 +18600,16 @@ impl App {
         }
     }
 
+    /// The allowed ones that Chrome could run, for the pages that Chromium shows.
+    fn extensions_for_chromium(&self) {
+        let c = &self.config.extensions;
+        crate::extensions::NATIVE_APPS.store(c.native_apps, std::sync::atomic::Ordering::Relaxed);
+        let on = c.enabled && c.in_chromium && crate::chromium::supported();
+        let found = if on { crate::extensions::find(&crate::extensions::dir(c)) } else { vec![] };
+        let mine = found.into_iter().filter(|e| !e.appex && self.extension_on(&e.name) && self.state.extension_grants.get(&e.name) == Some(&e.print));
+        crate::chromium_extensions::want(mine.map(|e| crate::chromium_extensions::Extension { name: e.name, dir: e.dir }).collect());
+    }
+
     /// Not turned off, and not turned down with "Not Now" this session.
     fn extension_on(&self, name: &str) -> bool {
         !self.config.extensions.turned_off.iter().any(|n| n == name) && !self.ext_denied.contains(name)
@@ -18604,6 +18618,7 @@ impl App {
     /// Stop extensions that shouldn't be running any more (turned off, or their folder is gone), and rebuild the pages
     /// they were in so they leave those too.
     fn unload_unwanted_extensions(&mut self) {
+        self.extensions_for_chromium();
         let found = crate::extensions::find(&crate::extensions::dir(&self.config.extensions));
         let mut any = false;
         for name in crate::extensions::loaded() {
@@ -18616,7 +18631,7 @@ impl App {
             }
         }
         if any {
-            self.rebuild_views();
+            self.rebuild_views(true);
         }
     }
 
@@ -18773,7 +18788,8 @@ impl App {
     fn extension_action(&mut self, name: &str, options: bool) {
         self.close_bar();
         if options {
-            match crate::extensions::options_url(name) {
+            let in_chromium = self.state.active_tab().is_some_and(|t| self.in_chromium(t));
+            match in_chromium.then(|| crate::chromium_extensions::options_url(name)).flatten().or_else(|| crate::extensions::options_url(name)) {
                 Some(u) => {
                     self.open_tab(&u, None, true);
                 }
@@ -18821,6 +18837,10 @@ impl App {
                 }
             };
             let ptr = objc2::rc::Retained::as_ptr(&v) as *mut objc2::runtime::AnyObject;
+            let shown = little.map(|l| &l.view).or_else(|| self.peek.as_ref().map(|p| &p.view)).or_else(|| self.state.active_tab().and_then(|t| self.views.get(&t)));
+            if shown.is_some_and(|v| crate::chromium_view::press_extension(v, name, ptr, x + 40.0, y)) {
+                return;
+            }
             if let Err(e) = crate::extensions::show_action(name, page, ptr, x, y, toggle) {
                 self.toast(&format!("{name}: {e}"));
             }

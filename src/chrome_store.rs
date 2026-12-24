@@ -5,6 +5,8 @@ use std::path::Path;
 
 /// Marks a folder that came from the store, so adding the same extension again updates it and nothing else.
 const MARKER: &str = ".chrome-web-store-id";
+/// The extension's public key in base64, as a manifest's `key`: with it Chromium gives it the store's id.
+const KEY: &str = ".chrome-web-store-key";
 /// The Chrome version Valerie asks the store as, and that store extensions are told they run in.
 const CHROME: &str = "142.0.7444.60";
 /// Put first in a store extension's background and pages (`prepare`).
@@ -50,6 +52,128 @@ pub fn zip_of(crx: &[u8]) -> Result<&[u8]> {
     Ok(zip)
 }
 
+/// The public key in a store package's header that belongs to this id.
+fn key_of(crx: &[u8], id: &str) -> Option<Vec<u8>> {
+    let u32_at = |i: usize| crx.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let fits = |k: &[u8]| crate::chromium_extensions::id_of(k) == id;
+    if crx.get(..4)? != b"Cr24" {
+        return None;
+    }
+    if u32_at(4)? == 2 {
+        return crx.get(16..16 + u32_at(8)?).filter(|k| fits(k)).map(<[u8]>::to_vec);
+    }
+    // CRX3: a protobuf message with proofs (fields 2 and 3), each with its key in field 1.
+    fn fields(mut b: &[u8]) -> Vec<(u64, &[u8])> {
+        fn number(b: &mut &[u8]) -> Option<u64> {
+            let mut n = 0;
+            for shift in (0..64).step_by(7) {
+                let (first, rest) = b.split_first()?;
+                *b = rest;
+                n |= u64::from(first & 127) << shift;
+                if first & 128 == 0 {
+                    return Some(n);
+                }
+            }
+            None
+        }
+        let mut out = Vec::new();
+        while let Some(tag) = number(&mut b).filter(|t| t & 7 == 2) {
+            let Some(value) = number(&mut b).and_then(|len| b.get(..len as usize)) else { break };
+            out.push((tag >> 3, value));
+            b = &b[value.len()..];
+        }
+        out
+    }
+    let header = crx.get(12..12 + u32_at(8)?)?;
+    let proofs = fields(header).into_iter().filter(|(f, _)| *f == 2 || *f == 3);
+    proofs.flat_map(|(_, p)| fields(p)).find(|(f, k)| *f == 1 && fits(k)).map(|(_, k)| k.to_vec())
+}
+
+fn download(id: &str, to: &Path, first_bytes: Option<u32>) -> Result<Vec<u8>> {
+    let url = format!("https://clients2.google.com/service/update2/crx?response=redirect&prodversion={CHROME}&acceptformat=crx2,crx3&x=id%3D{id}%26uc");
+    let mut c = crate::platform::command("curl");
+    c.args(["-fsSL", "--max-time", "120", "--proto", "=https", "-o"]).arg(to);
+    if let Some(n) = first_bytes {
+        c.arg("-r").arg(format!("0-{}", n - 1));
+    }
+    let ok = c.arg(&url).status()?.success();
+    let bytes = std::fs::read(to).unwrap_or_default();
+    if !ok || bytes.is_empty() {
+        bail!("the Chrome Web Store didn't send extension {id} (check the link, or it may not be available)");
+    }
+    Ok(bytes)
+}
+
+/// An extension added before Valerie kept keys gets its own from the store. Nothing to do for the others.
+pub fn fetch_key(dir: &Path) -> Result<()> {
+    let Ok(id) = std::fs::read_to_string(dir.join(MARKER)) else { return Ok(()) };
+    if dir.join(KEY).is_file() {
+        return Ok(());
+    }
+    let to = dir.join(".key-download");
+    let got = download(id.trim(), &to, Some(65_536));
+    let _ = std::fs::remove_file(&to);
+    let key = key_of(&got?, id.trim()).context("its package has no key for its id")?;
+    std::fs::write(dir.join(KEY), crate::mcp::base64(&key))?;
+    Ok(())
+}
+
+/// A store extension for Chromium: a copy as the store sent it, without Valerie's shims for WebKit and with its key. It
+/// always has the same place, because its files are Chromium's while it runs. Other folders load as they are.
+pub fn chromium_copy(dir: &Path, into: &Path) -> Result<std::path::PathBuf> {
+    let Ok(installed) = std::fs::metadata(dir.join(MARKER)).and_then(|m| m.modified()) else { return Ok(dir.to_path_buf()) };
+    let key = std::fs::read_to_string(dir.join(KEY)).context("its key isn't here yet")?;
+    let text = std::fs::read_to_string(dir.join("manifest.json"))?;
+    let secs = installed.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let stamp = crate::blocking::hash(&format!("1{key}{text}{secs}"));
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let target = into.join(&name);
+    let stamp_file = into.join(format!("{name}.version"));
+    if target.is_dir() && std::fs::read_to_string(&stamp_file).is_ok_and(|s| s == stamp) {
+        return Ok(target);
+    }
+    std::fs::create_dir_all(into)?;
+    let tmp = into.join(format!(".{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    if !crate::platform::command("cp").arg("-cR").arg(dir).arg(&tmp).status()?.success() {
+        bail!("couldn't copy {} to {}", dir.display(), tmp.display());
+    }
+    // Chrome refuses a folder with the store's own `_metadata` in it.
+    let _ = std::fs::remove_dir_all(tmp.join("_metadata"));
+    for extra in [SHIM_FILE, STAMP, SIGN_IN_PAGE, MARKER, KEY] {
+        let _ = std::fs::remove_file(tmp.join(extra));
+    }
+    clean(&tmp)?;
+    let mut manifest: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+    if let Some(m) = manifest.as_object_mut() {
+        m.insert("key".into(), key.trim().into());
+        m.remove("update_url");
+    }
+    std::fs::write(tmp.join("manifest.json"), serde_json::to_string_pretty(&manifest)?)?;
+    let _ = std::fs::remove_dir_all(&target);
+    std::fs::rename(&tmp, &target).with_context(|| format!("couldn't move the copy into {}", target.display()))?;
+    std::fs::write(stamp_file, stamp)?;
+    Ok(target)
+}
+
+/// Takes Valerie's shims out of scripts and pages again.
+fn clean(dir: &Path) -> Result<()> {
+    for e in std::fs::read_dir(dir)?.flatten() {
+        let (p, t) = (e.path(), e.file_type()?);
+        let kind = p.extension().map(|x| x.to_ascii_lowercase()).unwrap_or_default();
+        if t.is_dir() {
+            clean(&p)?;
+        } else if t.is_file() && (kind == "js" || kind == "mjs" || kind == "html" || kind == "htm") {
+            let Ok(was) = std::fs::read_to_string(&p) else { continue };
+            let now = if kind == "js" || kind == "mjs" { without_shim(&was).to_string() } else { was.replace(TAG, "") };
+            if now != was {
+                std::fs::write(&p, now)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A folder name from the manifest's name (looked up in its translations when it's a `__MSG_x__` key).
 fn folder_name(dir: &Path, id: &str) -> String {
     let manifest = std::fs::read_to_string(dir.join("manifest.json")).ok().and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()).unwrap_or_default();
@@ -87,12 +211,7 @@ pub fn add(link_or_id: &str, dir: &Path) -> Result<String> {
     std::fs::create_dir_all(&work)?;
     let result = (|| -> Result<String> {
         let crx = work.join("package.crx");
-        let url = format!("https://clients2.google.com/service/update2/crx?response=redirect&prodversion={CHROME}&acceptformat=crx2,crx3&x=id%3D{id}%26uc");
-        let ok = crate::platform::command("curl").args(["-fsSL", "--max-time", "120", "--proto", "=https", "-o"]).arg(&crx).arg(&url).status()?.success();
-        let bytes = std::fs::read(&crx).unwrap_or_default();
-        if !ok || bytes.is_empty() {
-            bail!("the Chrome Web Store didn't send extension {id} (check the link, or it may not be available)");
-        }
+        let bytes = download(&id, &crx, None)?;
         let zip = work.join("package.zip");
         std::fs::write(&zip, zip_of(&bytes)?)?;
         let files = work.join("files");
@@ -111,6 +230,9 @@ pub fn add(link_or_id: &str, dir: &Path) -> Result<String> {
             std::fs::remove_dir_all(&dest).with_context(|| format!("couldn't replace {}", dest.display()))?;
         }
         std::fs::write(files.join(MARKER), &id)?;
+        if let Some(key) = key_of(&bytes, &id) {
+            std::fs::write(files.join(KEY), crate::mcp::base64(&key))?;
+        }
         prepare(&files, true)?;
         std::fs::rename(&files, &dest).with_context(|| format!("couldn't move it into {}", dest.display()))?;
         Ok(name)
@@ -325,6 +447,53 @@ mod tests {
         let other = ready_copy(&dir, &ready, false).unwrap();
         assert_ne!(other, copy, "a different shim gets its own copy, so the first one's user keeps theirs");
         assert!(copy.join(STAMP).is_file() && other.join(STAMP).is_file());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_key_that_belongs_to_the_id_is_found_in_a_package() {
+        let (ours, stores) = (b"the extension's own key".as_slice(), b"the store's key".as_slice());
+        let id = crate::chromium_extensions::id_of(ours);
+        assert!(id.len() == 32 && extension_id(&id).as_deref() == Some(&id));
+        let field = |tag: u8, v: &[u8]| [&[tag, v.len() as u8], v].concat();
+        let proof = |key: &[u8]| field(0x12, &[field(0x0a, key), field(0x12, b"signature")].concat());
+        let header = [proof(stores), proof(ours)].concat();
+        let v3 = [b"Cr24".as_slice(), &3u32.to_le_bytes(), &(header.len() as u32).to_le_bytes(), &header, b"PK"].concat();
+        assert_eq!(key_of(&v3, &id).as_deref(), Some(ours));
+        assert_eq!(key_of(&v3, ID), None, "nobody else's key");
+        assert_eq!(key_of(&v3[..20], &id), None);
+        let v2 = [b"Cr24".as_slice(), &2u32.to_le_bytes(), &(ours.len() as u32).to_le_bytes(), &1u32.to_le_bytes(), ours, b"sPK"].concat();
+        assert_eq!(key_of(&v2, &id).as_deref(), Some(ours));
+        assert_eq!(key_of(b"PK", &id), None);
+    }
+
+    #[test]
+    fn chromium_gets_the_extension_as_the_store_sent_it() {
+        let base = std::env::temp_dir().join(format!("valerie-cws-chromium-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, into) = (base.join("exts/tester"), base.join("chromium"));
+        std::fs::create_dir_all(dir.join("_metadata")).unwrap();
+        std::fs::write(dir.join("manifest.json"), r#"{"manifest_version":3,"update_url":"https://x","background":{"service_worker":"bg.js"},"action":{"default_popup":"p.html"}}"#).unwrap();
+        std::fs::write(dir.join("bg.js"), "start();\n").unwrap();
+        std::fs::write(dir.join("p.html"), "<html><head></head><body>hi</body></html>").unwrap();
+        assert_eq!(chromium_copy(&dir, &into).unwrap(), dir, "not from the store: loads as it is");
+        std::fs::write(dir.join(MARKER), ID).unwrap();
+        assert!(chromium_copy(&dir, &into).is_err(), "without its key it would get another id");
+        std::fs::write(dir.join(KEY), "a2V5").unwrap();
+        prepare(&dir, true).unwrap();
+        let copy = chromium_copy(&dir, &into).unwrap();
+        assert_eq!(copy, into.join("tester"));
+        assert_eq!(std::fs::read_to_string(copy.join("bg.js")).unwrap(), "start();\n");
+        assert_eq!(std::fs::read_to_string(copy.join("p.html")).unwrap(), "<html><head></head><body>hi</body></html>");
+        let m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(copy.join("manifest.json")).unwrap()).unwrap();
+        assert!(m["key"] == "a2V5" && m["update_url"].is_null() && m["background"]["service_worker"] == "bg.js");
+        for gone in ["_metadata", MARKER, KEY, SHIM_FILE, STAMP] {
+            assert!(!copy.join(gone).exists(), "{gone}");
+        }
+        std::fs::write(copy.join("mine"), "").unwrap();
+        assert!(chromium_copy(&dir, &into).unwrap().join("mine").exists(), "made once");
+        std::fs::write(dir.join("manifest.json"), r#"{"manifest_version":3,"version":"2"}"#).unwrap();
+        assert!(!chromium_copy(&dir, &into).unwrap().join("mine").exists(), "a new version makes a new one");
         std::fs::remove_dir_all(&base).unwrap();
     }
 

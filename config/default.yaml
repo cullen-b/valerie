@@ -713,8 +713,8 @@ pages:
   engine: webkit           # Mac with Apple silicon: the engine that shows sites. one of: webkit (built into macOS, light on battery,
                            # runs extensions) | chromium (Chrome's engine, a separate download that Valerie asks about first).
                            # One site at a time: `engine` in `sites:`, or "Open This Site in Chromium" in the command bar.
-                           # Chromium here can't play copy-protected films (those sites stay in WebKit), runs no extensions,
-                           # and has its own logins. Little windows, private windows and Peek follow this too
+                           # Chromium here can't play copy-protected films (those sites stay in WebKit) and has its own
+                           # logins. Extensions run in both (`extensions.in_chromium`). Little windows, private windows and Peek follow this too
   bring_logins_to_chromium: true # "Open This Site in Chromium" copies the site's cookies over, so you stay signed in (most
                            # sites). false = you sign in again there. true | false
   http_sign_in: true       # Mac: the name and password box for sites that ask the old way (HTTP sign-in: routers, staging
@@ -1859,6 +1859,10 @@ extensions:
   logins_from: ""          # whose cookies extensions with permission for them read, to see where you're signed in: a profile's
                            # name; empty = the first of your profiles; none = an empty set of their own. Takes effect when
                            # Valerie next starts
+  in_chromium: true        # pages that Chromium shows run your extensions too: the ones from the Chrome Web Store and unpacked
+                           # ones, not those from apps. Each runs apart from its copy in WebKit, so you sign in to it once
+                           # more there. A new one runs in Chromium after Valerie's next start. With any of these, Chromium's tabs
+                           # open a little slower and take about 20 MB more each. true | false
   in_command_bar: true     # type a running extension's name in the command bar to open its popup. true | false
   switches_in_command_bar: false # "Extensions" in the command bar also lists Turn On / Turn Off for each one; false keeps
                            # those in "Manage Extensions". true | false

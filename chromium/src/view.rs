@@ -1,5 +1,5 @@
 //! One Chromium page: its CEF handlers, what it reports to Valerie, and what Valerie can ask of it.
-use crate::{blocked, decide, event};
+use crate::{blocked, decide, event, full, menu};
 use cef::*;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -14,10 +14,12 @@ use std::sync::{Arc, Mutex};
 /// Ids of windows a site opened itself (sign-in pop-ups); Valerie's own ids stay far below.
 const FIRST_POPUP: u64 = 1 << 40;
 
-struct View {
-    browser: Option<Browser>,
+pub(crate) struct View {
+    pub(crate) browser: Option<Browser>,
     /// Kept until Chromium has really closed the page, whatever Valerie does with its window in the meantime.
-    parent: Option<Retained<AnyObject>>,
+    pub(crate) parent: Option<Retained<AnyObject>>,
+    /// In Chromium's full browser (full.rs).
+    full: bool,
     /// What was asked before the page existed.
     waiting: Vec<Value>,
     closing: bool,
@@ -48,6 +50,7 @@ thread_local! {
     static QUESTIONS: RefCell<HashMap<u64, (u64, Question)>> = RefCell::new(HashMap::new());
     static DOWNLOADS: RefCell<HashMap<u32, String>> = RefCell::new(HashMap::new());
     static NEXT: Cell<u64> = const { Cell::new(1) };
+    static COOKIES: Cell<usize> = const { Cell::new(0) };
     static READY: Cell<bool> = const { Cell::new(false) };
     static EARLY: RefCell<Vec<Box<dyn FnOnce()>>> = RefCell::new(Vec::new());
 }
@@ -56,11 +59,11 @@ fn next() -> u64 {
     NEXT.with(|n| n.replace(n.get() + 1))
 }
 
-fn with<R>(id: u64, f: impl FnOnce(&mut View) -> R) -> Option<R> {
+pub(crate) fn with<R>(id: u64, f: impl FnOnce(&mut View) -> R) -> Option<R> {
     VIEWS.with(|v| v.borrow_mut().get_mut(&id).map(f))
 }
 
-fn browser(id: u64) -> Option<Browser> {
+pub(crate) fn browser(id: u64) -> Option<Browser> {
     with(id, |v| v.browser.clone()).flatten()
 }
 
@@ -77,6 +80,13 @@ fn s(v: Option<&CefString>) -> String {
 
 fn own(v: CefStringUserfree) -> String {
     CefString::from(&v).to_string()
+}
+
+/// Whether this is the page that the view was made for. In the full browser its client also hears of tabs that an extension
+/// adds beside it.
+fn own_page(id: u64, b: &Option<&mut Browser>) -> bool {
+    let now = b.as_ref().map(|b| b.identifier());
+    with(id, |v| v.browser.as_ref().is_none_or(|own| Some(own.identifier()) == now)).unwrap_or(true)
 }
 
 fn main_frame(f: &Option<&mut Frame>) -> bool {
@@ -96,6 +106,9 @@ fn context(profile: &str) -> Option<RequestContext> {
         return Some(c);
     }
     let root = crate::DATA.get()?;
+    if full::on() && crate::MAIN.get().is_some_and(|m| m == profile) {
+        return request_context_get_global_context(); // Chromium starts the extensions in this one as well, so it may as well be of use
+    }
     let settings = RequestContextSettings {
         // Empty = in memory only, for private windows: each has its own and takes it along when it closes.
         cache_path: if profile.is_empty() { "".into() } else { format!("{root}/{profile}").as_str().into() },
@@ -110,8 +123,10 @@ fn context(profile: &str) -> Option<RequestContext> {
 }
 
 pub fn open(id: u64, parent: *mut c_void, config: Value) {
+    // Extensions stay out of private windows, so those can do without the full browser.
+    let full = full::on() && config["profile"].as_str().is_some_and(|p| !p.is_empty());
     let parent = unsafe { Retained::retain(parent as *mut AnyObject) };
-    VIEWS.with(|v| v.borrow_mut().insert(id, View { browser: None, parent, waiting: Vec::new(), closing: false, observer: None }));
+    VIEWS.with(|v| v.borrow_mut().insert(id, View { browser: None, parent, full, waiting: Vec::new(), closing: false, observer: None }));
     let create = move || create(id, config);
     if READY.with(Cell::get) {
         create();
@@ -120,11 +135,22 @@ pub fn open(id: u64, parent: *mut c_void, config: Value) {
     }
 }
 
+wrap_task! {
+    struct Create { id: u64, config: Value }
+    impl Task { fn execute(&self) { create(self.id, self.config.clone()) } }
+}
+
 fn create(id: u64, config: Value) {
-    let Some(Some(parent)) = with(id, |v| if v.closing { None } else { v.parent.clone() }) else {
+    let Some(Some((parent, in_full))) = with(id, |v| if v.closing { None } else { v.parent.clone().map(|p| (p, v.full)) }) else {
         VIEWS.with(|v| v.borrow_mut().remove(&id));
         return;
     };
+    let profile = config["profile"].as_str().unwrap_or_default().to_string();
+    let mut context = context(&profile);
+    if in_full && !full::settled(&profile, context.as_ref()) {
+        post_delayed_task(ThreadId::UI, Some(&mut Create::new(id, config)), 5);
+        return;
+    }
     let shared = Arc::new(Shared::default());
     let url = config["url"].as_str().unwrap_or("about:blank").to_string();
     *shared.scripts.lock().unwrap() = config["scripts"].to_string();
@@ -132,16 +158,26 @@ fn create(id: u64, config: Value) {
     set_headers(&shared, &url, &config["headers"]);
     SHARED.with(|m| m.borrow_mut().insert(id, shared.clone()));
     let bounds = Rect { x: 0, y: 0, width: config["width"].as_i64().unwrap_or(800) as i32, height: config["height"].as_i64().unwrap_or(600) as i32 };
-    let window = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }.set_as_child(Retained::as_ptr(&parent) as *mut c_void, &bounds);
+    let window = if in_full { full::window(&bounds) } else { WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }.set_as_child(Retained::as_ptr(&parent) as *mut c_void, &bounds) };
     let mut client = Page::new(id, shared.clone());
     let mut extra = page_scripts(&shared);
-    let mut context = context(config["profile"].as_str().unwrap_or_default());
     let settings = BrowserSettings::default();
     let ok = browser_host_create_browser(Some(&window), Some(&mut client), Some(&url.as_str().into()), Some(&settings), extra.as_mut(), context.as_mut());
     if ok != 1 {
-        with(id, |v| v.parent = None); // nothing will be made in it
-        emit(id, json!({ "on": "failed" }));
+        if in_full {
+            full::made();
+        }
+        failed(id);
     }
+}
+
+pub(crate) fn failed(id: u64) {
+    with(id, |v| v.parent = None); // nothing will be made in it
+    emit(id, json!({ "on": "failed" }));
+}
+
+pub(crate) fn tell_valerie(id: u64, v: Value) {
+    emit(id, v);
 }
 
 thread_local!(static SHARED: RefCell<HashMap<u64, Arc<Shared>>> = RefCell::new(HashMap::new()));
@@ -193,14 +229,32 @@ fn run(id: u64, b: &Browser, c: Value) {
                 f.execute_java_script(Some(&text("js").into()), None, 0);
             }
         }
+        // Asked in the page's own process, so a page that is leaving can still answer (page.rs).
+        "ask" => {
+            let question = b.main_frame().zip(process_message_create(Some(&"ask".into())));
+            if let Some((f, mut m)) = question {
+                if let Some(args) = m.argument_list() {
+                    args.set_int(0, c["req"].as_i64().unwrap_or_default() as i32);
+                    args.set_string(1, Some(&text("js").into()));
+                }
+                f.send_process_message(ProcessId::RENDERER, Some(&mut m));
+            }
+        }
         // One DevTools protocol call; its result comes back as an event with the same number.
+        "cdp" if c["method"] == "Page.printToPDF" && with(id, |v| v.full) == Some(true) => print_to_pdf(id, &host, &c),
         "cdp" => {
             let message = json!({ "id": c["req"], "method": c["method"], "params": c["params"] }).to_string();
             if host.send_dev_tools_message(Some(message.as_bytes())) != 1 {
                 emit(id, json!({ "on": "cdp", "req": c["req"], "ok": false, "result": { "message": "Chromium didn't take the call" } }));
             }
         }
-        "focus" => host.set_focus(on("on") as i32),
+        "focus" => {
+            if with(id, |v| v.full) == Some(true) {
+                full::front(id, b, on("on"));
+            }
+            host.set_focus(on("on") as i32)
+        }
+        "extension" => full::press(id, b, text("extension"), c["x"].as_f64().unwrap_or_default(), c["y"].as_f64().unwrap_or_default()),
         "devtools" if on("open") => {
             let window = WindowInfo::default();
             let at = c["x"].as_i64().zip(c["y"].as_i64()).map(|(x, y)| Point { x: x as i32, y: y as i32 });
@@ -214,7 +268,9 @@ fn run(id: u64, b: &Browser, c: Value) {
         "download" => host.start_download(Some(&text("url").into())),
         "leave_fullscreen" => host.exit_fullscreen(1),
         "front" => {
-            let w: *mut AnyObject = unsafe { msg_send![host.window_handle() as *mut AnyObject, window] };
+            let at = with(id, |v| v.parent.clone().filter(|_| v.full)).flatten();
+            let at = at.map(|p| Retained::as_ptr(&p).cast_mut()).unwrap_or(host.window_handle() as *mut AnyObject);
+            let w: *mut AnyObject = unsafe { msg_send![at, window] };
             if !w.is_null() {
                 let _: () = unsafe { msg_send![w, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()] };
             }
@@ -264,13 +320,38 @@ pub fn close(id: u64) {
 }
 
 pub fn close_all() {
+    full::close_strays();
     for id in VIEWS.with(|v| v.borrow().keys().copied().collect::<Vec<_>>()) {
         close(id);
     }
 }
 
+/// Writes cookies to the disk now: the full browser would lose the last half minute's when it ends.
+pub fn write_cookies() -> usize {
+    let mut all: Vec<RequestContext> = CONTEXTS.with(|m| m.borrow().values().cloned().collect());
+    all.extend(request_context_get_global_context());
+    COOKIES.set(0);
+    let asked = all.iter().filter_map(|c| c.cookie_manager(None)).filter(|m| m.flush_store(Some(&mut Written::new())) != 0).count();
+    drop(all);
+    asked
+}
+
+pub fn cookies_written() -> usize {
+    COOKIES.get()
+}
+
+wrap_completion_callback! {
+    struct Written;
+    impl CompletionCallback {
+        fn on_complete(&self) {
+            COOKIES.set(COOKIES.get() + 1);
+        }
+    }
+}
+
 /// Lets go of everything that belongs to Chromium, for when it ends.
 pub fn forget_everything() {
+    full::forget();
     QUESTIONS.with(|m| m.borrow_mut().clear());
     CONTEXTS.with(|m| m.borrow_mut().clear());
     let _ = VIEWS.with(|m| std::mem::take(&mut *m.borrow_mut()));
@@ -279,7 +360,7 @@ pub fn forget_everything() {
 
 /// Pages that are open, and those that Chromium was asked for and is still making: it puts them in a view that has to be there.
 pub fn open_count() -> usize {
-    VIEWS.with(|v| v.borrow().values().filter(|v| v.browser.is_some() || v.parent.is_some()).count())
+    VIEWS.with(|v| v.borrow().values().filter(|v| v.browser.is_some() || v.parent.is_some()).count()) + full::strays()
 }
 
 wrap_client! {
@@ -328,6 +409,54 @@ wrap_dev_tools_message_observer! {
     }
 }
 
+/// The full browser has no DevTools call for this. It writes to a file instead, and the answer looks the same.
+fn print_to_pdf(id: u64, host: &BrowserHost, c: &Value) {
+    let p = &c["params"];
+    let number = |k: &str| p[k].as_f64().unwrap_or_default();
+    let settings = PdfPrintSettings {
+        print_background: (p["printBackground"] == true) as i32,
+        paper_width: number("paperWidth"),
+        paper_height: number("paperHeight"),
+        margin_type: PdfPrintMarginType::CUSTOM,
+        ..Default::default()
+    };
+    let path = std::env::temp_dir().join(format!("valerie-page-{}-{}.pdf", std::process::id(), next()));
+    host.print_to_pdf(Some(&path.to_string_lossy().as_ref().into()), Some(&settings), Some(&mut Printed::new(id, c["req"].as_i64().unwrap_or_default())));
+}
+
+wrap_pdf_print_callback! {
+    struct Printed {
+        id: u64,
+        request: i64,
+    }
+
+    impl PdfPrintCallback {
+        fn on_pdf_print_finished(&self, path: Option<&CefString>, ok: i32) {
+            let path = s(path);
+            let file = std::fs::read(&path);
+            let _ = std::fs::remove_file(&path);
+            let result = match file {
+                Ok(f) if ok != 0 => json!({ "data": base64(&f) }),
+                _ => json!({ "message": "Chromium couldn't print the page" }),
+            };
+            let ok = result["data"].is_string();
+            post_task(ThreadId::UI, Some(&mut EmitLater::new(self.id, json!({ "on": "cdp", "req": self.request, "ok": ok, "result": result }))));
+        }
+    }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = u32::from_be_bytes([0, c[0], *c.get(1).unwrap_or(&0), *c.get(2).unwrap_or(&0)]);
+        for i in 0..4 {
+            out.push(if i <= c.len() { LETTERS[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
+        }
+    }
+    out
+}
+
 wrap_life_span_handler! {
     struct Life {
         id: u64,
@@ -360,7 +489,7 @@ wrap_life_span_handler! {
                 return 1; // Valerie opens it as a tab, or it was blocked
             }
             let id = FIRST_POPUP + next();
-            VIEWS.with(|v| v.borrow_mut().insert(id, View { browser: None, parent: None, waiting: Vec::new(), closing: false, observer: None }));
+            VIEWS.with(|v| v.borrow_mut().insert(id, View { browser: None, parent: None, full: false, waiting: Vec::new(), closing: false, observer: None }));
             let shared = Arc::new(Shared::default());
             *shared.scripts.lock().unwrap() = self.shared.scripts.lock().unwrap().clone();
             SHARED.with(|m| m.borrow_mut().insert(id, shared.clone()));
@@ -376,18 +505,24 @@ wrap_life_span_handler! {
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let (Some(b), Some(host)) = (browser.as_ref(), browser.as_ref().and_then(|b| b.host())) else { return };
+            if with(self.id, |v| v.browser.is_some()).unwrap_or(true) {
+                return full::stray(b);
+            }
             let observer = host.add_dev_tools_message_observer(Some(&mut Protocol::new(self.id)));
-            let (parent, waiting, closing) = with(self.id, |v| {
+            let (parent, in_full, waiting, closing) = with(self.id, |v| {
                 v.browser = Some((*b).clone());
                 v.observer = observer;
-                (v.parent.clone(), std::mem::take(&mut v.waiting), v.closing)
+                (v.parent.clone(), v.full, std::mem::take(&mut v.waiting), v.closing)
             })
             .unwrap_or_default();
+            if in_full {
+                full::created(self.id);
+            }
             if closing {
                 host.close_browser(1);
                 return;
             }
-            if let Some(parent) = parent {
+            if let Some(parent) = parent.filter(|_| !in_full) {
                 let inner = host.window_handle() as *mut AnyObject;
                 unsafe {
                     let bounds: NSRect = msg_send![&*parent, bounds];
@@ -405,6 +540,9 @@ wrap_life_span_handler! {
             if self.id >= FIRST_POPUP {
                 return 0; // its window is Chromium's own
             }
+            if with(self.id, |v| v.full) == Some(true) {
+                return 0; // and so is this one, which nobody sees
+            }
             // Left to itself, Chromium would close the window around it: Valerie's.
             if let Some(host) = browser.and_then(|b| b.host()) {
                 let _: () = unsafe { msg_send![host.window_handle() as *mut AnyObject, removeFromSuperview] };
@@ -412,7 +550,10 @@ wrap_life_span_handler! {
             1
         }
 
-        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if !own_page(self.id, &browser) {
+                return browser.map(|b| full::stray_gone(b)).unwrap_or_default();
+            }
             emit(self.id, json!({ "on": "closed" }));
             let gone = VIEWS.with(|v| v.borrow_mut().remove(&self.id));
             SHARED.with(|m| m.borrow_mut().remove(&self.id));
@@ -428,11 +569,17 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
-        fn on_loading_state_change(&self, _browser: Option<&mut Browser>, is_loading: i32, can_go_back: i32, can_go_forward: i32) {
+        fn on_loading_state_change(&self, browser: Option<&mut Browser>, is_loading: i32, can_go_back: i32, can_go_forward: i32) {
+            if !own_page(self.id, &browser) {
+                return;
+            }
             emit(self.id, json!({ "on": "state", "loading": is_loading != 0, "back": can_go_back != 0, "forward": can_go_forward != 0 }));
         }
 
-        fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+        fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+            if !own_page(self.id, &browser) {
+                return;
+            }
             if let Some(f) = frame.filter(|f| f.is_main() != 0) {
                 let url = own(f.url());
                 *self.shared.page.lock().unwrap() = url.clone();
@@ -440,13 +587,19 @@ wrap_load_handler! {
             }
         }
 
-        fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: i32) {
+        fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: i32) {
+            if !own_page(self.id, &browser) {
+                return;
+            }
             if let Some(f) = frame.filter(|f| f.is_main() != 0) {
                 emit(self.id, json!({ "on": "end", "url": own(f.url()), "status": http_status_code }));
             }
         }
 
-        fn on_load_error(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, error_code: Errorcode, error_text: Option<&CefString>, failed_url: Option<&CefString>) {
+        fn on_load_error(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, error_code: Errorcode, error_text: Option<&CefString>, failed_url: Option<&CefString>) {
+            if !own_page(self.id, &browser) {
+                return;
+            }
             if main_frame(&frame) {
                 emit(self.id, json!({ "on": "error", "url": s(failed_url), "code": sys::cef_errorcode_t::from(error_code) as i32, "text": s(error_text) }));
             }
@@ -461,22 +614,37 @@ wrap_display_handler! {
     }
 
     impl DisplayHandler {
-        fn on_address_change(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
+        fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
+            if !own_page(self.id, &browser) {
+                if let Some(b) = browser.filter(|_| main_frame(&frame)) {
+                    full::take_over(b, Some(self.id), &s(url));
+                }
+                return;
+            }
             if main_frame(&frame) {
                 *self.shared.page.lock().unwrap() = s(url);
                 emit(self.id, json!({ "on": "address", "url": s(url) }));
             }
         }
 
-        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if !own_page(self.id, &browser) {
+                return;
+            }
             emit(self.id, json!({ "on": "title", "title": s(title) }));
         }
 
-        fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: i32) {
+        fn on_fullscreen_mode_change(&self, browser: Option<&mut Browser>, fullscreen: i32) {
+            if !own_page(self.id, &browser) {
+                return;
+            }
             emit(self.id, json!({ "on": "fullscreen", "full": fullscreen != 0 }));
         }
 
-        fn on_media_access_change(&self, _browser: Option<&mut Browser>, has_video_access: i32, has_audio_access: i32) {
+        fn on_media_access_change(&self, browser: Option<&mut Browser>, has_video_access: i32, has_audio_access: i32) {
+            if !own_page(self.id, &browser) {
+                return;
+            }
             emit(self.id, json!({ "on": "media", "camera": has_video_access != 0, "microphone": has_audio_access != 0 }));
         }
     }
@@ -489,8 +657,11 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
-        fn on_before_browse(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, user_gesture: i32, is_redirect: i32) -> i32 {
+        fn on_before_browse(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, user_gesture: i32, is_redirect: i32) -> i32 {
             let Some(request) = request else { return 0 };
+            if !own_page(self.id, &browser) {
+                return browser.is_some_and(|b| main_frame(&frame) && full::take_over(b, Some(self.id), &own(request.url()))) as i32;
+            }
             let answer = decide(self.id, json!({ "ask": "navigate", "url": own(request.url()), "main": main_frame(&frame), "gesture": user_gesture != 0, "redirect": is_redirect != 0 }));
             (answer.as_deref() == Some("no")) as i32
         }
@@ -521,7 +692,10 @@ wrap_request_handler! {
             1
         }
 
-        fn on_render_process_terminated(&self, _browser: Option<&mut Browser>, _status: TerminationStatus, error_code: i32, error_string: Option<&CefString>) {
+        fn on_render_process_terminated(&self, browser: Option<&mut Browser>, _status: TerminationStatus, error_code: i32, error_string: Option<&CefString>) {
+            if !own_page(self.id, &browser) {
+                return;
+            }
             emit(self.id, json!({ "on": "crashed", "code": error_code, "text": s(error_string) }));
         }
     }
@@ -603,7 +777,10 @@ wrap_focus_handler! {
             (source == FocusSource::NAVIGATION) as i32
         }
 
-        fn on_got_focus(&self, _browser: Option<&mut Browser>) {
+        fn on_got_focus(&self, browser: Option<&mut Browser>) {
+            if !own_page(self.id, &browser) {
+                return;
+            }
             emit(self.id, json!({ "on": "focus" }));
         }
     }
@@ -721,6 +898,10 @@ const OPEN_LINK: i32 = 26501;
 const COPY_LINK: i32 = 26502;
 const SAVE_IMAGE: i32 = 26503;
 const COPY_IMAGE_ADDRESS: i32 = 26504;
+const COPY_ELEMENT: i32 = 26505;
+/// "View Page Source", by CEF's name and by Chrome's.
+const SOURCE: [i32; 2] = [132, 35002];
+const PRINT: i32 = 35003;
 
 wrap_context_menu_handler! {
     struct Menu {
@@ -730,6 +911,9 @@ wrap_context_menu_handler! {
     impl ContextMenuHandler {
         fn on_before_context_menu(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>) {
             let (Some(params), Some(model)) = (params, model) else { return };
+            if with(self.id, |v| v.full) == Some(true) {
+                menu::tidy(model);
+            }
             let mut at = 0;
             let mut add = |id: i32, label: &str| {
                 model.insert_item_at(at, id, Some(&label.into()));
@@ -747,7 +931,17 @@ wrap_context_menu_handler! {
                 model.insert_separator_at(at);
             }
             model.add_separator();
+            if let Some(label) = decide(self.id, json!({ "ask": "menu" })).filter(|l| !l.is_empty()) {
+                model.add_item(COPY_ELEMENT, Some(&label.as_str().into()));
+            }
             model.add_item(INSPECT, Some(&"Inspect Element".into()));
+        }
+
+        fn run_context_menu(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>, callback: Option<&mut RunContextMenuCallback>) -> i32 {
+            let (Some(params), Some(model), Some(callback)) = (params, model, callback) else { return 0 };
+            let Some(Some(view)) = with(self.id, |v| v.parent.clone().filter(|_| v.full)) else { return 0 };
+            menu::show(view, params.xcoord(), params.ycoord(), model, callback);
+            1
         }
 
         fn on_context_menu_command(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, command_id: i32, _event_flags: EventFlags) -> i32 {
@@ -757,6 +951,9 @@ wrap_context_menu_handler! {
                 OPEN_LINK => emit(self.id, json!({ "on": "open_tab", "url": own(params.link_url()) })),
                 COPY_LINK => emit(self.id, json!({ "on": "copy", "text": own(params.link_url()) })),
                 SAVE_IMAGE => run(self.id, b, json!({ "do": "download", "url": own(params.source_url()) })),
+                COPY_ELEMENT => emit(self.id, json!({ "on": "copy_element" })),
+                PRINT => run(self.id, b, json!({ "do": "print" })),
+                id if SOURCE.contains(&id) => emit(self.id, json!({ "on": "view_source" })),
                 COPY_IMAGE_ADDRESS => emit(self.id, json!({ "on": "copy", "text": own(params.source_url()) })),
                 _ => return 0,
             }

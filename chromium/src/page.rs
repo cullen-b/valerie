@@ -42,8 +42,27 @@ wrap_render_process_handler! {
             Some(PageLoad::new())
         }
 
+        /// A question that a page on its way out can still answer: Chromium holds DevTools calls back for the next one.
+        fn on_process_message_received(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _source_process: ProcessId, message: Option<&mut ProcessMessage>) -> i32 {
+            let (Some(frame), Some(message)) = (frame, message) else { return 0 };
+            if CefString::from(&message.name()).to_string() != "ask" {
+                return 0;
+            }
+            let (Some(args), Some(context)) = (message.argument_list(), frame.v8_context()) else { return 1 };
+            let (mut value, mut error) = (None, None);
+            let js = CefString::from(&args.string(1));
+            context.eval(Some(&js), None, 0, Some(&mut value), Some(&mut error));
+            let value = value.filter(|v| v.is_string() != 0).map(|v| CefString::from(&v.string_value()).to_string());
+            send(frame, "answer", &serde_json::json!({ "req": args.int(0), "value": value }).to_string());
+            1
+        }
+
         fn on_context_created(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, context: Option<&mut V8Context>) {
             let (Some(browser), Some(frame), Some(context)) = (browser, frame, context) else { return };
+            // Each extension has a world of its own in the page. Valerie's scripts belong in the page's.
+            if frame.v8_context().is_none_or(|mut page| context.is_same(Some(&mut page)) == 0) {
+                return;
+            }
             let Some(scripts) = SCRIPTS.with(|m| m.borrow().get(&browser.identifier()).cloned()) else { return };
             let mut run = RunScripts::new(frame.clone(), scripts);
             let mut post = Post::new(frame.clone());

@@ -169,7 +169,7 @@ impl App {
             "(() => {{ if ((location.port || '80') !== '{home}') return 'gone'; const all = performance.getEntriesByType('resource'); \
              return all.length > 249 || all.some(e => {{ try {{ const u = new URL(e.name); return u.port === '{other}' && u.port !== location.port }} catch {{ return false }} }}) ? 'yes' : 'no' }})()"
         );
-        let _ = v.evaluate_script_with_callback(&js, move |r| {
+        let heard = move |r: String| {
             if let Ok(mut p) = ports.lock() {
                 p.talks = match r.trim_matches('"') {
                     "yes" => Some(true),
@@ -177,7 +177,14 @@ impl App {
                     _ => None,
                 };
             }
-        });
+        };
+        let heard = Arc::new(heard);
+        let ours = heard.clone();
+        #[cfg(target_os = "macos")]
+        if crate::chromium_view::ask_now(v, &js, move |r| ours(r)) {
+            return;
+        }
+        let _ = v.evaluate_script_with_callback(&js, move |r| heard(r));
     }
 
     pub(super) fn back_from_sign_in(&self, target: Target, url: &str) {

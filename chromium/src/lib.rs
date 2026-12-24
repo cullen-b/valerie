@@ -4,7 +4,9 @@
 //! what an older side doesn't know it ignores. `ABI` changes only when the functions here do.
 #![cfg(target_os = "macos")]
 
+mod full;
 mod mac_app;
+mod menu;
 pub mod page;
 mod pump;
 mod view;
@@ -35,6 +37,8 @@ extern "C" {
 static HOST: OnceLock<Host> = OnceLock::new();
 /// The folder with one folder per profile.
 pub(crate) static DATA: OnceLock<String> = OnceLock::new();
+/// The profile in use when Chromium started.
+pub(crate) static MAIN: OnceLock<String> = OnceLock::new();
 
 pub(crate) fn event(view: u64, v: Value) {
     if let (Some(h), Ok(s)) = (HOST.get(), CString::new(v.to_string())) {
@@ -74,7 +78,18 @@ wrap_app! {
             for s in ["disable-component-update", "disable-background-networking", "disable-domain-reliability", "no-default-browser-check", "disable-sync", "no-first-run", "disable-chrome-login-prompt"] {
                 c.append_switch(Some(&s.into()));
             }
-            c.append_switch_with_value(Some(&"disable-features".into()), Some(&"MediaRouter,OptimizationHints,Translate,DialMediaRouteProvider,AcceptCHFrame".into()));
+            let mut off = String::from("MediaRouter,OptimizationHints,Translate,DialMediaRouteProvider,AcceptCHFrame");
+            if let Some(folders) = full::switches(&self.config) {
+                // The full browser's first profile, which it opens whatever `cache_path` says: the one in use, with its logins.
+                if let Some(main) = self.config["main"].as_str().filter(|m| !m.is_empty()) {
+                    c.append_switch_with_value(Some(&"profile-directory".into()), Some(&main.into()));
+                }
+                c.append_switch_with_value(Some(&"load-extension".into()), Some(&folders.as_str().into()));
+                // The switch only counts without the first; the others keep a page ready for an address bar that nobody sees.
+                c.append_switch(Some(&"disable-print-preview".into())); // it would open in the unseen window; the Mac's own panel doesn't
+                off.push_str(",DisableLoadExtensionCommandLineSwitch,WebUIOmniboxPopup,WebUIOmniboxAimPopup,WebUIOmniboxFullPopup");
+            }
+            c.append_switch_with_value(Some(&"disable-features".into()), Some(&off.as_str().into()));
             for s in self.config["switches"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                 match s.split_once('=') {
                     Some((k, v)) => c.append_switch_with_value(Some(&k.into()), Some(&v.into())),
@@ -97,6 +112,10 @@ wrap_browser_process_handler! {
             pump::asked(delay_ms);
         }
 
+        fn default_client(&self) -> Option<Client> {
+            full::on().then(full::Stray::new)
+        }
+
         fn on_context_initialized(&self) {
             view::ready();
         }
@@ -112,9 +131,16 @@ pub extern "C" fn valerie_chromium_abi() -> c_int {
     ABI
 }
 
+/// Being here says that `extensions` counts: Valerie runs with older versions of this too.
+#[no_mangle]
+pub extern "C" fn valerie_chromium_runs_extensions() -> c_int {
+    1
+}
+
 /// Starts Chromium on the calling (main) thread. `config`: app (this component's .app folder), data (its data
-/// folder), keychain (its keychain item's name, or "" to keep cookies the way WebKit does, without one), locale,
-/// log, switches. 0 = started, otherwise what failed.
+/// folder), main (the folder in there of the profile in use), extensions (each with the id and folder of an unpacked one to run), keychain (its
+/// keychain item's name, or "" to keep cookies the way WebKit does, without one), locale, languages (what sites hear), log, switches. 0 = started,
+/// otherwise what failed.
 ///
 /// # Safety
 /// `config` is a C string of JSON; `host` points to a `Host` whose functions stay valid for good.
@@ -138,8 +164,11 @@ pub unsafe extern "C" fn valerie_chromium_start(config: *const c_char, host: *co
     mac_app::prepare();
     pump::start();
     let keychain = text("keychain");
+    full::start(&config);
+    let main = text("main");
     let data = text("data");
     let _ = DATA.set(data.clone());
+    let _ = MAIN.set(main);
     let settings = Settings {
         browser_subprocess_path: format!("{frameworks}/Valerie Chromium Helper.app/Contents/MacOS/Valerie Chromium Helper").as_str().into(),
         framework_dir_path: framework.as_str().into(),
@@ -152,6 +181,7 @@ pub unsafe extern "C" fn valerie_chromium_start(config: *const c_char, host: *co
         log_file: text("log").as_str().into(),
         log_severity: LogSeverity::ERROR,
         locale: text("locale").as_str().into(),
+        accept_language_list: text("languages").as_str().into(),
         disable_signal_handlers: 1,
         keychain_service_name: keychain.as_str().into(),
         keychain_account_name: if keychain.is_empty() { "".into() } else { "Valerie".into() },
@@ -241,6 +271,10 @@ pub extern "C" fn valerie_chromium_stop() -> c_int {
         turn();
     }
     let clean = view::open_count() == 0;
+    let cookies = objc2::rc::autoreleasepool(|_| if full::on() { view::write_cookies() } else { 0 });
+    while view::cookies_written() < cookies && std::time::Instant::now() < until {
+        turn();
+    }
     view::forget_everything(); // Chromium waits for whatever still holds one of its objects
     for _ in 0..10 {
         turn();

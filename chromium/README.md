@@ -8,6 +8,13 @@ An optional download for Macs with Apple silicon: Valerie shows a site in Chromi
   (`.github/workflows/chromium.yml` runs both).
 - `scripts/check-chromium.py` says when a security fix is out. It runs every day.
 
+## Extensions
+
+CEF runs extensions only in Chrome's full browser, not in the small one that it puts into other apps' windows. So when somebody has
+extensions that can run here (`extensions.in_chromium`), each page is a full browser whose window nobody sees, and Valerie shows the
+page itself (`src/full.rs`). Popups, right-click menus, printing and tabs that an extension opens go through Valerie. Without such
+extensions, pages open in the small browser as before.
+
 ## Our own CEF
 
 CEF's standard download plays no H.264, HEVC or AAC, which x.com, Twitch, Reddit and most news sites use. So we build CEF ourselves

@@ -302,6 +302,15 @@ pub fn set_page_item(item: PageItem) {
     add_to_page_menus();
 }
 
+/// Its words for a page by address, if that gets one. Chromium's menus aren't WebKit's (chromium_view.rs).
+pub fn page_item_label(url: &str) -> Option<String> {
+    PAGE_ITEM.with_borrow(|p| p.as_ref().filter(|p| (p.shows)(url)).map(|p| p.label.clone()))
+}
+
+pub fn page_item_clicked(view: *mut AnyObject) {
+    PAGE_ITEM.with_borrow(|p| if let Some(p) = p { (p.clicked)(view) });
+}
+
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -312,7 +321,7 @@ define_class!(
         #[unsafe(method(valeriePageItem:))]
         fn clicked(&self, item: *mut AnyObject) {
             let view: *mut AnyObject = unsafe { msg_send![item, representedObject] };
-            PAGE_ITEM.with_borrow(|p| if let Some(p) = p { (p.clicked)(view) });
+            page_item_clicked(view);
         }
     }
 
@@ -326,7 +335,7 @@ unsafe fn page_item(view: *mut AnyObject) -> Option<Retained<AnyObject>> {
         let url: *mut AnyObject = msg_send![view, URL];
         let url: *mut NSString = if url.is_null() { return None } else { msg_send![url, absoluteString] };
         let url = url.as_ref()?.to_string();
-        let label = PAGE_ITEM.with_borrow(|p| p.as_ref().filter(|p| (p.shows)(&url)).map(|p| p.label.clone()))?;
+        let label = page_item_label(&url)?;
         let target = ITEM_TARGET.with_borrow_mut(|t| t.get_or_insert_with(|| msg_send![PageItemTarget::alloc(mtm), init]).clone());
         let item: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
         let item: Retained<AnyObject> = msg_send![item, initWithTitle: &*NSString::from_str(&label), action: sel!(valeriePageItem:), keyEquivalent: &*NSString::from_str("")];

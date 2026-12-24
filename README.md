@@ -5,7 +5,8 @@ agents**, with a coding workspace for the agent you already use.
 Arc's best ideas (spaces, pinned tabs and folders, the command bar, little windows, Air Traffic Control, split
 view) on top of the system web engine, so on macOS you get Safari's engine and its speed and battery life. A site that
 works better in Chrome can open in Chromium instead ("Open This Site in Chromium", an optional download for Macs with Apple
-silicon; [chromium/README.md](chromium/README.md)).
+silicon; [chromium/README.md](chromium/README.md)), with your Chrome Web Store extensions and Chrome's
+developer tools, React's panels included.
 
 See [PLAN.md](PLAN.md) for the architecture, the engine decision and the roadmap.
 
@@ -218,8 +219,8 @@ over another program called valerie). **Install Command Line Tool** in the comma
 right-click menus, mouse buttons, gestures and key sequences, per-site settings (`sites:` camera, zoom, user agent,
 autoplay…), per-space settings, network rules (block with Adblock syntax or EasyList, redirect, hide, add headers),
 download rules, the window (always on top, see-through, frosted), the Dock and menu bar icons, shortcuts that work in
-every app, extra instructions for your agents, and Safari-style browser extensions (macOS 15.4+). Every AI change can
-be undone with **Undo Last Customization**.
+every app, extra instructions for your agents, and browser extensions (Safari's and the Chrome Web Store's, macOS 15.4+).
+Every AI change can be undone with **Undo Last Customization**.
 
 ## Headless agents
 

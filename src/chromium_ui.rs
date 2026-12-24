@@ -28,6 +28,8 @@ pub enum Event {
     Logins(TabId, Vec<Value>),
     /// Make a page again, in a new view.
     Rebuild(Target),
+    /// "View Page Source" in a page's right-click menu.
+    Source(Target),
     Download,
     /// How much has arrived, 0 to 100.
     Progress(u64),
@@ -48,7 +50,7 @@ impl App {
     /// Whether an address opens in Chromium: chosen, installed and working.
     pub(super) fn wants_chromium(&self, url: &str) -> bool {
         #[cfg(target_os = "macos")]
-        return chromium::wants(&self.config.pages.engine, self.site_settings(url).engine.as_deref(), url) && chromium::installed().is_some() && crate::chromium_view::usable();
+        return (url.starts_with("chrome-extension://") && crate::chromium_extensions::any() || chromium::wants(&self.config.pages.engine, self.site_settings(url).engine.as_deref(), url)) && chromium::installed().is_some() && crate::chromium_view::usable();
         #[cfg(not(target_os = "macos"))]
         {
             let _ = url;
@@ -71,7 +73,7 @@ impl App {
         let cookies = self.chromium.logins.remove(&tab).unwrap_or_default();
         self.chromium.tabs.remove(&tab);
         #[cfg(target_os = "macos")]
-        if self.wants_chromium(url) && crate::chromium_view::start() {
+        if self.wants_chromium(url) && crate::chromium_view::start(self.view_profiles.get(&tab).map(String::as_str).unwrap_or_default()) {
             self.chromium.tabs.insert(tab, RefCell::new(cookies));
             return true;
         }
@@ -82,7 +84,7 @@ impl App {
     /// The same for the page that's made next in a little window or Peek.
     pub(super) fn choose_window_engine(&self, url: &str, profile: &str) {
         #[cfg(target_os = "macos")]
-        let chromium = self.wants_chromium(url) && crate::chromium_view::start();
+        let chromium = self.wants_chromium(url) && crate::chromium_view::start(&if profile.is_empty() { self.profile_for(self.state.active_space) } else { profile.to_string() });
         #[cfg(not(target_os = "macos"))]
         let chromium = false;
         let _ = url;
@@ -240,7 +242,7 @@ impl App {
         }
         let Some(release) = chromium::release() else { return self.toast("This version of Valerie has no Chromium to download yet") };
         let body = format!(
-            "Valerie shows pages with WebKit, the engine that's part of macOS. Chromium is the engine in Chrome, and some sites work better in it. Only the sites you choose use it.\n\nIt's a {} MB download and takes about 300 MB on disk. It can't play films with copy protection (Netflix, Disney+), and extensions don't work in it.",
+            "Valerie shows pages with WebKit, the engine that's part of macOS. Chromium is the engine in Chrome, and some sites work better in it. Only the sites you choose use it.\n\nIt's a {} MB download and takes about 300 MB on disk. It can't play films with copy protection (Netflix, Disney+), and it doesn't run the Safari extensions that come with apps, only ones from the Chrome Web Store.",
             release.megabytes()
         );
         let p = self.proxy.clone();
@@ -324,6 +326,13 @@ impl App {
                 }
                 Target::Panel(_) | Target::Popup(_) => {}
             },
+            Event::Source(target) => {
+                if let Target::Tab(tab) = self.adopted_target(target) {
+                    if let (Some(v), Some(t)) = (self.views.get(&tab), self.state.tabs.get(&tab)) {
+                        self.page_file(&Command::ViewSource, v, t.display_title(), &t.url);
+                    }
+                }
+            }
             Event::Download => {
                 self.download_chromium(true);
                 self.toast("Downloading Chromium…");

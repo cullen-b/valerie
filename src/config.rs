@@ -589,6 +589,8 @@ pub struct ExtensionsConfig {
     pub logins_from: String,
     #[serde(default = "default_ext_memory_limit_mb")]
     pub memory_limit_mb: u64,
+    #[serde(default = "yes")]
+    pub in_chromium: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

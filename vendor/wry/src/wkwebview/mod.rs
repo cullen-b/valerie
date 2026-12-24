@@ -808,6 +808,14 @@ impl InnerWebView {
         WKUserScriptInjectionTime::AtDocumentStart,
         for_main_only,
       );
+      // Tells them from the ones that WebKit adds for extensions (chromium_view.rs takes only ours along).
+      let own = objc2::rc::Retained::as_ptr(&script).cast_mut().cast();
+      objc2::ffi::objc_setAssociatedObject(
+        own,
+        objc2::sel!(valeriePageScript).name().as_ptr().cast(),
+        own,
+        objc2::ffi::OBJC_ASSOCIATION_ASSIGN,
+      );
       self.manager.addUserScript(&script);
     }
   }

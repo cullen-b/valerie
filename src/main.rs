@@ -6,6 +6,8 @@ mod agents;
 mod app;
 mod app_icons;
 mod chromium;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod chromium_extensions;
 #[cfg(target_os = "macos")]
 mod chromium_view;
 #[cfg(target_os = "macos")]
@@ -1047,7 +1049,8 @@ fn main() -> anyhow::Result<()> {
                         println!("Added {name} to {} ({next}).", dir.join(&name).display());
                         println!("This is the Chrome version, running on Safari's engine: many work, some don't. If the extension also comes as a Safari extension (often inside its Mac app), that one is the safer choice.");
                         if let Some(e) = extensions::find(&dir).into_iter().find(|e| e.name == name).filter(|e| !e.limits.is_empty()) {
-                            println!("Won't work here: {}.", e.limits.join(", "));
+                            let there = if config.extensions.in_chromium { " Sites that you open in Chromium have most of that." } else { "" };
+                            println!("Won't work on Safari's engine: {}.{there}", e.limits.join(", "));
                         }
                     } else {
                         anyhow::bail!("{what} isn't an installed app with a Safari extension, a Chrome Web Store link, or an extension ID (run `valerie extensions` to see what's here)");
@@ -1057,7 +1060,7 @@ fn main() -> anyhow::Result<()> {
                     let dir = extensions::dir(&config.extensions);
                     let found = extensions::find(&dir);
                     for e in &found {
-                        let limits = if e.limits.is_empty() { String::new() } else { format!("  [won't work here: {}]", e.limits.join(", ")) };
+                        let limits = if e.limits.is_empty() { String::new() } else { format!("  [won't work on Safari's engine: {}]", e.limits.join(", ")) };
                         println!("{:<24} {} {}{}{limits}", e.name, e.title, e.version, if e.appex { "  (Safari extension from an app)" } else { "" });
                     }
                     if found.is_empty() {

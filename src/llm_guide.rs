@@ -812,7 +812,9 @@ browser tools work in both. Say this before you switch someone, because it can't
   `engine: chromium` of its own. Other video and sound plays, H.264, HEVC and AAC included.
 - **Logins** are kept apart from WebKit's. The command copies the site's cookies over (`pages.bring_logins_to_chromium`); most sites
   stay signed in, and some ask again. With `pages.engine: chromium` nothing is copied, and the user signs in again.
-- **Extensions** don't work there. Passkeys come from your phone, as in WebKit (`passwords.phone_passkeys`).
+- **Extensions** from the Chrome Web Store and unpacked ones run there too, on Chrome's own code (`extensions.in_chromium`), so what
+  Safari's engine lacks works. Safari extensions that come with an app only run in WebKit. See "Browser extensions" below.
+- **Passkeys** come from your phone, as in WebKit (`passwords.phone_passkeys`).
 - Valerie's own pages always use WebKit. Little windows, private windows and Peek follow the same settings as tabs, and share their
   profile's logins; a private window keeps its own and forgets them. A tab that goes from Chromium to WebKit loses its Back
   history, and a form that a tab was sending when it changed engine arrives as a plain visit.
@@ -835,6 +837,15 @@ Valerie runs web extensions on Safari's engine (WebKit), on macOS 15.4 or later;
 - **Unpacked** (a folder with a manifest.json, as for Safari or Chrome "load unpacked") in `extensions/`.
 
 Valerie asks the user once before loading each one. `"{exe}" extensions` lists them with what won't work in each.
+
+**In pages that Chromium shows** (`engine: chromium`, "Chromium for some sites" above), unpacked extensions and those from the Chrome
+Web Store run as they do in Chrome, with the Chrome-only parts that the list below leaves out for WebKit. Popups and options open the
+same way, and a tab that an extension opens is one of Valerie's. Each extension runs apart from its copy in WebKit, with its own
+storage: the user signs in to a password manager once in each. A new one, or one turned off, changes in Chromium after Valerie's next
+start. Panels that an extension adds to the developer tools (React, Redux) show in Chromium's, which "Developer Tools" opens: for "I want
+React DevTools", add it from the store, set the project's `localhost` address to `engine: chromium` and restart Valerie. Extensions
+don't run in private windows, and side panels and new tab pages of extensions don't show. `extensions.in_chromium: false` keeps
+them out of Chromium. The rest of this section is about WebKit's pages.
 
 **What works:** page scripts and styles, the background script, `tabs` and `windows` (which tab you're on, opening,
 switching and closing tabs), `scripting`, `storage` (kept across restarts), `alarms`, `cookies`, `webRequest`,

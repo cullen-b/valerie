@@ -2234,8 +2234,8 @@ mod mac {
         })();
         // A test copy that nobody sees (scripts/test-copy.sh) doesn't put a question on the screen of whoever uses this Mac.
         if super::test_windows().as_deref() == Some("unseen") {
-            // VALERIE_TEST_YES: the question a test says yes to.
-            let yes = heading.is_some_and(|h| std::env::var("VALERIE_TEST_YES").is_ok_and(|y| !y.is_empty() && h.starts_with(&y)));
+            // VALERIE_TEST_YES: the questions a test says yes to, with | between them.
+            let yes = heading.is_some_and(|h| std::env::var("VALERIE_TEST_YES").is_ok_and(|y| y.split('|').any(|y| !y.is_empty() && h.starts_with(y))));
             let answer = if yes { 0 } else { buttons.len().max(1) - 1 };
             crate::log::line("page", format!("a question in an unseen test copy got “{}”: {}", buttons.get(answer).unwrap_or(&""), heading.unwrap_or("a page's dialog")));
             return reply(1000 + answer as isize, None);

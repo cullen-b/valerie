@@ -19,6 +19,30 @@ fn folders() -> Vec<PathBuf> {
     out
 }
 
+/// Chromium starts these programs itself, by the same rules, but only looks in a folder next to its profiles.
+pub fn for_chromium(data: &Path, on: bool) {
+    let all = if on { folders() } else { vec![] };
+    if let Err(e) = link(&data.join("NativeMessagingHosts"), &all) {
+        crate::log::line("extensions", format!("extensions in Chromium can't reach desktop apps: {e}"));
+    }
+}
+
+fn link(into: &Path, from: &[PathBuf]) -> std::io::Result<()> {
+    if into.exists() {
+        std::fs::remove_dir_all(into)?;
+    }
+    std::fs::create_dir_all(into)?;
+    for f in from.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).map(|e| e.path()) {
+        let Some(name) = f.file_name().filter(|_| f.extension().is_some_and(|x| x == "json")) else { continue };
+        let at = into.join(name);
+        #[cfg(unix)]
+        if at.symlink_metadata().is_err() {
+            std::os::unix::fs::symlink(&f, at)?; // the first folder that has it wins
+        }
+    }
+    Ok(())
+}
+
 /// The program registered as `app` for the extension `id`, or why there is none.
 fn program(app: &str, id: &str, folders: &[PathBuf]) -> Result<PathBuf, String> {
     // Chrome's own rule for these names, which also keeps them from leaving the folder.
@@ -312,6 +336,23 @@ mod tests {
             assert!(program(bad, ID, &at).unwrap_err().contains("isn't the name"), "{bad}");
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn chromium_finds_what_apps_registered() {
+        let (dir, second) = (registered("links", "#!/bin/sh\n"), registered("links2", "#!/bin/sh\n"));
+        std::fs::write(second.join("com.example.more.json"), "{}").unwrap();
+        let into = dir.join("chromium/NativeMessagingHosts");
+        for _ in 0..2 {
+            link(&into, &[dir.clone(), second.clone(), dir.join("missing")]).unwrap();
+            assert_eq!(std::fs::read_link(into.join("com.example.vault.json")).unwrap(), dir.join("com.example.vault.json"));
+            assert!(into.join("com.example.more.json").is_file());
+            assert_eq!(std::fs::read_dir(&into).unwrap().count(), 2, "only registrations");
+        }
+        link(&into, &[]).unwrap();
+        assert!(!into.join("com.example.vault.json").exists() && dir.join("com.example.vault.json").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(second).unwrap();
     }
 
     #[test]

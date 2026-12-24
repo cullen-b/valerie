@@ -162,11 +162,12 @@ pub fn usable() -> bool {
 }
 
 /// Loads and starts Chromium once a run. False when that failed (the log says why): pages then open in WebKit.
-pub fn start() -> bool {
+/// `profile`: the one in use.
+pub fn start(profile: &str) -> bool {
     LIBRARY
         .get_or_init(|| {
             let began = std::time::Instant::now();
-            match unsafe { load() } {
+            match unsafe { load(profile) } {
                 Ok(l) => {
                     crate::log::line("chromium", format!("started in {} ms", began.elapsed().as_millis()));
                     // Reading the ad filters takes a moment, and pages ask for them as they load.
@@ -192,7 +193,7 @@ pub fn running() -> bool {
 
 static FILTERS_READ: AtomicBool = AtomicBool::new(false);
 
-unsafe fn load() -> Result<Library, String> {
+unsafe fn load(profile: &str) -> Result<Library, String> {
     let (version, app) = crate::chromium::installed().ok_or("it isn't installed")?;
     let path = CString::new(app.join("Contents/Frameworks/libvalerie_chromium.dylib").to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
     crate::early_zone::before_loading();
@@ -221,9 +222,16 @@ unsafe fn load() -> Result<Library, String> {
     // Cookies are encrypted with a key in the Keychain, as Chrome does. Copies built here have a new signature each time,
     // and the Keychain would ask about every one of them.
     let released = option_env!("VALERIE_VERSION").is_some() && !crate::update::is_test_instance();
+    let main = if profile.is_empty() { String::new() } else { crate::chromium::profile_folder(profile) };
+    // Versions before 156.0.35.2 can't run extensions.
+    let extensions = if find(c"valerie_chromium_runs_extensions").is_ok() { crate::chromium_extensions::start() } else { json!([]) };
+    if extensions != json!([]) {
+        crate::native_host::for_chromium(&data, crate::extensions::NATIVE_APPS.load(Relaxed));
+    }
     let config = json!({
-        "app": app, "data": data, "keychain": if released { "Valerie Chromium Safe Storage" } else { "" }, "locale": "en-US",
-        "log": crate::config::data_dir().join("logs/chromium.log"), "switches": ["autoplay-policy=no-user-gesture-required"], // as in WebKit; content.js holds back tabs out of sight
+        "app": app, "data": data, "keychain": if released { "Valerie Chromium Safe Storage" } else { "" }, "locale": "en-US", "languages": languages(&preferred_language()),
+        "log": crate::config::data_dir().join("logs/chromium.log"),
+        "main": main, "extensions": extensions, "native_apps": crate::extensions::NATIVE_APPS.load(Relaxed), "switches": ["autoplay-policy=no-user-gesture-required"], // as in WebKit; content.js holds back tabs out of sight
     });
     let config = CString::new(config.to_string()).map_err(|e| e.to_string())?;
     static HOST: Host = Host { event, decide, block };
@@ -263,6 +271,39 @@ fn call(page: &Page, method: &str, params: Value, done: impl FnOnce(Result<Value
     let n = CALLS.with(|c| c.replace(c.get() + 1));
     page.waiting.borrow_mut().insert(n, Box::new(done));
     tell(page.id, json!({ "do": "cdp", "req": n, "method": method, "params": params }));
+}
+
+/// The Mac's first language, as "zh-Hans-CN".
+fn preferred_language() -> String {
+    unsafe {
+        let all: This = msg_send![class!(NSLocale), preferredLanguages];
+        text(msg_send![all, firstObject])
+    }
+}
+
+/// What sites hear of it, as WebKit's pages tell them: "de-DE,de".
+fn languages(preferred: &str) -> String {
+    let mut parts: Vec<&str> = preferred.split(['-', '_']).filter(|p| !p.is_empty()).collect();
+    if parts.first() == Some(&"zh") && !parts.iter().skip(1).any(|p| p.len() < 4) {
+        parts.push(if parts.contains(&"Hant") { "TW" } else { "CN" });
+    }
+    let base = parts.first().copied().unwrap_or("en").to_string();
+    parts.retain(|p| p.len() < 4); // not how it's written: "Hans"
+    match parts.len() {
+        0 | 1 if base == "en" => "en-US,en".into(),
+        0 | 1 => base,
+        _ => format!("{},{base}", parts.join("-")),
+    }
+}
+
+/// Asks a page that may be leaving; `js` gives a string. False for a page of WebKit's.
+pub fn ask_now(wv: &wry::WebView, js: &str, done: impl FnOnce(String) + 'static) -> bool {
+    use wry::WebViewExtMacOS;
+    let Some(p) = of(Retained::as_ptr(&wv.webview()) as *mut AnyObject) else { return false };
+    let n = CALLS.with(|c| c.replace(c.get() + 1));
+    p.waiting.borrow_mut().insert(n, Box::new(move |r| done(r.ok().and_then(|r| r["value"].as_str().map(str::to_string)).unwrap_or_default())));
+    tell(p.id, json!({ "do": "ask", "req": n, "js": js }));
+    true
 }
 
 fn say(page: &Page, method: &str, params: Value) {
@@ -508,6 +549,11 @@ extern "C" fn event(id: u64, text: *const c_char) {
         "error" if v["code"] == -3 => {}
         "error" => {
             crate::log::line("page", format!("{} didn't load in Chromium ({}): {}", crate::filters::host_of(&at("url")), v["code"], at("text")));
+            // No "start" comes for these, and a tab whose first page failed would never run a script.
+            p.url.replace(at("url"));
+            if !delegate.is_null() {
+                let _: () = unsafe { msg_send![delegate, webView: p.view, didCommitNavigation: &*nothing] };
+            }
             if let Some(html) = v["code"].as_i64().and_then(|code| error_page(&at("url"), code, &at("text"))) {
                 p.failed.replace(Some((at("url"), html)));
             }
@@ -524,6 +570,13 @@ extern "C" fn event(id: u64, text: *const c_char) {
                 done(answer(&v));
             }
         }
+        "answer" => {
+            let said: Value = serde_json::from_str(&at("msg")).unwrap_or_default();
+            let reply = said["req"].as_i64().and_then(|n| p.waiting.borrow_mut().remove(&n));
+            if let Some(done) = reply {
+                done(Ok(said));
+            }
+        }
         "popup" => {
             if let Some(popup) = v["popup"].as_u64() {
                 let named = crate::platform::next_popup_id();
@@ -538,8 +591,14 @@ extern "C" fn event(id: u64, text: *const c_char) {
                 }
             }
         }
-        "open_tab" => (p.on.send)(UserEvent::NewWindow { target: p.on.target, url: at("url") }),
+        "open_tab" => {
+            if let Some(url) = crate::chromium_extensions::page(&at("url")) {
+                (p.on.send)(UserEvent::NewWindow { target: p.on.target, url });
+            }
+        }
         "copy" => copy_text(&at("text")),
+        "copy_element" => crate::ext_more::page_item_clicked(p.view),
+        "view_source" => (p.on.send)(UserEvent::Chromium(crate::app::chromium_ui::Event::Source(p.on.target))),
         "fullscreen" => fill_window(&p, yes("full")),
         "media" => {
             p.camera.set(yes("camera"));
@@ -605,6 +664,7 @@ extern "C" fn decide(id: u64, text: *const c_char) -> *const c_char {
             let mut path = std::path::PathBuf::from(v["name"].as_str().unwrap_or_default());
             (p.on.download)(url, &mut path).then(|| path.to_string_lossy().into_owned())
         }
+        "menu" => crate::ext_more::page_item_label(&p.url.borrow()).filter(|_| id == p.id),
         _ => None,
     };
     let Some(text) = answer.and_then(|a| CString::new(a).ok()) else { return std::ptr::null() };
@@ -1042,6 +1102,24 @@ pub fn shows(wv: &wry::WebView) -> bool {
     running() && of(Retained::as_ptr(&wv.webview()) as *mut AnyObject).is_some()
 }
 
+/// Presses an extension's button for a page, with its popup below a point in one of Valerie's views. False when this
+/// page can't have it: WebKit shows it, it's private, or the extension doesn't run in Chromium.
+pub fn press_extension(wv: &wry::WebView, name: &str, beside: *mut AnyObject, x: f64, y: f64) -> bool {
+    use wry::WebViewExtMacOS;
+    let page = running().then(|| of(Retained::as_ptr(&wv.webview()) as *mut AnyObject)).flatten().filter(|p| !p.on.profile.is_empty());
+    let Some((p, id)) = page.zip(crate::chromium_extensions::id(name)) else { return false };
+    unsafe {
+        let window: *mut AnyObject = msg_send![beside, window];
+        if window.is_null() {
+            return false;
+        }
+        let at: NSPoint = msg_send![beside, convertPoint: NSPoint::new(x, y), toView: std::ptr::null::<AnyObject>()];
+        let at: NSPoint = msg_send![window, convertPointToScreen: at];
+        tell(p.id, json!({ "do": "extension", "extension": id, "x": at.x, "y": at.y }));
+    }
+    true
+}
+
 /// Where a mouse event for a page goes: Chromium's own view inside it, or the page's view when WebKit shows it.
 pub fn event_view(view: *mut AnyObject) -> *mut AnyObject {
     if !running() || of(view).is_none() {
@@ -1414,7 +1492,7 @@ fn put_cookies(p: &Page, cookies: Vec<Value>, done: impl FnOnce(usize) + 'static
 }
 
 /// The scripts Valerie gave the view for each page, as [source, only the page itself]. wry's own first one is left out: it
-/// makes `window.ipc` out of WebKit's messages, and Chromium's side has its own.
+/// makes `window.ipc` out of WebKit's messages, and Chromium's side has its own. So are those that WebKit adds for extensions.
 fn scripts(view: *mut AnyObject) -> Vec<(String, bool)> {
     unsafe {
         let config: This = msg_send![view, configuration];
@@ -1422,8 +1500,9 @@ fn scripts(view: *mut AnyObject) -> Vec<(String, bool)> {
         let all: This = msg_send![controller, userScripts];
         let n: usize = msg_send![all, count];
         (0..n)
-            .map(|i| {
-                let s: This = msg_send![all, objectAtIndex: i];
+            .map(|i| -> This { msg_send![all, objectAtIndex: i] })
+            .filter(|s| !objc2::ffi::objc_getAssociatedObject(*s, sel!(valeriePageScript).name().as_ptr().cast()).is_null())
+            .map(|s| {
                 (text(msg_send![s, source]), msg_send![s, isForMainFrameOnly])
             })
             .filter(|(source, _)| !source.starts_with("Object.defineProperty(window, 'ipc'") && crate::streaming::source().as_deref() != Some(source))
@@ -1574,13 +1653,17 @@ extern "C-unwind" fn evaluate(this: This, _: Sel, js: This, done: *mut Done) {
             // 4 is what WebKit says when a script threw.
             Ok(r) if !r["exceptionDetails"].is_null() => {
                 let why = r["exceptionDetails"]["exception"]["description"].as_str().or(r["exceptionDetails"]["text"].as_str()).unwrap_or("the script failed").to_string();
+                crate::log::verbose("chromium", format!("a script failed: {}", why.lines().next().unwrap_or_default()));
                 done.call((null, Retained::as_ptr(&error(4, &why)) as This));
             }
             Ok(r) => match r["result"].get("value").filter(|v| !v.is_null()).and_then(object) {
                 Some(value) => done.call((Retained::as_ptr(&value) as This, null)),
                 None => done.call((null, null)),
             },
-            Err(why) => done.call((null, Retained::as_ptr(&error(2, &why)) as This)),
+            Err(why) => {
+                crate::log::verbose("chromium", format!("a script didn't run: {why}"));
+                done.call((null, Retained::as_ptr(&error(2, &why)) as This));
+            }
         }
     });
 }
@@ -1897,6 +1980,13 @@ unsafe fn cookie(c: This, site: &str) -> Option<Value> {
 mod tests {
     use super::*;
     use crate::filters::Kind;
+
+    #[test]
+    fn sites_hear_the_macs_language() {
+        for (mac, sites) in [("de-DE", "de-DE,de"), ("en-US", "en-US,en"), ("en", "en-US,en"), ("zh-Hans-CN", "zh-CN,zh"), ("zh-Hant", "zh-TW,zh"), ("es-419", "es-419,es"), ("fr", "fr"), ("sr-Latn-RS", "sr-RS,sr"), ("", "en-US,en")] {
+            assert_eq!(languages(mac), sites, "{mac}");
+        }
+    }
 
     #[test]
     fn a_pop_ups_script_waits_for_its_real_page() {
