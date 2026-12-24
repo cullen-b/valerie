@@ -238,6 +238,7 @@ changed in plain words. Some translations:
 | "⌘K then ⌘S" style shortcuts | a key sequence in `keybindings`: `"CmdOrCtrl+K CmdOrCtrl+S": sync` |
 | "Put that back" / "undo what you just did" | the `undo_customization` command |
 | "Make it look like it did last week" / "go back to before that redesign" | find it with `"{exe}" changes`, then the `go_back_to_change` command |
+| "Hide the $5 / support line at the bottom of Settings" | `support_link.show: false` (its words are `support_link.messages`) |
 | "Save my setup" / "make a fun one to demo and let me switch back" | saved settings: `save_settings` `{{"name": "Everyday"}}`, change things, `save_settings` `{{"name": "Demo"}}`; `switch_settings` `{{"name": "Everyday"}}` goes back (see "Saved settings" above) |
 
 Example: "I'm 82, my eyes aren't great, I only use email and the news, and the keyboard tricks confuse me" becomes:

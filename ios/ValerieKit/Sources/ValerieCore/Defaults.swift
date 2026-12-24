@@ -310,6 +310,17 @@ enum Defaults {
       index: "https://raw.githubusercontent.com/cullen-b/valerie-plugins/main/index.json"
       repo: cullen-b/valerie-plugins
       offer_to_share: true
+    support_link:
+      show: true
+      messages:
+        - "Valerie will be free forever, but $5 a year goes a long way towards my AI subscriptions."
+        - "You scrolled all the way down here. The browser is free forever; $5 a year keeps the AI that helps build it fed."
+        - "No ads, no paid plan, no catch. If Valerie earned a spot in your day, $5 a year helps a lot."
+        - "Valerie is made by one person and a pile of AI subscriptions. $5 a year helps with the pile."
+        - "Free today, free tomorrow, free forever. My AI bill isn't, so $5 a year is very welcome."
+        - "That's all the settings. If you like how they turned out, $5 a year helps me make more of them."
+        - "$5 a year is about 42 cents a month. Valerie stays free either way."
+        - "You never have to pay for Valerie. If you want to anyway, $5 a year makes my day."
     """#
 
     /// config/fraud-checks.txt: what filter lists block but sign-in and checkout pages need.

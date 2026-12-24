@@ -87,6 +87,7 @@ pub struct Config {
     pub logs: LogsConfig,
     pub change_history: ChangeHistoryConfig,
     pub saved_settings: SavedSettingsConfig,
+    pub support_link: SupportLinkConfig,
     pub task_manager: TaskManagerConfig,
 }
 
@@ -367,6 +368,13 @@ pub struct TaskManagerConfig {
 pub struct SavedSettingsConfig {
     pub keep_changes: bool,
     pub in_command_bar: bool,
+}
+
+/// The line with a link to chip in, at the bottom of Settings (phone) and the Saved Settings page.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SupportLinkConfig {
+    pub show: bool,
+    pub messages: Vec<String>,
 }
 
 /// The history of changes to the settings, plugins and looks (`src/history.rs`).

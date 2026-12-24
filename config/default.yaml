@@ -1449,6 +1449,20 @@ saved_settings:
                            # Change History)
   in_command_bar: true     # list each saved set in the command bar ("Switch to Settings: Demo"). true | false
 
+# A line at the very bottom of Settings on the phone and of the "Saved Settings" page on a computer, with a link to chip in
+# (payme.cullenbaker.com). Each time you open them it's another one of these messages.
+support_link:
+  show: true               # true | false (false hides it everywhere)
+  messages:                # what it says, in plain text; [] hides it too
+    - "Valerie will be free forever, but $5 a year goes a long way towards my AI subscriptions."
+    - "You scrolled all the way down here. The browser is free forever; $5 a year keeps the AI that helps build it fed."
+    - "No ads, no paid plan, no catch. If Valerie earned a spot in your day, $5 a year helps a lot."
+    - "Valerie is made by one person and a pile of AI subscriptions. $5 a year helps with the pile."
+    - "Free today, free tomorrow, free forever. My AI bill isn't, so $5 a year is very welcome."
+    - "That's all the settings. If you like how they turned out, $5 a year helps me make more of them."
+    - "$5 a year is about 42 cents a month. Valerie stays free either way."
+    - "You never have to pay for Valerie. If you want to anyway, $5 a year makes my day."
+
 # Task Manager ("Task Manager" in the command bar, Window menu): each open tab's memory and CPU, and Valerie's own
 # processes, with buttons to go to, reload or close a tab. It only measures while the page is on screen.
 task_manager:

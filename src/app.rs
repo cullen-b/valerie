@@ -17802,7 +17802,12 @@ impl App {
         use crate::saved_settings as saved;
         let name = args["name"].as_str().unwrap_or("");
         let done = match op {
-            "list_saved_settings" => return Ok(saved::summary()),
+            "list_saved_settings" => {
+                let mut all = saved::summary();
+                let support = &self.config.support_link;
+                all["support"] = if support.show { json!(support.messages) } else { json!([]) };
+                return Ok(all);
+            }
             "save_settings" => saved::save(name).map(|n| format!("Saved these settings as {n:?}")),
             "switch_settings" => saved::switch(name, self.config.saved_settings.keep_changes).map(|n| {
                 self.reload_config();
