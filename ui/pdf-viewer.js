@@ -191,7 +191,7 @@ async function start() {
     box.append(canvas, text, marks);
     box.dataset.n = n;
     pagesEl.append(box);
-    pages.push({ n, page, vp1, box, canvas, text, marks, layer, drawn: 0, list: [] });
+    pages.push({ n, page, vp1, box, canvas, text, marks, layer, drawn: 0, textAt: 0, list: [] });
   }
   const maxWidth = Math.max(...pages.map((p) => p.vp1.width));
   const fitZoom = () => Math.max(0.3, Math.min(2.2, (innerWidth - 48) / maxWidth));
@@ -213,14 +213,25 @@ async function start() {
     } catch (e) { if (p.drawn === z) p.drawn = 0; return; }
     if (p.drawn !== z) return;
     p.canvas.replaceWith(c); p.canvas = c;
+    if (p.textAt === z) return;
     const t = el("div", "textLayer");
     t.style.setProperty("--total-scale-factor", z);
     try { await new lib.TextLayer({ textContentSource: p.page.streamTextContent(), container: t, viewport: vp }).render(); } catch (_) {}
-    if (p.drawn === z) { p.text.replaceWith(t); p.text = t; }
+    if (p.drawn === z) { p.text.replaceWith(t); p.text = t; p.textAt = z; }
   }
   const near = new Set();
+  // A drawn page takes some 20 MB, so only the ones closest to the screen stay drawn. Their text stays, to be found.
+  const KEEP = 12;
+  const forgetFar = () => {
+    const far = pages.filter((p) => p.drawn && !near.has(p));
+    if (far.length <= KEEP) return;
+    const here = near.size ? Math.min(...[...near].map((p) => p.n)) : 1;
+    far.sort((a, b) => Math.abs(a.n - here) - Math.abs(b.n - here));
+    for (const p of far.slice(KEEP)) { p.drawn = 0; p.canvas.width = p.canvas.height = 0; }
+  };
   const io = new IntersectionObserver((entries) => {
     for (const e of entries) { const p = pages[+e.target.dataset.n - 1]; if (e.isIntersecting) { near.add(p); draw(p); } else near.delete(p); }
+    forgetFar();
   }, { rootMargin: "900px 0px" });
   pages.forEach((p) => io.observe(p.box));
   const setZoom = (z) => {
