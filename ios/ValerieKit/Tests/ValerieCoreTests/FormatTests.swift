@@ -18,8 +18,10 @@ func state(_ spaces: [SyncedSpace], from devices: [String] = ["seed"]) -> Browse
     return s
 }
 
+/// Six tiles for a phone's Mobile space, which has none by itself. The fixtures were made with them.
+let sixTiles = "sites: [https://mail.google.com, https://calendar.google.com, https://maps.google.com, https://www.youtube.com, https://www.reddit.com, https://en.wikipedia.org]"
 /// Mobile after the computer's spaces, so that a test can count on Personal being number 0.
-let mobileLast = AppConfig(yaml: "mobile: {space: {position: last}}")
+let mobileLast = AppConfig(yaml: "mobile: {space: {position: last, \(sixTiles)}}")
 
 /// A phone with a pinned edit, an open tab and a Mobile space.
 func samplePhone() -> BrowserState {

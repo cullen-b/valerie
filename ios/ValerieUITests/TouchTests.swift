@@ -6,7 +6,7 @@ import XCTest
     private let tabs = ["https://alpha.example.com/", "https://bravo.example.com/", "https://charlie.example.com/"]
 
     private func start(_ profile: String, open: [String]? = nil, undoStays: Int? = nil, atTheSide: Bool = false) throws {
-        try launch(profile, open: open ?? tabs, undoStays: undoStays, atTheSide: atTheSide)
+        try launch(profile, open: open ?? tabs, undoStays: undoStays, settings: withTiles, atTheSide: atTheSide)
         if !atTheSide { stand(wide: false) }
         settle(1.5)
         openTabs()

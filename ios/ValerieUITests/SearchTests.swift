@@ -118,7 +118,7 @@ import XCTest
     /// The Mobile space's start page, with its first tiles.
     private func start(_ profile: String, open: [String] = []) throws {
         XCUIDevice.shared.orientation = .portrait
-        try launch(profile, open: open, undoStays: 30, space: "Mobile")
+        try launch(profile, open: open, undoStays: 30, space: "Mobile", settings: withTiles)
         // The sidebar has no save button.
         if !open.isEmpty { showBar() }
         if open.isEmpty { until("no tiles", 20) { tiles.count > 3 } } else { wait(app.buttons["save-page"]) }
@@ -134,6 +134,15 @@ import XCTest
         check(!app.buttons["Paste"].exists && !app.buttons["Search by voice"].exists, "Paste and Speak are still there")
         let next = app.buttons["start-search"].exists ? app.buttons["start-search"].frame.minY : bar.frame.minY
         check((8...40).contains(next - tilesEnd), "\(next - tilesEnd) points between the tiles and the search field")
+    }
+
+    /// A new phone starts without saved sites.
+    func testNoTilesAtFirst() throws {
+        try launch("notiles", synced: false, space: "Mobile")
+        wait(app.buttons["Search or go to a site"].firstMatch)
+        settle(2)
+        shot("start-new")
+        check(tiles.count == 0, "it starts with \(names)")
     }
 
     func testReturnOpensWhatYouSaved() throws {

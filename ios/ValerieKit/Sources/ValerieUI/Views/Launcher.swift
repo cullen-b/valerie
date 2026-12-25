@@ -66,11 +66,13 @@ struct Launcher: View {
                     }
                     OwnStart().opacity(order == nil ? 1 : 0)
                     let columns = type.isAccessibilitySize ? 2 : g.size.width > 560 ? 6 : 3
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
-                        ForEach(tiles, id: \.self) { BigTile(id: $0) }
+                    if !tiles.isEmpty {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
+                            ForEach(tiles, id: \.self) { BigTile(id: $0) }
+                        }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("launcher")) } action: { grid = $0 }
+                        .padding(.horizontal, 20)
                     }
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("launcher")) } action: { grid = $0 }
-                    .padding(.horizontal, 20)
                     let buttons = browser.config.mobile.spaceButtons
                     if buttons || covered == 0 {
                         VStack(spacing: 10) {

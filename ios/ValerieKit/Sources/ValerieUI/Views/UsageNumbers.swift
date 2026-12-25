@@ -38,7 +38,7 @@ extension Browser {
 
 /// The three choices, and what we think of them.
 struct UsageChoices: View {
-    /// Without which one we prefer.
+    /// Only the choices, without what they mean.
     var brief = false
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
@@ -63,15 +63,15 @@ struct UsageChoices: View {
                     Image(systemName: on ? "largecircle.fill.circle" : "circle").font(.title3).foregroundStyle(on ? look.accentText : look.dim)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title).font(.body.weight(.semibold)).foregroundStyle(look.text)
-                        Text(detail).font(.subheadline).foregroundStyle(look.dim)
+                        if !brief { Text(detail).font(.subheadline).foregroundStyle(look.dim) }
                     }
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, 16).padding(.vertical, 14).padding(.trailing, share == .nothing ? 16 : 4).contentShape(Rectangle())
+                .padding(.leading, 16).padding(.vertical, 14).padding(.trailing, share == .nothing || brief ? 16 : 4).contentShape(Rectangle())
             }
             .buttonStyle(.press).accessibilityElement(children: .combine).accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("usage-\(share.rawValue)")
-            if share != .nothing {
+            if share != .nothing, !brief {
                 Button { explained = share } label: { Image(systemName: "info.circle").font(.title3).foregroundStyle(look.accentText).frame(width: 52, height: 52).contentShape(Rectangle()) }
                     .buttonStyle(.press).accessibilityLabel("Exactly what is sent").accessibilityIdentifier("usage-info-\(share.rawValue)")
             }
@@ -184,36 +184,43 @@ struct UsageDetails: View {
     }
 }
 
-/// "Usage Numbers" in Settings.
-struct UsageNumbersView: View {
-    @Environment(Browser.self) private var browser
-
+/// The choices with everything there is to know about them.
+private struct UsageExplained: View {
     var body: some View {
         ScrollView { VStack(alignment: .leading, spacing: 10) { UsageChoices(); UsageTrust() }.padding(20) }
             .background(Backdrop().ignoresSafeArea())
             .navigationTitle("Usage Numbers").navigationBarTitleDisplayMode(.inline)
-            .onDisappear { browser.countUse() }
     }
+}
+
+/// "Usage Numbers" in Settings.
+struct UsageNumbersView: View {
+    @Environment(Browser.self) private var browser
+    var body: some View { UsageExplained().onDisappear { browser.countUse() } }
 }
 
 /// The last question of the setup.
 struct UsageAsk: View {
     var done: () -> Void
     @Environment(\.look) private var look
+    @State private var reading = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("May we count you?").font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
-            Text("It’s off unless you opt in, and Valerie works the same whatever you choose.")
+            Text("It tells us how many people use Valerie, never what you browse.")
                 .font(.body).foregroundStyle(look.dim).padding(.top, 8).padding(.bottom, 24).fixedSize(horizontal: false, vertical: true)
-            UsageChoices(brief: true).padding(.bottom, 18)
-            WideButton("Finish Setup", prominent: true, action: done).padding(.bottom, 10)
-            DisclosureGroup("What we never send, and which one we’d pick") {
-                VStack(alignment: .leading, spacing: 10) { UsagePreference(); UsageTrust() }.padding(.top, 10)
-            }
-            .font(.subheadline).foregroundStyle(look.dim).tint(look.accentText)
+            UsageChoices(brief: true).padding(.bottom, 24)
+            WideButton("Finish Setup", prominent: true, action: done)
+            Button("Read More") { reading = true }.font(.body.weight(.medium)).foregroundStyle(look.dim).frame(maxWidth: .infinity, minHeight: 48)
+                .buttonStyle(.press).padding(.top, 6).accessibilityIdentifier("usage-more")
         }
         .foregroundStyle(look.text)
+        .sheet(isPresented: $reading) {
+            NavigationStack {
+                UsageExplained().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { reading = false } } }
+            }
+        }
     }
 }
 #endif

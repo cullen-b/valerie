@@ -8,7 +8,7 @@ struct ConfigTests {
         #expect(c.spaces.map(\.name) == ["Personal", "School", "Work"])
         #expect(c.spaces[0].icon == "✦")
         #expect(c.theme(forSpace: "School", at: 1).accent == RGB(hex: "#5fd39a"))
-        #expect(c.mobile.spaceIcon == "●" && c.mobile.spaceSites.count == 6 && c.mobile.liveTabs == 4)
+        #expect(c.mobile.spaceIcon == "●" && c.mobile.spaceSites.isEmpty && c.mobile.liveTabs == 4)
         #expect(c.mobile.opensInMobile && c.mobile.edgeToEdge && c.mobile.sidebarSide == .right && c.mobile.bar == .bottom && c.mobile.sidebar == .never && c.mobile.spaceSwipe == .blank)
         #expect(c.mobile.reloadButton && !c.mobile.spaceButton && c.mobile.tabListFromBottom && !c.mobile.todayLabels && c.mobile.spaceIcons == 3 && !c.mobile.privateButton)
         #expect(!c.mobile.sidebarSpaceName && !c.mobile.sidebarSaveButton && !c.mobile.hiddenSidebarOpensSheet)

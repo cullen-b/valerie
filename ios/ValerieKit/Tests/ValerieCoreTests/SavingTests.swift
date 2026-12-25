@@ -5,7 +5,7 @@ import Testing
 @Suite struct SavingTests {
     private func phone() -> (BrowserState, mobile: Int, shared: Int) {
         var s = BrowserState()
-        s.reconcile(with: .standard)
+        s.reconcile(with: mobileLast)
         s.trackChanges()
         return (s, s.spaces.firstIndex { $0.kind == .mobile }!, s.spaces.firstIndex { $0.kind == .shared }!)
     }

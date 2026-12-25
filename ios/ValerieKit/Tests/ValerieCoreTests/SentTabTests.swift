@@ -154,7 +154,7 @@ struct SentTabTests {
     }
 
     @Test func opensWhereTheRoutesSay() {
-        let config = AppConfig(yaml: "spaces: [{name: Personal}, {name: Work}]\nroutes: [{match: work.example.com, space: Work}, {match: gone.example.com, space: Nowhere}]\nmobile: {space: {position: last}}")
+        let config = AppConfig(yaml: "spaces: [{name: Personal}, {name: Work}]\nroutes: [{match: work.example.com, space: Work}, {match: gone.example.com, space: Nowhere}]\nmobile: {space: {position: last, \(sixTiles)}}")
         let p = Phone("a", config: config)
         var d = DeviceTabs(device: "Mac", id: "b", updated: 0, spaces: [])
         d.sent = ["work", "gone"].map { SentTab(id: $0, to: "a", url: "https://\($0).example.com/", title: $0, at: 0) }

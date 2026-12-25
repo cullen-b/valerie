@@ -109,13 +109,7 @@ enum Defaults {
         liquid_glass: same
         position: first
         archive_after_hours: 6
-        sites:
-          - https://mail.google.com
-          - https://calendar.google.com
-          - https://maps.google.com
-          - https://www.youtube.com
-          - https://www.reddit.com
-          - https://en.wikipedia.org
+        sites: []
         buttons: false
       vpn:
         shortcut_on: ""

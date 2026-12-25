@@ -1,6 +1,6 @@
 import XCTest
 
-/// The last question of the setup: off unless you opt in, with the exact messages behind the info buttons.
+/// The last question of the setup: off unless you opt in, with everything about it behind Read More.
 @MainActor final class UsageTests: Walk {
     private func choice(_ share: String) -> XCUIElement { app.buttons["usage-" + share] }
 
@@ -13,12 +13,19 @@ import XCTest
         settle()
         shot("usage-ask")
         check(choice("nothing").isSelected && !choice("with_id").isSelected && !choice("without_id").isSelected, "it isn’t off to begin with")
+        check(!app.buttons["usage-info-with_id"].exists, "the explanations aren’t behind Read More")
+        app.buttons["usage-more"].tap()
+        wait(app.buttons["usage-info-with_id"])
+        settle()
+        shot("usage-more")
         app.buttons["usage-info-with_id"].tap()
         wait(app.staticTexts["usage-message"])
         settle()
         shot("usage-info")
         check(app.staticTexts["usage-message"].label.contains(#"{"app":"ios","days":3,"id":""#), "the message isn’t there word for word")
-        app.navigationBars.buttons["Done"].tap()
+        app.navigationBars["With a User ID"].buttons["Done"].tap()
+        settle()
+        app.navigationBars["Usage Numbers"].buttons["Done"].tap()
         settle()
         choice("without_id").tap()
         until("the choice didn’t take") { self.choice("without_id").isSelected && !self.choice("nothing").isSelected }

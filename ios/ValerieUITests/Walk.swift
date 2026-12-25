@@ -8,6 +8,8 @@ import XCTest
 @MainActor class Walk: XCTestCase {
     var app: XCUIApplication!
     let env = ProcessInfo.processInfo.environment
+    /// Settings for a Mobile space with tiles: a new phone has none.
+    let withTiles = "mobile: {space: {sites: [https://mail.google.com, https://calendar.google.com, https://maps.google.com, https://www.youtube.com, https://www.reddit.com, https://en.wikipedia.org]}}"
     /// What else the app gets at launch.
     var more: [String: String] = [:]
 

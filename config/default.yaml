@@ -1590,13 +1590,8 @@ mobile:
     liquid_glass: same     # Liquid Glass while you're in it. one of: same (as liquid_glass above) | true | false
     position: first        # where it sits among your spaces. one of: first | last
     archive_after_hours: 6 # its Today tabs close after this many unused hours (other spaces use tabs.archive_after_hours); 0 = never
-    sites:                 # the big tiles it starts with on a new phone; after that, change them on the phone
-      - https://mail.google.com
-      - https://calendar.google.com
-      - https://maps.google.com
-      - https://www.youtube.com
-      - https://www.reddit.com
-      - https://en.wikipedia.org
+    sites: []              # the big tiles it starts with on a new phone, e.g. [https://mail.google.com, https://www.youtube.com];
+                           # [] = none. After that, change them on the phone
     buttons: false         # Paste, Scan and Speak buttons under the tiles. true | false (the open search field has its own small ones,
                            # see search.buttons)
   vpn:                     # VPNs on the phone. For one space only, put `settings: { mobile: { vpn: { shortcut_on: Work VPN On,

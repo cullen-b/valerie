@@ -19,7 +19,7 @@ import XCTest
         try Data(mac.utf8).write(to: devices.appending(path: "0123456789ab.json"))
         app = XCUIApplication()
         app.launchEnvironment = ["VALERIE_PROFILE": "haptics", "VALERIE_FRESH": "1", "VALERIE_WELCOMED": "1",
-                                 "VALERIE_SPACE": space, "VALERIE_UNDO_STAYS": "30", "VALERIE_SYNC_FOLDER": folder.path, "VALERIE_HAPTICS": log.path]
+                                 "VALERIE_SPACE": space, "VALERIE_SETTINGS": withTiles, "VALERIE_UNDO_STAYS": "30", "VALERIE_SYNC_FOLDER": folder.path, "VALERIE_HAPTICS": log.path]
         if open != [] { app.launchEnvironment["VALERIE_OPEN"] = (open ?? sites).joined(separator: " ") }
         app.launch()
         // A pad starts with the sidebar, which has no bar and no search button.

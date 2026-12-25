@@ -473,7 +473,7 @@ import XCTest
 
     /// In the Mobile space, what you keep is a tile.
     func testSwipeKeepsInMobile() throws {
-        try launch("swipe-tile", open: ["https://alpha.example.com/"], space: "Mobile")
+        try launch("swipe-tile", open: ["https://alpha.example.com/"], space: "Mobile", settings: withTiles)
         settle(1.5)
         openTabs()
         wait(row("alpha"))

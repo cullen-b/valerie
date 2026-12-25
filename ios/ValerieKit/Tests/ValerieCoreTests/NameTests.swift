@@ -18,7 +18,7 @@ struct Names {
         p.applyRemote([d], from: "me/valerie-sync")
         return p
     }
-    static func settings(_ spaces: [String]) -> AppConfig { AppConfig(yaml: "spaces: [" + (["Personal"] + spaces).map { "{name: \($0)}" }.joined(separator: ", ") + "]\nmobile: {space: {position: last}}") }
+    static func settings(_ spaces: [String]) -> AppConfig { AppConfig(yaml: "spaces: [" + (["Personal"] + spaces).map { "{name: \($0)}" }.joined(separator: ", ") + "]\nmobile: {space: {position: last, \(sixTiles)}}") }
     static func save(_ title: String, _ p: inout BrowserState, in space: String) {
         let i = p.sharedSpace(named: space)!
         p.move(p.open("https://\(title.lowercased()).example.com/", title: title, in: i), to: .kept, in: i)
@@ -596,7 +596,7 @@ struct Names {
         }
         // The Mobile space can have the name of another one.
         p.order = ["Work", "Yard"]
-        p.reconcile(with: AppConfig(yaml: "spaces: [{name: Personal}, {name: Work}, {name: Yard}]\nmobile: {space: {name: Work, position: last}}"))
+        p.reconcile(with: AppConfig(yaml: "spaces: [{name: Personal}, {name: Work}, {name: Yard}]\nmobile: {space: {name: Work, position: last, \(sixTiles)}}"))
         #expect(p.spaces.map(\.name).sorted() == ["Personal", "Work", "Work", "Yard"] && p.spaces.contains { $0.kind == .mobile })
     }
 

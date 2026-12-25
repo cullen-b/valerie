@@ -214,7 +214,7 @@ struct PhoneEdits {
         // Spaces renamed and deleted on the Mac. The phone had an edit in the renamed one that wasn't sent yet.
         let garden = [node("Rose"), node("Tulip")]
         let old = mac([node("Mail")], modified: 1_000, [SyncedSpace(name: "Yard", tree: garden, modified: 1_200)])
-        func settings(_ names: String...) -> AppConfig { AppConfig(yaml: "spaces: [" + names.map { "{name: \($0)}" }.joined(separator: ", ") + "]\nmobile: {space: {position: last}}") }
+        func settings(_ names: String...) -> AppConfig { AppConfig(yaml: "spaces: [" + names.map { "{name: \($0)}" }.joined(separator: ", ") + "]\nmobile: {space: {position: last, \(sixTiles)}}") }
         func phoneWithYard() -> BrowserState {
             var s = BrowserState()
             s.reconcile(with: settings("Personal", "Yard"))
@@ -342,7 +342,7 @@ struct PhoneEdits {
 
     /// A deleted space's tabs are only on the phone then, so it must not lose them; a renamed one is where it was.
     @Test func spacesFollowTheMac() {
-        func settings(_ names: String) -> AppConfig { AppConfig(yaml: "spaces: [\(names)]\nmobile: {space: {position: last}}") }
+        func settings(_ names: String) -> AppConfig { AppConfig(yaml: "spaces: [\(names)]\nmobile: {space: {position: last, \(sixTiles)}}") }
         let yard = SyncedSpace(name: "Yard", tree: [node("Rose"), .folder(name: "Beds", children: [node("Tulip")])], kept: [node("Fern")], modified: 1_200)
         let was = Self.mac([node("Mail")], modified: 1_000, [yard])
         var p = BrowserState()
@@ -477,7 +477,7 @@ struct PhoneEdits {
     /// The phone has met no computer, so its lists go up without a number.
     @Test func aRestoredPhoneJoinsItsFileWithoutNumbers() {
         func has(_ s: BrowserState) -> [String] { Self.titles(s.syncTree(s.spaces[0].pinned) + s.syncTree(s.favorites.map(Node.tab))).sorted() }
-        let last = AppConfig(yaml: "mobile: {space: {position: last}}")
+        let last = AppConfig(yaml: "mobile: {space: {position: last, \(sixTiles)}}")
         var p = BrowserState()
         p.reconcile(with: last)
         p.trackChanges()

@@ -54,7 +54,7 @@ struct Spaces {
         var repo: [String: DeviceTabs] = [:], config = ["Personal", "Work", "Yard"]
         /// What each Mac did to the settings and hasn't sent.
         var changes = macs.map { _ in [(from: String?, to: String?)]() }, sleeps = macs.map { _ in 0 }
-        func settings() -> AppConfig { AppConfig(yaml: "spaces: [" + config.map { "{name: \($0)}" }.joined(separator: ", ") + "]\nmobile: {space: {position: last}}") }
+        func settings() -> AppConfig { AppConfig(yaml: "spaces: [" + config.map { "{name: \($0)}" }.joined(separator: ", ") + "]\nmobile: {space: {position: last, \(sixTiles)}}") }
         var phones = (0..<phoneCount).map { _ in BrowserState() }
 
         var made = Set<String>(), removed = Set<String>(), lastOne = Set<String>(), copies: [String: Int] = [:], savedOnPhone = Set<String>(), doneOnMac = Set<String>(), said = Set<String>()

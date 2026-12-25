@@ -169,7 +169,7 @@ struct Moves {
     }
 
     /// Three spaces in the settings, or without Yard. Yard has only kept tabs, so a Mac that deleted it doesn't make it again.
-    static func settings(_ names: String...) -> AppConfig { AppConfig(yaml: "spaces: [" + names.map { "{name: \($0)}" }.joined(separator: ", ") + "]\nmobile: {space: {position: last}}") }
+    static func settings(_ names: String...) -> AppConfig { AppConfig(yaml: "spaces: [" + names.map { "{name: \($0)}" }.joined(separator: ", ") + "]\nmobile: {space: {position: last, \(sixTiles)}}") }
 
     static func mac(_ id: String, _ personal: [String], _ m: Int, yard: [String]?, _ n: Int = 0, updated: Int) -> DeviceTabs {
         var d = Edits.mac(personal.map(node), modified: m, yard.map { [SyncedSpace(name: "Yard", tree: [], kept: $0.map(node), modified: n)] } ?? [])
