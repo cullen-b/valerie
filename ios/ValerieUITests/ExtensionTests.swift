@@ -72,6 +72,7 @@ import XCTest
         until("it’s gone after a new start", 40) { self.words["Changed by Tiny Test"].exists }
 
         tools()
+        pageSwitch(app.buttons["Extensions"])
         app.buttons["Extensions"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Tiny Test' AND label CONTAINS '1.0'")).firstMatch
         wait(row)
@@ -98,6 +99,7 @@ import XCTest
         app.buttons["Done"].firstMatch.tap()
         until("the page didn’t open", 20) { self.words["Changed by Tiny Test"].exists }
         tools()
+        pageSwitch(app.buttons["Extensions"])
         app.buttons["Extensions"].tap()
         let button = app.buttons["extension-button"]
         wait(button)

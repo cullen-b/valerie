@@ -1,5 +1,7 @@
 import BackgroundTasks
+import Security
 import SwiftUI
+import ValerieCore
 import ValerieUI
 
 @main
@@ -29,7 +31,14 @@ struct ValerieApp: App {
         // Test runs keep their own data and can sync through a plain folder.
         let env = ProcessInfo.processInfo.environment
         if let name = env["VALERIE_PROFILE"] { folder = URL.applicationSupportDirectory.appending(path: "Test-" + name) }
-        if env["VALERIE_FRESH"] != nil { try? FileManager.default.removeItem(at: folder) }
+        if env["VALERIE_FRESH"] != nil {
+            try? FileManager.default.removeItem(at: folder)
+            #if targetEnvironment(simulator)
+            // The Keychain outlives the app. Never on a real device: this would delete the key from iCloud Keychain too.
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: Crypt.keyService, kSecUseDataProtectionKeychain: true,
+                           kSecAttrSynchronizable: kSecAttrSynchronizableAny] as [CFString: Any] as CFDictionary)
+            #endif
+        }
         if let yaml = env["VALERIE_SETTINGS"] {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try? Data(yaml.utf8).write(to: folder.appending(path: "config.yaml"))
