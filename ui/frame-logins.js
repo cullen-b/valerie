@@ -1,7 +1,11 @@
 // Runs in every frame inside a page, called with (CFG) after login-fields.js: sites such as App Store Connect keep their
-// sign-in box in a frame of another site, where content.js never runs. Valerie takes each frame's address from WebKit.
-if (window.top === window || !/^https?:$/.test(location.protocol)) return;
-const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ipc;
+// sign-in box in a frame of another site, where content.js never runs. Valerie takes each frame's address from the engine.
+if (window.top === window) return;
+// A sandboxed frame shows a site's address but isn't that site (often somebody's upload), so it gets no login, and its own
+// scripts can't put anything in this name's place.
+if (self.origin !== location.origin) { Object.defineProperty(window, "__valerieLogins", { value: null, writable: false, configurable: false }); return; }
+if (!/^https?:$/.test(location.protocol)) return;
+const handler = (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ipc) || window.ipc; // Chromium has only this one
 if (!handler) return;
 const send = handler.postMessage.bind(handler), stringify = JSON.stringify, keysOf = Object.keys;
 // Flat messages only. Not JSON.stringify of an object: a page's toJSON would see it.

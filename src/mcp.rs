@@ -129,6 +129,8 @@ static CANCELS: std::sync::Mutex<Vec<(String, std::sync::Arc<std::sync::atomic::
 thread_local! {
     /// Set while a caller that can't simply call again waits on the user (a run_script step, a plugin): it waits long.
     static PATIENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The call this thread is answering woke a sleeping hidden tab.
+    static WOKE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The cancel flag of the call this thread is answering.
     static CANCEL: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = const { std::cell::RefCell::new(None) };
 }
@@ -626,6 +628,7 @@ fn risky_action(name: &str, args: &Value, proxy: &EventLoopProxy<UserEvent>) -> 
     if on_approved_site(name, args, proxy) {
         return Ok(None);
     }
+    wake(proxy, args.get("tab").and_then(Value::as_i64));
     let mut inside = args.clone();
     let _in = enter_frame(name, &mut inside, proxy)?;
     let args = &inside;
@@ -1113,7 +1116,7 @@ fn fenced(name: &str, body: String) -> String {
 fn explain_error(e: String, args: &Value) -> String {
     let tab = args["tab"].as_i64().map(|t| format!("tab {t}")).unwrap_or_else(|| "tab".into());
     match e.as_str() {
-        "no tab" | "tab has no page" | "no tab (open one first)" if args["tab"].is_i64() => format!("There's no {tab} open (it may have been closed; of hidden tabs, the ones unused longest go when there are more than mcp.hidden_tabs_max). list_tabs shows the open tabs and their ids."),
+        "no tab" | "tab has no page" | "no tab (open one first)" if args["tab"].is_i64() => format!("There's no {tab} open (it may have been closed; hidden tabs close when nobody has used them for hours). list_tabs shows the open tabs and their ids."),
         "no tab" | "tab has no page" | "no tab (open one first)" => "No tab is open to use. Open one with open_tab (hidden: true keeps it out of the user's way), then pass its id as tab.".into(),
         _ => e,
     }
@@ -1204,6 +1207,7 @@ fn tool_answer(params: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>, 
             // Let in first: a program that's refused, or still asked about, isn't at work.
             let mut _at_work = None;
             let _by = programs::act_as(who.by());
+            WOKE.set(false);
             let mut result = let_in(name, &args, who, proxy).and_then(|()| {
                 _at_work = at_work(who, _cancel.0.clone(), proxy);
                 dispatch(name, &args, who, proxy, json_out)
@@ -1243,6 +1247,11 @@ fn tool_answer(params: &Value, who: &Caller, proxy: &EventLoopProxy<UserEvent>, 
             }
             if let Some(t) = answer["content"][0]["text"].as_str().filter(|_| !hidden.is_empty()) {
                 answer["content"][0]["text"] = json!(format!("{t}\n{}", hidden_note(&hidden)));
+            }
+            if WOKE.take() && params["_meta"]["valerie/json"] != true {
+                if let Some(t) = answer["content"][0]["text"].as_str() {
+                    answer["content"][0]["text"] = json!(format!("{t}\n(This tab was asleep to save memory, so its page was opened again: what was typed there is gone, and refs from before don't count.)"));
+                }
             }
             answer
         }
@@ -2471,7 +2480,7 @@ fn ask_page(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, script: &str, s
 
 /// Like `eval`, letting a promise take up to `secs` (reading a long PDF).
 pub(crate) fn eval_for(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, script: &str, secs: u64) -> Result<Value, String> {
-    let ask = |script: &str| ask_page(proxy, tab, script, secs.clamp(3, 30));
+    let ask = |script: &str| ask_page(proxy, tab, script, secs.clamp(1, 30));
     let r = ask(script)?;
     if let Some(id) = r.get("pending").and_then(|p| p.as_str()) {
         let poll = format!("var a = window.__vres; if (!a || !('{id}' in a)) return {{gone: location.href}}; var r = a['{id}']; if (r) delete a['{id}']; return r || {{waiting: true}};");
@@ -2717,9 +2726,19 @@ fn act_since(proxy: &EventLoopProxy<UserEvent>, a: &Value, before: Option<Vec<Va
     Ok(with_notes(done, notes))
 }
 
+/// A tab that's asleep opens its page, so that what follows finds it there.
+fn wake(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) {
+    if call(proxy, "load_state", json!({ "tab": tab })) == Ok(Value::Null) {
+        let _ = wait_ready(proxy, tab);
+    }
+}
+
 pub(crate) fn wait_ready(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) -> Result<Option<i64>, String> {
     let t = call(proxy, "ensure_loaded", json!({ "tab": tab }))?;
     let tab = t["tab"].as_i64();
+    if t["slept"] == true {
+        WOKE.set(true);
+    }
     if t["open"] == true {
         ask_page(proxy, tab, "return 1", 8)?;
     }
@@ -4806,8 +4825,10 @@ fn loaded(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, mark: &str, was: 
     let mut last = Value::Null;
     let mut pause = 20;
     let (mut coming, mut still, mut words_since) = (false, 0, None);
+    // Chromium never answers a question that it gets while it gives up on a server.
+    let mut patience = 1;
     while start.elapsed() < Duration::from_secs(if coming { 30 } else { 15 }) {
-        let page = eval_for(proxy, tab, &js, 3);
+        let page = eval_for(proxy, tab, &js, std::mem::replace(&mut patience, 3));
         // Still the same page (or none yet), and the browser isn't waiting for another: the address downloaded a file or opened
         // somewhere else. A server that takes long (a development server that compiles first) is waited for.
         let same = match &page {
@@ -6414,6 +6435,9 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
     if matches!(name, "click" | "hover" | "scroll" | "drag" | "upload_file") && a["text"].is_string() {
         a["find_text"] = a["text"].clone();
     }
+    if TAB_TOOLS.contains(&name) {
+        wake(proxy, tab);
+    }
     let _filmed = film_step(name, &a, proxy);
     let _in = if TAB_TOOLS.contains(&name) { Some(enter_frame(name, &mut a, proxy)?) } else { None };
     if let Some(n) = FRAME.get() {
@@ -6455,8 +6479,12 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
         "navigate" => {
             let mark = random_hex()[..12].to_string();
             // A tab that's asleep has no page to leave, and doesn't load its old one for this.
-            let awake = !call(proxy, "load_state", json!({ "tab": tab })).unwrap_or(Value::Null).is_null();
-            let was = awake.then(|| eval_for(proxy, tab, &format!("document.__vgLeaving = '{mark}'; return location.href;"), 3).ok()).flatten().and_then(|v| v.as_str().map(str::to_string));
+            let state = call(proxy, "load_state", json!({ "tab": tab })).unwrap_or(Value::Null);
+            // One that's still waiting for a server may not answer at all in Chromium.
+            let patience = if state["loading"] == true { 1 } else { 3 };
+            // Chromium can keep the question for the page after this one, which isn't the one being left.
+            let asked = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+            let was = (!state.is_null()).then(|| eval_for(proxy, tab, &format!("if (performance.timeOrigin < {asked}) document.__vgLeaving = '{mark}'; return location.href;"), patience).ok()).flatten().and_then(|v| v.as_str().map(str::to_string));
             let went = call(proxy, name, a)?;
             let t = went["tab"].as_i64().or(tab);
             let out = loaded(proxy, t, &mark, was.as_deref(), went)?;

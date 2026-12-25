@@ -116,10 +116,30 @@ function score(needle, hay) {
   }
   return s;
 }
+// Every word somewhere in the title or the address, in any order: below the words as typed, above letters that only happen to be there.
+function anyOrder(words, it) {
+  let s = 60;
+  for (const w of words) {
+    const a = it._tl.indexOf(w), b = a < 0 ? it._ul.indexOf(w) : -1;
+    if (a < 0 && b < 0) return -1;
+    if (a === 0 || (a > 0 && isSep(it._tl.charCodeAt(a - 1))) || (b > 0 && isSep(it._ul.charCodeAt(b - 1)))) s += 4;
+  }
+  return Math.min(s, 75);
+}
 function highlight(text, needle) {
   if (!needle) return esc(text);
-  const i = text.toLowerCase().indexOf(needle);
-  if (i < 0) return esc(text);
+  const low = text.toLowerCase(), i = low.indexOf(needle);
+  if (i < 0) {
+    const words = needle.split(/\s+/).filter((w) => w.length > 1 && low.includes(w));
+    if (!words.length || !needle.includes(" ")) return esc(text);
+    let out = "", at = 0;
+    while (at < text.length) {
+      const w = words.filter((x) => low.startsWith(x, at)).sort((a, b) => b.length - a.length)[0];
+      out += w ? "<mark>" + esc(text.slice(at, at + w.length)) + "</mark>" : esc(text[at]);
+      at += w ? w.length : 1;
+    }
+    return out;
+  }
   return esc(text.slice(0, i)) + "<mark>" + esc(text.slice(i, i + needle.length)) + "</mark>" + esc(text.slice(i + needle.length));
 }
 const KIND_WEIGHT = { otp: 4, plugin: 20, extension: 20, customize: 1, password: 3, agent: 2, tab: 30, command: 18, space: 18, favorite: 26, pinned: 26, bookmark: 12, history: 8, synced: 6, archived: 4, download: 10, chat: 16, setup: 6, ai: 15, watch: 5, task: 17, theme: 5, import: 5, page: 20, settings: 14 };
@@ -245,6 +265,7 @@ function compute() {
     sel = 0; return draw();
   }
   askPlugins(raw);
+  askOlder(raw);
   if (scope) {
     results = raw ? [{ kind: "go", title: raw, sub: "Search " + scope.name, go: scope.url.replace("%s", encodeURIComponent(raw)), icon: "⌕" }] : [];
     sel = 0; return draw();
@@ -278,11 +299,12 @@ function compute() {
   const seen = new Set();
   if (raw && looksLikeUrl(raw)) { seen.add(raw); try { seen.add(new URL(raw).href); } catch {} }
   const weights = (D.options || {}).result_weights || KIND_WEIGHT;
+  const words = needle.split(/\s+/).filter(Boolean);
   for (const it of D.items) {
     if (it.kind === "fill") continue;
     const tabRow = it.kind === "tab" || it.kind === "favorite" || it.kind === "pinned";
     if (it.url && !tabRow && seen.has(it.url)) continue;
-    const s = needle ? Math.max(score(needle, it._tl), score(needle, it._ul) - 5) : (it.rank != null && it.rank < 8 ? 50 - it.rank : -1);
+    const s = needle ? Math.max(score(needle, it._tl), score(needle, it._ul) - 5, words.length > 1 ? anyOrder(words, it) : -1) : (it.rank != null && it.rank < 8 ? 50 - it.rank : -1);
     if (s < 0) continue;
     if (it.url) seen.add(it.url);
     const boost = it.kind === "history" ? Math.min(Math.log2((it.visits || 1) + 1) * 3, 15) : 0;
@@ -334,6 +356,25 @@ function askPlugins(raw) {
 function more(query, plugin, title, items) {
   if (query !== q.value.trim() || D.mode === "prompt" || D.mode === "list") return;
   extra[plugin + "/" + title] = { query, items: items.map((it) => ({ ...it, sub: it.sub && it.sub !== plugin ? it.sub : title })) };
+  again();
+}
+// Pages from longer ago than the ones the bar opened with: Valerie looks them up as you type.
+let olderTimer = 0;
+function askOlder(raw) {
+  clearTimeout(olderTimer);
+  if (!D.older || D.mode === "prompt" || raw.length < 2 || raw === D.asked || /^[!>?]/.test(raw)) return;
+  olderTimer = setTimeout(() => { D.asked = raw; send({ t: "older", query: raw }); }, 60);
+}
+function older(query, items) {
+  if (D.mode === "prompt" || D.mode === "list" || !D.items) return;
+  const have = new Set(D.items.filter((it) => it.kind === "history" || it.kind === "archived").map((it) => it.url));
+  const fresh = items.filter((it) => !have.has(it.url));
+  for (const it of fresh) lower(it);
+  D.items.push(...fresh);
+  if (fresh.length && query === q.value.trim()) again();
+}
+// The list again with what came in, keeping the row you're on.
+function again() {
   const keep = results[sel];
   compute();
   const i = keep ? results.findIndex((r) => r.title === keep.title && r.kind === keep.kind) : -1;
@@ -514,8 +555,14 @@ function applyTheme(t) {
 }
 
 let sizeWatch = null;
+function lower(it) {
+  it._tl = (it.title || "").toLowerCase();
+  it._ul = (it.url || "").toLowerCase();
+  it._sl = (it.sub || "").toLowerCase();
+}
 window.palette = {
   more,
+  older,
   bang(word, name) { bangs["!" + word] = name; if (q.value.toLowerCase().includes("!" + word)) compute(); },
   open(data) {
     if (codes || codeTimer) stopCodes();
@@ -523,10 +570,7 @@ window.palette = {
     // Pre-lowercase search fields once on open instead of ~8,000 .toLowerCase() allocations per keystroke.
     if (D.items) {
       for (let i = 0; i < D.items.length; i++) {
-        const it = D.items[i];
-        it._tl = (it.title || "").toLowerCase();
-        it._ul = (it.url || "").toLowerCase();
-        it._sl = (it.sub || "").toLowerCase();
+        lower(D.items[i]);
       }
     }
     q.type = data.mode === "prompt" && data.prompt.secret ? "password" : "text";

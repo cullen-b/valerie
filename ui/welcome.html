@@ -32,6 +32,7 @@ body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sa
 .layout small { opacity: .62; font-size: 12.5px; line-height: 1.35; }
 .wire { display: flex; height: 104px; margin-bottom: 6px; padding: 4px; border-radius: 9px; background: rgba(0,0,0,.28); overflow: hidden; }
 .wire > * { flex: 1 1 0 !important; }
+.engines { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; } .engines + .note { margin-top: 12px; font-variant-numeric: tabular-nums; }
 .icons-title { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--dim); margin: 22px 0 8px; }
 .icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
 .appicon { all: unset; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 8px 6px 10px; border-radius: 16px; border: 1px solid transparent; color: var(--dim); font-size: 13px; font-weight: 500; text-align: center; cursor: default; }
@@ -862,6 +863,10 @@ function windowStep(root) {
     grid.append(b);
   });
   root.append(grid);
+  shortcutPicks(root);
+  enginePicks(root);
+}
+function shortcutPicks(root) {
   const keys = W.key_sets || [];
   if (!keys.length) return;
   const names = { valerie: "Valerie", arc: "Arc", helium: "Helium", chrome: "Chrome", edge: "Edge", firefox: "Firefox", safari: "Safari" };
@@ -873,6 +878,25 @@ function windowStep(root) {
     chips.append(b);
   });
   root.append(el("h2", "section", "Shortcuts you already know"), el("p", "note plain", "Use the keys of the browser you're coming from. Valerie's own stay where they don't clash."), chips);
+}
+// What shows the pages: Safari's engine or Chrome's. `W.engine` is missing where there's only one.
+function enginePicks(root) {
+  const g = W.engine;
+  if (!g) return;
+  const grid = el("div", "layouts engines");
+  grid.setAttribute("role", "group"); grid.setAttribute("aria-label", "The engine for your pages");
+  const pick = (id, title, about) => {
+    const on = g.on === id, b = el("button", "layout" + (on ? " on" : ""));
+    b.setAttribute("aria-pressed", String(on)); b.dataset.engine = id;
+    b.append(el("b", null, title), el("small", null, about));
+    b.onclick = () => send({ t: "pages_engine", name: id });
+    grid.append(b);
+  };
+  pick("webkit", "WebKit, as in Safari", "It's part of macOS and light on your battery.");
+  pick("chromium", "Chromium, as in Chrome", "Its developer tools, and extensions from the Chrome Web Store." + (g.here ? "" : ` A ${g.megabytes} MB download.`));
+  const state = el("p", "note plain", g.coming == null ? "You can switch any time, for every site or just one: type Chromium in the command bar." : `Downloading Chromium: ${g.coming}%. Carry on, your pages switch by themselves.`);
+  state.setAttribute("role", "status");
+  root.append(el("h2", "section", "The engine for your pages"), grid, state);
 }
 
 // ---------- a color for each space ----------
@@ -1197,6 +1221,7 @@ window.welcome = {
     }
     else if (ev.type === "agent_setup") { if (S.finishing) S.finishing.state = ev.state; if (!S.agentSetup) return S.finishing && draw(); S.agentSetup.state = ev.state; if (ev.state === "running") S.agentSetup.at = Date.now(); }
     else if (ev.type === "imported") S.imported[ev.source] = ev;
+    else if (ev.type === "engine") { const at = document.activeElement && document.activeElement.dataset.engine; W.engine = ev.engine; draw(); return at && refocus("engine", at); }
     else if (ev.type === "keys") { W.keys = ev.keys; W.keys_like = ev.like; }
     else if (ev.type === "models") { W.models = ev.models; if (document.activeElement && document.activeElement.tagName === "SELECT") return; }
     else if (ev.type === "sync") { S.sync = ev; if (ev.step === "done") { W.sync = ev.repo; W.sync_through = ev.through || "github"; } }

@@ -319,6 +319,109 @@ pub fn ask_now(wv: &wry::WebView, js: &str, done: impl FnOnce(String) + 'static)
     true
 }
 
+/// The number of the question that an "answer" or "frames" event is for, and what it says.
+fn answered(v: &Value) -> (i64, Value) {
+    let said = if v["on"] == "frames" { v.clone() } else { serde_json::from_str(v["msg"].as_str().unwrap_or_default()).unwrap_or_default() };
+    (said["req"].as_i64().unwrap_or(-1), said)
+}
+
+/// Asks a page or a pop-up window by its number here. False when it's gone.
+fn ask(id: u64, mut command: Value, done: Reply) -> bool {
+    let n = CALLS.with(|c| c.replace(c.get() + 1));
+    command["req"] = json!(n);
+    let there = match page(id) {
+        Some(p) => p.waiting.borrow_mut().insert(n, done).is_none(),
+        None => POPUPS.with_borrow_mut(|p| p.get_mut(&id).is_some_and(|p| p.waiting.insert(n, done).is_none())),
+    };
+    if there {
+        tell(id, command);
+    }
+    there
+}
+
+/// The number of a view's page here. None: WebKit shows it.
+pub fn number(view: *mut AnyObject) -> Option<u64> {
+    of(view).map(|p| p.id)
+}
+
+/// Runs a script that gives a string in a frame (`frames` names them); None when it gave none, or the frame is gone.
+pub fn run_in_frame(id: u64, frame: &str, js: &str, done: impl FnOnce(Option<String>) + 'static) {
+    ask(id, json!({ "do": "ask", "frame": frame, "js": js }), Box::new(move |r| done(r.ok().and_then(|r| r["value"].as_str().map(str::to_string)))));
+}
+
+/// How long frames get to answer when all are asked: one that's stuck mustn't keep the rest waiting.
+const FRAMES_WAIT: i64 = 500;
+
+type Said = Vec<Option<String>>;
+
+/// How many answers are still to come, those that came, and who waits for them.
+type Asked = Rc<RefCell<(usize, Said, Option<Box<dyn FnOnce(Said)>>)>>;
+
+fn finish(asked: &Asked) {
+    let (said, done) = {
+        let mut a = asked.borrow_mut();
+        (std::mem::take(&mut a.1), a.2.take())
+    };
+    if let Some(done) = done {
+        done(said);
+    }
+}
+
+/// Runs a script in the page itself (None) and in frames of it. What each gave comes back in the same order.
+pub fn ask_in(id: u64, places: &[Option<String>], js: &str, done: impl FnOnce(Said) + 'static) {
+    let state: Asked = Rc::new(RefCell::new((places.len(), vec![None; places.len()], Some(Box::new(done)))));
+    if places.is_empty() {
+        return finish(&state);
+    }
+    for (i, place) in places.iter().enumerate() {
+        let state = state.clone();
+        let mut command = json!({ "do": "ask", "js": js });
+        if let Some(name) = place {
+            command["frame"] = json!(name);
+        }
+        ask(id, command, Box::new(move |r| {
+            let last = {
+                let mut s = state.borrow_mut();
+                if let Some(at) = s.1.get_mut(i) {
+                    *at = r.ok().and_then(|r| r["value"].as_str().map(str::to_string));
+                }
+                s.0 -= 1;
+                s.0 == 0
+            };
+            if last {
+                finish(&state);
+            }
+        }));
+    }
+    crate::platform::later(FRAMES_WAIT, move || finish(&state));
+}
+
+/// The frames in a page, as their name and address, in the page's order. Empty also with a Chromium that is older than this.
+pub fn frames(id: u64, done: impl FnOnce(Vec<(String, String)>) + 'static) {
+    // Where a frame sits: its place among its parent's frames, from the page inwards. Pages may ask that of any window.
+    const PLACE: &str = "(() => { const at = []; for (let w = window; w !== w.parent; w = w.parent) { let i = 0; while (i < w.parent.length && w.parent[i] !== w) i++; at.unshift(i); } return at.join(); })()";
+    let done = Rc::new(Cell::new(Some(done)));
+    let heard = done.clone();
+    let there = ask(id, json!({ "do": "frames" }), Box::new(move |r| {
+        let Some(done) = heard.take() else { return };
+        let all: Vec<(String, String)> = r.iter().flat_map(|r| r["frames"].as_array().into_iter().flatten())
+            .filter_map(|f| Some((f["name"].as_str()?.to_string(), f["url"].as_str()?.to_string()))).take(60).collect();
+        let places: Vec<_> = all.iter().map(|(name, _)| Some(name.clone())).collect();
+        ask_in(id, &places, PLACE, move |said| {
+            let place = |s: &Option<String>| -> Vec<usize> { s.as_deref().map_or(vec![usize::MAX], |s| s.split(',').map(|n| n.parse().unwrap_or(usize::MAX)).collect()) };
+            let mut all: Vec<_> = all.into_iter().zip(said).collect();
+            all.sort_by_key(|(_, s)| place(s));
+            done(all.into_iter().map(|(f, _)| f).collect());
+        });
+    }));
+    let late = move || {
+        if let Some(done) = done.take() {
+            done(vec![]);
+        }
+    };
+    if there { crate::platform::later(FRAMES_WAIT, late) } else { late() }
+}
+
 fn say(page: &Page, method: &str, params: Value) {
     let method_name = method.to_string();
     call(page, method, params, move |r| {
@@ -439,6 +542,32 @@ unsafe fn parse(text: *const c_char) -> Value {
     if text.is_null() { Value::Null } else { serde_json::from_slice(CStr::from_ptr(text).to_bytes()).unwrap_or_default() }
 }
 
+/// A pop-up window opened from the page or pop-up at `from`. It belongs to the page `p` either way.
+fn opened(p: &Rc<Page>, popup: u64, from: &str) {
+    let named = crate::platform::next_popup_id();
+    let sign_in = p.on.sign_ins_come_back.then(|| Rc::new(SignIn::opened_by(from)));
+    POPUPS.with_borrow_mut(|m| m.insert(popup, Popup { opener: p.id, id: named, url: String::new(), title: String::new(), sign_in, waiting: HashMap::new(), cover: None }));
+    (p.on.send)(UserEvent::PopupOpened { target: p.on.target, id: named });
+    for source in scripts(p.view).iter().filter_map(|(source, main_only)| late(source, *main_only)) {
+        ask_frame(popup, &[], "Page.enable", json!({}));
+        ask_frame(popup, &[], "Page.addScriptToEvaluateOnNewDocument", json!({ "source": source, "runImmediately": true }));
+    }
+    if let Some(js) = crate::streaming::source() {
+        cover_popup(popup, named, &js);
+    }
+}
+
+/// A pop-up that a site opened only for a file has nothing to show, unless its opener wrote something into it.
+fn close_if_empty(id: u64) {
+    let Some(named) = POPUPS.with_borrow(|p| p.get(&id).filter(|p| p.url.is_empty()).map(|p| p.id)) else { return };
+    let js = "document.title || document.body && (document.body.firstElementChild || document.body.textContent.trim()) ? 'full' : 'empty'";
+    crate::platform::later(0, move || popup_eval(named, js, move |said| {
+        if said.is_some_and(|s| s.contains("empty")) {
+            popup_close(named);
+        }
+    }));
+}
+
 extern "C" fn event(id: u64, text: *const c_char) {
     let v = unsafe { parse(text) };
     let at = |k: &str| v[k].as_str().unwrap_or_default().to_string();
@@ -447,12 +576,29 @@ extern "C" fn event(id: u64, text: *const c_char) {
     if !matches!(what.as_str(), "ipc" | "cdp" | "cdp_event") {
         crate::log::verbose("chromium", format!("page {id}: {what}"));
     }
+    // A download can end after its tab or pop-up closed: any page will do to tell Valerie.
+    if what == "downloaded" {
+        if let Some(p) = page_or_opener(id).or_else(|| PAGES.with_borrow(|p| p.values().next().cloned())) {
+            (p.on.downloaded)(at("url"), Some(at("path").into()), yes("ok"));
+        }
+        return close_if_empty(id);
+    }
+    // The person chose no place for it, or it isn't allowed.
+    if what == "no_download" {
+        return close_if_empty(id);
+    }
     if let Some((opener, named)) = POPUPS.with_borrow(|p| p.get(&id).map(|p| (p.opener, p.id))) {
         match what.as_str() {
             // It runs the same page script as its opener.
             "ipc" => {
-                if let Some((p, ev)) = page(opener).zip(from_page(Target::Popup(named), yes("main"), at("url"), at("msg"))) {
+                if let Some((p, ev)) = page(opener).zip(from_page(Target::Popup(named), yes("main"), at("url"), (id, &at("frame"), &at("origin")), at("msg"))) {
                     (p.on.send)(ev);
+                }
+            }
+            "popup" => {
+                if let Some((p, popup)) = page(opener).zip(v["popup"].as_u64()) {
+                    let from = POPUPS.with_borrow(|p| p.get(&id).map(|p| p.url.clone())).unwrap_or_default();
+                    opened(&p, popup, &from);
                 }
             }
             "closed" => {
@@ -476,16 +622,16 @@ extern "C" fn event(id: u64, text: *const c_char) {
                     done(answer(&v));
                 }
             }
+            "answer" | "frames" => {
+                let (n, said) = answered(&v);
+                let reply = POPUPS.with_borrow_mut(|p| p.get_mut(&id)?.waiting.remove(&n));
+                if let Some(done) = reply {
+                    done(Ok(said));
+                }
+            }
             "address" | "start" | "end" => POPUPS.with_borrow_mut(|p| p.get_mut(&id).into_iter().for_each(|p| p.url = at("url"))),
             "title" => POPUPS.with_borrow_mut(|p| p.get_mut(&id).into_iter().for_each(|p| p.title = at("title"))),
             _ => {}
-        }
-        return;
-    }
-    // A download can end after its tab closed: any page will do to tell Valerie.
-    if what == "downloaded" {
-        if let Some(p) = page(id).or_else(|| PAGES.with_borrow(|p| p.values().next().cloned())) {
-            (p.on.downloaded)(at("url"), Some(at("path").into()), yes("ok"));
         }
         return;
     }
@@ -526,7 +672,7 @@ extern "C" fn event(id: u64, text: *const c_char) {
     }
     match what.as_str() {
         "ipc" => {
-            if let Some(ev) = from_page(p.on.target, yes("main"), at("url"), at("msg")) {
+            if let Some(ev) = from_page(p.on.target, yes("main"), at("url"), (id, &at("frame"), &at("origin")), at("msg")) {
                 (p.on.send)(ev);
             }
         }
@@ -594,26 +740,17 @@ extern "C" fn event(id: u64, text: *const c_char) {
                 done(answer(&v));
             }
         }
-        "answer" => {
-            let said: Value = serde_json::from_str(&at("msg")).unwrap_or_default();
-            let reply = said["req"].as_i64().and_then(|n| p.waiting.borrow_mut().remove(&n));
+        "answer" | "frames" => {
+            let (n, said) = answered(&v);
+            let reply = p.waiting.borrow_mut().remove(&n);
             if let Some(done) = reply {
                 done(Ok(said));
             }
         }
         "popup" => {
             if let Some(popup) = v["popup"].as_u64() {
-                let named = crate::platform::next_popup_id();
-                let sign_in = p.on.sign_ins_come_back.then(|| Rc::new(SignIn::opened_by(&p.url.borrow())));
-                POPUPS.with_borrow_mut(|m| m.insert(popup, Popup { opener: id, id: named, url: String::new(), title: String::new(), sign_in, waiting: HashMap::new(), cover: None }));
-                (p.on.send)(UserEvent::PopupOpened { target: p.on.target, id: named });
-                for source in scripts(p.view).iter().filter_map(|(source, main_only)| late(source, *main_only)) {
-                    ask_frame(popup, &[], "Page.enable", json!({}));
-                    ask_frame(popup, &[], "Page.addScriptToEvaluateOnNewDocument", json!({ "source": source, "runImmediately": true }));
-                }
-                if let Some(js) = crate::streaming::source() {
-                    cover_popup(popup, named, &js);
-                }
+                let from = p.url.borrow().clone();
+                opened(&p, popup, &from);
             }
         }
         "open_tab" => {
@@ -626,8 +763,11 @@ extern "C" fn event(id: u64, text: *const c_char) {
             let mut frames = p.frame_processes.borrow_mut();
             if yes("main") {
                 p.process.set(pid);
-            } else if !frames.contains(&pid) {
-                frames.push(pid);
+            } else {
+                if !frames.contains(&pid) {
+                    frames.push(pid);
+                }
+                clean_frame(&p, &at("frame"), &at("origin"), &at("url"));
             }
         }
         "devtools" => p.devtools.set(yes("open")),
@@ -779,8 +919,20 @@ fn report_blocked(p: &Page, delegate: *mut AnyObject) {
     }
 }
 
-/// The scripts that hide ads on a site, in place before its page starts. Frames of other sites run in processes of their
-/// own, which these don't reach.
+/// The scripts that hide ads, for a frame that has a process of its own and just started in it (a YouTube player in an
+/// article). `url` can still be the address before.
+fn clean_frame(p: &Page, frame: &str, origin: &str, url: &str) {
+    if frame.is_empty() || !FILTERS_READ.load(Relaxed) || !crate::blocking::on_for(&p.url.borrow()) {
+        return;
+    }
+    let there = crate::passwords::origin_of(url).is_some_and(|o| o == origin);
+    let root = format!("{origin}/");
+    if let Some(js) = crate::blocking::page_script(if there { url } else { &root }, true) {
+        tell(p.id, json!({ "do": "ask", "frame": frame, "js": js }));
+    }
+}
+
+/// The scripts that hide ads on a site, in place before its page starts. `clean_frame` is for frames of other sites.
 fn add_filters(p: &Rc<Page>, url: &str, main: bool, late: bool) {
     if main && !late {
         for id in p.filters.take().into_values().flatten() {
@@ -1193,25 +1345,55 @@ pub fn press_extension(wv: &wry::WebView, name: &str, beside: *mut AnyObject, x:
     true
 }
 
-/// Where a mouse event for a page goes: Chromium's own view inside it, or the page's view when WebKit shows it.
-pub fn event_view(view: *mut AnyObject) -> *mut AnyObject {
+/// Where a mouse event at a spot in the window, or a key (None), goes: Chromium's own view inside the page's, or the page's view
+/// when WebKit shows it. The pages before it are in there too, hidden, for going back.
+pub fn event_view(view: *mut AnyObject, at: Option<NSPoint>) -> *mut AnyObject {
+    unsafe fn front(view: *mut AnyObject, at: Option<NSPoint>) -> Option<*mut AnyObject> {
+        let inside: *mut AnyObject = msg_send![view, subviews];
+        let n: usize = msg_send![inside, count];
+        (0..n).rev().find_map(|i| {
+            let v: *mut AnyObject = msg_send![inside, objectAtIndex: i];
+            let hidden: bool = msg_send![v, isHidden];
+            if hidden {
+                return None;
+            }
+            if !(*v).class().name().to_bytes().starts_with(b"RenderWidgetHostView") {
+                return front(v, at);
+            }
+            let here = at.is_none_or(|at| {
+                let bounds: NSRect = msg_send![v, bounds];
+                let p: NSPoint = msg_send![v, convertPoint: at, fromView: std::ptr::null_mut::<AnyObject>()];
+                p.x >= 0.0 && p.y >= 0.0 && p.x <= bounds.size.width && p.y <= bounds.size.height
+            });
+            here.then_some(v)
+        })
+    }
     if !running() || of(view).is_none() {
         return view;
     }
-    let mut at = view;
-    unsafe {
-        loop {
-            let inside: *mut AnyObject = msg_send![at, subviews];
-            let next: *mut AnyObject = msg_send![inside, lastObject];
-            if next.is_null() {
-                return at;
-            }
-            at = next;
-            if (*at).class().name().to_bytes().starts_with(b"RenderWidgetHostView") {
-                return at;
-            }
-        }
+    unsafe { front(view, at) }.unwrap_or(view)
+}
+
+/// Clicks (or only points, 0 clicks) in a page that shares its place with developer tools, wherever they put it and at whatever
+/// scale they show it. False: the page fills its place, so mouse events work as they are. `x` and `y` are points within the page.
+pub fn click_beside_devtools(view: *mut AnyObject, x: f64, y: f64, right: bool, clicks: isize) -> bool {
+    let Some(p) = of(view).filter(|_| running()) else { return false };
+    let page = event_view(view, None);
+    if page == view {
+        return false;
     }
+    let (whole, part): (NSRect, NSRect) = unsafe { (msg_send![view, bounds], msg_send![page, bounds]) };
+    if (whole.size.width - part.size.width).abs() < 1.0 && (whole.size.height - part.size.height).abs() < 1.0 {
+        return false;
+    }
+    let button = if right { "right" } else { "left" };
+    let mouse = |what: &str, button: &str, n: isize| call(&p, "Input.dispatchMouseEvent", json!({ "type": what, "x": x, "y": y, "button": button, "clickCount": n }), |_| {});
+    mouse("mouseMoved", "none", 0);
+    for n in 1..=clicks {
+        mouse("mousePressed", button, n);
+        mouse("mouseReleased", button, n);
+    }
+    true
 }
 
 fn text(s: *mut AnyObject) -> String {
@@ -1969,7 +2151,7 @@ extern "C-unwind" fn key_event(this: This, key: Sel, event: This) {
         // A key pressed in the moment before Chromium has the keyboard. One that it passes on isn't sent back.
         let window: This = msg_send![this, window];
         let first: This = if window.is_null() { window } else { msg_send![window, firstResponder] };
-        let inner = event_view(this);
+        let inner = event_view(this, None);
         if first == this && inner != this {
             if key == sel!(keyDown:) {
                 let _: () = msg_send![inner, keyDown: event];

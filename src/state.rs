@@ -1110,6 +1110,24 @@ impl State {
         }
     }
 
+    /// Rows for the command bar from history and the archive past the newest `pages` and `tabs`: every word typed is in the title or
+    /// the address, the pages visited most first.
+    pub fn older_pages(&self, query: &str, pages: usize, tabs: usize) -> Vec<serde_json::Value> {
+        let words: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_string).collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let fits = |title: &str, url: &str| {
+            let (title, url) = (title.to_lowercase(), url.to_lowercase());
+            words.iter().all(|w| title.contains(w.as_str()) || url.contains(w.as_str()))
+        };
+        let mut found: Vec<&HistoryEntry> = self.history.iter().skip(pages).filter(|h| fits(&h.title, &h.url)).collect();
+        found.sort_by_key(|h| std::cmp::Reverse(h.visits));
+        let row = |h: &HistoryEntry| serde_json::json!({ "kind": "history", "title": h.title, "url": h.url, "visits": h.visits });
+        let old_tab = |a: &Archived| serde_json::json!({ "kind": "archived", "title": a.title, "url": a.url, "sub": format!("Archived from {}", a.space) });
+        found.into_iter().take(30).map(row).chain(self.archive.iter().skip(tabs).filter(|a| fits(&a.title, &a.url)).take(10).map(old_tab)).collect()
+    }
+
     /// Merge imported data: spaces with matching names get their pinned/today tabs appended, new spaces are added.
     pub fn apply_import(&mut self, source: &str, imp: Imported) -> String {
         let mut n_tabs = 0;
@@ -1794,6 +1812,18 @@ mod tests {
         assert_eq!(s.spaces[0].splits, vec![vec![a, b]]);
         assert!(s.spaces[0].split.is_empty());
     }
+    #[test]
+    fn older_pages_by_words_in_any_order() {
+        let mut s = State::default();
+        for (i, (title, url, visits)) in [("New Notes", "https://a.com/notes", 9), ("Rust Notes", "https://b.com/x", 1), ("Notes", "https://rust.com", 5), ("Other", "https://c.com", 7)].into_iter().enumerate() {
+            s.history.push(HistoryEntry { url: url.into(), title: title.into(), visits, last: 100 - i as u64 });
+        }
+        let urls = |q: &str| s.older_pages(q, 1, 0).iter().map(|r| r["url"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(urls("NOTES rust"), ["https://rust.com", "https://b.com/x"]);
+        assert_eq!(urls("notes"), ["https://rust.com", "https://b.com/x"]);
+        assert!(urls(" ").is_empty() && urls("nothing here").is_empty());
+    }
+
     #[test]
     fn history_keeps_no_sign_in_codes() {
         for (went, kept) in [

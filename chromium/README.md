@@ -26,7 +26,7 @@ on is up to their own menu.
 CEF's standard download plays no H.264, HEVC or AAC, which x.com, Twitch, Reddit and most news sites use. So we build CEF ourselves
 (`scripts/build-cef.sh`), from the same commit as the standard download, with `proprietary_codecs=true` and `ffmpeg_branding=Chrome`.
 The archive is a release of its own (`cef-<version>`), and holds the `args.gn` that it was built with. `patches/` has our changes to the
-source. In 156.0.35: who decodes H.264 and AAC. Waiting for the next build, so not compiled yet:
+source. `cef-156.0.35-2` has them all: who decodes H.264 and AAC, and
 
 - `cef-extension-popups-at-once.patch`: CEF's own fix 19deb21, without which an extension's popup stays empty for its first two seconds.
   CEF has it from Chromium 160 on; take our copy out then.

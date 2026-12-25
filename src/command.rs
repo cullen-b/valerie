@@ -952,6 +952,8 @@ pub enum Command {
     PlaySpades,
     PlayBridge,
     PlayGermanWhist,
+    /// Every shortcut as it is set now, in a list over the window until a key or click (again: away).
+    KeyboardShortcuts,
     /// A chat where the user's AI helps find out what went wrong (the triage playbook).
     ReportProblem,
     /// A form that sends a bug report straight to GitHub: this page's address, open tabs if wanted, the recent log.
@@ -1106,7 +1108,7 @@ impl Command {
 
 /// Whether a command works on this computer: some use parts only macOS has (Safari, its share sheet, its location service).
 pub fn on_this_system(name: &str) -> bool {
-    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "forget_site_camera" | "share_page" | "copy_image" | "open_site_in_chromium" | "open_site_in_webkit" | "open_every_site_in_chromium" | "open_every_site_in_webkit" | "download_chromium" | "remove_chromium" | "local_sites" | "same_page" | "switch_site_and_pull_request")
+    cfg!(target_os = "macos") || !matches!(name, "sign_in_with_safari" | "bring_login_from_safari" | "toggle_site_location" | "forget_site_camera" | "share_page" | "copy_image" | "open_site_in_chromium" | "open_site_in_webkit" | "open_every_site_in_chromium" | "open_every_site_in_webkit" | "keyboard_shortcuts" | "download_chromium" | "remove_chromium" | "local_sites" | "same_page" | "switch_site_and_pull_request")
 }
 
 /// Whether agents are refused the command called `name` (`Command::agent_forbidden`), tried with and without options.
@@ -1259,6 +1261,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("allow_from_other_machines", "Allow Plugins from Other Machines"),
     ("new_window", "New Window"),
     ("new_private_window", "New Private Window"),
+    ("keyboard_shortcuts", "Keyboard Shortcuts (all of them, as they are set now)"),
     ("report_problem", "Triage: Report a Problem… (your AI finds what went wrong, fixes your setup or files the bug for review)"),
     ("submit_issue", "Submit a Ticket / Issue… (send a bug report to GitHub with this page's address and Valerie's recent log)"),
     ("undo_customization", "Undo Last Customization (put settings back as they were before the AI changed them)"),

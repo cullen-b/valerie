@@ -141,12 +141,12 @@ fn is_page(head: &str) -> bool {
 
 /// The addresses of the project's local servers.
 pub fn servers(folder: &Path) -> Vec<String> {
-    let Some(listening) = output(Command::new("/usr/sbin/lsof").args(["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]), 8) else { return Vec::new() };
+    let Some(listening) = output(crate::platform::command("/usr/sbin/lsof").args(["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]), 8) else { return Vec::new() };
     let pids: Vec<String> = by_program(&listening).iter().map(|(p, _)| p.to_string()).collect();
     if pids.is_empty() {
         return Vec::new();
     }
-    let folders = output(Command::new("/usr/sbin/lsof").args(["-a", "-d", "cwd", "-Fpn", "-p", &pids.join(",")]), 8).unwrap_or_default();
+    let folders = output(crate::platform::command("/usr/sbin/lsof").args(["-a", "-d", "cwd", "-Fpn", "-p", &pids.join(",")]), 8).unwrap_or_default();
     // Asked at the same time: one that's slow to answer doesn't hold up the others.
     let asks: Vec<_> = ports(&listening, &folders, folder).into_iter().take(12).map(|p| (p, std::thread::spawn(move || serves_pages(p)))).collect();
     asks.into_iter().filter_map(|(p, t)| t.join().unwrap_or(false).then(|| format!("http://localhost:{p}/"))).take(4).collect()
@@ -162,19 +162,19 @@ fn github_page(remote: &str) -> Option<String> {
 
 /// The page of a folder's repository.
 pub fn repository(folder: &Path) -> Option<String> {
-    github_page(&output(Command::new("git").args(["remote", "get-url", "origin"]).current_dir(folder), 5)?)
+    github_page(&output(crate::platform::command("git").args(["remote", "get-url", "origin"]).current_dir(folder), 5)?)
 }
 
 /// The open pull request of the branch that a folder is on, else its repository's page.
 pub fn github(folder: &Path) -> Option<String> {
     let page = repository(folder)?;
-    let pr = output(Command::new("gh").args(["pr", "view", "--json", "url,state", "-q", r#"select(.state == "OPEN") | .url"#]).current_dir(folder), 10);
+    let pr = output(crate::platform::command("gh").args(["pr", "view", "--json", "url,state", "-q", r#"select(.state == "OPEN") | .url"#]).current_dir(folder), 10);
     pr.map(|p| p.trim().to_string()).filter(|p| p.starts_with("https://")).or(Some(page))
 }
 
 /// The branch that a pull request brings.
 pub fn branch_of_pull_request(url: &str) -> Option<String> {
-    output(Command::new("gh").args(["pr", "view", url, "--json", "headRefName", "-q", ".headRefName"]), 10).map(|b| b.trim().to_string()).filter(|b| !b.is_empty())
+    output(crate::platform::command("gh").args(["pr", "view", url, "--json", "headRefName", "-q", ".headRefName"]), 10).map(|b| b.trim().to_string()).filter(|b| !b.is_empty())
 }
 
 /// Look for everything in `open` (projects.open). Slow: it asks other programs and GitHub.

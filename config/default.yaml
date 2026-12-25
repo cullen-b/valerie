@@ -429,7 +429,7 @@ peek:
 
 # What Valerie remembers.
 history:
-  max_pages: 5000          # pages kept in history (the command bar searches them)
+  max_pages: 20000         # pages kept in history (the command bar and the History page search them all)
   max_archived_tabs: 1000  # auto-archived tabs kept (searchable in the command bar)
   max_closed_tabs: 50      # closed tabs ⌘⇧T can bring back; many closed at once (Close Other Tabs) count as one
   reopen_together: true    # Reopen Closed Tab brings back all the tabs that one command closed; false = one at a time (true | false)
@@ -798,6 +798,9 @@ links:
   open_below_current_tab: true  # tabs opened from a link (the clicks above, right-click "Open Link in New Tab", links that
                            # open a new window) go right below the tab they came from. true | false (false = where
                            # tabs.new_tab_position says)
+  switch_to_open_tab: localhost # a link from another app (a terminal, a dev server that opens your browser, Slack) to a page
+                           # that's open already goes to its tab or little window, and opens nothing new. one of: localhost
+                           # (sites on this computer; their front page finds any page of the site) | any_site | off
   context_menu: true       # Valerie's right-click menu on links (hold shift while right-clicking for the system menu)
   show_url_on_hover: true  # show where a link goes in the bottom corner while you hover it
   popups: window           # pop-up windows a site opens at a set size, like "Sign in with Google". one of:
@@ -975,6 +978,11 @@ routes:
 # ⌘T, ⌘D (pin), ⇧⌘K (clear tabs) and ⌥⌘N (little window). All but valerie also leave ⌘D alone in other apps.
 # one of: valerie | arc | helium | chrome | edge | firefox | safari
 shortcuts_like: valerie
+# Every shortcut as it is set now, in one list over the window. Also the command "Keyboard Shortcuts" (keyboard_shortcuts).
+shortcut_list:
+  on_hold: true            # it shows while you hold ⌘ (Ctrl on Windows) and press nothing else, and goes when you let go
+                           # or press or click anything. true | false
+  after_ms: 1500           # how long to hold, in milliseconds (the tabs' numbers show sooner: sidebar.tab_numbers_delay_ms)
 keybindings:
   "CmdOrCtrl+D": open_command_bar
   # "CmdOrCtrl+T": new_tab           # off by default; uncomment to open the command bar with ⌘T as well
@@ -1280,10 +1288,11 @@ mcp:
                            # calls in the log, for the Agents page. true | false
   install_skill: true      # `valerie connect` also gives AI apps a short note on when and how to use Valerie (a skill), kept
                            # up to date. Yours if you edit it; stays gone if you delete it. true | false
-  hidden_tabs_close_after: 30 # agents can open tabs only they see (open_tab with hidden: true); close one unused this
-                           # many minutes (0 = only when the agent closes it or Valerie quits)
-  hidden_tabs_max: 10      # most hidden tabs agents keep at once; opening one more closes the one unused longest
-                           # (one used in the last minute stays, up to four times as many)
+  hidden_tabs_close_after: 30 # agents can open tabs only they see (open_tab with hidden: true); one unused this many
+                           # minutes goes to sleep: its page opens again when the agent comes back, and it closes after 24 times
+                           # as long (0 = only when the agent closes it or Valerie quits)
+  hidden_tabs_max: 10      # most hidden tabs that agents keep awake at once; opening one more puts the one unused longest to
+                           # sleep (one used in the last minute stays awake, up to four times as many)
   popup_windows: true      # let agents see and use the small windows sites open ("Sign in with Google"), so they can
                            # finish signing in with your accounts: true | false (only you can use them)
   ask_user: true           # let agents hand you a page for what only you can do (make an account, sign in, a CAPTCHA,

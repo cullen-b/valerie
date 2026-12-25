@@ -602,6 +602,7 @@ fn check_new_settings(c: &Config) -> Vec<String> {
     }
     one_of(&mut p, "capture: element_in_menu".into(), &c.capture.element_in_menu, &["local", "always", "never"]);
     one_of(&mut p, "mcp: ask_on_phone".into(), &c.mcp.ask_on_phone, &["away", "always", "never"]);
+    one_of(&mut p, "links: switch_to_open_tab".into(), &c.links.switch_to_open_tab, &["localhost", "any_site", "off"]);
     one_of(&mut p, "vim: hint_labels".into(), &c.vim.hint_labels, &["stable", "reading_order"]);
     one_of(&mut p, "vim: hint_mode".into(), &c.vim.hint_mode, &["stay", "once"]);
     one_of(&mut p, "app: linux_nvidia_fix".into(), &c.app.linux_nvidia_fix, &["auto", "on", "off"]);
@@ -898,6 +899,10 @@ fn linux_nvidia_fix(setting: &str) {
 }
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().nth(1).is_some_and(|a| a == terminal::HELPER) {
+        return terminal::helper(&std::env::args_os().skip(2).collect::<Vec<_>>());
+    }
     #[cfg(target_os = "macos")]
     if chromium::installed().is_some() {
         early_zone::register();

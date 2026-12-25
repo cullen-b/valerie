@@ -66,6 +66,7 @@ pub struct Config {
     pub remember_account: RememberAccountConfig,
     /// Another browser's shortcuts laid over Valerie's (see `shortcuts_like_keys`).
     pub shortcuts_like: String,
+    pub shortcut_list: ShortcutListConfig,
     pub keybindings: BTreeMap<String, Option<Binding>>,
     pub vim: VimConfig,
     pub mcp: McpConfig,
@@ -774,6 +775,9 @@ pub struct LinksConfig {
     #[serde(default)]
     pub apps_from_background_tabs: bool,
     pub open_below_current_tab: bool,
+    /// Links from other apps go to the tab that shows their page already.
+    #[serde(default)]
+    pub switch_to_open_tab: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1894,6 +1898,13 @@ fn network_log_mode<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Resu
         Mode::Old(false) => "never".into(),
         Mode::New(s) => s,
     })
+}
+
+/// The list of shortcuts that holding ⌘ shows.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShortcutListConfig {
+    pub on_hold: bool,
+    pub after_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

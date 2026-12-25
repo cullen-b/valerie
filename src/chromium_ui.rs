@@ -5,7 +5,7 @@ use super::{logins_ui, passkeys_ui, platform, routing, send, site_of, App, Sourc
 use crate::chromium;
 use crate::command::{Command, TabId};
 use crate::config;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -22,6 +22,8 @@ pub(super) struct State {
     /// Every site opens in it then.
     wanted_everywhere: bool,
     downloading: bool,
+    /// How much of a download that somebody asked for is here.
+    percent: u64,
     looked_for_update: bool,
 }
 
@@ -43,7 +45,14 @@ pub enum Event {
 }
 
 /// What a page in Chromium says to Valerie. `url`: the address of the frame that says it, from Chromium itself.
-pub fn from_page(target: Target, main: bool, url: String, msg: String) -> Option<UserEvent> {
+/// `frame`: that frame's page, name and origin.
+pub fn from_page(target: Target, main: bool, url: String, frame: (u64, &str, &str), msg: String) -> Option<UserEvent> {
+    #[cfg(target_os = "macos")]
+    if let Some(ev) = (!main).then(|| logins_ui::from_chromium_frame(target, frame, &url, &msg)).flatten() {
+        return Some(ev);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = frame;
     if msg.starts_with(passkeys_ui::MESSAGE) {
         return main.then_some(UserEvent::PasskeyAsked { target, from: url, msg });
     }
@@ -285,6 +294,32 @@ impl App {
         self.toast(&format!("{site} opens in {} from now on{login}", name(chromium)));
     }
 
+    /// The two engines for the welcome guide; null where there's only one.
+    fn engine_for_guide(&self) -> Value {
+        let here = chromium::installed().is_some();
+        let release = chromium::release();
+        if !chromium::supported() || !here && release.is_none() {
+            return Value::Null;
+        }
+        json!({ "on": self.config.pages.engine, "here": here, "megabytes": release.map(|r| r.megabytes()),
+            "coming": (self.chromium.downloading && self.chromium.wanted_everywhere).then_some(self.chromium.percent) })
+    }
+
+    pub(super) fn engine_from_guide(&mut self, engine: &str) {
+        match engine {
+            // Takes back a choice whose download is still on its way.
+            "webkit" if self.config.pages.engine == "webkit" => self.chromium.wanted_everywhere = false,
+            "chromium" if self.chromium.downloading && chromium::installed().is_none() => self.chromium.wanted_everywhere = true,
+            "chromium" | "webkit" => self.open_every_site_in(engine),
+            _ => return,
+        }
+        self.tell_guide_the_engine();
+    }
+
+    pub(super) fn tell_guide_the_engine(&self) {
+        self.welcome_send(&json!({ "type": "engine", "engine": self.engine_for_guide() }));
+    }
+
     /// Asks before it downloads anything.
     fn offer_chromium(&mut self) {
         if !chromium::supported() {
@@ -394,10 +429,16 @@ impl App {
                 }
             }
             Event::Download => {
+                self.chromium.percent = 0;
                 self.download_chromium(true);
                 self.toast("Downloading Chromium…");
+                self.tell_guide_the_engine();
             }
-            Event::Progress(percent) => self.toast(&format!("Downloading Chromium: {percent}%")),
+            Event::Progress(percent) => {
+                self.chromium.percent = percent;
+                self.toast(&format!("Downloading Chromium: {percent}%"));
+                self.tell_guide_the_engine();
+            }
             Event::Downloaded { result, asked } => {
                 self.chromium.downloading = false;
                 let (waiting, everywhere) = (self.chromium.wanted_by.take(), std::mem::take(&mut self.chromium.wanted_everywhere));
@@ -420,6 +461,7 @@ impl App {
                         }
                     }
                 }
+                self.tell_guide_the_engine();
             }
             Event::Remove => {
                 if let Err(e) = chromium::remove() {

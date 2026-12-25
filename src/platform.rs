@@ -18,8 +18,13 @@ pub fn profile_id(name: &str) -> [u8; 16] {
     out
 }
 
-/// A program Valerie starts for itself. On Windows it would otherwise open a console window of its own.
+/// A program Valerie starts for itself. On Windows it would otherwise open a console window of its own. On a Mac it's started by its
+/// full path: with only a name and a PATH of its own, Rust copies Valerie first (fork), and a copy made while Chromium holds its
+/// memory lock hangs for good, along with whoever waits for it and the port that agents use.
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let program = program.as_ref();
+    #[cfg(target_os = "macos")]
+    let program = &*full_path(program, &crate::ai::search_path());
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut c = std::process::Command::new(program);
     #[cfg(windows)]
@@ -29,6 +34,18 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
         c.creation_flags(CREATE_NO_WINDOW);
     }
     c
+}
+
+/// Where a program's name leads on `path`. One that isn't there gets a path too, so that starting it says it wasn't found.
+#[cfg(target_os = "macos")]
+fn full_path(program: &std::ffi::OsStr, path: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let name = std::path::Path::new(program);
+    if name.components().count() != 1 || name.has_root() {
+        return name.to_path_buf();
+    }
+    let runs = |p: &std::path::PathBuf| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    std::env::split_paths(path).filter(|d| d.is_absolute()).map(|d| d.join(name)).find(runs).unwrap_or_else(|| std::path::Path::new("/usr/bin").join(name))
 }
 
 /// The names of the shortcuts in this Mac's Shortcuts app, sorted. When it doesn't answer, what it said last.
@@ -282,11 +299,17 @@ mod mac {
         POPUPS.with_borrow(|p| p.iter().find(|(_, v)| v.load().is_some_and(|v| objc2::rc::Retained::as_ptr(&v) as usize == address)).map(|(id, _)| *id))
     }
 
+    struct PopupRules {
+        may: Box<dyn Fn(String, bool) -> bool>,
+        /// The navigation delegate of the page that opened the pop-up: files that the pop-up downloads are saved as that page's.
+        files: Option<Retained<AnyObject>>,
+    }
+
     define_class!(
         #[unsafe(super(NSObject))]
         #[thread_kind = MainThreadOnly]
         #[name = "ValeriePopupNavigation"]
-        #[ivars = Box<dyn Fn(String, bool) -> bool>]
+        #[ivars = PopupRules]
         struct PopupNavigation;
 
         impl PopupNavigation {
@@ -302,20 +325,70 @@ mod mac {
                     let download: bool = msg_send![action, shouldPerformDownload];
                     (address_of(request), main, download)
                 };
-                answer.call((if download { DOWNLOAD } else if (self.ivars())(url, main) { ALLOW } else { CANCEL },));
+                answer.call((if download { DOWNLOAD } else if (self.ivars().may)(url, main) { ALLOW } else { CANCEL },));
+            }
+
+            #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
+            fn decide_answer(&self, view: *mut AnyObject, response: *mut AnyObject, answer: &block2::Block<dyn Fn(isize)>) {
+                match &self.ivars().files {
+                    Some(files) => unsafe { msg_send![&**files, webView: view, decidePolicyForNavigationResponse: response, decisionHandler: answer] },
+                    None => answer.call((1,)),
+                }
+            }
+
+            #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
+            fn link_became_download(&self, view: *mut AnyObject, action: *mut AnyObject, download: *mut AnyObject) {
+                if let Some(files) = &self.ivars().files {
+                    let _: () = unsafe { msg_send![&**files, webView: view, navigationAction: action, didBecomeDownload: download] };
+                }
+                close_if_empty(view);
+            }
+
+            #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
+            fn answer_became_download(&self, view: *mut AnyObject, response: *mut AnyObject, download: *mut AnyObject) {
+                if let Some(files) = &self.ivars().files {
+                    let _: () = unsafe { msg_send![&**files, webView: view, navigationResponse: response, didBecomeDownload: download] };
+                }
+                close_if_empty(view);
             }
         }
 
         unsafe impl NSObjectProtocol for PopupNavigation {}
     );
 
+    /// A pop-up that a site opened only for a file has nothing to show.
+    fn close_if_empty(view: *mut AnyObject) {
+        unsafe {
+            let list: *mut AnyObject = msg_send![view, backForwardList];
+            let shows: *mut AnyObject = msg_send![list, currentItem];
+            let Some(view) = Retained::retain(view).filter(|_| shows.is_null()) else { return };
+            let js = NSString::from_str("document.title || document.body && (document.body.firstElementChild || document.body.textContent.trim()) ? 'full' : 'empty'");
+            let page = view.clone();
+            // The opener can have written something into it.
+            let said = block2::RcBlock::new(move |result: *mut AnyObject, _error: *mut AnyObject| {
+                let text: bool = !result.is_null() && msg_send![result, isKindOfClass: objc2::class!(NSString)];
+                if text && (*(result as *mut NSString)).to_string() == "empty" {
+                    let window: *mut AnyObject = msg_send![&*page, window];
+                    // Two files at once ask twice, and closing it a second time would free it twice.
+                    let open: bool = !window.is_null() && msg_send![window, isVisible];
+                    if open {
+                        let _: () = msg_send![window, close];
+                    }
+                }
+            });
+            let _: () = msg_send![&*view, evaluateJavaScript: &*js, completionHandler: &*said];
+        }
+    }
+
     /// `may(address, whole page)` says whether a pop-up window goes somewhere. It lives as long as the pop-up's page.
-    pub fn on_popup_navigation(webview: &impl objc2::Message, may: impl Fn(String, bool) -> bool + 'static) {
+    pub fn on_popup_navigation(webview: &impl objc2::Message, opener: &impl objc2::Message, may: impl Fn(String, bool) -> bool + 'static) {
         static KEY: u8 = 0;
         let Some(mtm) = MainThreadMarker::new() else { return };
         let view = webview as *const _ as *mut AnyObject;
         unsafe {
-            let this: Retained<PopupNavigation> = msg_send![super(PopupNavigation::alloc(mtm).set_ivars(Box::new(may))), init];
+            let files: *mut AnyObject = msg_send![opener as *const _ as *mut AnyObject, navigationDelegate];
+            let rules = PopupRules { may: Box::new(may), files: Retained::retain(files) };
+            let this: Retained<PopupNavigation> = msg_send![super(PopupNavigation::alloc(mtm).set_ivars(rules)), init];
             let _: () = msg_send![view, setNavigationDelegate: &*this];
             // WebKit doesn't keep its delegates.
             objc2::ffi::objc_setAssociatedObject(view, (&raw const KEY).cast(), Retained::as_ptr(&this) as *mut AnyObject, objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -517,6 +590,9 @@ mod mac {
             let bounds: NSRect = msg_send![v, bounds];
             let flipped: bool = msg_send![v, isFlipped];
             let (px, py) = (x * zoom, y * zoom);
+            if crate::chromium_view::click_beside_devtools(v, px, py, right, clicks) {
+                return Ok(());
+            }
             if px < 0.0 || py < 0.0 || px > bounds.size.width || py > bounds.size.height {
                 return Err("the point is outside the tab's visible area".into());
             }
@@ -531,7 +607,7 @@ mod mac {
                     windowNumber: number, context: std::ptr::null_mut::<AnyObject>(), eventNumber: 0isize, clickCount: count, pressure: 1.0f32]
             };
             let moved = event(5, 0);
-            let v = crate::chromium_view::event_view(v);
+            let v = crate::chromium_view::event_view(v, Some(at));
             let _: () = msg_send![v, mouseMoved: moved];
             // clicks 0: only the move (a hover).
             for n in 1..=clicks {
@@ -4454,6 +4530,25 @@ pub fn primary_modifier_held() -> Option<bool> {
     None
 }
 
+/// Whether a key (other than ⌘, ⇧ and such), a mouse button or the scroll wheel was used in the last `secs` seconds, in
+/// any app. None: this system doesn't say.
+pub fn used_within(secs: f64) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceSecondsSinceLastEventType(state: i32, kind: u32) -> f64;
+        }
+        // kCGEventKeyDown, the three mouse-down events, kCGEventScrollWheel
+        Some([10, 1, 3, 25, 22].iter().any(|k| unsafe { CGEventSourceSecondsSinceLastEventType(0, *k) } < secs))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = secs;
+        None
+    }
+}
+
 /// Bring Valerie in front of other apps.
 pub fn activate_app() {
     #[cfg(target_os = "macos")]
@@ -6757,5 +6852,16 @@ mod error_page_tests {
         assert!(error_page_html("https://example.com/", -1009, "offline", true).contains("id=\"casino\""));
         assert!(!error_page_html("https://example.com/", -1009, "offline", false).contains("id=\"casino\""));
         assert!(!error_page_html("https://example.com/", -1004, "refused", true).contains("id=\"casino\""));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod command_tests {
+    #[test]
+    fn programs_start_by_their_full_path() {
+        let full = |p: &str| super::full_path(p.as_ref(), "relative:/nowhere:/bin:/usr/bin").to_string_lossy().into_owned();
+        assert_eq!([full("sh"), full("env"), full("/opt/x"), full("./x"), full("no-such-program")], ["/bin/sh", "/usr/bin/env", "/opt/x", "./x", "/usr/bin/no-such-program"]);
+        assert_eq!(super::command("no-such-program").env("PATH", "/bin").output().unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(super::command("echo").arg("hi").env("PATH", "/nowhere").output().unwrap().stdout, b"hi\n");
     }
 }

@@ -50,6 +50,54 @@ fn whole_chars(carry: &mut Vec<u8>) -> String {
     text
 }
 
+/// `valerie in-terminal <program> …`: becomes that program, with the terminal it was started on as its own.
+pub const HELPER: &str = "in-terminal";
+
+/// Starts a shell without copying Valerie first (`platform::command` says why), as portable_pty would do.
+#[cfg(unix)]
+fn through_helper(master: &dyn MasterPty, cmd: &CommandBuilder, cwd: &Path) -> Result<Box<dyn portable_pty::Child + Send + Sync>> {
+    let tty = master.tty_name().context("the terminal has no name")?;
+    let open = || std::fs::OpenOptions::new().read(true).write(true).open(&tty);
+    let mut c = std::process::Command::new(std::env::current_exe()?);
+    c.arg(HELPER).args(cmd.get_argv()).env_clear().envs(cmd.iter_full_env_as_str());
+    if cwd.is_dir() {
+        c.current_dir(cwd);
+    }
+    Ok(Box::new(c.stdin(open()?).stdout(open()?).stderr(open()?).spawn()?))
+}
+
+#[cfg(not(unix))]
+fn through_helper(_: &dyn MasterPty, _: &CommandBuilder, _: &Path) -> Result<Box<dyn portable_pty::Child + Send + Sync>> {
+    anyhow::bail!("only on a Mac")
+}
+
+#[cfg(target_os = "macos")]
+pub fn helper(args: &[std::ffi::OsString]) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    unsafe extern "C" {
+        fn setsid() -> i32;
+        fn ioctl(fd: i32, request: std::ffi::c_ulong, ...) -> i32;
+        fn signal(signal: i32, handler: usize) -> usize;
+        fn close(fd: i32) -> i32;
+    }
+    const TIOCSCTTY: std::ffi::c_ulong = 0x2000_7461;
+    let (program, rest) = args.split_first().context("say which program")?;
+    let open: Vec<i32> = std::fs::read_dir("/dev/fd")?.filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok()).filter(|fd| *fd > 2).collect();
+    unsafe {
+        // SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGALRM, SIGTERM, SIGCHLD as a program expects to find them.
+        for s in [1, 2, 3, 13, 14, 15, 20] {
+            signal(s, 0);
+        }
+        if setsid() < 0 || ioctl(0, TIOCSCTTY, 0) < 0 {
+            return Err(std::io::Error::last_os_error()).context("taking the terminal");
+        }
+        for fd in open {
+            close(fd);
+        }
+    }
+    Err(std::process::Command::new(program).args(rest).exec()).with_context(|| format!("starting {}", program.to_string_lossy()))
+}
+
 impl Term {
     /// Start `shell` in `cwd`. `on_output` runs (on the reader thread) when output arrives and nothing was pending;
     /// `on_exit` when the shell ends.
@@ -77,7 +125,12 @@ impl Term {
         if std::env::var_os("LANG").is_none() {
             cmd.env("LANG", "en_US.UTF-8");
         }
-        let mut child = pair.slave.spawn_command(cmd).with_context(|| format!("starting {shell}"))?;
+        #[cfg(target_os = "macos")]
+        let by_helper = crate::chromium_view::running() && !cfg!(test);
+        #[cfg(not(target_os = "macos"))]
+        let by_helper = false;
+        let started = if by_helper { through_helper(&*pair.master, &cmd, cwd) } else { pair.slave.spawn_command(cmd) };
+        let mut child = started.with_context(|| format!("starting {shell}"))?;
         drop(pair.slave);
         let killer = child.clone_killer();
         let mut reader = pair.master.try_clone_reader()?;

@@ -6,7 +6,7 @@ Arc's best ideas (spaces, pinned tabs and folders, the command bar, little windo
 view) on top of the system web engine, so on macOS you get Safari's engine and its speed and battery life. A site that
 works better in Chrome can open in Chromium instead ("Open This Site in Chromium", an optional download for Macs with Apple
 silicon; [chromium/README.md](chromium/README.md)), with your Chrome Web Store extensions and Chrome's
-developer tools, React's panels included.
+developer tools docked in the tab, React's panels included.
 
 See [PLAN.md](PLAN.md) for the architecture, the engine decision and the roadmap.
 

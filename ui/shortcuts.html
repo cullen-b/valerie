@@ -1,0 +1,80 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- Every shortcut as it is set now, while ⌘ is held (`shortcut_list`) or after the Keyboard Shortcuts command. Its own
+     see-through view over the window; it never takes the keyboard. -->
+<style>
+:root {
+  --bg1: #171a2b; --bg2: #2a1f3d; --fg: #ecebf5; --dim: rgba(236,235,245,.62); --key: rgba(255,255,255,.1); color-scheme: dark;
+  --shadow: 0 0 0 1px rgba(255,255,255,.08), 0 2px 4px rgba(0,0,0,.18), 0 18px 44px rgba(0,0,0,.4);
+}
+:root.light {
+  --fg: #23201c; --dim: rgba(35,32,28,.62); --key: rgba(0,0,0,.07); color-scheme: light;
+  --shadow: 0 0 0 1px rgba(0,0,0,.08), 0 2px 4px rgba(0,0,0,.08), 0 18px 44px rgba(0,0,0,.2);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: transparent; overflow: hidden; cursor: default; -webkit-user-select: none; user-select: none; }
+body { font: 13px/1.3 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; color: var(--fg); -webkit-font-smoothing: antialiased; }
+#card { position: absolute; left: 48px; top: 48px; border-radius: 16px; padding: 20px 24px 6px; background: linear-gradient(160deg, var(--bg1), var(--bg2)); box-shadow: var(--shadow); column-gap: 32px; }
+section { break-inside: avoid; padding-bottom: 14px; }
+h2 { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.row { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; min-height: 22px; padding: 2px 0; break-inside: avoid; color: var(--dim); }
+.row span { min-width: 0; text-wrap: pretty; }
+.row .keys { flex: none; color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
+kbd { display: inline-block; font: inherit; min-width: 18px; padding: 0 4px; margin-left: 2px; text-align: center; border-radius: 5px; background: var(--key); }
+</style>
+</head>
+<body>
+<div id="card" role="tooltip"></div>
+<script>
+const send = (o) => { try { window.ipc.postMessage(JSON.stringify(o)); } catch (_) {} };
+const card = document.getElementById("card"), MAC = /Mac/.test(navigator.platform), COLUMN = 262, GAP = 32, SIDES = 48, EDGE = 48;
+const MODS = MAC ? { ctrl: "⌃", control: "⌃", alt: "⌥", option: "⌥", shift: "⇧", cmdorctrl: "⌘", cmd: "⌘", command: "⌘", super: "⌘", meta: "⌘" } : { cmdorctrl: "Ctrl", control: "Ctrl", ctrl: "Ctrl", alt: "Alt", shift: "Shift", super: "Win", meta: "Win" };
+const ORDER = MAC ? ["⌃", "⌥", "⇧", "⌘"] : ["Ctrl", "Win", "Alt", "Shift"];
+const KEYS = { equal: "=", minus: "−", comma: ",", period: ".", slash: "/", backslash: "\\", quote: "'", semicolon: ";", backquote: "`", bracketleft: "[", bracketright: "]", up: "↑", down: "↓", left: "←", right: "→", arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→", enter: "↩", return: "↩", tab: MAC ? "⇥" : "Tab", space: "Space", escape: "Esc", backspace: "⌫", delete: "⌦", pageup: "Page Up", pagedown: "Page Down", home: "Home", end: "End" };
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+// "CmdOrCtrl+Shift+C" as the keys to press, in the order that menus write them.
+function caps(accel) {
+  const parts = accel.split("+"), key = parts.pop() || "+", mods = parts.filter(Boolean).map((p) => MODS[p.toLowerCase()] || p);
+  mods.sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
+  return [...mods, KEYS[key.toLowerCase()] || key.replace(/^(Key|Digit)(?=.$)/, "").toUpperCase()];
+}
+function keys(row) {
+  const k = el("span", "keys"), add = (accel) => accel.split(" ").forEach((a, i) => { if (i) k.append(" "); caps(a).forEach((c) => k.append(el("kbd", "", c))); });
+  add(row.key);
+  if (row.to) { k.append(" – "); add(row.to); }
+  return k;
+}
+function theme(t) {
+  const r = document.documentElement.style, bg = (t && t.background) || [];
+  if (bg[0]) { r.setProperty("--bg1", bg[0]); r.setProperty("--bg2", bg[1] || bg[0]); }
+  if (t && t.foreground) r.setProperty("--fg", t.foreground); else r.removeProperty("--fg");
+  document.documentElement.classList.toggle("light", !!t && t.mode === "light");
+}
+window.shortcuts = {
+  // { run, groups: [{ name, rows: [{ title, key, to? }] }], theme, w, h: the window's size }
+  show(d) {
+    theme(d.theme);
+    card.replaceChildren(...d.groups.map((g) => {
+      const s = el("section"); s.append(el("h2", "", g.name));
+      g.rows.forEach((r) => { const e = el("div", "row"); e.append(el("span", "", r.title), keys(r)); s.append(e); });
+      return s;
+    }));
+    card.style.zoom = 1;
+    // The number of columns that keeps the text largest in this window, three if it doesn't matter.
+    let best = null;
+    for (const n of [3, 4, 5, 2, 1]) {
+      card.style.columnCount = n; card.style.width = n * COLUMN + (n - 1) * GAP + SIDES + "px";
+      const b = card.getBoundingClientRect(), scale = Math.min(1, (d.w - EDGE) / b.width, (d.h - EDGE) / b.height);
+      if (!best || scale > best.scale + .02) best = { n, scale, w: b.width, h: b.height };
+    }
+    const { n, scale, w, h } = best;
+    card.style.columnCount = n; card.style.width = w + "px"; card.style.zoom = scale; card.style.left = card.style.top = EDGE / scale + "px";
+    send({ t: "size", run: d.run, w: Math.ceil(w * scale) + 2 * EDGE, h: Math.ceil(h * scale) + 2 * EDGE });
+  },
+};
+send({ t: "ready" });
+</script>
+</body>
+</html>

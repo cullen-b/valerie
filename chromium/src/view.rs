@@ -229,9 +229,14 @@ fn run(id: u64, b: &Browser, c: Value) {
                 f.execute_java_script(Some(&text("js").into()), None, 0);
             }
         }
-        // Asked in the page's own process, so a page that is leaving can still answer (page.rs).
+        // Asked in the page's own process, so a page that is leaving can still answer (page.rs). `frame`: a frame in it.
         "ask" => {
-            let question = b.main_frame().zip(process_message_create(Some(&"ask".into())));
+            let asked = if c["frame"].is_string() { b.frame_by_identifier(Some(&text("frame").into())) } else { b.main_frame() };
+            if asked.is_none() {
+                let gone = json!({ "on": "answer", "msg": json!({ "req": c["req"], "value": null }).to_string() });
+                post_task(ThreadId::UI, Some(&mut EmitLater::new(id, gone)));
+            }
+            let question = asked.zip(process_message_create(Some(&"ask".into())));
             if let Some((f, mut m)) = question {
                 if let Some(args) = m.argument_list() {
                     args.set_int(0, c["req"].as_i64().unwrap_or_default() as i32);
@@ -239,6 +244,17 @@ fn run(id: u64, b: &Browser, c: Value) {
                 }
                 f.send_process_message(ProcessId::RENDERER, Some(&mut m));
             }
+        }
+        // The frames in the page, also those that other processes show. The answer comes as an event of the same name.
+        "frames" => {
+            let mut names = CefStringList::new();
+            b.frame_identifiers(Some(&mut names));
+            let inside = names.into_iter().filter_map(|name| {
+                let f = b.frame_by_identifier(Some(&name.as_str().into())).filter(|f| f.is_main() == 0)?;
+                Some(json!({ "name": name, "url": own(f.url()) }))
+            });
+            let told = json!({ "on": "frames", "req": c["req"], "frames": inside.collect::<Vec<_>>() });
+            post_task(ThreadId::UI, Some(&mut EmitLater::new(id, told)));
         }
         // The answer comes as an event of the same name.
         "process" => {
@@ -388,8 +404,8 @@ wrap_client! {
 
         fn on_process_message_received(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _source_process: ProcessId, message: Option<&mut ProcessMessage>) -> i32 {
             let (Some(frame), Some(message)) = (frame, message) else { return 0 };
-            let text = message.argument_list().map(|a| own(a.string(0))).unwrap_or_default();
-            emit(self.id, json!({ "on": own(message.name()), "msg": text, "url": own(frame.url()), "main": frame.is_main() != 0 }));
+            let (text, origin) = message.argument_list().map(|a| (own(a.string(0)), own(a.string(1)))).unwrap_or_default();
+            emit(self.id, json!({ "on": own(message.name()), "msg": text, "url": own(frame.url()), "main": frame.is_main() != 0, "frame": own(frame.identifier()), "origin": origin }));
             1
         }
     }
@@ -873,6 +889,8 @@ wrap_download_handler! {
             if let Some(path) = decide(self.id, json!({ "ask": "download", "url": own(item.url()), "name": s(suggested_name) })).filter(|p| !p.is_empty()) {
                 DOWNLOADS.with(|d| d.borrow_mut().insert(item.id(), path.clone()));
                 cb.cont(Some(&path.as_str().into()), 0);
+            } else {
+                event(self.id, json!({ "on": "no_download" }));
             }
             1
         }

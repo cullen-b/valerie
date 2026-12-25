@@ -3,6 +3,9 @@
 //   post(message)  to Valerie       ui()  the shadow root that lists are drawn in       tr(text), enter(...)  as in content.js
 //   frame          true inside a frame: nothing is watched and nothing is filled until you click a sign-in box there
 function loginFields({ post, ui, tr, enter, frame }) {
+// A sandboxed page shows a site's address but isn't that site: nothing is offered, filled or saved there.
+const sandboxed = self.origin !== location.origin;
+if (sandboxed) post = () => {};
 const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
 const deepActive = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
 let accounts = [], fillNonce = null, lastField = null, reportedForm = false, menu = null;
@@ -267,6 +270,7 @@ document.addEventListener("visibilitychange", watchLogin);
 // ---------- "Fill In" from the command bar: any saved login, in the sign-in boxes that are here ----------
 // 3: the box you were in, 2: a password box, 1: only a username box (the first step of two), 0: none.
 function loginSpot() {
+  if (sandboxed) return 0;
   if (!pwFields().length) shadowLogin = true;
   const here = lastField && lastField.isConnected && visible(lastField) && loginField(lastField);
   if (here) return 3;
@@ -274,6 +278,7 @@ function loginSpot() {
 }
 // Says what it filled: "password", "username" or "".
 function fillHere(user, pw) {
+  if (sandboxed) return "";
   const p = lastField && lastField.type === "password" && visible(lastField) ? lastField : pwFields()[0];
   const here = lastField && lastField.isConnected && visible(lastField) && loginField(lastField) ? lastField : null;
   const u = p ? userFieldFor(p) : here || allInputs().find((i) => visible(i) && loginField(i));

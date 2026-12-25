@@ -275,6 +275,42 @@ pub fn strip_tracking(url: &str, params: &[String]) -> String {
     u.to_string()
 }
 
+/// How well an open page answers a link from another app (`links.switch_to_open_tab`): 2 = the same address, 1 = another page
+/// of the local site whose front page the link names, because dev servers open that one each time they start.
+pub fn shows_already(setting: &str, link: &str, open: &str) -> Option<u8> {
+    let local = crate::projects::is_local(link);
+    if !(setting == "any_site" || setting == "localhost" && local) {
+        return None;
+    }
+    let (link, open) = (url::Url::parse(link).ok()?, url::Url::parse(open).ok()?);
+    let page = |u: &url::Url| (u.origin().ascii_serialization(), u.path().trim_end_matches('/').to_string(), u.query().map(str::to_string));
+    if link.scheme().starts_with("http") && page(&link) == page(&open) && (link.fragment().is_none() || link.fragment() == open.fragment()) {
+        return Some(2);
+    }
+    let front = link.path() == "/" && link.query().is_none() && link.fragment().is_none();
+    (local && front && link.origin() == open.origin()).then_some(1)
+}
+
+#[cfg(test)]
+mod open_already_tests {
+    use super::shows_already;
+
+    #[test]
+    fn a_link_finds_the_page_that_is_open() {
+        let local = |link, open| shows_already("localhost", link, open);
+        assert_eq!(local("http://localhost:3000", "http://localhost:3000/"), Some(2));
+        assert_eq!(local("http://localhost:3000/", "http://localhost:3000/dashboard?tab=2"), Some(1));
+        assert_eq!(local("http://localhost:3000/docs", "http://localhost:3000/dashboard"), None);
+        assert_eq!(local("http://localhost:3000/?token=abc", "http://localhost:3000/"), None, "a sign-in link has to load");
+        assert_eq!(local("http://localhost:3000/a#b", "http://localhost:3000/a"), None);
+        assert_eq!(local("http://localhost:3000/", "http://localhost:3001/"), None);
+        assert_eq!(local("https://github.com/a/b", "https://github.com/a/b"), None);
+        assert_eq!(shows_already("any_site", "https://github.com/a/b", "https://github.com/a/b/"), Some(2));
+        assert_eq!(shows_already("any_site", "https://github.com/", "https://github.com/a/b"), None);
+        assert_eq!(shows_already("off", "http://localhost:3000/", "http://localhost:3000/"), None);
+    }
+}
+
 #[cfg(test)]
 mod tracking_tests {
     #[test]

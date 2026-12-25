@@ -24,7 +24,7 @@ pub struct Spot {
 
 #[derive(Debug)]
 pub enum Event {
-    /// A frame's sign-in box said something; `origin` is WebKit's word for whose frame it is.
+    /// A frame's sign-in box said something; `origin` is the engine's word for whose frame it is.
     Frame { target: Target, frame: u64, origin: String, msg: String },
     /// Where on the page "Fill In" can put this login.
     Spots { target: Target, login: passwords::Entry, spot: Option<Spot> },
@@ -64,6 +64,18 @@ pub fn from_frame(target: Target, info: usize, body: &str) -> Option<UserEvent> 
         return None;
     }
     let (frame, origin) = crate::page_frames::sender(info)?;
+    Some(UserEvent::Logins(Event::Frame { target, frame, origin, msg: body.to_string() }))
+}
+
+/// The same for a frame in Chromium: its page there, its name, and its origin as its own process knew it before the site's
+/// scripts ran. That has to fit the address that Chromium says it shows.
+#[cfg(target_os = "macos")]
+pub fn from_chromium_frame(target: Target, (page, name, origin): (u64, &str, &str), url: &str, body: &str) -> Option<UserEvent> {
+    if !body.starts_with(MESSAGE) || body.len() > MAX_UNTRUSTED_IPC || name.is_empty() {
+        return None;
+    }
+    let origin = passwords::origin_of(origin).filter(|o| passwords::origin_of(url).as_ref() == Some(o))?;
+    let frame = crate::page_frames::chromium_sender(page, name);
     Some(UserEvent::Logins(Event::Frame { target, frame, origin, msg: body.to_string() }))
 }
 
@@ -133,7 +145,9 @@ impl App {
 
     #[cfg(target_os = "macos")]
     fn run_in_frame(&self, target: Target, frame: u64, js: &str, done: impl FnOnce(String) + 'static) {
-        if let Target::Popup(id) = target {
+        if crate::page_frames::in_chromium(frame) {
+            crate::page_frames::run_in_chromium(frame, js, done);
+        } else if let Target::Popup(id) = target {
             if let Some(p) = platform::popup(id).and_then(platform::PopupPage::web) {
                 crate::page_frames::run(&p, frame, js, done);
             }
@@ -231,7 +245,7 @@ impl App {
         let proxy = self.proxy.clone();
         let Some(v) = self.view_for(target) else { return self.toast("Open the page to sign in to first") };
         #[cfg(target_os = "macos")]
-        if self.config.passwords.in_frames && !crate::chromium_view::shows(v) {
+        if self.config.passwords.in_frames {
             return crate::page_frames::ask_all(v, SPOT_JS, move |said| send(&proxy, UserEvent::Logins(Event::Spots { target, login, spot: best_spot(said) })));
         }
         let _ = v.evaluate_script_with_callback(SPOT_JS, move |said| {
