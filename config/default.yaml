@@ -1292,7 +1292,7 @@ mcp:
   quit_when_unused_minutes: 10   # quit a Valerie that an agent opened once no agent has called it for this many minutes,
                            # unless you've used it since. The next tool call opens it again. 0 = keep it running
   ask_before_paying: true  # ask you first each time an agent clicks something that looks like spending money, even with
-                           # full access ("Always Allow" doesn't cover it): a button whose words or address are in
+                           # full access (except on always_allow_sites): a button whose words or address are in
                            # paying_words, anything on a page that takes payment (card fields, a payment form, a pay
                            # button), or typing into a card field. A script (eval_js) is stopped if it does the same or
                            # sends a matching request; scripts that only read run freely. A safety net, not a guarantee.
@@ -1338,6 +1338,10 @@ mcp:
                            # their tools are refused for these addresses and for tabs showing them
   allowed_sites: []        # if any are listed, the only sites agents may use (web_search can still search, but only reads
                            # these). [] = every site not in blocked_sites
+  always_allow_sites: []   # sites where agents never need your OK, payments included (over ask_before_paying and chats
+                           # set to ask first), e.g. [github.com]; a site covers its subdomains. "Always allow on …" in a
+                           # question adds one, and the Agents page lists them. Agents need your yes to change this
+  offer_always_allow: true # show "Always allow on <site>" when an agent asks for your OK on a site. true | false
   redact_personal: false   # hide email addresses, phone numbers, card and bank numbers, US social security numbers and
                            # API keys in what agents read from pages (they see [email], [phone] …); an agent can also ask
                            # for this one call at a time with redact: true. true | false

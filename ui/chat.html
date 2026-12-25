@@ -640,12 +640,19 @@ function askCard(a) {
   else if (typeof x.old_string === "string" || typeof x.new_string === "string") c.append(diffView(lineDiff(x.old_string || "", x.new_string || "")));
   else if (typeof x.content === "string") c.append(diffView(x.content.split("\n").slice(0, 80).map((t) => ["a", t])));
   const btns = el("div", "btns");
-  const answer = (allow, always) => cmd({ cmd: "answer_chat_ask", id: a.id, allow, always });
+  const answer = (allow, always, site) => cmd({ cmd: "answer_chat_ask", id: a.id, allow, always, site: !!site });
   const yes = el("button", "btn go", "Allow"); yes.onclick = () => answer(true, false);
   const all = el("button", "btn", "Always Allow " + (ALLOW_NAMES[a.tool] || a.tool.replace(/^mcp__valerie__/, "").replace(/_/g, " ")));
   all.title = "Don't ask again about this in this chat"; all.onclick = () => answer(true, true);
   const no = el("button", "btn quiet", "Don't Allow"); no.onclick = () => answer(false, false);
-  if (a.tool === "ask_each_time") btns.append(yes, no); else btns.append(yes, all, no);
+  btns.append(yes);
+  if (a.tool !== "ask_each_time") btns.append(all);
+  if (a.site) {
+    const site = el("button", "btn", "Always Allow on " + a.site);
+    site.title = "Agents won't ask again on this site, payments included. The Agents page lists these sites"; site.onclick = () => answer(true, false, true);
+    btns.append(site);
+  }
+  btns.append(no);
   c.append(btns);
   return c;
 }

@@ -134,6 +134,8 @@ pub enum UserEvent {
     PhoneLook,
     /// What you answered on your phone to an agent's request (mcp.ask_on_phone).
     AskAnswered(Box<crate::phone_asks::Answer>),
+    /// Your answer on the window to an agent's action (approvals_ui.rs).
+    ApprovalAnswered(String, approvals_ui::Say),
     /// Your phone has a tab open that an agent works on here (mobile.agents_at_work), and the picture for it.
     PhoneWatches(crate::phone_asks::Watch),
     PhonePicture(Box<crate::phone_asks::Picture>),
@@ -485,7 +487,11 @@ pub struct App {
     /// When each running chat's agent started (for the Working section's timers).
     chat_started: HashMap<String, u64>,
     /// Ask-first chats' questions about an action, waiting for the user, by id.
-    chat_asks: HashMap<String, ChatAsk>,
+    chat_asks: HashMap<String, approvals_ui::Approval>,
+    approvals_asked: u64,
+    /// The one on the window now, and what the phone was asked (approval → its request there).
+    approval_shown: Option<String>,
+    approval_phone_asks: HashMap<String, String>,
     agent_tabs: HashMap<TabId, AgentTab>,
     helping: HashMap<TabId, Help>,
     /// The user's answers to ask_user that the agent stopped waiting for, handed over when it asks again.
@@ -968,6 +974,8 @@ const PAGE_OPS: &[&str] = &["open_download", "reveal_download", "forget_download
 mod task_manager;
 #[path = "agents_ui.rs"]
 mod agents_ui;
+#[path = "approvals_ui.rs"]
+mod approvals_ui;
 #[path = "local_sites.rs"]
 mod local_sites;
 #[path = "local_sign_in.rs"]
@@ -1215,15 +1223,6 @@ struct Help {
     hidden: bool,
     back_to: Option<TabId>,
     reply: Option<std::sync::mpsc::Sender<Result<Value, String>>>,
-}
-
-/// An Ask-first chat's question about one action, answered in the chat.
-struct ChatAsk {
-    chat: String,
-    tool: String,
-    what: String,
-    args: Value,
-    reply: std::sync::mpsc::Sender<Result<Value, String>>,
 }
 
 /// A folder's last part ("valerie" for ~/code/valerie).
@@ -2083,6 +2082,9 @@ impl App {
             chat_running: Default::default(),
             chat_started: HashMap::new(),
             chat_asks: HashMap::new(),
+            approvals_asked: 0,
+            approval_shown: None,
+            approval_phone_asks: HashMap::new(),
             agent_tabs: HashMap::new(),
             helping: HashMap::new(),
             help_answers: HashMap::new(),
@@ -5707,7 +5709,7 @@ impl App {
 
     /// Your answer from the phone. A sign-in's cookies go into the tab's profile first.
     fn ask_answered(&mut self, a: crate::phone_asks::Answer) {
-        if self.program_answered_on_phone(&a) {
+        if self.program_answered_on_phone(&a) || self.approval_answered_on_phone(&a) {
             return;
         }
         let Some(t) = self.phone_asks.iter().find(|(_, id)| **id == a.id).map(|(t, _)| *t) else { return };
@@ -9576,6 +9578,7 @@ impl App {
             self.agents_changed();
         }
         self.ask_programs_on_phone();
+        self.ask_approvals_on_phone();
         let tabs = &self.state.tabs;
         self.tab_profiles.retain(|t, _| tabs.contains_key(t));
         self.page_sizes.retain(|t, _| tabs.contains_key(t));
@@ -10941,8 +10944,8 @@ impl App {
                     None => {}
                 }
             }
-            Command::AnswerChatAsk { id, allow, always } => {
-                if let Some(a) = self.chat_asks.remove(&id) {
+            Command::AnswerChatAsk { id, allow, always, site } => {
+                if let Some(a) = self.chat_asks.get(&id) {
                     if allow && always && a.tool != crate::mcp::ASK_EACH_TIME {
                         if let Some(c) = self.chats.iter_mut().find(|c| c.id == a.chat) {
                             if !c.allowed.contains(&a.tool) {
@@ -10951,11 +10954,9 @@ impl App {
                             crate::ai::save_chat(&chats_dir(&self.config), c);
                         }
                     }
-                    crate::log::event("chats", format!("chat {}: {} {}", a.chat, a.tool, if allow { "allowed" } else { "refused" }));
-                    let _ = a.reply.send(Ok(json!({ "allowed": allow })));
                 }
-                self.render();
-                self.render_chat();
+                use approvals_ui::Say;
+                self.answer_approval(&id, if !allow { Say::No } else if site { Say::Site } else { Say::Yes });
             }
             Command::ChatChanges { chat } => {
                 if let Some(id) = chat.or_else(|| self.active_chat.clone()) {
@@ -12893,6 +12894,7 @@ impl App {
             }
             UserEvent::PhoneAnswer { ask, answer, again } => self.phone_answer(ask, answer, again),
             UserEvent::AskAnswered(a) => self.ask_answered(*a),
+            UserEvent::ApprovalAnswered(id, say) => self.answer_approval(&id, say),
             UserEvent::PhoneWatches(w) => self.phone_watches(w),
             UserEvent::PhonePicture(p) => {
                 if self.phone_work.is_some() {
@@ -13509,6 +13511,7 @@ impl App {
                 }
                 // Questions it was still waiting on go away with it.
                 self.chat_asks.retain(|_, a| a.chat != chat);
+                self.ask_approvals_on_phone();
                 self.refresh_changes(&chat);
                 let shown = self.chat_shown(&chat) && self.window_focused;
                 // Messages sent while it was busy go next.
@@ -13704,7 +13707,7 @@ impl App {
             return;
         }
         if op == "confirm" {
-            return self.confirm_action(&args, reply);
+            return self.confirm_action(&args, by.as_deref(), reply);
         }
         if op == "ask_user" {
             return self.ask_user(&args, reply);
@@ -15521,7 +15524,7 @@ impl App {
             "change_actions": chat.map(|c| self.change_actions(c)).unwrap_or_default(),
             "worktree": chat.filter(|c| !c.worktree.is_empty()).map(|c| json!({ "path": c.worktree, "branch": c.branch, "base": c.base })),
             "terminal": self.config.terminal_panel.enabled,
-            "asks": chat.map(|c| self.chat_asks.iter().filter(|(_, a)| a.chat == c.id).map(|(id, a)| json!({ "id": id, "tool": a.tool, "what": a.what, "args": a.args })).collect::<Vec<_>>()),
+            "asks": chat.map(|c| self.chat_asks.iter().filter(|(_, a)| a.chat == c.id).map(|(id, a)| json!({ "id": id, "tool": a.tool, "what": a.what, "args": a.args, "site": a.site })).collect::<Vec<_>>()),
             "steps": self.config.chats.steps, "usage": self.config.chats.usage,
             "float": self.chat_float.then(|| json!({
                 "width": self.config.command_bar.width.max(560.0), "top": self.config.command_bar.top,
@@ -18232,9 +18235,8 @@ impl App {
         out
     }
 
-    /// An agent in an "ask" chat wants to act: the user decides in a sheet; the answer goes back to the agent.
-    fn confirm_action(&mut self, args: &Value, reply: std::sync::mpsc::Sender<Result<Value, String>>) {
-        let chat = args["chat"].as_str().and_then(|id| self.chats.iter().find(|c| c.id == id)).map(|c| c.title.clone()).unwrap_or_else(|| "An agent".into());
+    /// An agent wants to do something that takes the user's yes; the answer goes back to it (approvals_ui.rs).
+    fn confirm_action(&mut self, args: &Value, by: Option<&crate::programs::By>, reply: std::sync::mpsc::Sender<Result<Value, String>>) {
         let tool = args["tool"].as_str().unwrap_or("act");
         let a = &args["args"];
         let tab_site = |a: &Value| a["tab"].as_u64().and_then(|t| self.state.tabs.get(&t).map(|t| t.url.clone()).or_else(|| platform::popup(t)?.url()))
@@ -18272,20 +18274,10 @@ impl App {
                 Value::Object(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), match v.as_str() { Some(s) => json!(crate::ai::clip(s, 8000)), None => v.clone() })).collect()),
                 other => other.clone(),
             };
-            let id = crate::mcp::random_hex()[..10].to_string();
-            let seen = self.chat_shown(&chat_id) && self.window_focused;
-            if !seen {
-                self.notify_valerie(&format!("✦ {chat} needs you"), &format!("Let the agent {what}?"), Some(json!({ "cmd": "activate_chat", "chat": chat_id })));
-            }
-            self.chat_asks.insert(id, ChatAsk { chat: chat_id, tool: tool.to_string(), what, args: clip(a), reply });
-            self.render();
-            self.render_chat();
-            return;
+            let (title, shown) = (c.title.clone(), clip(a));
+            return self.ask_approval(args, what, shown, Some((chat_id, title)), by, reply);
         }
-        let why = if tool == crate::mcp::ASK_EACH_TIME { a["why"].as_str().unwrap_or("Valerie asks about this every time.") } else { "Its chat is set to ask first." };
-        platform::ask(&self.chrome, &format!("Let the agent {what}?"), &format!("{chat} wants to do this. {why}"), "Allow", "Don't Allow", move |ok| {
-            let _ = reply.send(Ok(json!({ "allowed": ok })));
-        });
+        self.ask_approval(args, what, a.clone(), None, by, reply);
     }
 
     /// Ask each installed CLI which models it offers (in the background, at launch): Cursor and OpenCode list them,

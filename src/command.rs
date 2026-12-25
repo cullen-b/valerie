@@ -548,6 +548,9 @@ pub enum Command {
         allow: bool,
         #[serde(default)]
         always: bool,
+        /// Don't ask again on the site it's about (mcp.always_allow_sites).
+        #[serde(default)]
+        site: bool,
     },
     /// Look again at what's changed in a chat's project folder.
     ChatChanges {

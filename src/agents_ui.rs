@@ -288,6 +288,7 @@ impl App {
             "new_programs": self.config.mcp.new_programs, "agent_space": self.config.mcp.agent_space,
             "spaces": self.state.spaces.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
             "machines": crate::remote::list(),
+            "sites": self.config.mcp.always_allow_sites,
         })
     }
 
@@ -331,6 +332,11 @@ impl App {
             }
             "ask_from_now_on" => {
                 programs::ask_from_now_on();
+                Ok(())
+            }
+            "allow_site" => self.always_allow_typed(args["site"].as_str().unwrap_or("")),
+            "ask_on_site" => {
+                self.always_allow(args["site"].as_str().unwrap_or(""), false);
                 Ok(())
             }
             "remove_machine" => crate::remote::remove(&name).map(|_| ()),

@@ -2270,7 +2270,7 @@ mod mac {
         input: Option<&str>,
         reply: impl FnOnce(isize, Option<String>) + 'static,
     ) {
-        sheet_titled(webview, msg, frame, None, buttons, input, reply)
+        sheet_titled(webview, msg, frame, None, buttons, input, reply);
     }
 
     unsafe fn sheet_titled(
@@ -2281,7 +2281,7 @@ mod mac {
         buttons: &[&str],
         input: Option<&str>,
         reply: impl FnOnce(isize, Option<String>) + 'static,
-    ) {
+    ) -> Option<objc2::rc::Retained<AnyObject>> {
         use objc2::class;
         use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
         let host: Option<String> = (|| {
@@ -2295,7 +2295,8 @@ mod mac {
             let yes = heading.is_some_and(|h| std::env::var("VALERIE_TEST_YES").is_ok_and(|y| y.split('|').any(|y| !y.is_empty() && h.starts_with(y))));
             let answer = if yes { 0 } else { buttons.len().max(1) - 1 };
             crate::log::line("page", format!("a question in an unseen test copy got “{}”: {}", buttons.get(answer).unwrap_or(&""), heading.unwrap_or("a page's dialog")));
-            return reply(1000 + answer as isize, None);
+            reply(1000 + answer as isize, None);
+            return None;
         }
         let alert: *mut AnyObject = msg_send![class!(NSAlert), new];
         let title = heading.map(str::to_string).unwrap_or_else(|| host.map_or("This page says".to_string(), |h| format!("{} says", h.trim_start_matches("www."))));
@@ -2332,7 +2333,9 @@ mod mac {
         if window.is_null() {
             let code: isize = msg_send![alert, runModal];
             finish(code);
+            None
         } else {
+            let shown = objc2::rc::Retained::retain(alert);
             // Not from here: the event loop's lock is held while Valerie handles an event, and a window that redraws while the
             // sheet slides in waits for that lock forever.
             let window = objc2::rc::Retained::retain(window).expect("a window");
@@ -2340,6 +2343,7 @@ mod mac {
                 let block = block2::RcBlock::new(move |code: isize| finish(code));
                 let _: () = msg_send![alert, beginSheetModalForWindow: &*window, completionHandler: &*block];
             });
+            shown
         }
     }
 
@@ -2347,7 +2351,7 @@ mod mac {
     pub fn page_sheet(view: *mut AnyObject, title: &str, body: &str, buttons: &[&str], input: Option<&str>, reply: impl FnOnce(usize, Option<String>) + 'static) {
         let msg = objc2_foundation::NSString::from_str(body);
         let m = objc2::rc::Retained::as_ptr(&msg) as *mut objc2_foundation::NSString;
-        unsafe { sheet_titled(view, m, std::ptr::null_mut(), Some(title), buttons, input, move |r, text| reply((r - 1000).max(0) as usize, text)) }
+        unsafe { sheet_titled(view, m, std::ptr::null_mut(), Some(title), buttons, input, move |r, text| reply((r - 1000).max(0) as usize, text)); }
     }
 
     /// A page's own dialog under a title that's known already (pages in Chromium). The last button stands for "no".
@@ -2825,6 +2829,40 @@ mod mac {
             let m = objc2::rc::Retained::as_ptr(&msg) as *mut objc2_foundation::NSString;
             sheet_titled(ptr(wv), m, std::ptr::null_mut(), Some(title), buttons, None, move |r, _| done((r - 1000).max(0) as usize));
         }
+    }
+
+    thread_local! {
+        /// Questions that something else may answer first (`choose_as`), by name.
+        static QUESTIONS: std::cell::RefCell<std::collections::HashMap<String, objc2::rc::Retained<AnyObject>>> = std::cell::RefCell::default();
+    }
+
+    /// `choose`, for a question that `close_question` can take away again.
+    pub fn choose_as(name: &str, wv: &WebView, title: &str, body: &str, buttons: &[&str], done: impl FnOnce(usize) + 'static) {
+        let msg = objc2_foundation::NSString::from_str(body);
+        let key = name.to_string();
+        let shown = unsafe {
+            let m = objc2::rc::Retained::as_ptr(&msg) as *mut objc2_foundation::NSString;
+            sheet_titled(ptr(wv), m, std::ptr::null_mut(), Some(title), buttons, None, move |r, _| {
+                QUESTIONS.with_borrow_mut(|q| q.remove(&key));
+                done((r - 1000).max(0) as usize);
+            })
+        };
+        if let Some(alert) = shown {
+            QUESTIONS.with_borrow_mut(|q| q.insert(name.to_string(), alert));
+        }
+    }
+
+    /// Take a question of `choose_as` off the window: it was answered somewhere else.
+    pub fn close_question(name: &str) {
+        let Some(alert) = QUESTIONS.with_borrow_mut(|q| q.remove(name)) else { return };
+        // After the sheet's own `later`, so it's there to close.
+        later(0, move || unsafe {
+            let sheet: *mut AnyObject = msg_send![&*alert, window];
+            let parent: *mut AnyObject = msg_send![sheet, sheetParent];
+            if !parent.is_null() {
+                let _: () = msg_send![parent, endSheet: sheet];
+            }
+        });
     }
 
     /// A folder window (NSOpenPanel); the chosen folder, or None if cancelled.
@@ -5741,6 +5779,24 @@ pub fn choose(wv: &WebView, title: &str, body: &str, buttons: &[&str], done: imp
         let _ = (wv, title, body, buttons);
         done(None);
     }
+}
+
+/// `choose`, for a question that `close_question` can take away again when it's answered somewhere else.
+pub fn choose_as(name: &str, wv: &WebView, title: &str, body: &str, buttons: &[&str], done: impl FnOnce(Option<usize>) + 'static) {
+    #[cfg(target_os = "macos")]
+    mac::choose_as(name, wv, title, body, buttons, move |i| done(Some(i)));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (name, wv, title, body, buttons);
+        done(None);
+    }
+}
+
+pub fn close_question(name: &str) {
+    #[cfg(target_os = "macos")]
+    mac::close_question(name);
+    #[cfg(not(target_os = "macos"))]
+    let _ = name;
 }
 
 /// Pick a folder in the system's folder window. None when cancelled, and elsewhere than macOS (ask for a path instead).

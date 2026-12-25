@@ -293,6 +293,10 @@ the front of your sidebar with its note, a box to answer and a **Done** button, 
 it. **Point at Something** lets you click the part of the page that you mean. `fetch_page` and `web_search` say when a page wants a person, so agents know to ask (`mcp.ask_user: false` turns
 this off).
 
+When an agent needs your OK to press a button, Valerie sends a notification, and your iPhone gets the question while you're away.
+Answer in either place. **Always allow on** a site ends the questions there, payments included; the Agents page
+(`mcp.always_allow_sites`) lists those sites.
+
 **Copy Element for Your Agent** (⌥⌘E) works the other way round. Click any part of a page, then paste into Claude Code, Codex or
 whatever you use. Your agent gets the component's name (React, Vue, Svelte), the file that it's written in when the site runs
 in development, a selector, the styles, the HTML and a picture. `capture.element_picture` and `capture.element_html` set how much.

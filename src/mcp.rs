@@ -620,8 +620,11 @@ fn risky_action(name: &str, args: &Value, proxy: &EventLoopProxy<UserEvent>) -> 
     }
     if name == "set_setting" {
         let key = args["key"].as_str().unwrap_or("").split('.').map(str::trim).filter(|k| !k.is_empty()).collect::<Vec<_>>().join(".");
-        let guarded = key == "mcp" || key == "mcp.ask_before_paying" || key == "mcp.paying_words";
+        let guarded = key == "mcp" || key == "mcp.ask_before_paying" || key == "mcp.paying_words" || key == "mcp.always_allow_sites";
         return Ok(guarded.then(|| format!("change the {key} setting to {}", args["value"])));
+    }
+    if on_approved_site(name, args, proxy) {
+        return Ok(None);
     }
     let mut inside = args.clone();
     let _in = enter_frame(name, &mut inside, proxy)?;
@@ -722,7 +725,7 @@ fn form_fields(fields: &Value) -> Result<Vec<Value>, String> {
 
 fn run_script(script: &str, tab: Option<i64>, proxy: &EventLoopProxy<UserEvent>) -> Result<Value, String> {
     let config = cached_config();
-    if !config.mcp.ask_before_paying {
+    if !config.mcp.ask_before_paying || on_approved_site("eval_js", &json!({ "tab": tab }), proxy) {
         // Async, so `await` works at the top of an agent's script.
         return eval(proxy, tab, &format!("return (async () => {{\n{script}\n}})();"));
     }
@@ -831,12 +834,12 @@ fn why_each_time(name: &str, args: &Value) -> &'static str {
         ("set_setting", _) => "This changes what agents may do or what you see of them, so Valerie asks every time.",
         ("run_command", "quit" | "restart") => "It stops what's running, so Valerie asks every time (the mcp.ask_before_quitting setting).",
         ("run_command", "delete_space" | "close_other_tabs") => "It takes away tabs of yours, so Valerie asks every time.",
-        _ => "It may cost money, so Valerie asks every time (the mcp.ask_before_paying setting).",
+        _ => "It may cost money, so Valerie asks first (the mcp.ask_before_paying setting).",
     }
 }
 
 fn ask_each_time(what: &str, name: &str, args: &Value, chat: &str, proxy: &EventLoopProxy<UserEvent>) -> Result<(), String> {
-    let answer = ask_person(proxy, json!({ "chat": chat, "tool": ASK_EACH_TIME, "args": { "what": what, "why": why_each_time(name, args) } }))?;
+    let answer = ask_person(proxy, json!({ "chat": chat, "tool": ASK_EACH_TIME, "args": { "what": what, "why": why_each_time(name, args) }, "site": action_site(name, args, proxy) }))?;
     if answer["allowed"].as_bool() != Some(true) {
         return Err(format!("The user said no to this: {what}. Don't try it another way; ask them what they'd like instead."));
     }
@@ -866,18 +869,49 @@ fn confirm_report(args: &Value, chat: &str, proxy: &EventLoopProxy<UserEvent>) -
 const TAB_TOOLS: &[&str] = &["read_page", "snapshot", "click", "type", "hover", "drag", "upload_file", "press_key", "scroll", "wait_for", "screenshot",
     "eval_js", "read_console", "read_network", "extract", "page_tools", "use_page_tool", "record_steps", "record_video", "mock_network", "save_pdf", "history"];
 
+/// A web address's site as the lists of sites name it.
+pub(crate) fn site_host(url: &str) -> Option<String> {
+    let u = url::Url::parse(url.trim()).ok().filter(|u| matches!(u.scheme(), "http" | "https"))?;
+    Some(u.host_str()?.trim_start_matches("www.").to_lowercase()).filter(|h| !h.is_empty())
+}
+
+/// Whether a list of sites has this one, or one that it's a subdomain of.
+pub(crate) fn site_listed(host: &str, list: &[String]) -> bool {
+    list.iter().map(|d| d.trim().trim_start_matches("www.").to_lowercase()).any(|d| !d.is_empty() && (host == d || host.ends_with(&format!(".{d}"))))
+}
+
+/// The site a call acts on: the address it opens, or the page its tab shows (not a frame in it). None for anything else,
+/// such as writing a file, which no site's approval covers.
+fn action_site(name: &str, args: &Value, proxy: &EventLoopProxy<UserEvent>) -> Option<String> {
+    if saves(args) || matches!(name, "save_pdf" | "record_video") {
+        return None;
+    }
+    if matches!(name, "open_tab" | "navigate") {
+        return site_host(&routing_guess(args["url"].as_str()?));
+    }
+    if !TAB_TOOLS.contains(&name) || !args["url"].is_null() {
+        return None;
+    }
+    call(proxy, "tab_url", json!({ "tab": args["tab"] })).ok()?.as_str().and_then(site_host)
+}
+
+/// mcp.always_allow_sites: whether you said agents needn't ask on the site this call acts on.
+fn on_approved_site(name: &str, args: &Value, proxy: &EventLoopProxy<UserEvent>) -> bool {
+    let config = cached_config();
+    let list = &config.mcp.always_allow_sites;
+    !list.is_empty() && action_site(name, args, proxy).is_some_and(|s| site_listed(&s, list))
+}
+
 /// mcp.blocked_sites and mcp.allowed_sites: why agents may not use this address, if they may not. Only web addresses count.
 pub(crate) fn site_refused(url: &str, c: &crate::config::McpConfig) -> Option<String> {
     if c.blocked_sites.is_empty() && c.allowed_sites.is_empty() {
         return None;
     }
-    let u = url::Url::parse(url.trim()).ok().filter(|u| matches!(u.scheme(), "http" | "https"))?;
-    let host = u.host_str()?.trim_start_matches("www.").to_lowercase();
-    let on = |list: &[String]| list.iter().map(|d| d.trim().trim_start_matches("www.").to_lowercase()).any(|d| !d.is_empty() && (host == d || host.ends_with(&format!(".{d}"))));
-    if on(&c.blocked_sites) {
+    let host = site_host(url)?;
+    if site_listed(&host, &c.blocked_sites) {
         return Some(format!("{host} is on the user's list of sites agents may not use (mcp.blocked_sites). Tell the user instead of trying another way."));
     }
-    (!c.allowed_sites.is_empty() && !on(&c.allowed_sites)).then(|| format!("{host} isn't on the user's list of sites agents may use (mcp.allowed_sites). Tell the user instead of trying another way."))
+    (!c.allowed_sites.is_empty() && !site_listed(&host, &c.allowed_sites)).then(|| format!("{host} isn't on the user's list of sites agents may use (mcp.allowed_sites). Tell the user instead of trying another way."))
 }
 
 /// Refuse a call that would reach a site the user keeps agents away from: an address it's given, or the tab it works on.
@@ -932,7 +966,7 @@ fn only_looks(name: &str, args: &Value) -> bool {
 /// Settings that say what agents may do, and those that show who is at work.
 fn guards_agents(key: &str) -> bool {
     let key = key.split('.').map(str::trim).filter(|k| !k.is_empty()).collect::<Vec<_>>().join(".");
-    ["mcp", "mcp.new_programs", "mcp.agent_space", "mcp.blocked_sites", "mcp.allowed_sites", "sidebar", "sidebar.agents_at_work", "sidebar.agent_tab_mark"].contains(&key.as_str())
+    ["mcp", "mcp.new_programs", "mcp.agent_space", "mcp.blocked_sites", "mcp.allowed_sites", "mcp.always_allow_sites", "sidebar", "sidebar.agents_at_work", "sidebar.agent_tab_mark"].contains(&key.as_str())
 }
 
 /// Check a tool call against the chat's access level, asking the user for "ask" chats.
@@ -974,10 +1008,10 @@ fn allowed(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEv
         }
         return confirm_report(args, &who.chat, proxy);
     }
-    if who.access == "full" {
+    if who.access == "full" || on_approved_site(name, args, proxy) {
         return Ok(());
     }
-    match ask_person(proxy, json!({ "chat": who.chat, "tool": name, "args": args }))?["allowed"].as_bool() {
+    match ask_person(proxy, json!({ "chat": who.chat, "tool": name, "args": args, "site": action_site(name, args, proxy) }))?["allowed"].as_bool() {
         Some(true) => Ok(()),
         _ => Err(format!("The user said no to `{name}`. Don't try it again; ask them what they'd like instead.")),
     }
@@ -7037,6 +7071,19 @@ mod tests {
         let h = highlights(&long, "pro plan seats", 600);
         assert!(h["content"].as_str().unwrap().chars().count() <= 600 && h["truncated"] == true);
         assert_eq!(super::query_terms("parse a string released").1, vec!["parse", "releas", "string"]);
+    }
+
+    #[test]
+    fn an_approved_site_covers_itself_and_its_subdomains_only() {
+        let list = vec!["example.com".to_string(), String::new()];
+        let on = |u: &str| super::site_host(u).is_some_and(|h| super::site_listed(&h, &list));
+        for u in ["https://example.com/pay", "https://www.example.com", "https://shop.example.com/"] {
+            assert!(on(u), "{u}");
+        }
+        for u in ["https://notexample.com/", "https://example.com.evil.net/", "https://evil.net/example.com", "https://example.com@evil.net/", "file:///example.com", "about:blank"] {
+            assert!(!on(u), "{u}");
+        }
+        assert!(super::guards_agents("mcp.always_allow_sites") && super::guards_agents(" mcp . always_allow_sites"));
     }
 
     #[test]

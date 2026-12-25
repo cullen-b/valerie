@@ -720,6 +720,10 @@ looks like spending money (`mcp.paying_words`), or any of those on a page that t
 a pay button), waits for the user's yes every time, even with full access, and so does typing into a card field. An `eval_js`
 script is stopped if it clicks, submits or sends anything like that, and told to use `click` instead; scripts that only read
 are never stopped. `mcp.ask_before_paying: false` turns all of this off, and an agent changing either setting needs the user's yes too.
+Such a question also reaches the user as a notification, and on their iPhone while they're away (`mcp.ask_on_phone`), where they can
+answer it. "Always allow on <site>" in it adds the site to `mcp.always_allow_sites`: there agents never need the user's OK,
+payments and chats set to ask first included. The Agents page lists these sites, to add or remove; `mcp.offer_always_allow: false`
+hides that button. On a site in the list, don't call `ask_user` just for permission.
 On macOS and Windows `click` is a real mouse click inside the page (sites that ignore script clicks, like Google's Share and Send
 buttons, take it; the user's cursor doesn't move), falling back to a script's click where a real one can't reach;
 `mcp.real_clicks: false` makes every click a script's. `eval_js` scripts can `await` at the top level.

@@ -1753,6 +1753,12 @@ pub struct McpConfig {
     pub blocked_sites: Vec<String>,
     #[serde(default)]
     pub allowed_sites: Vec<String>,
+    /// Sites where agents do anything without asking you first, payments included.
+    #[serde(default)]
+    pub always_allow_sites: Vec<String>,
+    /// Questions about an agent's action have an "Always allow on this site" button.
+    #[serde(default = "yes")]
+    pub offer_always_allow: bool,
     /// Tool sets agents see besides the core ones (mcp::TOOL_SETS): dev, browser, valerie, or all.
     #[serde(default = "default_tool_sets")]
     pub tool_sets: Vec<String>,
