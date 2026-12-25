@@ -84,6 +84,58 @@ import XCTest
         check(!choice.exists, "offered on another site")
     }
 
+    /// As App Store Connect does it: the boxes are in a frame of another site, without a form, and a code comes after the password. The
+    /// offer to save has gone by the time that the code is in, so the next page brings it back.
+    func testSignsInInAFrameOfAnotherSite() async throws {
+        let bar = "mobile: {gestures: {}, bar: {hide_on_scroll: false}}"
+        other = try await Site(main: phone + """
+        <body style='font:20px system-ui;padding:10px'><div id=a>
+        <p><input id=u type=text placeholder=Email style='font-size:20px;width:260px;height:44px'>
+        <p><input id=p type=password placeholder=Password style='font-size:20px;width:260px;height:44px'>
+        <p><button id=b style='font-size:24px'>Sign in</button></div><p id=o>Lengths 0 and 0</p>
+        <script>addEventListener('input', () => { o.textContent = `Lengths ${u.value.length} and ${p.value.length}` })
+        b.onclick = () => { a.remove(); o.textContent = 'Wait for the code'; setTimeout(() => parent.postMessage(1, '*'), 14000) }</script>
+        """)
+        let around = phone + "<title>Around</title><body style='font:24px system-ui;padding:60px 0'><p>Around it</p><iframe src='\(other.address)/' width=360 height=420></iframe><script>onmessage = () => location = '/in'</script>"
+        site = try await Site(main: around, more: ["/in": phone + "<title>In</title><body style='font:24px system-ui;padding:90px 20px'><p>You’re in</p><p><a href='/'>Sign out</a></p>"])
+        more["VALERIE_LOCK"] = "1"
+        try launch("passwords", synced: false, open: [site.address + "/"], settings: "passwords: {save_prompt_seconds: 5}\n" + bar)
+        let email = app.webViews.textFields["Email"], secret = app.webViews.secureTextFields["Password"], save = app.buttons["save-login"]
+        wait(email, 40)
+        email.tap()
+        email.typeText("me@example.com")
+        secret.tap()
+        secret.typeText("a-long-secret")
+        app.webViews.buttons["Sign in"].tap()
+        wait(save)
+        until("the offer never went away", 10) { !save.exists }
+        until("not signed in", 20) { self.words["You’re in"].exists }
+        wait(save, 4)
+        settle(0.6)
+        shot("save-after-a-code")
+        save.tap()
+        until("the offer stayed") { !save.exists }
+
+        app.webViews.links["Sign out"].tap()
+        wait(email)
+        settle(1.5)
+        check(!choice.exists, "offered before a tap")
+        email.tap()
+        wait(choice)
+        settle(0.8)
+        shot("login-bar-in-a-frame")
+        check(choice.label.contains("me@example.com") && choice.label.contains(other.address), "the bar doesn’t say whose login: " + choice.label)
+        choice.tap()
+        until("nothing was filled in") { self.words["Lengths 14 and 13"].exists }
+
+        // Turned off, a frame of another site gets nothing.
+        try launch("passwords", fresh: false, synced: false, open: [site.address + "/"], settings: "passwords: {in_frames: false}\n" + bar)
+        wait(email, 40)
+        email.tap()
+        settle(2)
+        check(!choice.exists, "offered in a frame with that turned off")
+    }
+
     func testNothingWithoutFaceID() async throws {
         try await begin()
         signIn()

@@ -15,6 +15,8 @@ import WebKit
         var origin: String
         /// Made for this one tap on this one field; the script fills nothing without it.
         var key: String
+        /// The field is in a frame of another site, so the bar says which.
+        var framed: Bool
         var takesPassword: Bool
         var logins: [Login]
         let began = ContinuousClock.now
@@ -47,6 +49,8 @@ import WebKit
     /// Logins you said Not Now to, until Valerie closes.
     @ObservationIgnored private var declined: Set<String> = []
     @ObservationIgnored private var savingEnds: Task<Void, Never>?
+    /// The offer to save that you haven't answered, also after its time is up, because a second step can take longer.
+    @ObservationIgnored private var unanswered: (saving: Saving, again: SaveAgain)?
     /// The screens with passwords that show now. Leaving the last one locks them.
     @ObservationIgnored private var screens: Set<UUID> = []
     #if DEBUG
@@ -76,11 +80,11 @@ import WebKit
     private static let world = WKContentWorld.world(name: "valerie-logins")
 
     /// What a login field is, and which name goes with which password, is as in ui/content.js.
-    private static func script(saves: Bool) -> String { """
+    private static func script(saves: Bool, inFrames: Bool) -> String { """
     (() => {
       const here = location.origin, around = location.ancestorOrigins;
       if (!/^https?:$/.test(location.protocol) || self.origin !== here) return;
-      if (self !== top && (!around?.length || [...around].some(o => o !== here))) return;
+      if (self !== top && !\(inFrames) && (!around?.length || [...around].some(o => o !== here))) return;
       const say = m => webkit.messageHandlers.\(name).postMessage(m);
       let shadows = false, touched = -1e9, offer = null, offered = -1e9, filling = false, sent = '', held = null, timer = 0;
       const now = () => performance.now(), recent = ms => now() - touched < ms;
@@ -195,7 +199,7 @@ import WebKit
         guard config.fills || config.offersToSave else { return }
         let c = page.web.configuration.userContentController
         let saves = config.offersToSave && page.web.configuration.websiteDataStore.isPersistent
-        c.addUserScript(WKUserScript(source: Self.script(saves: saves), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.world))
+        c.addUserScript(WKUserScript(source: Self.script(saves: saves, inFrames: config.inFrames), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.world))
         c.add(self, contentWorld: Self.world, name: Self.name)
     }
 
@@ -203,14 +207,14 @@ import WebKit
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String,
               let page = message.webView?.navigationDelegate as? Page, page.web === message.webView else { return }
         if kind == "gone" { return offer?.key == body["key"] as? String ? offer = nil : () }
-        guard let origin = Self.origin(of: message.frameInfo, in: page) else { return }
+        guard let (origin, framed) = site(of: message.frameInfo, in: page) else { return }
         switch kind {
         case "field":
             offer = nil
             guard config.fills, let key = body["key"] as? String, let takes = body["password"] as? Bool else { return }
             do {
                 let found = try logins.offered(for: origin, in: config.offered(for: page.profile))
-                if !found.isEmpty { offer = Offer(page: page, frame: message.frameInfo, origin: origin, key: key, takesPassword: takes, logins: found) }
+                if !found.isEmpty { offer = Offer(page: page, frame: message.frameInfo, origin: origin, key: key, framed: framed, takesPassword: takes, logins: found) }
             } catch { Self.log("reading the saved logins", error) }
         case "name":
             guard mayOffer(page, origin), let name = body["name"] as? String else { return }
@@ -222,12 +226,13 @@ import WebKit
         }
     }
 
-    /// The site that this frame shows, as WebKit knows it. nil where nothing is offered: a site without https, and a frame of another site.
-    private static func origin(of frame: WKFrameInfo, in page: Page) -> String? {
+    /// The site that this frame shows, as WebKit knows it, and whether it's another than the page's: App Store Connect's sign-in comes from
+    /// idmsa.apple.com. nil where nothing is offered: a site without https, or one on a page without it.
+    private func site(of frame: WKFrameInfo, in page: Page) -> (origin: String, framed: Bool)? {
         let s = frame.securityOrigin
-        guard let site = Logins.origin(scheme: s.protocol, host: s.host, port: s.port), Logins.isSafe(site),
-              frame.isMainFrame || Logins.origin(of: page.web.url?.absoluteString ?? "") == site else { return nil }
-        return site
+        guard let site = Logins.origin(scheme: s.protocol, host: s.host, port: s.port), Logins.isSafe(site) else { return nil }
+        guard !frame.isMainFrame, let around = Logins.origin(of: page.web.url?.absoluteString ?? ""), around != site else { return (site, false) }
+        return config.inFrames && Logins.isSafe(around) ? (site, true) : nil
     }
 
     // MARK: filling
@@ -263,6 +268,7 @@ import WebKit
     func left(_ page: Page) {
         if offer?.page == nil || offer?.page === page { offer = nil }
         if filling?.page === page { filling = nil }
+        if unanswered?.saving.page === page, unanswered?.again.comesBack(at: ProcessInfo.processInfo.systemUptime) == true { ask() }
     }
 
     // MARK: saving
@@ -276,21 +282,28 @@ import WebKit
         let vaults = config.vaults(of: page.profile)
         do {
             guard let o = try logins.offer(username: typed.isEmpty ? before ?? "" : typed, password: password, origin: origin, vaults: vaults), !declined.contains(o.login.id) else { return }
-            let new = Saving(page: page, login: o.login, isNew: o.isNew, password: password, vaults: vaults)
-            saving = new
-            savingEnds?.cancel()
-            savingEnds = Task {
-                try? await Task.sleep(for: .seconds(config.offerSeconds))
-                if !Task.isCancelled, saving?.id == new.id { saving = nil }
-            }
+            unanswered = (Saving(page: page, login: o.login, isNew: o.isNew, password: password, vaults: vaults), SaveAgain(sent: ProcessInfo.processInfo.systemUptime))
+            ask()
         } catch { Self.log("looking for a saved login", error) }
+    }
+
+    private func ask() {
+        saving = unanswered?.saving
+        savingEnds?.cancel()
+        savingEnds = Task {
+            try? await Task.sleep(for: .seconds(config.offerSeconds))
+            guard !Task.isCancelled else { return }
+            saving = nil
+            try? await Task.sleep(for: .seconds(SaveAgain.longest))
+            if !Task.isCancelled { unanswered = nil }
+        }
     }
 
     enum Answer { case save(vault: String), notNow, never }
 
     func answer(_ a: Answer) {
         guard let s = saving else { return }
-        saving = nil
+        (saving, unanswered) = (nil, nil)
         savingEnds?.cancel()
         switch a {
         case .notNow: declined.insert(s.login.id)

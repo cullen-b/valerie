@@ -264,9 +264,28 @@ extension Logins {
 }
 
 /// What the settings say about passwords: `passwords:`, `mobile.passwords:` and who may use which vault.
+/// When the offer to save a login comes back on a page that just loaded, as `PendingSave::again` on a computer: with the redirects right
+/// after the password, and with those after a slow second step, such as a code from another device.
+public struct SaveAgain: Sendable {
+    /// Seconds for which an unanswered offer is kept.
+    public static let longest = 120.0
+    private let sent: Double
+    private var late: Double?
+    public init(sent: Double) { self.sent = sent }
+
+    public mutating func comesBack(at now: Double) -> Bool {
+        if now - sent <= 10 { return true }
+        guard now - sent <= Self.longest else { return false }
+        late = late ?? now
+        return now - late! <= 10
+    }
+}
+
 public struct LoginConfig: Sendable, Equatable {
     private struct Shared: Equatable { var name: String, profiles: [String] }
     public private(set) var enabled, fills, offersToSave, needsFaceID, syncs, otherSpaces: Bool
+    /// Also in sign-in boxes that a page shows from another site.
+    public private(set) var inFrames: Bool
     /// How long the offer to save stays.
     public private(set) var offerSeconds: Double
     private var profiles: [String]
@@ -279,6 +298,7 @@ public struct LoginConfig: Sendable, Equatable {
         (fills, offersToSave, needsFaceID) = (enabled && m["fill"].bool ?? true, enabled && m["offer_to_save"].bool ?? true, m["face_id"].bool ?? true)
         syncs = enabled && raw["sync"]["encrypt"].bool ?? true && raw["sync"]["passwords"].bool ?? true
         otherSpaces = p["other_spaces"].bool ?? true
+        inFrames = p["in_frames"].bool ?? true
         offerSeconds = min(600, max(5, p["save_prompt_seconds"].double ?? 30))
         profiles = (raw["profiles"].list ?? []).compactMap { $0["name"].string }
         shared = (p["shared"].list ?? []).compactMap { v in v["name"].string.map { Shared(name: $0, profiles: v["profiles"].strings ?? []) } }

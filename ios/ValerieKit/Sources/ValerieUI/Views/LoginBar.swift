@@ -46,13 +46,14 @@ private struct LoginBar: View {
                         Button { browser.logins.fill(l) } label: {
                             HStack(spacing: 6) {
                                 (l.username.isEmpty ? Text("No name") : Text(verbatim: l.username)).fontWeight(.semibold)
+                                if offer.framed { Text(verbatim: l.site).foregroundStyle(look.dim) }
                                 // Only where the name alone doesn't say which.
                                 if l.vault != offer.logins[0].vault { Text(verbatim: l.vault).foregroundStyle(look.dim) }
                             }
                             .font(.subheadline).lineLimit(1).foregroundStyle(look.text)
                             .padding(.horizontal, 14).frame(minHeight: 36).background(look.active, in: Capsule()).target()
                         }
-                        .buttonStyle(.press).accessibilityLabel(Text("Fill in \(l.username.isEmpty ? l.site : l.username)")).accessibilityIdentifier("login-choice")
+                        .buttonStyle(.press).accessibilityLabel(Text("Fill in \((l.username.isEmpty ? l.site : l.username) + (offer.framed ? ", \(l.site)" : ""))")).accessibilityIdentifier("login-choice")
                     }
                 }
                 .padding(.horizontal, 10)

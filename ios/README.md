@@ -251,7 +251,8 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   The list locks when you leave its last screen or the app. A page's cookies and logins are of one profile (`Page.profile`).
   Renaming a login sends a deletion of the old name; a computer keeps that name's one-time-code key, which exists nowhere else.
   A page's script lives in a world of its own. It says that you tapped a sign-in field, with a key made for that tap. The logins are shown by
-  the app, never by the page, only for exactly that origin over https (or on this device), in the page itself or a frame of the same origin.
+  the app, never by the page, only for exactly that origin over https (or on this device), in the page itself or a frame. In a frame of another
+  site (App Store Connect's sign-in is one) they're that site's, the bar names it, and `passwords.in_frames: false` turns it off.
   After your tap and Face ID, one password goes into that frame, and the script takes it only with that key. Copies stay on this device's
   clipboard for a minute. In tests, `VALERIE_LOCK=1` stands for a Face ID that says yes, `no` for one that doesn't, and `yes,no` for one after the other.
 - **The app's icon** comes in ten colors and six fun drawings (`Views/IconView.swift`, `mobile.icon_choice`). `scripts/make-icons.py` makes them all, for

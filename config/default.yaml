@@ -1154,7 +1154,7 @@ vim:
 passwords:
   enabled: true
   save_prompt_seconds: 30  # how long "Save password?" stays up before going away by itself
-  in_frames: true          # on Mac, also save and fill logins in sign-in boxes that a page shows from another site (App Store
+  in_frames: true          # on Mac and iPhone, also save and fill logins in sign-in boxes that a page shows from another site (App Store
                            # Connect's comes from idmsa.apple.com). They're kept under that site's own address, and
                            # nothing is filled there until you pick a login. Pages opened after a change follow it. true | false
   fill_from_command_bar: true  # type "fill in apple" in the command bar to put any saved login into the page's sign-in box,

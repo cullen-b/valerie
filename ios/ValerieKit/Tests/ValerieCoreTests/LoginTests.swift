@@ -341,10 +341,22 @@ struct LoginTests {
         #expect(c.vaults == ["Me", "Job", "Both", "Team"] && c.vaults(of: "Home") == ["Me", "Both"] && c.vaults(of: "Job") == ["Job", "Both", "Team"])
         #expect(c.vaults(of: "Me") == ["Me", "Both"] && c.offered(for: "Me") == ["Me", "Both", "Job", "Team"])
         #expect(c.enabled && c.fills && c.offersToSave && c.needsFaceID && c.syncs && c.offerSeconds == 30)
+        #expect(c.inFrames && !AppConfig(yaml: "passwords: {in_frames: false}").logins.inFrames)
         let off = AppConfig(yaml: "passwords: {enabled: false, other_spaces: false}\nmobile: {passwords: {face_id: false}}").logins
         #expect(!off.enabled && !off.fills && !off.offersToSave && !off.syncs && !off.needsFaceID && off.offered(for: "Personal") == ["Personal"])
         #expect(!AppConfig(yaml: "sync: {encrypt: false}").logins.syncs && !AppConfig(yaml: "sync: {passwords: false}").logins.syncs)
         #expect(!AppConfig(yaml: "mobile: {passwords: {fill: false}}").logins.fills && !AppConfig(yaml: "mobile: {passwords: {offer_to_save: false}}").logins.offersToSave)
+    }
+
+    @Test func theOfferToSaveComesBackAfterASlowSecondStep() {
+        func asks(_ pages: Double...) -> [Bool] {
+            var again = SaveAgain(sent: 1000)
+            return pages.map { again.comesBack(at: $0) }
+        }
+        #expect(asks(1003) == [true])
+        // A code took 40 seconds: the page after it and its redirects ask, pages opened later don't.
+        #expect(asks(1040, 1045, 1060) == [true, true, false])
+        #expect(asks(1121) == [false])
     }
 
     @Test func sitesAreWrittenAsTheDesktopWritesThem() {
