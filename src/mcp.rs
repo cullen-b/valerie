@@ -4836,7 +4836,8 @@ pub(crate) fn fetch_one(proxy: &EventLoopProxy<UserEvent>, url: &str, a: &Value)
     }
     // Raw files open as downloads, so the browser would only wait for nothing.
     if looks_like_a_file(url) {
-        if let Some(mut page) = plain_file(url, offset, if focus_on.is_empty() { max } else { 2_000_000 }) {
+        let html = args["format"] == "html";
+        if let Some(mut page) = plain_file(&if html { url.to_string() } else { github_raw(url) }, offset, if focus_on.is_empty() { max } else { 2_000_000 }, html) {
             keep_focus(&mut page, &focus_on, max, fine);
             return Ok(page);
         }
@@ -4896,7 +4897,7 @@ pub(crate) fn fetch_one(proxy: &EventLoopProxy<UserEvent>, url: &str, a: &Value)
     // A browser downloads what it can't show (raw .md, .ps1 and .json files) instead of opening it.
     let mut page = match read {
         Ok(p) if p["content"].is_string() => p,
-        other => plain_file(url, offset, if focus_on.is_empty() { max } else { 2_000_000 }).map_or(other, Ok)?,
+        other => plain_file(url, offset, if focus_on.is_empty() { max } else { 2_000_000 }, args["format"] == "html").map_or(other, Ok)?,
     };
     keep_focus(&mut page, &focus_on, max, fine);
     Ok(page)
@@ -4971,6 +4972,14 @@ fn looks_like_a_file(url: &str) -> bool {
     url.starts_with("https://raw.githubusercontent.com/") || ["ps1", "sh", "bash", "py", "rs", "toml", "yaml", "yml", "json", "txt", "csv"].contains(&ext.as_str())
 }
 
+/// The file itself for the page where GitHub shows it: that page draws a file's lines without putting them in its text.
+fn github_raw(url: &str) -> String {
+    url.strip_prefix("https://github.com/")
+        .and_then(|p| p.split_once("/blob/"))
+        .filter(|(repo, _)| repo.split('/').count() == 2)
+        .map_or_else(|| url.to_string(), |(repo, file)| format!("https://raw.githubusercontent.com/{repo}/{file}"))
+}
+
 /// An Office or OpenDocument file at `url` (a web address, fetched without the user's logins, or a file on this computer)
 /// as Markdown; None when `url` isn't one.
 fn office_file(url: &str, offset: usize, max: usize) -> Option<Result<Value, String>> {
@@ -5003,17 +5012,24 @@ fn from_elsewhere() -> bool {
     programs::acting().is_some_and(|b| b.elsewhere)
 }
 
-/// A text file at `url`, fetched without the browser (so without the user's logins).
-fn plain_file(url: &str, offset: usize, max: usize) -> Option<Value> {
+/// A text file at `url`, fetched without the browser (so without the user's logins). A web page isn't one, unless its source
+/// was asked for (`html`).
+fn plain_file(url: &str, offset: usize, max: usize, html: bool) -> Option<Value> {
     if from_elsewhere() {
         return None;
     }
     let out = crate::platform::command("curl")
-        .args(["-fsSL", "--max-time", "20", "--max-filesize", "20000000", "--proto", "=https,http", "--", url])
+        .args(["-fsSL", "--max-time", "20", "--max-filesize", "20000000", "--proto", "=https,http", "-w", "%{stderr}%{content_type}", "--", url])
         .output()
         .ok()
         .filter(|o| o.status.success())?;
     let text = String::from_utf8(out.stdout).ok().filter(|t| !t.trim().is_empty() && !t.contains('\0'))?;
+    let kind = String::from_utf8_lossy(&out.stderr).trim().to_ascii_lowercase();
+    // Some servers call a script HTML too, so the text has to start like a page.
+    let page = (kind.is_empty() || kind.contains("html")) && text.trim_start_matches('\u{feff}').trim_start().starts_with('<');
+    if page && !html {
+        return None;
+    }
     let mut page = json!({ "url": url });
     cut(&mut page, &text, offset, max);
     Some(page)
@@ -6950,11 +6966,44 @@ mod tests {
         for url in ["https://docs.rs/tokio/latest/tokio/", "https://x.com/a.html", "https://arxiv.org/abs/2406.09895"] {
             assert!(!super::looks_like_a_file(url), "{url}");
         }
+        assert_eq!(super::github_raw("https://github.com/a/b/blob/main/src/x.py#L3"), "https://raw.githubusercontent.com/a/b/main/src/x.py#L3");
+        for url in ["https://github.com/a/b/issues/blob/x.py", "https://x.com/a/b/blob/main/x.py"] {
+            assert_eq!(super::github_raw(url), url);
+        }
     }
 
     #[test]
     fn a_plain_file_is_only_fetched_over_the_web() {
-        assert!(super::plain_file("file:///etc/hosts", 0, 100).is_none());
+        assert!(super::plain_file("file:///etc/hosts", 0, 100, false).is_none());
+    }
+
+    #[test]
+    fn a_web_pages_source_never_passes_for_its_text() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let (mut s, mut asked) = (s.unwrap(), [0u8; 2048]);
+                let n = s.read(&mut asked).unwrap();
+                let (kind, body) = match String::from_utf8_lossy(&asked[..n]).split(' ').nth(1).unwrap_or("") {
+                    // GitHub shows a file on a page whose address ends like the file's.
+                    "/blob/package.json" => ("Content-Type: text/html; charset=utf-8\r\n", "\n\n<!DOCTYPE html><html><p>Hi</p></html>"),
+                    "/unlabelled" => ("", "<html><p>Hi</p></html>"),
+                    "/raw/index.html" => ("Content-Type: text/plain\r\n", "<!DOCTYPE html><html></html>"),
+                    "/install.sh" => ("Content-Type: text/html\r\n", "#!/bin/sh\necho hi"),
+                    _ => ("Content-Type: application/json\r\n", "{\"a\": 1}"),
+                };
+                write!(s, "HTTP/1.1 200 OK\r\n{kind}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let get = |path: &str, html: bool| super::plain_file(&format!("{at}{path}"), 0, 1000, html).map(|p| p["content"].as_str().unwrap_or("").to_string());
+        assert_eq!(get("/blob/package.json", false), None);
+        assert_eq!(get("/unlabelled", false), None);
+        assert!(get("/blob/package.json", true).is_some_and(|t| t.contains("<p>Hi</p>")), "format: html asked for the source");
+        assert_eq!(get("/raw/index.html", false).as_deref(), Some("<!DOCTYPE html><html></html>"), "a source file");
+        assert_eq!(get("/install.sh", false).as_deref(), Some("#!/bin/sh\necho hi"), "a script that its server calls HTML");
+        assert_eq!(get("/a.json", false).as_deref(), Some("{\"a\": 1}"));
     }
 
     #[test]
