@@ -33,6 +33,27 @@ import XCTest
         check(f.maxY <= k.minY + 0.5 || !f.intersects(k), "the keyboard covers the field \(when): \(f), keyboard \(k)", file: file, line: line)
     }
 
+    /// A site's name or a bang searches there, a question can go to an AI, and what you typed stays a search.
+    func testSitesAndAI() throws {
+        try launch("sites", mobile: "search_suggestions: false")
+        openSearch()
+        func row(_ words: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "identifier IN {'result', 'best-result'} AND label CONTAINS %@", words)).firstMatch }
+        func type(_ t: String) {
+            if app.buttons["Clear text"].exists { app.buttons["Clear text"].tap() }
+            field.typeText(t)
+        }
+        type("youtube cat videos")
+        wait(row("Search YouTube"))
+        check(app.buttons["best-result"].label.contains("youtube cat videos"), "the first row is no longer what you typed: \(app.buttons["best-result"].label)")
+        shot("search-site")
+        type("!gh next.js")
+        until("the bang isn’t the first row") { self.app.buttons["best-result"].label.contains("GitHub") }
+        shot("search-bang")
+        type("why is the sky blue")
+        wait(row("Ask ChatGPT"))
+        shot("search-ask")
+    }
+
     func testFieldAboveKeyboard() throws {
         XCUIDevice.shared.orientation = .portrait
         // Enough tabs for a list that's longer than any screen.

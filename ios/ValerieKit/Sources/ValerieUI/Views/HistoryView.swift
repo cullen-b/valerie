@@ -34,6 +34,7 @@ struct HistoryView: View {
                             Button("Open in Background", systemImage: "square.stack") { browser.open(e.url, title: e.title, activate: false) }
                             Button("Copy Link", systemImage: "doc.on.doc") { browser.copy(e.url) }
                             Button("Delete", systemImage: "trash", role: .destructive) { browser.forgetVisit(e.url) }
+                            Button("Forget This Website…", systemImage: "trash.slash", role: .destructive) { browser.sheet = nil; browser.forgetting = Routing.site(e.url) }
                         }
                     }
                 } header: { Text(d.day, format: .dateTime.weekday(.wide).day().month()).textCase(nil) }
@@ -45,6 +46,18 @@ struct HistoryView: View {
         .navigationTitle("History").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Clear…") { clearing = true }.disabled(browser.history.entries.isEmpty) } }
         .modifier(ClearData(asking: $clearing))
+    }
+}
+
+/// Asks before a website is forgotten.
+struct ForgetQuestion: ViewModifier {
+    @Environment(Browser.self) private var browser
+
+    func body(content: Content) -> some View {
+        content.alert("Forget \(browser.forgetting ?? "")?", isPresented: Binding(get: { browser.sheet == nil && browser.forgetting != nil }, set: { if !$0 { browser.forgetting = nil } }), presenting: browser.forgetting) { site in
+            Button("Forget", role: .destructive) { Task { await browser.forgetWebsite(site) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { site in Text("Its open pages close, and your visits, sign-ins and choices for it on this \(UIDevice.current.localizedModel) go away. Saved tabs and passwords stay.") + Text(verbatim: site.contains(/^[^.:]+\.[^.:]+\..*[a-z]$/) ? " " : "") + Text(site.contains(/^[^.:]+\.[^.:]+\..*[a-z]$/) ? "You’ll be signed out of the rest of its domain too." : "") }
     }
 }
 

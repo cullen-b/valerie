@@ -71,6 +71,8 @@ struct PageProblem: Equatable {
     /// The page shows its words in your language.
     var translated = false
     @ObservationIgnored private var swipes: PageSwipes?
+    @ObservationIgnored private var wideSwipe: WideSwipe?
+    @ObservationIgnored private var pinch: PinchToGrid?
 
     private(set) var progress = 0.0
     private(set) var loading = false
@@ -90,6 +92,8 @@ struct PageProblem: Equatable {
     var barHidden = false
     /// What you asked this page's list to show, while it does.
     var filter: PageFilter?
+    /// While you pick what to hide on it.
+    var picker: HidePicker?
     /// The colour around the page, under the clock and past its ends: the one it asks for, or its own background.
     private(set) var tone = UIColor.white
     /// What reads well on that colour.
@@ -119,6 +123,9 @@ struct PageProblem: Equatable {
         setAgent()
         watch()
         swipes = PageSwipes(self)
+        wideSwipe = WideSwipe(self)
+        (web as? PageWebView)?.swipe = wideSwipe
+        pinch = PinchToGrid(self)
         browser.engine.taps.watch(self)
         browser.logins.watch(self)
     }
@@ -141,6 +148,7 @@ struct PageProblem: Equatable {
             p.report()
             p.browser?.engine.taps.moved(p)
             p.filter?.moved()
+            p.picker?.moved()
         }
         watching.append(web.scrollView.observe(\.contentOffset) { [weak self] s, _ in
             MainActor.assumeIsolated { self?.scroll(s) }

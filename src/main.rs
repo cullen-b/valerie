@@ -314,6 +314,17 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["full", "light", "off"].contains(&c.mobile.haptics.as_str()) {
                 problems.push(format!("mobile: haptics is {:?}; use full, light or off", c.mobile.haptics));
             }
+            if !["anywhere", "edge"].contains(&c.mobile.page_swipe.as_str()) {
+                problems.push(format!("mobile: page_swipe is {:?}; use anywhere or edge", c.mobile.page_swipe));
+            }
+            let ai = &c.mobile.search.ask_ai;
+            if ai != "off" && !c.site_search.iter().any(|(k, v)| v.is_some() && k.eq_ignore_ascii_case(ai)) {
+                problems.push(format!("mobile: search.ask_ai is {ai:?}; use a name from site_search, or false"));
+            }
+            let own = &c.mobile.private_tabs.search_engine;
+            if !own.is_empty() && !own.contains("%s") {
+                problems.push(format!("mobile: private_tabs.search_engine is {own:?}; it needs %s where the words go"));
+            }
             if !["bottom", "top"].contains(&c.mobile.search.field.as_str()) {
                 problems.push(format!("mobile: search.field is {:?}; use bottom or top", c.mobile.search.field));
             }

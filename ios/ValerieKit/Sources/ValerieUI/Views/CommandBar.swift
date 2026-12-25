@@ -249,10 +249,10 @@ private struct CommandBar: View {
         let tiles = Set(savedTiles.compactMap { browser.state.tabs[$0] }.map { $0.pinnedURL ?? $0.url })
         var rows = search.results(for: query, limit: 14, skipping: tiles)
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty, let go = rows.first else { return rows }
-        if let ask = wish {
-            // The search is still there: with some search engines a ! has a meaning of its own.
-            return [CommandItem(kind: .customize, title: ask, url: ""), go]
-        }
+        let sites = browser.config.forSpace(browser.space.name).siteSearch, change = wish.map { CommandItem(kind: .customize, title: $0, url: "") }
+        if let bang = sites.bang(in: query, { Browser.bangs }) { return CommandSearch.rows(for: bang, typed: query, wish: change, go: go) }
+        // The search is still there: with some search engines a ! has a meaning of its own.
+        if let change { return [change, go] }
         if browser.config.mobile.customizes, query.count > 2, "customize valerie".hasPrefix(query.lowercased()) {
             rows.insert(CommandItem(kind: .customize, title: "", url: ""), at: 1)
         }
@@ -262,12 +262,17 @@ private struct CommandBar: View {
             rows.removeAll { $0.id == hit.id || $0.url == hit.url }
             rows.insert(hit, at: 0)
             let extra = suggestions.map { CommandItem(kind: .suggestion, title: $0, url: "") }
-            return rows.prefix(5) + extra + rows.dropFirst(5)
+            return elsewhere(sites, rows.prefix(5) + extra + rows.dropFirst(5))
         }
         let extra = suggestions.map { CommandItem(kind: .suggestion, title: $0, url: "") }
         // Right under what you typed, but after a tab or page that clearly matches.
-        rows = [go] + rows.dropFirst().prefix(5) + extra + rows.dropFirst(6)
-        return rows
+        return elsewhere(sites, [go] + rows.dropFirst().prefix(5) + extra + rows.dropFirst(6))
+    }
+
+    /// With the same words for another site, when you began with its name, and for an AI.
+    private func elsewhere(_ sites: SiteSearch, _ rows: [CommandItem]) -> [CommandItem] {
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        return CommandSearch.adding(site: sites.site(in: typed), ask: sites.hit(on: browser.askAI, typed), to: rows, typed: typed)
     }
 
     /// What you'd like changed about Valerie: what you type after a "!".
@@ -335,6 +340,7 @@ private struct CommandBar: View {
             if item.kind == .button { return browser.config.mobile.buttons.first { $0.name == item.title }.map(browser.run) ?? () }
             return browser.sync.isOn && !browser.sync.needsPassphrase && browser.sync.status != .locked ? browser.ask(item.title) : browser.customize()
         case .go, .suggestion: browser.go(item.title, newTab: newTab)
+        case .site, .ask: browser.go(item.url, newTab: newTab)
         case .tab(let id), .saved(let id): browser.go(to: id)
         case .closed(let id): browser.reopen(id)
         case .history, .synced: newTab ? { _ = browser.open(item.url, title: item.title) }() : browser.go(item.url, newTab: false)
@@ -375,6 +381,7 @@ private struct ResultRow: View {
         case .suggestion: Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(look.dim)
         case .customize: Image(systemName: "wand.and.stars").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
         case .filter: Image(systemName: "line.3.horizontal.decrease").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
+        case .ask: Image(systemName: "sparkles").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
         case .compare: Image(systemName: "tablecells").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
         case .report: Image(systemName: "ladybug").font(.system(size: 16, weight: .semibold)).foregroundStyle(look.accentText)
         case .button: OwnIcon(icon: browser.config.mobile.buttons.first { $0.name == item.title }?.icon ?? "", size: 16).foregroundStyle(look.accentText)
@@ -393,7 +400,7 @@ private struct ResultRow: View {
     /// A page without a title of its own goes by its site's name, so the address isn't there twice.
     private var title: String {
         switch item.kind {
-        case .go, .suggestion, .button: item.title
+        case .go, .suggestion, .button, .site, .ask: item.title
         case .customize: item.title.isEmpty ? String(localized: "Customize Valerie") : item.title
         case .filter: item.title.isEmpty ? String(localized: "Filter This Page") : item.title
         case .compare: String(localized: "Compare Tabs")
@@ -408,6 +415,8 @@ private struct ResultRow: View {
         case .suggestion: nil
         case .customize: item.title.isEmpty ? String(localized: "Ask your computer’s AI for a change") : String(localized: "Customize Valerie")
         case .button: String(localized: "Your button")
+        case .site: item.title == item.detail ? String(localized: "Open this site") : String(localized: "Search \(item.detail)")
+        case .ask: String(localized: "Ask \(item.detail)")
         case .filter: item.title.isEmpty ? String(localized: "Keep or hide what you describe") : String(localized: "Filter This Page")
         case .compare: String(localized: "Prices and other facts side by side")
         case .report: String(localized: "Tell us what went wrong with Valerie")

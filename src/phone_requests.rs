@@ -19,11 +19,13 @@ pub const PHONE_COMMANDS: &[&str] = &[
     "desktop_site", "scan", "speak", "clear_today", "scroll_top", "scroll_bottom", "customize", "filter_page", "compare_tabs",
     "page_tools", "reader_view", "read_later", "reading_list", "translate_page", "toggle_dark_page", "print", "save_pdf", "zoom_in",
     "zoom_out", "zoom_reset", "toggle_ad_blocking", "history", "ask_page", "send_tab", "passwords", "extensions", "submit_issue",
+    "hide_element", "mini_player", "copy_markdown", "tab_grid",
 ];
 
 /// What `mobile.page_tools` can list, as the phone's `PageTool` has it.
 pub const PAGE_TOOLS: &[&str] =
-    &["reader", "read_later", "translate", "ask_page", "send_tab", "extensions", "text_size", "dark_page", "ad_blocking", "desktop_site", "print", "save_pdf"];
+    &["reader", "read_later", "translate", "ask_page", "hide_element", "mini_player", "copy_markdown", "send_tab", "extensions", "text_size", "dark_page",
+      "ad_blocking", "desktop_site", "print", "save_pdf", "forget_site"];
 
 const WEEK: u64 = 7 * 24 * 3600;
 /// After a request, look for the next one this often and for this long: people try things step by step.

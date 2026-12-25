@@ -1634,6 +1634,7 @@ mobile:
   space_swipe_on_folders: true # a sideways swipe on a folder's name changes space too, as on blank space (not with controls). true | false
   tab_drag_changes_space: true # in the tab list, carry a tab to the left or right side and hold it there a moment to go to the next
                            # space with it. true | false (dropping it on a space's icon always works)
+  tab_grid: true           # every tab as a picture of its page: pinch a page small, or hold the tab count. true | false
   tab_close_buttons: true  # an x at the end of each of today's tabs in the tab list, to close it. true | false
   minus_for_saved_tabs: true # a − at the end of each saved tab whose page is open: it closes the page and the tab stays in the list. true | false
   today_labels: false      # the words "Today" and "Clear" on the line above the open tabs. true | false (without them, hold the line
@@ -1689,6 +1690,8 @@ mobile:
   two_finger_tap_link: background_tab # what a tap with two fingers on a link does. one of: background_tab | new_tab | off
   double_tap_page: command_bar # what two quick taps on a page do where there's nothing to press. one of: command_bar (open the search
                            # field) | zoom (the page zooms, as in other browsers) | off (Valerie leaves them to the page too)
+  page_swipe: anywhere     # where a swipe to the side goes back or forward. one of: anywhere (on the whole page, except on what moves
+                           # sideways itself, such as a carousel or a map) | edge (only from the edge of the screen)
   double_tap_controls: command_bar # what two quick taps on a blank part of the tab list, the sidebar button, the tab count or the address do:
                            # command_bar (a new search) | off. One tap never waits for a second
   double_tap_saved_tab: menu # what two quick taps on a pinned or kept tab or a favorite do. one of: menu (the tab's menu; you stay where
@@ -1701,6 +1704,7 @@ mobile:
   haptics: full            # small taps you feel as you use the app. one of: full | light (only when something is saved, finished or
                            # failed, and at the point of a swipe where letting go does it) | off. true means full, false means off
   live_tabs: 4             # how many pages stay loaded at once, from 1 to 20; older ones come back where you left them
+  keep_forms: true         # a page where you typed something and haven't sent it stays loaded, over live_tabs. true | false
   downloads:               # files you download on the phone or tablet
     folder: downloads      # where they go. one of: downloads (the Downloads folder in the Files app, or another one you like: iOS has you
                            # choose it once, after the first download) | valerie (Valerie's own folder in Files, without asking)
@@ -1719,6 +1723,8 @@ mobile:
     saved_first: true      # saved sites come first: as tiles by the field in the Mobile space, and above open tabs as you type. true | false
     buttons: true          # buttons in the empty field to paste, scan a QR code or speak. true | false
     close_button: true     # an x at the left of the field that closes the search. true | false (a tap beside the panel closes it too)
+    ask_ai: ChatGPT        # the AI that the "Ask …" row sends what you typed to: a name from site_search (ChatGPT, Claude, Perplexity, or one
+                           # that you add) | false (no such row). Each phone can choose another one in its Settings
     keyboard_on_open: false # have the keyboard up as soon as Valerie opens to the Mobile space's start page. true | false (false
                            # leaves room for its tiles; one tap on the field brings the keyboard)
   setup:                   # the steps when the phone opens Valerie for the first time; each can also be skipped there
@@ -1751,13 +1757,16 @@ mobile:
   ask_page: true           # "Ask About This Page" in Page Tools: a chat with Apple's own model on the phone about the page that's open. It needs
                            # on_device_ai. Nothing of it is kept or sent. true | false
   text_size: 100           # how big websites are on the phone, in percent, from 50 to 300. Page Tools changes it for one site at a time
-  page_tools: [reader, read_later, translate, ask_page, send_tab, extensions, text_size, dark_page, ad_blocking, desktop_site, print, save_pdf]
+  page_tools: [reader, read_later, translate, ask_page, hide_element, mini_player, copy_markdown, send_tab, extensions, text_size, dark_page, ad_blocking, desktop_site,
+               print, save_pdf, forget_site]
                            # what "Page Tools" offers, in this order (tap the address, then Tools). Leave out what you don't use; [] takes
                            # Page Tools away. Dark pages everywhere, cookie banners and ad blocking follow pages.dark_mode, pages.dark_fallback,
                            # privacy.cookie_banners and content_blocking, as on a computer
   private_tabs:            # private tabs on the phone
     lock: true             # ask for Face ID, Touch ID or the passcode to see them again after you leave Valerie. true | false
     cover: true            # hide them in the list of apps you switch between. true | false
+    search_engine: ""      # another search engine for private tabs, an address with %s, e.g. "https://duckduckgo.com/?q=%s". "" = the
+                           # same as elsewhere
   passwords:               # your saved logins on the phone (passwords.enabled: false turns them off there too). They come from your computers when
                            # sync.encrypt and sync.passwords are on
     fill: true             # tap a sign-in field to have a login saved for exactly that site offered above the keyboard. true | false
@@ -1804,7 +1813,8 @@ mobile:
                            # share | desktop_site | scan | speak | clear_today | scroll_top | scroll_bottom | customize |
                            # filter_page | compare_tabs | page_tools | reader_view | read_later | reading_list | translate_page |
                            # toggle_dark_page | print | save_pdf | zoom_in | zoom_out | zoom_reset | toggle_ad_blocking | history |
-                           # ask_page | send_tab | passwords | extensions | submit_issue (report a bug); or one of
+                           # ask_page | send_tab | passwords | extensions | submit_issue (report a bug) |
+                           # hide_element | mini_player | copy_markdown | tab_grid; or one of
                            # { open: address, in: new_tab | this_tab | background } | { space: name } | { copy: text } | { script: JavaScript to run in
                            # the page }. Addresses and texts can hold {url}, {title} and {site} of the page (after a ? in an address
                            # they're written the way addresses need it). E.g.

@@ -55,7 +55,7 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
     private static let name = "valerieLinkTaps"
     private static let script = """
     (() => {
-      const say = (kind, link, empty) => webkit.messageHandlers.valerieLinkTaps.postMessage({ kind, link, empty });
+      const say = (kind, link, empty, sideways) => webkit.messageHandlers.valerieLinkTaps.postMessage({ kind, link, empty, sideways });
       const linkAt = node => {
         for (; node; node = node.parentNode || node.host) {
           if (node.nodeType !== 1) continue;
@@ -97,6 +97,25 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
         }
         return true;
       };
+      // Whether a finger that goes sideways here is the page's: for a carousel, a map, a slider, a wide table, marked text.
+      const goesSideways = node => {
+        if (getSelection()?.isCollapsed === false) return true;
+        for (let n = node; n; n = n.parentNode || n.host) {
+          if (n.nodeType !== 1) continue;
+          const own = n.getAttribute('role');
+          if (['canvas', 'model-viewer', 'object', 'embed'].includes(n.localName) || n.localName === 'input' && n.type === 'range' || n.draggable && n.hasAttribute('draggable')) return true;
+          if (own === 'slider' || own === 'scrollbar' || own === 'application' || n.hasAttribute('ontouchmove') || (n === document.activeElement && (n.isContentEditable || /^(input|textarea)$/.test(n.localName)))) return true;
+          const s = getComputedStyle(n), t = s.touchAction, whole = n === document.body || n === document.documentElement;
+          if (t === 'none' || !whole && t !== 'auto' && t !== 'manipulation' && !/pan-x/.test(t)) return true;
+          if (!whole && /auto|scroll/.test(s.overflowX) && n.scrollWidth > n.clientWidth + 1) return true;
+        }
+        return false;
+      };
+      let kept = false;
+      addEventListener('touchmove', e => {
+        if (kept || !e.isTrusted) return;
+        setTimeout(() => { if (e.defaultPrevented && !kept) { kept = true; say('moves'); } }, 0);
+      }, { capture: true, passive: true });
       // Scripts' own listeners don't show from here, but what they do does: they keep the event, or they change the page.
       const passed = new WeakSet();
       let changes;
@@ -111,13 +130,14 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
       }, { capture: true, passive: true });
       addEventListener('touchstart', e => {
         if (!e.isTrusted || e.touches.length > 2) return;
+        kept = false;
         if (e.touches.length === 1) {
           const { clientX, clientY } = e.touches[0];
-          say('touch', under(e), isEmpty(e.composedPath()[0], clientX, clientY));
+          say('touch', under(e), isEmpty(e.composedPath()[0], clientX, clientY), goesSideways(e.composedPath()[0]));
           return acted(e);
         }
         const [a, b] = e.touches, x = (a.clientX + b.clientX) / 2, y = (a.clientY + b.clientY) / 2;
-        say('both', linkAt(document.elementFromPoint(x, y)) ?? linkAt(a.target) ?? linkAt(b.target));
+        say('both', linkAt(document.elementFromPoint(x, y)) ?? linkAt(a.target) ?? linkAt(b.target), false, goesSideways(a.target) || goesSideways(b.target));
       }, { capture: true, passive: true });
       addEventListener('click', e => {
         if (!e.isTrusted) return;
@@ -131,18 +151,22 @@ final class LinkTaps: NSObject, WKScriptMessageHandler {
 
     /// With all of it off, pages get neither the script nor the recognizer.
     func watch(_ page: Page) {
-        guard let m = page.browser?.config.mobile, m.doubleTapLink != .off || m.twoFingerTapLink != .off || m.doubleTapPage == .commandBar else { return }
+        guard let m = page.browser?.config.mobile else { return }
+        let taps = m.doubleTapLink != .off || m.twoFingerTapLink != .off || m.doubleTapPage == .commandBar
+        guard taps || m.swipesAnywhere || m.tabGrid else { return }
         let c = page.web.configuration.userContentController
         if !c.userScripts.contains(where: { $0.source == Self.script }) {
             c.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
             c.add(self, contentWorld: .defaultClient, name: Self.name)
         }
-        page.web.addGestureRecognizer(LinkTapRecognizer(self, page))
+        if taps { page.web.addGestureRecognizer(LinkTapRecognizer(self, page)) }
     }
 
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String, let web = message.webView else { return }
-        let link = (body["link"] as? String).flatMap { URL(string: $0) }
+        let link = (body["link"] as? String).flatMap { URL(string: $0) }, swipe = (web as? PageWebView)?.swipe
+        if kind == "touch" || kind == "both" { swipe?.touched(moves: body["sideways"] as? Bool ?? true) }
+        if kind == "moves" { swipe?.pageMoves() }
         switch kind {
         case "touch" where first?.page?.web === web && first?.known == false:
             first?.touched = link

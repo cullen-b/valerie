@@ -73,6 +73,17 @@ final class Engine {
         return c
     }
 
+    /// What one website kept, in every profile. WebKit keeps it by the site's main name.
+    func forget(site: String) async {
+        let all = WKWebsiteDataStore.allWebsiteDataTypes()
+        var from = [WKWebsiteDataStore.default()]
+        for id in await WKWebsiteDataStore.allDataStoreIdentifiers { from.append(WKWebsiteDataStore(forIdentifier: id)) }
+        for s in from {
+            let its = await s.dataRecords(ofTypes: all).filter { $0.displayName == site || site.hasSuffix("." + $0.displayName) }
+            if !its.isEmpty { await s.removeData(ofTypes: all, for: its) }
+        }
+    }
+
     func clearWebsiteData(since: Date = .distantPast) async {
         let all = WKWebsiteDataStore.allWebsiteDataTypes()
         for id in await WKWebsiteDataStore.allDataStoreIdentifiers {

@@ -441,6 +441,14 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 - **Page Tools** (hold the address, or the Tools button above the search field; `mobile.page_tools` picks and orders them) has the reader, Read Later, Translate, text
   size, dark page, ad blocking, desktop site, print and Save as PDF. What you pick for a site there is kept on this device
   (`DeviceSettings.sites`) and wins over the shared settings (`pages.dark_mode`, `content_blocking`, `sites`).
+- **The grid of tabs** (`TabGrid`, `mobile.tab_grid`) shows the pictures that switching tabs uses; private tabs have theirs only in memory. A page
+  that's zoomed in, or a map under the fingers, keeps its pinch.
+- **Forget This Website** (Page Tools, or hold a visit in History) removes visits, cookies and storage in every profile, choices, closed tabs and
+  open pages. WebKit keeps data by a site's main name, so mail.example.com takes example.com along.
+- **Half-filled forms** (`mobile.keep_forms`): `trimPages` asks a page whether something that you typed is still in it before it puts it away.
+- **Hide Something** (`HidePicker`): a clear cover over the page takes the taps, a frame shows what you'd hide, and Bigger takes the box around it. The
+  selectors are in `SiteChoice.hidden` on this device and go in as a style sheet before the page draws. Not in private tabs. **Mini Player** floats
+  the biggest video that plays, and **Copy as Markdown** copies the article (`scripts/page-extras.js`).
 - **Page scripts** (`Resources/page-tools.js`) come from the computer's `ui/content.js` through `ios/scripts/generate-page-scripts.py`, so cookie
   banners (`privacy.cookie_banners`), finding the article and telling whether a page is dark work the same on both. A core test fails when the file is out of date.
 - **The reader** shows text and pictures only: `Article.html` has no scripts and forbids them. **The reading list** keeps whole articles in
@@ -461,6 +469,7 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
 | The edge of the screen, page in view | Back and forward (the page's own swipe) | The sidebar, unless the page has nowhere to go that way |
 | The grip at the screen's edge, sidebar hidden | Pulls the sidebar in | The page's forward swipe, only along the grip's 96 points |
 | The sidebar's inner edge, sidebar shown | Pushes it away | The page's swipe there: the sidebar is in front |
+| The page, sideways | Back and forward from anywhere (`mobile.page_swipe`), with an arrow that fills where letting go acts | Valerie, to whatever moves sideways itself |
 | The page | Scrolls and swipes whatever the site made; pulling down at the top reloads. It never changes space | Valerie |
 | A link, two quick taps or one with two fingers | Opens it in a tab behind the page, right after this one | WebKit's zoom, only on a link. One tap never waits |
 | A page where there's nothing to press, two quick taps | Opens the search field. On the Mobile start page too | WebKit's zoom. One tap never waits |
@@ -476,6 +485,9 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
 - **Changing space takes a clear move**: 92 points, or a flick of at least 31, in a direction that's mostly along the controls.
   Blank space in the tab list takes that swipe too: below the tabs, the space's name and the line above the open tabs. So does a folder's
   own row (`mobile.space_swipe_on_folders`), but not the tabs in it. A tab or a tile never does. `mobile.space_swipe: controls` leaves it to the controls, `anywhere` adds New Tab and the start pages.
+- **A swipe back anywhere** (`WideSwipe`, `mobile.page_swipe`: `anywhere` or `edge`) starts only once the page's script has said that nothing under
+  the finger moves sideways: no box that scrolls that way, `touch-action`, slider, canvas or marked text. A page that keeps the finger's moves
+  (`preventDefault`) gets them. The edges stay the system's, with its own animation.
 - **Two taps on a link** (`mobile.double_tap_link`, `mobile.two_finger_tap_link`: `background_tab`, `new_tab` or `off`) never hold
   up one tap. The first goes to the page at once; when a second lands within 0.3 seconds and 40 points, `LinkTaps` takes back what
   the first one did (it stops the load, or goes back) and opens the link behind the page. Links to a place on the same page,
@@ -531,6 +543,10 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
 - **Keyboard shortcuts** are the desktop's, from `keybindings` in the synced settings, for the commands the phone has.
 
 ## Searching and saving
+
+- **Searching a site** (`Bangs.swift`) follows `src/bangs.rs`: "youtube cats", "!gh next.js" and "next.js !gh". The plain search stays the first
+  or last row. `Resources/bangs.zip` is a copy of `assets/bangs.zip`; a core test compares them. A "!" that no bang knows is a wish for a change.
+- **Ask ChatGPT** (`mobile.search.ask_ai`, or Settings, "Ask AI with") sends what you typed there only when you tap the row.
 
 - **The search field** is right above the keyboard on every screen, with the best match next to it (`mobile.search.field`; `top` puts
   it at the top of its panel on an iPad or an open iPhone Duo). It never touches the keys or the top of the screen: the list of

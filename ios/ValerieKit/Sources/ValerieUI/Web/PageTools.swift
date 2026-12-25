@@ -13,7 +13,8 @@ extension Browser {
             if let d = s.dark { darkSites[host] = d ? "on" : "off" }
         }
         for (host, s) in device.sites { if let d = s.dark { darkSites[host] = d ? "on" : "off" } }
-        let settings: [String: Any] = ["cookies": config.web.cookies.rawValue, "cookieSites": cookieSites, "darkSites": darkSites,
+        let hidden = device.sites.compactMapValues(\.hidden)
+        let settings: [String: Any] = ["hidden": hidden, "cookies": config.web.cookies.rawValue, "cookieSites": cookieSites, "darkSites": darkSites,
                                        "dark": config.web.flipsLight && config.web.dark == .always ? "auto" : "off"]
         let json = (try? JSONSerialization.data(withJSONObject: settings, options: .sortedKeys)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return "\(CustomScript.mark)const SETTINGS = \(json);\n\(Self.pageTools)"

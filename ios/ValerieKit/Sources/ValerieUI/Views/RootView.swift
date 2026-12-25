@@ -19,7 +19,7 @@ public struct RootView: View {
             // Built after the first run, so that nothing behind it can be reached, by VoiceOver either.
             if browser.device.welcomed { Stage(window: window, clock: $clock, clockHidden: $clockHidden).transition(.identity) } else { Color.clear }
         }
-        .modifier(ClockPlace(mobile: browser.config.mobile, wide: browser.shape == "wide")).statusBarHidden(clockHidden)
+        .modifier(ClockPlace(mobile: browser.config.mobile, wide: browser.shape == "wide")).statusBarHidden(clockHidden && !browser.gridOpen)
         .ignoresSafeArea(.keyboard)
         .background { OtherKeys() }
         .background { HandsOff(browser: browser).allowsHitTesting(false).accessibilityHidden(true) }
@@ -28,7 +28,9 @@ public struct RootView: View {
         .tour(browser)
         .overlay { LoginLayer() }
         .overlay { AgentCard() }
+        .overlay { TabGridLayer() }
         .overlay { CommandBarLayer() }
+        .modifier(ForgetQuestion())
         .overlay { PrivateCover(browser: browser) }
         .modifier(Translates(browser: browser))
         .overlay { if !browser.device.welcomed { Welcome().transition(.opacity) } }
@@ -38,7 +40,7 @@ public struct RootView: View {
         .environment(\.colorScheme, look.scheme)
         .tint(look.tint)
         // Only the clock and the battery follow this: they can stand on the page.
-        .preferredColorScheme(clock ?? look.scheme)
+        .preferredColorScheme(browser.gridOpen ? look.scheme : clock ?? look.scheme)
         .sheet(item: $browser.sheet) { sheet in
             Group {
                 switch sheet {
@@ -373,7 +375,8 @@ private struct Stage: View {
             let overAgent: CGFloat = browser.agents.isOverBar ? 60 : 0
             AgentCard(bottom: toastClearance(l, size) - 4).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing)
             FilterPill(bottom: toastClearance(l, size) + overAgent).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing)
-            ToastView(bottom: toastClearance(l, size) + overAgent + (browser.activePage?.filter != nil && !hidden(l) ? 56 : 0)).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing).zIndex(3)
+            HidePill(bottom: toastClearance(l, size) + overAgent).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing)
+            ToastView(bottom: toastClearance(l, size) + overAgent + (browser.activePage?.picker != nil || browser.activePage?.filter != nil && !hidden(l) ? 56 : 0)).padding(.leading, l.sides.leading).padding(.trailing, l.sides.trailing).zIndex(3)
         }
         .frame(width: size.width, height: size.height)
         .ignoresSafeArea()

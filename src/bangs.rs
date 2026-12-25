@@ -85,6 +85,12 @@ mod tests {
     }
 
     #[test]
+    fn the_phone_has_the_same_list() {
+        let phones = include_bytes!("../ios/ValerieKit/Sources/ValerieUI/Resources/bangs.zip");
+        assert!(phones[..] == include_bytes!("../assets/bangs.zip")[..], "run scripts/update-bangs.py, which writes both");
+    }
+
+    #[test]
     fn a_bang_goes_straight_to_its_site() {
         let c = config("search_engine: 'https://duckduckgo.com/?q=%s'");
         let to = |t: &str| address(t, &c);

@@ -133,6 +133,12 @@ public enum Routing {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
+    /// Whether an address is on this site, or on a subdomain of it.
+    public static func site(_ url: String, isOf site: String) -> Bool {
+        let s = Routing.site(url)
+        return !site.isEmpty && (s == site || s.hasSuffix("." + site))
+    }
+
     /// The site with its port, unless that's the usual one: two apps on one computer are two sites, each with its own icon.
     public static func place(_ url: String) -> String {
         let c = URLComponents(string: url), name = site(url)

@@ -173,6 +173,14 @@ import XCTest
         }
     }
 
+    /// The app's own last log lines about something. Every app's folder on this simulator is beside the test's.
+    func logged(_ area: String) -> String {
+        let all = URL(filePath: NSHomeDirectory()).deletingLastPathComponent(), files = FileManager.default
+        return ((try? files.contentsOfDirectory(at: all, includingPropertiesForKeys: nil)) ?? [])
+            .flatMap { (try? files.contentsOfDirectory(at: $0.appending(path: "Library/Application Support/logs"), includingPropertiesForKeys: nil)) ?? [] }
+            .compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined().split(separator: "\n").filter { $0.contains("[\(area)]") }.suffix(25).joined(separator: "\n")
+    }
+
     func check(_ ok: Bool, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         if !ok { shot("failed-" + (name.split(separator: " ").last.map { String($0.dropLast()) } ?? "")) }
         XCTAssertTrue(ok, what, file: file, line: line)

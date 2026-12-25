@@ -14,8 +14,16 @@ struct PageToolsSheet: View {
                 if let page = browser.activePage, let id = browser.activeTab {
                     Section { ForEach(browser.pageTools.filter { !Self.switches.contains($0) }, id: \.self) { row($0, page) } }.listRowBackground(look.tile)
                     let switches = browser.pageTools.filter(Self.switches.contains)
-                    if !switches.isEmpty, let site = page.site {
-                        Section { ForEach(switches, id: \.self) { toggle($0, page, site, id) } } header: { Text(verbatim: site).textCase(nil) } footer: { Text("Kept for this site on this \(UIDevice.current.localizedModel).") }
+                    let hidden = page.site.map(browser.hidden(on:))?.count ?? 0
+                    if !switches.isEmpty || hidden > 0, let site = page.site {
+                        Section {
+                            ForEach(switches, id: \.self) { toggle($0, page, site, id) }
+                            if hidden > 0 {
+                                Button("Show \(hidden) Hidden") { browser.setHidden([], on: site) }.foregroundStyle(look.accentText).accessibilityIdentifier("show-hidden")
+                            }
+                        } header: { Text(verbatim: site).textCase(nil) } footer: {
+                            if switches.contains(.desktopSite) { Text("Kept for this site on this \(UIDevice.current.localizedModel). Desktop Site is only for this tab.") } else { Text("Kept for this site on this \(UIDevice.current.localizedModel).") }
+                        }
                             .listRowBackground(look.tile)
                     }
                 }
@@ -36,10 +44,15 @@ struct PageToolsSheet: View {
         case .readLater: button("Read Later", "eyeglasses") { browser.readLater() }
         case .translate: button(page.translated ? "Show Original" : "Translate", "translate") { browser.translatePage() }
         case .askPage: button("Ask About This Page", "bubble.left.and.text.bubble.right") { browser.askPage() }
+        case .hideElement: button("Hide Something", "eye.slash") { browser.hideOnPage() }
+        case .miniPlayer: button("Mini Player", "pip.enter") { browser.miniPlayer() }
+        case .copyMarkdown: button("Copy as Markdown", "doc.plaintext") { browser.copyMarkdown() }
         case .sendTab: button("Send to Another Device", "iphone.and.arrow.forward") { browser.sendTab() }
         case .extensions: button("Extensions", "puzzlepiece.extension") { browser.run(.extensions) }
         case .print: button("Print", "printer") { browser.printPage() }
         case .savePDF: button("Save as PDF", "doc.richtext") { browser.savePDF() }
+        case .forgetSite:
+            if let site = page.site { button("Forget This Website…", "trash") { browser.forgetting = site } }
         case .textSize, .darkPage, .adBlocking, .desktopSite: EmptyView()
         }
     }

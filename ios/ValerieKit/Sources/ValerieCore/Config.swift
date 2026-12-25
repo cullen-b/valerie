@@ -69,6 +69,10 @@ public struct MobileConfig: Sendable, Equatable {
     /// A tab carried to the side of the list and held there goes on to the next space.
     public var dragChangesSpace = true
     public var tabCloseButtons = true
+    /// Every tab as a picture of its page: pinch a page small, or hold the tab count.
+    public var tabGrid = true
+    /// A page where you began to fill in a form stays loaded, however many others you open.
+    public var keepsForms = true
     public var savedTabMinus = true
     /// The words on the line above today's tabs.
     public var todayLabels = false
@@ -107,6 +111,8 @@ public struct MobileConfig: Sendable, Equatable {
         }
     }
     public var doubleTapPage = PageTap.commandBar
+    /// A swipe anywhere on a page goes back and forward, not only one from the edge.
+    public var swipesAnywhere = true
     /// Two quick taps on a blank part of the list, the sidebar button, the tab count or the address open the command bar.
     public var doubleTapSearches = true
     /// What two quick taps on a tab do. Closing is for saved ones: the page goes, the tab stays.
@@ -140,6 +146,10 @@ public struct MobileConfig: Sendable, Equatable {
     public var searchSavedFirst = true
     public var searchButtons = true
     public var searchCloseButton = true
+    /// The site of `site_search` that "Ask AI" asks; empty = no such row.
+    public var askAI = "ChatGPT"
+    /// A search address for private tabs; empty = the usual one.
+    public var privateSearchEngine = ""
     public var searchOpensKeyboard = false
     public var sidebar = Sidebar.never
     public var sidebarSide = Side.right
@@ -206,8 +216,8 @@ public struct MobileConfig: Sendable, Equatable {
     public var textSize = 100.0
     /// What Page Tools offers, in order (`PAGE_TOOLS` in src/phone_requests.rs).
     public enum PageTool: String, Sendable, CaseIterable {
-        case reader, readLater = "read_later", translate, askPage = "ask_page", sendTab = "send_tab", extensions, textSize = "text_size", darkPage = "dark_page"
-        case adBlocking = "ad_blocking", desktopSite = "desktop_site", print, savePDF = "save_pdf"
+        case reader, readLater = "read_later", translate, askPage = "ask_page", hideElement = "hide_element", miniPlayer = "mini_player", copyMarkdown = "copy_markdown", sendTab = "send_tab", extensions, textSize = "text_size", darkPage = "dark_page"
+        case adBlocking = "ad_blocking", desktopSite = "desktop_site", print, savePDF = "save_pdf", forgetSite = "forget_site"
     }
     public var pageTools = PageTool.allCases
     public var locksPrivate = true
@@ -246,6 +256,7 @@ public struct MobileConfig: Sendable, Equatable {
 public struct AppConfig: Sendable, Equatable {
     public private(set) var raw: YAMLValue
     public private(set) var searchEngine: String
+    public private(set) var siteSearch: SiteSearch
     public private(set) var newTabURL: String
     public private(set) var startPage: String
     /// Where the list of extensions to add comes from.
@@ -305,6 +316,7 @@ public struct AppConfig: Sendable, Equatable {
         }
         self.raw = raw
         searchEngine = pick(["search_engine"]) { $0.string.flatMap { $0.contains("%s") ? $0 : nil } } ?? "https://www.google.com/search?q=%s"
+        siteSearch = SiteSearch(raw, engine: searchEngine)
         newTabURL = pick(["new_tab_url"], \.string) ?? ""
         startPage = pick(["start_page"], \.string) ?? "logo"
         marketplaceIndex = pick(["plugin_marketplace", "index"], \.string) ?? ""
@@ -398,6 +410,8 @@ public struct AppConfig: Sendable, Equatable {
         m.swipesOnFolders = pick(["mobile", "space_swipe_on_folders"], \.bool) ?? m.swipesOnFolders
         m.dragChangesSpace = pick(["mobile", "tab_drag_changes_space"], \.bool) ?? m.dragChangesSpace
         m.tabCloseButtons = pick(["mobile", "tab_close_buttons"], \.bool) ?? m.tabCloseButtons
+        m.tabGrid = pick(["mobile", "tab_grid"], \.bool) ?? m.tabGrid
+        m.keepsForms = pick(["mobile", "keep_forms"], \.bool) ?? m.keepsForms
         m.savedTabMinus = pick(["mobile", "minus_for_saved_tabs"], \.bool) ?? m.savedTabMinus
         m.swipeCloses = pick(["mobile", "swipe_closes"], \.bool) ?? m.swipeCloses
         m.swipeKeeps = pick(["mobile", "swipe_keeps"], \.bool) ?? m.swipeKeeps
@@ -405,6 +419,7 @@ public struct AppConfig: Sendable, Equatable {
         m.doubleTapLink = pick(["mobile", "double_tap_link"], MobileConfig.LinkTap.init) ?? m.doubleTapLink
         m.twoFingerTapLink = pick(["mobile", "two_finger_tap_link"], MobileConfig.LinkTap.init) ?? m.twoFingerTapLink
         m.doubleTapPage = pick(["mobile", "double_tap_page"], MobileConfig.PageTap.init) ?? m.doubleTapPage
+        m.swipesAnywhere = pick(["mobile", "page_swipe"]) { $0.string.flatMap { ["anywhere": true, "edge": false][$0] } } ?? m.swipesAnywhere
         // YAML reads a bare `off` as false.
         m.doubleTapSearches = pick(["mobile", "double_tap_controls"]) { $0.bool ?? $0.string.flatMap { ["command_bar": true, "off": false][$0] } } ?? m.doubleTapSearches
         m.doubleTapSavedTab = pick(["mobile", "double_tap_saved_tab"], MobileConfig.TabTap.init) ?? m.doubleTapSavedTab
@@ -423,6 +438,8 @@ public struct AppConfig: Sendable, Equatable {
         m.searchSavedFirst = pick(["mobile", "search", "saved_first"], \.bool) ?? m.searchSavedFirst
         m.searchButtons = pick(["mobile", "search", "buttons"], \.bool) ?? m.searchButtons
         m.searchCloseButton = pick(["mobile", "search", "close_button"], \.bool) ?? m.searchCloseButton
+        m.askAI = pick(["mobile", "search", "ask_ai"]) { $0.bool == false || $0.string == "off" ? "" : $0.string } ?? m.askAI
+        m.privateSearchEngine = pick(["mobile", "private_tabs", "search_engine"], \.string).flatMap { $0.contains("%s") ? $0 : nil } ?? m.privateSearchEngine
         m.searchOpensKeyboard = pick(["mobile", "search", "keyboard_on_open"], \.bool) ?? m.searchOpensKeyboard
         m.sidebar = pick(["mobile", "sidebar"]) { $0.string.flatMap(MobileConfig.Sidebar.init) } ?? m.sidebar
         m.sidebarSide = pick(["mobile", "sidebar_side"]) { $0.string.flatMap(MobileConfig.Side.init) } ?? m.sidebarSide

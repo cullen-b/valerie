@@ -197,6 +197,7 @@ struct TabCount: View {
         .contextMenu {
             if browser.activeTab != nil { Button("Start Page", systemImage: "house") { browser.home(); browser.showTabs(false) } }
             NewTabMenu()
+            if browser.config.mobile.tabGrid { Button("All Tabs as Pictures", systemImage: "square.grid.2x2") { browser.openGrid() } }
             if browser.config.mobile.historyButton { Button("History", systemImage: "clock") { browser.sheet = .history } }
             if browser.config.mobile.readingList { Button("Reading List", systemImage: "eyeglasses") { browser.sheet = .readingList } }
             if let c = browser.state.closed.first { Button("Reopen \(c.tab.displayTitle)", systemImage: "arrow.uturn.backward") { browser.reopen() } }

@@ -11,6 +11,9 @@ import WebKit
     @ObservationIgnored private var missing: Set<TabID> = []
     @ObservationIgnored private let folder: URL
 
+    /// Goes up when there's a new picture.
+    private(set) var changes = 0
+
     init(folder: URL) { self.folder = folder }
 
     private func file(_ id: TabID) -> URL { folder.appending(path: "\(id).jpg") }
@@ -30,6 +33,15 @@ import WebKit
         return nil
     }
 
+    /// The picture for a card in the grid. It isn't kept here: a long list would push out the ones that switching needs.
+    func small(_ id: TabID, width: CGFloat) async -> UIImage? {
+        let kept = images[id], path = file(id).path
+        return await Task.detached(priority: .userInitiated) {
+            guard let i = kept ?? UIImage(contentsOfFile: path), i.size.width > 0 else { return nil }
+            return await i.byPreparingThumbnail(ofSize: CGSize(width: width, height: width * i.size.height / i.size.width))
+        }.value
+    }
+
     private func put(_ image: UIImage, _ id: TabID) {
         images[id] = image
         order.removeAll { $0 == id }
@@ -43,6 +55,7 @@ import WebKit
 
     func keep(_ image: UIImage, for id: TabID, save: Bool) {
         put(image, id)
+        changes += 1
         guard save else { return }
         let file = file(id)
         Task.detached(priority: .utility) { try? image.jpegData(compressionQuality: 0.7)?.save(to: file) }

@@ -112,6 +112,8 @@ pub struct MobileConfig {
     pub space_swipe_on_folders: bool,
     pub tab_drag_changes_space: bool,
     pub tab_close_buttons: bool,
+    pub tab_grid: bool,
+    pub keep_forms: bool,
     pub minus_for_saved_tabs: bool,
     pub today_labels: bool,
     pub space_icons: u32,
@@ -142,6 +144,7 @@ pub struct MobileConfig {
     pub two_finger_tap_link: String,
     #[serde(deserialize_with = "page_tap")]
     pub double_tap_page: String,
+    pub page_swipe: String,
     #[serde(deserialize_with = "page_tap")]
     pub double_tap_controls: String,
     #[serde(deserialize_with = "saved_tab_tap")]
@@ -230,6 +233,7 @@ pub struct MobileOutsideConfig {
 pub struct MobilePrivateConfig {
     pub lock: bool,
     pub cover: bool,
+    pub search_engine: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -312,6 +316,9 @@ pub struct MobileSearchConfig {
     pub saved_first: bool,
     pub buttons: bool,
     pub close_button: bool,
+    /// A name in `site_search`, or "off".
+    #[serde(deserialize_with = "gesture")]
+    pub ask_ai: String,
     pub keyboard_on_open: bool,
 }
 

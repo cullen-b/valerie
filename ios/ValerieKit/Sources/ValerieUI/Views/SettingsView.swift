@@ -50,6 +50,17 @@ struct SettingsView: View {
                             Text(verbatim: Routing.site(browser.device.searchEngine)).tag(browser.device.searchEngine)
                         }
                     }
+                    Picker("In private tabs", selection: $browser.device.privateSearchEngine) {
+                        let usual = browser.config.mobile.privateSearchEngine
+                        if usual.isEmpty { Text("The same").tag("") } else { Text(verbatim: Self.engines.first { $0.url == usual }?.name ?? Routing.site(usual)).tag("") }
+                        ForEach(Self.engines.filter { $0.url != usual }, id: \.url) { Text(verbatim: $0.name).tag($0.url) }
+                    }
+                    .accessibilityIdentifier("private-search")
+                    Picker("Ask AI with", selection: Binding(get: { browser.askAI }, set: { browser.device.askAI = $0 })) {
+                        ForEach(browser.config.siteSearch.assistants(with: browser.askAI), id: \.self) { Text(verbatim: $0).tag($0) }
+                        Text("Off").tag("")
+                    }
+                    .accessibilityIdentifier("ask-ai")
                 }
                 .listRowBackground(look.tile)
 

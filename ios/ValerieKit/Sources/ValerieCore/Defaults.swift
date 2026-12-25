@@ -136,6 +136,7 @@ enum Defaults {
       space_swipe: blank_space
       space_swipe_on_folders: true
       tab_drag_changes_space: true
+      tab_grid: true
       tab_close_buttons: true
       minus_for_saved_tabs: true
       today_labels: false
@@ -164,6 +165,7 @@ enum Defaults {
       double_tap_link: background_tab
       two_finger_tap_link: background_tab
       double_tap_page: command_bar
+      page_swipe: anywhere
       double_tap_controls: command_bar
       double_tap_saved_tab: menu
       double_tap_tab: menu
@@ -171,6 +173,7 @@ enum Defaults {
       address_on_saved_tab: new_tab
       haptics: full
       live_tabs: 4
+      keep_forms: true
       downloads:
         folder: downloads
         menu: true
@@ -183,6 +186,7 @@ enum Defaults {
         saved_first: true
         buttons: true
         close_button: true
+        ask_ai: ChatGPT
         keyboard_on_open: false
       setup:
         clean_page: true
@@ -205,10 +209,12 @@ enum Defaults {
         suggestions: true
       ask_page: true
       text_size: 100
-      page_tools: [reader, read_later, translate, ask_page, send_tab, extensions, text_size, dark_page, ad_blocking, desktop_site, print, save_pdf]
+      page_tools: [reader, read_later, translate, ask_page, hide_element, mini_player, copy_markdown, send_tab, extensions, text_size, dark_page, ad_blocking, desktop_site,
+                   print, save_pdf, forget_site]
       private_tabs:
         lock: true
         cover: true
+        search_engine: ""
       passwords:
         fill: true
         offer_to_save: true
@@ -340,6 +346,27 @@ enum Defaults {
       log_hours: 24
       ai_diagnosis: true
       offer_ticket: true
+    site_search:
+      ChatGPT: { keywords: [chatgpt, gpt], url: "https://chatgpt.com/?q=%s" }
+      Claude: { keywords: [claude], url: "https://claude.ai/new?q=%s" }
+      Perplexity: { keywords: [perplexity, pplx], url: "https://www.perplexity.ai/search?q=%s" }
+      YouTube: { keywords: [youtube, yt], url: "https://www.youtube.com/results?search_query=%s" }
+      Google: { keywords: [google], url: "https://www.google.com/search?q=%s" }
+      Google Images: { keywords: [images, img], url: "https://www.google.com/search?tbm=isch&q=%s" }
+      Google Maps: { keywords: [maps], url: "https://www.google.com/maps/search/%s" }
+      DuckDuckGo: { keywords: [duckduckgo, ddg], url: "https://duckduckgo.com/?q=%s" }
+      Wikipedia: { keywords: [wikipedia, wiki], url: "https://en.wikipedia.org/wiki/Special:Search?search=%s" }
+      GitHub: { keywords: [github, gh], url: "https://github.com/search?q=%s" }
+      Reddit: { keywords: [reddit], url: "https://www.reddit.com/search/?q=%s" }
+      X: { keywords: [twitter], url: "https://x.com/search?q=%s" }
+      Amazon: { keywords: [amazon], url: "https://www.amazon.com/s?k=%s" }
+      Spotify: { keywords: [spotify], url: "https://open.spotify.com/search/%s" }
+      Hacker News: { keywords: [hackernews, hn], url: "https://hn.algolia.com/?q=%s" }
+      Stack Overflow: { keywords: [stackoverflow], url: "https://stackoverflow.com/search?q=%s" }
+      MDN: { keywords: [mdn], url: "https://developer.mozilla.org/en-US/search?q=%s" }
+      npm: { keywords: [npm], url: "https://www.npmjs.com/search?q=%s" }
+      crates.io: { keywords: [crates], url: "https://crates.io/search?q=%s" }
+      docs.rs: { keywords: [docsrs], url: "https://docs.rs/releases/search?query=%s" }
     """#
 
     /// config/fraud-checks.txt: what filter lists block but sign-in and checkout pages need.

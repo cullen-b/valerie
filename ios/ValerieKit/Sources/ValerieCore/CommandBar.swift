@@ -41,6 +41,8 @@ public struct History: Codable, Sendable, Equatable {
     /// All of it, or what you last visited since then.
     public mutating func clear(since: Int = 0) { entries.removeAll { $0.last >= since } }
     public mutating func remove(_ url: String) { entries.removeAll { $0.url == url } }
+    /// Every visit to a website, its subdomains included.
+    public mutating func forget(site: String) { entries.removeAll { Routing.site($0.url, isOf: site) } }
 
     /// The pages whose name or address has all the words, a group for each day, newest first.
     public func days(matching words: String = "", calendar: Calendar = .current) -> [(day: Date, entries: [HistoryEntry])] {
@@ -56,7 +58,7 @@ public struct History: Codable, Sendable, Equatable {
 
 /// One row of the command bar.
 public struct CommandItem: Sendable, Identifiable, Equatable {
-    public enum Kind: Sendable, Equatable { case go(isAddress: Bool), tab(TabID), saved(TabID), history, synced(device: String), suggestion, closed(TabID), button, customize, filter, compare, report }
+    public enum Kind: Sendable, Equatable { case go(isAddress: Bool), tab(TabID), saved(TabID), history, synced(device: String), suggestion, closed(TabID), button, customize, filter, compare, report, site, ask }
     public var kind: Kind
     public var title: String
     public var url: String
@@ -76,6 +78,8 @@ public struct CommandItem: Sendable, Identifiable, Equatable {
         case .filter: "filter"
         case .compare: "compare"
         case .report: "report"
+        case .site: "site:" + detail
+        case .ask: "ask"
         }
     }
 
@@ -109,7 +113,7 @@ public struct CommandSearch: Sendable {
         case .synced: 6
         case .closed: 4
         case .button: 28
-        case .customize, .filter, .compare, .report: 0
+        case .customize, .filter, .compare, .report, .site, .ask: 0
         case .suggestion: 0
         }
     }

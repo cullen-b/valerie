@@ -63,6 +63,9 @@ import WebKit
     @ObservationIgnored var unlocking = false
     /// Sites that you opened although a filter list blocks them, until Valerie closes.
     @ObservationIgnored var passed: Set<String> = []
+    var gridOpen = false
+    /// The website that you're asked about before it's forgotten.
+    var forgetting: String?
 
     var sheet: Sheet? { didSet { if sheet != nil { endWait() } else { coloring = nil; logins?.lock(); tellCameSoon() } } }
     var commandBar: CommandBarMode? { didSet { if commandBar != nil { endWait() } else if oldValue != nil { tellCameSoon() } } }
@@ -294,8 +297,15 @@ import WebKit
     }
 
     var searchEngine: String {
-        device.searchEngine.contains("%s") ? device.searchEngine : config.forSpace(space.name).searchEngine
+        if space.kind == .private, let own = [device.privateSearchEngine, config.mobile.privateSearchEngine].first(where: { $0.contains("%s") }) { return own }
+        return device.searchEngine.contains("%s") ? device.searchEngine : config.forSpace(space.name).searchEngine
     }
+
+    /// The built-in bangs, opened for the first "!" that you type.
+    static let bangs = Bundle.module.url(forResource: "bangs", withExtension: "zip").flatMap { try? BangList(zip: Data(contentsOf: $0)) }
+
+    /// The site that "Ask AI" asks, if you want one.
+    var askAI: String { device.askAI ?? config.mobile.askAI }
 
     var fromOtherDevices: [(device: String, tab: SyncedTab)] {
         guard config.mobile.fromOtherDevices else { return [] }
@@ -528,6 +538,14 @@ import WebKit
     }
 
     /// Keeps a picture of the page you're leaving, to show at once when you come back.
+    /// The grid of tabs, with the page you're on as it looks now.
+    func openGrid() {
+        guard config.mobile.tabGrid, !gridOpen, sheet == nil, commandBar == nil else { return }
+        for id in visible { if let p = pages[id] { keepPicture(of: p) } }
+        showTabs(false)
+        gridOpen = true
+    }
+
     private func leave() {
         endWait()
         activePage?.barHidden = false
@@ -923,6 +941,10 @@ import WebKit
         case .darkPage: if let site = activePage?.site { setDark(!wantsDark(site)) }
         case .printPage: printPage()
         case .savePDF: savePDF()
+        case .hideOnPage: if pageTools.contains(.hideElement) || space.kind != .private { hideOnPage() } else { say("Private tabs don’t keep what you hide") }
+        case .miniPlayer: miniPlayer()
+        case .copyMarkdown: copyMarkdown()
+        case .tabGrid: openGrid()
         case .biggerText: resizeText(1)
         case .smallerText: resizeText(-1)
         case .normalText: resizeText(0)
@@ -946,7 +968,9 @@ import WebKit
         let hidden = space.kind == .private, file = activePage?.isFile == true
         return config.mobile.pageTools.filter { t in
             switch t {
-            case .reader, .translate, .darkPage: !file
+            case .reader, .translate, .darkPage, .miniPlayer, .copyMarkdown: !file
+            // Private tabs leave nothing behind, and this would.
+            case .hideElement: !file && !hidden
             case .readLater: config.mobile.readingList && !hidden
             case .askPage: canAskPage && !file
             case .sendTab: canSendTab && !hidden
@@ -1044,6 +1068,9 @@ import WebKit
             for id in recent where extra > 0 && !onScreen.contains(id) {
                 guard let p = pages[id], !downloads.uses(p.web) else { continue }
                 if await p.web.requestMediaPlaybackState() == .playing { continue }
+                if config.mobile.keepsForms, await !p.web.ask("return globalThis.__valerie ? __valerie.halfFilled() : []").isEmpty { continue }
+                // You may have come back to it, or closed it, in the meantime.
+                guard pages[id] === p, !visible.contains(id) else { continue }
                 putAway(id)
                 extra -= 1
             }
@@ -1188,6 +1215,19 @@ import WebKit
         history.add(more)
         save()
         return history.entries.count { !known.contains($0.url) }
+    }
+
+    /// A website as if you had never been there: visits, cookies, sign-ins, choices and open pages. Saved tabs and passwords stay.
+    func forgetWebsite(_ site: String) async {
+        let tabs = state.tabs.filter { Routing.site($0.value.url, isOf: site) && !isPrivate($0.key) }.map(\.key)
+        for id in tabs { if state.isSaved(id) { if canClose(id) { close(id, quietly: true) }; unload(id) } else { close(id, quietly: true) } }
+        edit { $0.closed.removeAll { Routing.site($0.tab.url, isOf: site) } }
+        history.forget(site: site)
+        for host in device.sites.keys where host == site || host.hasSuffix("." + site) { device.sites[host] = nil }
+        saveNow()
+        await engine.forget(site: site)
+        feel(.done)
+        say("\(site) is forgotten")
     }
 
     func forgetVisit(_ url: String) {

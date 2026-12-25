@@ -44,6 +44,8 @@ def main():
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for name, text in {"bangs.txt": "\n".join(lines) + "\n", "LICENSES.txt": notice}.items():
             z.writestr(zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), text, zipfile.ZIP_DEFLATED, 9)
+    # The phone's app has a copy of its own.
+    (out.parent.parent / "ios/ValerieKit/Sources/ValerieUI/Resources/bangs.zip").write_bytes(out.read_bytes())
     print(f"{len(taken)} bangs of {len(lines)} sites, {out.stat().st_size // 1024} KB")
 
 

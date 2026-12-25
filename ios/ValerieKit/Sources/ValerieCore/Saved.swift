@@ -138,6 +138,8 @@ extension DeviceSettings {
         id = try c.get(.id, id)
         name = try c.get(.name, name)
         searchEngine = try c.get(.searchEngine, searchEngine)
+        privateSearchEngine = try c.get(.privateSearchEngine, privateSearchEngine)
+        askAI = try c.decodeIfPresent(String.self, forKey: .askAI)
         repo = try c.decodeIfPresent(String.self, forKey: .repo)
         syncsThrough = try? c.decodeIfPresent(SyncRoute.self, forKey: .syncsThrough)
         lastSync = try c.decodeIfPresent(Int.self, forKey: .lastSync)

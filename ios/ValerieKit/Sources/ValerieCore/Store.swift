@@ -7,6 +7,10 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     public var name = ""
     /// A search address with %s for this phone only; empty = the one in the synced settings.
     public var searchEngine = ""
+    /// The same for private tabs; empty = as the settings have it.
+    public var privateSearchEngine = ""
+    /// Which AI "Ask AI" asks, by its name in `site_search`; empty = none, nil = as the settings have it.
+    public var askAI: String?
     /// The sync repo as "owner/name", when this phone syncs through GitHub.
     public var repo: String?
     /// The way that this phone syncs; nil = as before there were several: GitHub with a repo, off without.
@@ -49,7 +53,7 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     /// Which news you've had (WhatsNew.swift); nil before a version that has any.
     public var news: WhatsNew?
 
-    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, syncsThrough, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater, aiOff, noModelIn, sites, adLists, adListsOff, neverSave, loginsGoTo, loginsStayFrom, opensLoginsOn, reader, usage, news, supporter }
+    enum CodingKeys: CodingKey { case id, name, searchEngine, privateSearchEngine, askAI, repo, syncsThrough, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater, aiOff, noModelIn, sites, adLists, adListsOff, neverSave, loginsGoTo, loginsStayFrom, opensLoginsOn, reader, usage, news, supporter }
     public init() {}
 
     /// The time you open the app on which you're asked once more.

@@ -78,6 +78,8 @@ public struct SiteChoice: Codable, Sendable, Equatable {
     public var textSize: Double?
     public var dark: Bool?
     public var adBlocking: Bool?
+    /// What you hid on it, as CSS selectors.
+    public var hidden: [String]?
     public init(textSize: Double? = nil, dark: Bool? = nil, adBlocking: Bool? = nil) { (self.textSize, self.dark, self.adBlocking) = (textSize, dark, adBlocking) }
 }
 
