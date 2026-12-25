@@ -97,7 +97,7 @@ enum Defaults {
       interval_minutes: 1
       start_over_after_commits: 2000
       repo_name: valerie-sync
-      github_client_id: ""
+      github_client_id: Ov23liNW1MBixzeG54Xs
     mobile:
       open_in: mobile
       edge_to_edge: true
