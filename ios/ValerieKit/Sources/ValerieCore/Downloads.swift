@@ -53,7 +53,7 @@ public struct DownloadList: Codable, Sendable, Equatable {
     public mutating func startOver() {
         for i in items.indices where items[i].state == .running {
             items[i].state = .failed
-            items[i].problem = "Valerie was closed"
+            items[i].problem = String(localized: "Valerie was closed")
         }
     }
 

@@ -5,14 +5,14 @@ import Foundation
 extension CloudTrouble: LocalizedError, SyncTrouble {
     public var errorDescription: String? {
         switch self {
-        case .signedOut: "This device isn’t signed in to iCloud. Sign in at the top of the Settings app and turn on iCloud Drive there. Everything here is kept."
-        case .restricted: "iCloud isn’t allowed on this device, by Screen Time or by whoever manages it."
-        case .full: "Your iCloud storage is full, so Valerie can’t save there. Free some space and try again."
-        case .offline: "You’re offline. Valerie syncs when you’re back."
-        case .busy: "iCloud is busy, or another device was syncing. Valerie tries again soon."
-        case .newer: "A newer Valerie wrote what’s in iCloud. Update Valerie here to go on syncing."
-        case .tooMany: "There are more files in Valerie’s settings folder than iCloud sync can hold. Take some out on a computer, for example a plugin you don’t use."
-        case .other: "iCloud had a problem. Valerie tries again later."
+        case .signedOut: String(localized: "This device isn’t signed in to iCloud. Sign in at the top of the Settings app and turn on iCloud Drive there. Everything here is kept.")
+        case .restricted: String(localized: "iCloud isn’t allowed on this device, by Screen Time or by whoever manages it.")
+        case .full: String(localized: "Your iCloud storage is full, so Valerie can’t save there. Free some space and try again.")
+        case .offline: String(localized: "You’re offline. Valerie syncs when you’re back.")
+        case .busy: String(localized: "iCloud is busy, or another device was syncing. Valerie tries again soon.")
+        case .newer: String(localized: "A newer Valerie wrote what’s in iCloud. Update Valerie here to go on syncing.")
+        case .tooMany: String(localized: "There are more files in Valerie’s settings folder than iCloud sync can hold. Take some out on a computer, for example a plugin you don’t use.")
+        case .other: String(localized: "iCloud had a problem. Valerie tries again later.")
         }
     }
 

@@ -69,9 +69,9 @@ extension Browser {
         let c = LAContext()
         _ = c.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
         return switch c.biometryType {
-        case .faceID: "Face ID"
-        case .touchID: "Touch ID"
-        case .opticID: "Optic ID"
+        case .faceID: String(localized: "Face ID")
+        case .touchID: String(localized: "Touch ID")
+        case .opticID: String(localized: "Optic ID")
         default: String(localized: "Passcode")
         }
     }

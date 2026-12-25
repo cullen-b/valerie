@@ -1,0 +1,335 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSCameraUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie benutzt die Kamera, um QR-Codes zu scannen, und lässt Websites sie benutzen, wenn du es erlaubst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valerie uses the camera to scan QR codes, and lets websites use it when you allow them to."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie usa la cámara para escanear códigos QR y permite que los sitios web la usen cuando los autorizas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie utilise l’appareil photo pour scanner des codes QR, et laisse les sites web s’en servir quand vous les y autorisez."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "QRコードのスキャンに使います。また、許可したウェブサイトもカメラを使えるようになります。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O Valerie usa a câmera para escanear códigos QR e deixa os sites usá-la quando você permite."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie 使用相机扫描二维码，并在你允许时供网站使用。"
+          }
+        }
+      }
+    },
+    "NSFaceIDUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie zeigt deine privaten Tabs und gesicherten Passwörter nur dir, und Websites können dich mit Face ID anmelden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valerie shows your private tabs and saved passwords only to you, and websites can use Face ID to sign you in."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie solo te muestra a ti tus pestañas privadas y contraseñas guardadas, y los sitios web pueden usar Face ID para iniciar tu sesión."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie n’affiche vos onglets privés et vos mots de passe enregistrés qu’à vous, et les sites web peuvent utiliser Face ID pour vous connecter."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "プライベートタブと保存したパスワードを、本人だけに表示するために使います。ウェブサイトがサインインにFace IDを使うこともあります。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O Valerie mostra suas abas privadas e senhas salvas só para você, e os sites podem usar o Face ID para iniciar sua sessão."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie 使用面容 ID 确保只有你能看到无痕标签页和已存储的密码，网站也可以用它让你登录。"
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie öffnet Seiten von Geräten in deinem Netzwerk und verbindet sich direkt mit deinen Tailscale-Computern, wenn sie in der Nähe sind."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valerie opens pages from devices on your network, and connects to your Tailscale computers directly when they’re near."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie abre páginas de dispositivos de tu red y se conecta directamente a tus computadoras de Tailscale cuando están cerca."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie ouvre les pages d’appareils de votre réseau et se connecte directement à vos ordinateurs Tailscale quand ils sont à proximité."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ネットワーク上のデバイスのページを開くため、また近くにあるTailscaleのコンピュータに直接接続するために使います。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O Valerie abre páginas de dispositivos na sua rede e se conecta diretamente aos seus computadores do Tailscale quando estão por perto."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie 会打开你网络中设备上的网页，并在 Tailscale 电脑位于附近时直接与其连接。"
+          }
+        }
+      }
+    },
+    "NSLocationWhenInUseUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Websites wie Karten können nach deinem Standort fragen. Jede Website fragt dich vorher."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Websites such as maps can ask for your location. Each site asks you first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Los sitios web, como los de mapas, pueden pedir tu ubicación. Cada sitio te pregunta primero."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Des sites web, comme ceux de cartographie, peuvent demander votre position. Chaque site vous demande d’abord votre accord."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "地図などのウェブサイトが位置情報を求めることがあります。その場合は、サイトごとに確認します。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sites como os de mapas podem pedir sua localização. Cada site pergunta a você primeiro."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "地图等网站可能会请求你的位置。每个网站都会先征求你的同意。"
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie benutzt das Mikrofon für die Sprachsuche und lässt Websites es benutzen, wenn du es erlaubst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valerie uses the microphone for voice search, and lets websites use it when you allow them to."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie usa el micrófono para buscar por voz y permite que los sitios web lo usen cuando los autorizas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie utilise le micro pour la recherche vocale, et laisse les sites web s’en servir quand vous les y autorisez."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "音声検索に使います。また、許可したウェブサイトもマイクを使えるようになります。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O Valerie usa o microfone para a busca por voz e deixa os sites usá-lo quando você permite."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie 使用麦克风进行语音搜索，并在你允许时供网站使用。"
+          }
+        }
+      }
+    },
+    "NSPhotoLibraryAddUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie sichert Bilder von Websites in deinen Fotos, wenn du es möchtest."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valerie saves pictures from websites to your photos when you ask it to."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie guarda imágenes de sitios web en tus fotos cuando se lo pides."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie enregistre des images de sites web dans vos photos quand vous le lui demandez."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "画像の保存を選んだときに、ウェブサイトの画像を写真に追加します。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O Valerie salva imagens de sites nas suas fotos quando você pede."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie 会在你要求时将网站上的图片存储到你的照片中。"
+          }
+        }
+      }
+    },
+    "NSSpeechRecognitionUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie macht aus dem, was du sagst, eine Suche."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valerie turns what you say into a search."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie convierte lo que dices en una búsqueda."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie transforme ce que vous dites en recherche."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "話した言葉を文字にして検索します。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O Valerie transforma o que você diz em uma busca."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie 会将你说的话转为搜索内容。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

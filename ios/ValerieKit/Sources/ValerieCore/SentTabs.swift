@@ -185,8 +185,8 @@ extension BrowserState {
     /// What to say about tabs that came: "From MacBook: The Mill", or "Tab from MacBook" for one without a title.
     public func news(_ came: [(from: String, id: TabID)]) -> String? {
         guard let last = came.last, let tab = tabs[last.id] else { return nil }
-        let name = last.from.isEmpty ? "another device" : last.from
-        if came.count == 1 { return tab.ownTitle.isEmpty ? "Tab from \(name)" : "From \(name): \(tab.ownTitle)" }
-        return "\(came.count) tabs from \(came.allSatisfy { $0.from == last.from } ? name : "your other devices")"
+        let name = last.from.isEmpty ? String(localized: "another device") : last.from
+        if came.count == 1 { return tab.ownTitle.isEmpty ? String(localized: "Tab from \(name)") : String(localized: "From \(name): \(tab.ownTitle)") }
+        return came.allSatisfy { $0.from == last.from } ? String(localized: "\(came.count) tabs from \(name)") : String(localized: "\(came.count) tabs from your other devices")
     }
 }

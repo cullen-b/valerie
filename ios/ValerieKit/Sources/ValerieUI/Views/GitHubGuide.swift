@@ -217,7 +217,7 @@ private struct WebViewHolder: UIViewRepresentable {
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         return await withCheckedContinuation { answer in
             let a = UIAlertController(title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in answer.resume(returning: false) })
+            a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in answer.resume(returning: false) })
             a.addAction(UIAlertAction(title: "OK", style: .default) { _ in answer.resume(returning: true) })
             top.present(a, animated: true)
         }

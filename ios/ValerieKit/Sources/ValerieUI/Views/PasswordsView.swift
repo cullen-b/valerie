@@ -188,16 +188,16 @@ private struct LoginView: View {
     }
 
     /// - Parameter copies: whether there was something to copy.
-    private func row(_ name: String, _ text: Text, copies: (() -> Bool)?) -> some View {
+    private func row(_ name: LocalizedStringResource, _ text: Text, copies: (() -> Bool)?) -> some View {
         Button {
             if copies?() == true {
-                copied = name
+                copied = name.key
                 UIAccessibility.post(notification: .announcement, argument: String(localized: "Copied"))
             }
         } label: {
-            LabeledContent { text.foregroundStyle(look.text).lineLimit(3).multilineTextAlignment(.trailing) } label: { Text(LocalizedStringKey(name)).foregroundStyle(look.dim) }.contentShape(Rectangle())
+            LabeledContent { text.foregroundStyle(look.text).lineLimit(3).multilineTextAlignment(.trailing) } label: { Text(name).foregroundStyle(look.dim) }.contentShape(Rectangle())
         }
-        .buttonStyle(.press).accessibilityHint(copies == nil ? "" : "Copies it").accessibilityIdentifier("login-\(name.lowercased())")
+        .buttonStyle(.press).accessibilityHint(copies == nil ? "" : "Copies it").accessibilityIdentifier("login-\(name.key.lowercased())")
     }
 
     private func read() -> String? {

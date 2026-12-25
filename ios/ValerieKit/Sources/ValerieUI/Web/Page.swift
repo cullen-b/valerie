@@ -24,29 +24,29 @@ struct PageProblem: Equatable {
         self.url = (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? (e.userInfo[NSURLErrorFailingURLStringErrorKey] as? String) ?? url
         let site = Routing.site(self.url).isEmpty ? self.url : Routing.site(self.url)
         if e.domain == "WebKitErrorDomain", e.code == 104 {
-            (title, detail, fix) = ("\(site) is blocked", "It’s on the lists of ads and trackers that Valerie blocks. Links in emails and ads often pass through such a site on their way.", .openAnyway)
+            (title, detail, fix) = (String(localized: "\(site) is blocked"), String(localized: "It’s on the lists of ads and trackers that Valerie blocks. Links in emails and ads often pass through such a site on their way."), .openAnyway)
             return
         }
         mayNeedVPN = true
         switch e.code {
         case NSURLErrorNotConnectedToInternet, NSURLErrorDataNotAllowed, NSURLErrorInternationalRoamingOff:
-            (title, detail) = ("You’re offline", "Connect to Wi‑Fi or turn on mobile data, then try again.")
+            (title, detail) = (String(localized: "You’re offline"), String(localized: "Connect to Wi‑Fi or turn on mobile data, then try again."))
             mayNeedVPN = false
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
-            (title, detail) = ("Can’t find \(site)", "Check the address for typos. If it’s right, the site may be down.")
+            (title, detail) = (String(localized: "Can’t find \(site)"), String(localized: "Check the address for typos. If it’s right, the site may be down."))
         case NSURLErrorTimedOut:
-            (title, detail) = ("\(site) took too long", "The site may be busy, or your connection may be slow.")
+            (title, detail) = (String(localized: "\(site) took too long"), String(localized: "The site may be busy, or your connection may be slow."))
         case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost:
-            (title, detail) = ("Can’t reach \(site)", "The site isn’t answering right now.")
+            (title, detail) = (String(localized: "Can’t reach \(site)"), String(localized: "The site isn’t answering right now."))
         case NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateHasUnknownRoot,
              NSURLErrorServerCertificateNotYetValid, NSURLErrorSecureConnectionFailed, NSURLErrorClientCertificateRejected:
-            (title, detail) = ("\(site) isn’t secure", "Its certificate can’t be trusted, so someone could read or change what you send. Valerie didn’t open it.")
+            (title, detail) = (String(localized: "\(site) isn’t secure"), String(localized: "Its certificate can’t be trusted, so someone could read or change what you send. Valerie didn’t open it."))
             mayNeedVPN = false
         case NSURLErrorAppTransportSecurityRequiresSecureConnection:
-            (title, detail) = ("\(site) isn’t secure", "This address only works without encryption.")
+            (title, detail) = (String(localized: "\(site) isn’t secure"), String(localized: "This address only works without encryption."))
             mayNeedVPN = false
         default:
-            (title, detail) = ("This page didn’t open", e.localizedDescription)
+            (title, detail) = (String(localized: "This page didn’t open"), e.localizedDescription)
         }
     }
 }
@@ -391,9 +391,9 @@ extension Page: WKNavigationDelegate {
         if tapped { return go() }
         // A page that jumps to another app on its own has to ask first.
         let site = Routing.site(web.url?.absoluteString ?? "")
-        let ask = UIAlertController(title: "Leave Valerie?", message: "\(site.isEmpty ? "This page" : site) wants to open another app.", preferredStyle: .alert)
-        ask.addAction(UIAlertAction(title: "Stay Here", style: .cancel))
-        ask.addAction(UIAlertAction(title: "Open App", style: .default) { _ in go() })
+        let ask = UIAlertController(title: String(localized: "Leave Valerie?"), message: site.isEmpty ? String(localized: "This page wants to open another app.") : String(localized: "\(site) wants to open another app."), preferredStyle: .alert)
+        ask.addAction(UIAlertAction(title: String(localized: "Stay Here"), style: .cancel))
+        ask.addAction(UIAlertAction(title: String(localized: "Open App"), style: .default) { _ in go() })
         present(ask)
     }
 
@@ -449,7 +449,7 @@ extension Page: WKNavigationDelegate {
         // Loading a page again that can't stay up would never end.
         guard crashes.count > 2 else { webView.reload(); return }
         crashes = []
-        show(PageProblem(title: "This page keeps stopping", detail: "It may need more memory than this \(UIDevice.current.localizedModel) has. Closing other tabs can help.", url: webView.url?.absoluteString ?? browser?.state.tabs[id]?.url ?? ""))
+        show(PageProblem(title: String(localized: "This page keeps stopping"), detail: String(localized: "It may need more memory than this \(UIDevice.current.localizedModel) has. Closing other tabs can help."), url: webView.url?.absoluteString ?? browser?.state.tabs[id]?.url ?? ""))
     }
 
     func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
@@ -457,12 +457,12 @@ extension Page: WKNavigationDelegate {
         guard [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM].contains(method), challenge.previousFailureCount < 3 else {
             return (.performDefaultHandling, nil)
         }
-        let ask = UIAlertController(title: "Sign in to \(challenge.protectionSpace.host)", message: nil, preferredStyle: .alert)
-        ask.addTextField { $0.placeholder = "User name"; $0.textContentType = .username; $0.autocapitalizationType = .none }
-        ask.addTextField { $0.placeholder = "Password"; $0.textContentType = .password; $0.isSecureTextEntry = true }
+        let ask = UIAlertController(title: String(localized: "Sign in to \(challenge.protectionSpace.host)"), message: nil, preferredStyle: .alert)
+        ask.addTextField { $0.placeholder = String(localized: "User name"); $0.textContentType = .username; $0.autocapitalizationType = .none }
+        ask.addTextField { $0.placeholder = String(localized: "Password"); $0.textContentType = .password; $0.isSecureTextEntry = true }
         return await withCheckedContinuation { done in
-            ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done.resume(returning: (.cancelAuthenticationChallenge, nil)) })
-            ask.addAction(UIAlertAction(title: "Sign In", style: .default) { _ in
+            ask.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in done.resume(returning: (.cancelAuthenticationChallenge, nil)) })
+            ask.addAction(UIAlertAction(title: String(localized: "Sign In"), style: .default) { _ in
                 done.resume(returning: (.useCredential, URLCredential(user: ask.textFields?[0].text ?? "", password: ask.textFields?[1].text ?? "", persistence: .forSession)))
             })
             if !present(ask) { done.resume(returning: (.cancelAuthenticationChallenge, nil)) }
@@ -492,7 +492,7 @@ extension Page: WKUIDelegate {
     private func add(stopTo a: UIAlertController, _ done: @escaping () -> Void) {
         dialogs += 1
         guard dialogs > 2 else { return }
-        a.addAction(UIAlertAction(title: "Stop These Messages", style: .destructive) { [weak self] _ in
+        a.addAction(UIAlertAction(title: String(localized: "Stop These Messages"), style: .destructive) { [weak self] _ in
             self?.silenced = true
             done()
         })
@@ -533,7 +533,7 @@ extension Page: WKUIDelegate {
         let a = UIAlertController(title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
         return await withCheckedContinuation { done in
             add(stopTo: a) { done.resume(returning: false) }
-            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done.resume(returning: false) })
+            a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in done.resume(returning: false) })
             a.addAction(UIAlertAction(title: "OK", style: .default) { _ in done.resume(returning: true) })
             if !present(a) { done.resume(returning: false) }
         }
@@ -545,7 +545,7 @@ extension Page: WKUIDelegate {
         a.addTextField { $0.text = defaultText }
         return await withCheckedContinuation { done in
             add(stopTo: a) { done.resume(returning: nil) }
-            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done.resume(returning: nil) })
+            a.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in done.resume(returning: nil) })
             a.addAction(UIAlertAction(title: "OK", style: .default) { _ in done.resume(returning: a.textFields?.first?.text ?? "") })
             if !present(a) { done.resume(returning: nil) }
         }
@@ -593,13 +593,13 @@ extension Page: WKUIDelegate {
         let others = browser.state.spaces.indices.filter { $0 != here }.map { i in
             UIAction(title: browser.state.spaces[i].name) { _ in browser.open(link, in: i) }
         }
-        var top: [UIMenuElement] = [item("Open in New Tab", "plus.square.on.square") { browser.open(link, in: here, after: self.id) },
-                   item("Open in Background", "square.stack") { browser.open(link, in: here, after: self.id, activate: false) }]
-        if browser.canSplit { top.append(item("Open Beside This Page", "rectangle.split.2x1") { browser.openBeside(link, of: self.id) }) }
-        if !others.isEmpty { top.append(UIMenu(title: "Open in Another Space", image: UIImage(systemName: "square.on.circle"), children: others)) }
-        let share = [item("Copy Link", "doc.on.doc") { browser.copy(link) },
-                     browser.config.mobile.downloadsMenu ? item("Download Linked File", "arrow.down.circle") { self.save(url) } : nil,
-                     item("Share…", "square.and.arrow.up") { self.present(Page.shareSheet([url], from: self.web, self.browser)) }].compactMap(\.self)
+        var top: [UIMenuElement] = [item(String(localized: "Open in New Tab"), "plus.square.on.square") { browser.open(link, in: here, after: self.id) },
+                   item(String(localized: "Open in Background"), "square.stack") { browser.open(link, in: here, after: self.id, activate: false) }]
+        if browser.canSplit { top.append(item(String(localized: "Open Beside This Page"), "rectangle.split.2x1") { browser.openBeside(link, of: self.id) }) }
+        if !others.isEmpty { top.append(UIMenu(title: String(localized: "Open in Another Space"), image: UIImage(systemName: "square.on.circle"), children: others)) }
+        let share = [item(String(localized: "Copy Link"), "doc.on.doc") { browser.copy(link) },
+                     browser.config.mobile.downloadsMenu ? item(String(localized: "Download Linked File"), "arrow.down.circle") { self.save(url) } : nil,
+                     item(String(localized: "Share…"), "square.and.arrow.up") { self.present(Page.shareSheet([url], from: self.web, self.browser)) }].compactMap(\.self)
         return UIMenu(title: Routing.site(link), children: [UIMenu(options: .displayInline, children: top), UIMenu(options: .displayInline, children: share)])
     }
 

@@ -89,7 +89,7 @@ struct FilterSheet: View {
 
     /// Things that a page's own filters rarely have.
     private var ideas: [String] {
-        list?.priced == true ? ["Only with free shipping", "Only on sale", "Hide sponsored"] : ["Hide politics", "Hide AI news", "Hide sponsored"]
+        list?.priced == true ? [String(localized: "Only with free shipping"), String(localized: "Only on sale"), String(localized: "Hide sponsored")] : [String(localized: "Hide politics"), String(localized: "Hide AI news"), String(localized: "Hide sponsored")]
     }
 
     private var ready: Bool { model == .ready && (list?.count ?? 0) > 0 }

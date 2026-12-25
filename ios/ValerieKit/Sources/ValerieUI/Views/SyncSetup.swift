@@ -393,7 +393,8 @@ private struct GitHubForm: View {
                 let signedIn = GitHubAPI.isAppSignIn(token)
                 if repos == nil { token = "" }
                 if signedIn, repos == nil { return problem = noRepoYet }
-                return problem = String(localized: "\(r.full_name) isn’t a repo that Valerie syncs with. ") + (repos == nil ? String(localized: "Make a new token and pick valerie-sync. If it isn’t in GitHub’s list, choose Set Up Sync in Valerie’s command bar on your computer first.") : String(localized: "Pick another one."))
+                let next = repos == nil ? String(localized: "Make a new token and pick valerie-sync. If it isn’t in GitHub’s list, choose Set Up Sync in Valerie’s command bar on your computer first.") : String(localized: "Pick another one.")
+                return problem = String(localized: "\(r.full_name) isn’t a repo that Valerie syncs with. \(next)")
             case .closed:
                 let signedIn = GitHubAPI.isAppSignIn(token)
                 (token, repos) = ("", nil)

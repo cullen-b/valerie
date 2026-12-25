@@ -50,8 +50,8 @@ extension Browser {
         guard let e = news.last, let a = e.answer else { return }
         feel(a.state == "done" ? .done : .failed)
         guard sheet != .customize else { return }
-        let show = ("Show", { [weak self] in self?.customize() } as () -> Void)
-        if a.state != "done" { return say(a.state == "failed" && e.ask.undo.isEmpty ? "That change didn’t work" : a.text, action: show) }
+        let show = (label: LocalizedStringResource("Show"), run: { [weak self] in self?.customize() } as () -> Void)
+        if a.state != "done" { return say(a.state == "failed" && e.ask.undo.isEmpty ? String(localized: "That change didn’t work") : a.text, action: show) }
         if !codeToAllow.isEmpty { return say("Ready. It needs your OK to run", action: show) }
         // An undo needs nothing more; an answer without a change is an explanation, which can be long.
         say(a.text, action: a.undo ? ("Undo", { [weak self] in self?.takeBack(e.id) }) : e.ask.undo.isEmpty ? show : nil)

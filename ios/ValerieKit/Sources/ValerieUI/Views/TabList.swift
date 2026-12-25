@@ -660,7 +660,7 @@ private struct Row: View {
                 } label: {
                     Image(systemName: saved ? "minus" : "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(look.dim).target()
                 }
-                .buttonStyle(.press).accessibilityLabel(Text(verbatim: "Close \(tab?.displayTitle ?? "")")).accessibilityIdentifier(saved ? "close-saved-tab" : "close-tab")
+                .buttonStyle(.press).accessibilityLabel("Close \(tab?.displayTitle ?? "")").accessibilityIdentifier(saved ? "close-saved-tab" : "close-tab")
             }
         }
         .background { if active || target { shape.fill(look.active) } else if pressed || hovered { shape.fill(look.pressed) } }

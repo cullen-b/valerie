@@ -29,7 +29,7 @@ struct Launcher: View {
                     Spacer(minLength: 12)
                     Group {
                         if !closed.isEmpty {
-                            Shelf(title: "Recently closed") {
+                            Shelf(title: String(localized: "Recently closed")) {
                                 VStack(spacing: 0) {
                                     ForEach(closed) { c in
                                         Button { browser.reopen(c.id) } label: {
@@ -47,7 +47,7 @@ struct Launcher: View {
                             }
                         }
                         ForEach(devices(), id: \.name) { d in
-                            Shelf(title: "From \(d.name)") {
+                            Shelf(title: String(localized: "From \(d.name)")) {
                                 ScrollView(.horizontal) {
                                     HStack(spacing: 10) { ForEach(Array(d.tabs.enumerated()), id: \.offset) { RemoteCard(tab: $1) } }.padding(.horizontal, 20)
                                 }
@@ -59,7 +59,7 @@ struct Launcher: View {
                     let jobs = browser.agents.shownJobs
                     if !jobs.isEmpty {
                         let from = Set(jobs.map(\.from))
-                        Shelf(title: from.count == 1 && from.first?.isEmpty == false ? "Working on \(from.first ?? "")" : "Working on your computers") {
+                        Shelf(title: from.count == 1 && from.first?.isEmpty == false ? String(localized: "Working on \(from.first ?? "")") : String(localized: "Working on your computers")) {
                             ScrollView(.horizontal) { HStack(spacing: 10) { ForEach(jobs) { WorkCard(job: $0) } }.padding(.horizontal, 20) }.scrollIndicators(.hidden)
                         }
                         .opacity(order == nil ? 1 : 0).transition(.scale(scale: 0.94, anchor: .bottom).combined(with: .opacity))
@@ -314,11 +314,11 @@ extension Browser {
     /// A tile's menu: what any saved tab has, with one plain way to take it off the start page.
     func tileMenu(for id: TabID) -> [MenuEntry] {
         menu(for: id).compactMap { e in
-            switch e.title {
+            switch e.key {
             case "Unpin (no longer saved)": return nil
             case "Close and Remove from Sidebar":
                 var r = e
-                r.title = "Remove"
+                r.title = String(localized: "Remove")
                 return r
             default: return e
             }

@@ -7,15 +7,15 @@ public enum ExtensionProblem: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .notAZip: "That isn’t a .zip file that Valerie can open."
-        case .tooBig: "It’s too big for an extension."
-        case .damaged: "The file is damaged. Download it again and try once more."
-        case .unsafe: "Something in it tries to reach outside its own folder, so Valerie didn’t open it."
-        case .cantRead: "It’s locked with a password or packed in a way that Valerie can’t read."
-        case .noManifest: "There’s no browser extension in it: manifest.json is missing."
-        case .badManifest: "Its manifest.json can’t be read, or has no name or version of its format."
-        case .changed(let file): "\(file) isn’t the file that was checked for the marketplace, so nothing was added."
-        case .noList: "The marketplace can’t be read right now."
+        case .notAZip: String(localized: "That isn’t a .zip file that Valerie can open.")
+        case .tooBig: String(localized: "It’s too big for an extension.")
+        case .damaged: String(localized: "The file is damaged. Download it again and try once more.")
+        case .unsafe: String(localized: "Something in it tries to reach outside its own folder, so Valerie didn’t open it.")
+        case .cantRead: String(localized: "It’s locked with a password or packed in a way that Valerie can’t read.")
+        case .noManifest: String(localized: "There’s no browser extension in it: manifest.json is missing.")
+        case .badManifest: String(localized: "Its manifest.json can’t be read, or has no name or version of its format.")
+        case .changed(let file): String(localized: "\(file) isn’t the file that was checked for the marketplace, so nothing was added.")
+        case .noList: String(localized: "The marketplace can’t be read right now.")
         }
     }
 }
@@ -65,7 +65,7 @@ public struct ExtensionManifest: Sendable, Equatable {
             guard (try? ExtensionFiles.parts(s)) != nil, let d = try? Data(contentsOf: folder.appending(path: s), options: .mappedIfSafe) else { return false }
             return d.range(of: Data("importScripts(".utf8)) != nil
         }
-        if loads { limits.append("Some of what it does in the background") }
+        if loads { limits.append(String(localized: "Some of what it does in the background")) }
     }
 
     /// The manifest with its background as a page's scripts instead of a service worker, or nil when it has none. WebKit runs service workers
@@ -107,15 +107,15 @@ public struct ExtensionManifest: Sendable, Equatable {
 
         var others = permissions.filter { !Self.known.contains($0) }
         func has(_ p: String) -> Bool { others.contains(p) }
-        if has("nativeMessaging") { limits.append("Talking to its app on a computer") }
-        if has("webRequestBlocking") { limits.append("Stopping what pages load in the way older ad blockers do") }
-        if has("sidePanel") || m["side_panel"] != nil || m["sidebar_action"] != nil { limits.append("Its side panel") }
-        if m["devtools_page"] != nil { limits.append("Its panels for developers") }
-        if m["chrome_url_overrides"] != nil { limits.append("Its own new tab page") }
-        if m["commands"] != nil { limits.append("Its keyboard shortcuts") }
-        if asked.contains("contextMenus") || asked.contains("menus") { limits.append("Its items in menus") }
+        if has("nativeMessaging") { limits.append(String(localized: "Talking to its app on a computer")) }
+        if has("webRequestBlocking") { limits.append(String(localized: "Stopping what pages load in the way older ad blockers do")) }
+        if has("sidePanel") || m["side_panel"] != nil || m["sidebar_action"] != nil { limits.append(String(localized: "Its side panel")) }
+        if m["devtools_page"] != nil { limits.append(String(localized: "Its panels for developers")) }
+        if m["chrome_url_overrides"] != nil { limits.append(String(localized: "Its own new tab page")) }
+        if m["commands"] != nil { limits.append(String(localized: "Its keyboard shortcuts")) }
+        if asked.contains("contextMenus") || asked.contains("menus") { limits.append(String(localized: "Its items in menus")) }
         others.removeAll { ["nativeMessaging", "webRequestBlocking", "sidePanel"].contains($0) }
-        if !others.isEmpty { limits.append("Features that only computer browsers have (\(others.map { String($0.prefix(40)) }.joined(separator: ", ")))") }
+        if !others.isEmpty { limits.append(String(localized: "Features that only computer browsers have (\(others.map { String($0.prefix(40)) }.joined(separator: ", ")))")) }
     }
 
     private static func object(_ d: Data) -> [String: Any]? {
@@ -130,18 +130,18 @@ public struct ExtensionManifest: Sendable, Equatable {
         let sites = hosts.compactMap(site).once, all = sites.contains("*"), has = Set(permissions)
         var out: [String] = []
         if all {
-            out.append("Read and change every page you open, with what you type there")
+            out.append(String(localized: "Read and change every page you open, with what you type there"))
         } else if !sites.isEmpty {
             let some = sites.prefix(4).joined(separator: ", ")
-            out.append("Read and change pages on \(some)\(sites.count > 4 ? " and \(sites.count - 4) more" : "")")
+            out.append(sites.count > 4 ? String(localized: "Read and change pages on \(some) and \(sites.count - 4) more") : String(localized: "Read and change pages on \(some)"))
         }
-        if !all, has.contains("activeTab") { out.append("Read and change the page you’re on when you tap its button") }
-        if has.contains("tabs") { out.append("See the addresses and titles of your open tabs") }
-        if has.contains("cookies") { out.append("Read and change cookies, which keep you signed in, on the sites it can read") }
-        if has.contains("webNavigation") || has.contains("webRequest") { out.append("See which addresses pages load") }
-        if has.contains(where: { $0.hasPrefix("declarativeNetRequest") }) { out.append("Block or change what pages load") }
-        if has.contains("clipboardWrite") { out.append("Put things on the clipboard") }
-        return out.isEmpty ? ["Nothing on your pages"] : out
+        if !all, has.contains("activeTab") { out.append(String(localized: "Read and change the page you’re on when you tap its button")) }
+        if has.contains("tabs") { out.append(String(localized: "See the addresses and titles of your open tabs")) }
+        if has.contains("cookies") { out.append(String(localized: "Read and change cookies, which keep you signed in, on the sites it can read")) }
+        if has.contains("webNavigation") || has.contains("webRequest") { out.append(String(localized: "See which addresses pages load")) }
+        if has.contains(where: { $0.hasPrefix("declarativeNetRequest") }) { out.append(String(localized: "Block or change what pages load")) }
+        if has.contains("clipboardWrite") { out.append(String(localized: "Put things on the clipboard")) }
+        return out.isEmpty ? [String(localized: "Nothing on your pages")] : out
     }
 
     /// The site that a pattern like `*://*.example.com/*` is about; "*" for all of them.

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// The tour after the first setup. Everything it says, and in which order, is in `steps(in:)`; the interface only points
 /// at the spot that each step names.
@@ -54,39 +55,49 @@ extension TourStep {
     /// Searching, swiping and saving first: that's what a phone is for.
     public static func steps(in p: TourPlace) -> [TourStep] {
         let bottom = p.controls == .bottom, row = p.controls == .inSidebar, icons = !bottom && !row && p.iconsSideways
-        var out = [TourStep(id: .search, title: "Search from here",
-                            text: "Tap to search or type an address. It finds your tabs and the pages you’ve been to as well." + (p.doubleTap ? " Two quick taps on a page, not on a link or button, do it too." : ""), spot: .search, move: .tap)]
+        func both(_ a: String, _ b: String) -> String { String(localized: "\(a) \(b)", comment: "Two sentences, one after the other") }
+        let search = String(localized: "Tap to search or type an address. It finds your tabs and the pages you’ve been to as well.")
+        var out = [TourStep(id: .search, title: String(localized: "Search from here"),
+                            text: p.doubleTap ? both(search, String(localized: "Two quick taps on a page, not on a link or button, do it too.")) : search, spot: .search, move: .tap)]
         if p.spaces > 1 {
-            let how = row ? "Swipe this row left or right" : bottom ? "Swipe the bar left or right" : icons ? "Swipe these icons left or right" : "Swipe along these controls, up or down,"
-            out.append(TourStep(id: .spaces, title: "Swipe to change space", text: "Each space has its own tabs and colors. \(how) to go to the next one.",
+            let how = row ? String(localized: "Swipe this row left or right to go to the next one.")
+                : bottom ? String(localized: "Swipe the bar left or right to go to the next one.")
+                : icons ? String(localized: "Swipe these icons left or right to go to the next one.")
+                : String(localized: "Swipe along these controls, up or down, to go to the next one.")
+            out.append(TourStep(id: .spaces, title: String(localized: "Swipe to change space"), text: both(String(localized: "Each space has its own tabs and colors."), how),
                                 spot: row || icons ? .spaces : .bar, move: row || bottom || icons ? .sideways : .along))
         }
         if p.saveButton {
-            let text = p.mobile.map { "With a page open, tap the bookmark: the page becomes a tile in \($0). In other spaces, the pin there keeps it in your tabs." }
-                ?? "With a page open, tap the pin to keep it in your tabs."
-            out.append(TourStep(id: .save, title: "Save a page in one tap", text: text, spot: .save, symbol: p.mobile == nil ? "pin" : "bookmark"))
+            let text = p.mobile.map { String(localized: "With a page open, tap the bookmark: the page becomes a tile in \($0). In other spaces, the pin there keeps it in your tabs.") }
+                ?? String(localized: "With a page open, tap the pin to keep it in your tabs.")
+            out.append(TourStep(id: .save, title: String(localized: "Save a page in one tap"), text: text, spot: .save, symbol: p.mobile == nil ? "pin" : "bookmark"))
         }
-        let tidy = p.swipes ? "Swipe a tab left to close it or right to keep it, or hold it to drag it." : "Hold a tab to drag it: up to keep it, onto the tiles to pin it."
+        let tidy = p.swipes ? String(localized: "Swipe a tab left to close it or right to keep it, or hold it to drag it.")
+            : String(localized: "Hold a tab to drag it: up to keep it, onto the tiles to pin it.")
         if p.sidebar {
-            out.append(TourStep(id: .tabs, title: "Your tabs", text: tidy, spot: .list))
+            out.append(TourStep(id: .tabs, title: String(localized: "Your tabs"), text: tidy, spot: .list))
         } else {
-            let how = bottom ? "Swipe the bar up" : icons ? "Swipe from the search button toward the page" : "Swipe from these controls toward the page"
-            out.append(TourStep(id: .tabs, title: "See all your tabs", text: "\(how). \(tidy)",
+            let how = bottom ? String(localized: "Swipe the bar up.")
+                : icons ? String(localized: "Swipe from the search button toward the page.") : String(localized: "Swipe from these controls toward the page.")
+            out.append(TourStep(id: .tabs, title: String(localized: "See all your tabs"), text: both(how, tidy),
                                 spot: icons ? .search : .bar, move: bottom ? .up : p.controls == .right ? .left : .right))
         }
         if let d = p.device {
-            let place = p.mobile.map { "in \($0) and when you search" } ?? "when you search"
-            out.append(TourStep(id: .devices, title: "Open on \(d)", text: "Pages you have open there show up \(place), so you can carry on here.", spot: .page))
+            let text = p.mobile.map { String(localized: "Pages you have open there show up in \($0) and when you search, so you can carry on here.") }
+                ?? String(localized: "Pages you have open there show up when you search, so you can carry on here.")
+            out.append(TourStep(id: .devices, title: String(localized: "Open on \(d)"), text: text, spot: .page))
         }
         if p.sidebar {
-            out.append(TourStep(id: .split, title: "Two pages at once", text: "Drag a tab onto one side of the page to see both side by side.", spot: .page))
-            out.append(TourStep(id: .sidebar, title: "More room for the page", text: p.sidebarSwipes ? "Swipe from the page toward these controls to put the sidebar away, and back to bring it. This button does it too." : "This button hides the sidebar and brings it back.",
+            out.append(TourStep(id: .split, title: String(localized: "Two pages at once"), text: String(localized: "Drag a tab onto one side of the page to see both side by side."), spot: .page))
+            out.append(TourStep(id: .sidebar, title: String(localized: "More room for the page"),
+                                text: p.sidebarSwipes ? String(localized: "Swipe from the page toward these controls to put the sidebar away, and back to bring it. This button does it too.")
+                                    : String(localized: "This button hides the sidebar and brings it back."),
                                 spot: .sidebarButton, move: .tap))
         }
         if p.customizes {
-            let how = p.synced ? "Type ! and your wish here, and the AI in Valerie on your computer changes this app. Not a fan? Tap Undo."
-                : "Sync with Valerie on your computer, type ! and your wish here, and the AI there changes this app."
-            out.append(TourStep(id: .customize, title: "Make a wish", text: "A Translate button? YouTube without Shorts? \(how)", spot: .search, move: .tap, symbol: "wand.and.stars"))
+            let how = p.synced ? String(localized: "Type ! and your wish here, and the AI in Valerie on your computer changes this app. Not a fan? Tap Undo.")
+                : String(localized: "Sync with Valerie on your computer, type ! and your wish here, and the AI there changes this app.")
+            out.append(TourStep(id: .customize, title: String(localized: "Make a wish"), text: both(String(localized: "A Translate button? YouTube without Shorts?"), how), spot: .search, move: .tap, symbol: "wand.and.stars"))
         }
         guard p.short else { return out }
         // Without a computer to sync with, there's nobody yet who could grant a wish.

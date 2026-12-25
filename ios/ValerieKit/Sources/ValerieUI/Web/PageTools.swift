@@ -194,7 +194,7 @@ extension Page {
                 r.drawPage(at: i, in: c.pdfContextBounds)
             }
         }
-        let name = (web.title.flatMap { $0.isEmpty ? nil : $0 } ?? site ?? "Page").components(separatedBy: CharacterSet(charactersIn: "/:\\\n")).joined(separator: " ").prefix(80)
+        let name = (web.title.flatMap { $0.isEmpty ? nil : $0 } ?? site ?? String(localized: "Page")).components(separatedBy: CharacterSet(charactersIn: "/:\\\n")).joined(separator: " ").prefix(80)
         let file = FileManager.default.temporaryDirectory.appending(path: "\(name).pdf")
         try data.write(to: file)
         return file
@@ -241,7 +241,7 @@ extension Page {
             }
         }
         var items: [UIMenuElement] = [
-            item("Save to Photos", "square.and.arrow.down") { data in
+            item(String(localized: "Save to Photos"), "square.and.arrow.down") { data in
                 do {
                     try await PHPhotoLibrary.shared().performChanges { @Sendable in PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil) }
                     browser.feel(.done)
@@ -251,15 +251,15 @@ extension Page {
                     browser.say("Valerie may not add to Photos. Allow it in the Settings app.")
                 }
             },
-            item("Copy Picture", "photo.on.rectangle") { data in
+            item(String(localized: "Copy Picture"), "photo.on.rectangle") { data in
                 UIPasteboard.general.image = UIImage(data: data)
                 browser.feel(.snap)
                 browser.say("Copied")
             },
-            item("Share Picture…", "square.and.arrow.up") { [weak self] data in if let i = UIImage(data: data) { self?.offer([i]) } },
+            item(String(localized: "Share Picture…"), "square.and.arrow.up") { [weak self] data in if let i = UIImage(data: data) { self?.offer([i]) } },
         ]
         if picture.scheme?.hasPrefix("http") == true {
-            items.append(UIAction(title: "Open Picture in New Tab", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in browser.open(picture.absoluteString, after: self?.id) })
+            items.append(UIAction(title: String(localized: "Open Picture in New Tab"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in browser.open(picture.absoluteString, after: self?.id) })
         }
         return UIMenu(options: .displayInline, children: items)
     }

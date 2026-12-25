@@ -213,8 +213,8 @@ public struct GitHubDeviceFlow: Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .denied: "GitHub says that the sign-in was cancelled. You can try again."
-            case .expired: "That code has expired. Sign in again to get a new one."
+            case .denied: String(localized: "GitHub says that the sign-in was cancelled. You can try again.")
+            case .expired: String(localized: "That code has expired. Sign in again to get a new one.")
             }
         }
     }

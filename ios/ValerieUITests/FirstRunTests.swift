@@ -55,7 +55,7 @@ import XCTest
         shot("first-not-a-token")
         check(UIPasteboard.general.hasStrings, "it cleared a clipboard that wasn’t its own")
         paste(token("nonsense"))
-        says("GitHub didn't accept")
+        says("GitHub didn’t accept")
         paste(token("norepos"))
         says("can’t open any private repo")
         shot("first-no-repos")

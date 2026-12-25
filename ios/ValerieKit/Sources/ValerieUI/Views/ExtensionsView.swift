@@ -26,7 +26,7 @@ struct ExtensionsView: View {
                     NavigationLink { ExtensionDetail(id: e.id) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: e.title).foregroundStyle(look.text)
-                            Text(verbatim: e.on ? e.version : "Off").font(.footnote).foregroundStyle(look.dim)
+                            Text(verbatim: e.on ? e.version : String(localized: "Off")).font(.footnote).foregroundStyle(look.dim)
                         }
                     }
                 }

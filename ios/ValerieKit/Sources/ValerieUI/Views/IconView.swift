@@ -46,12 +46,38 @@ struct IconView: View {
                     .padding(5)
                     .overlay { if chosen { RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(look.accentText, lineWidth: 2.5) } }
                     .accessibilityHidden(true)
-                Text(LocalizedStringKey(n)).font(.footnote).fontWeight(chosen ? .semibold : .regular).foregroundStyle(look.text).lineLimit(1).minimumScaleFactor(0.8)
+                Text(Self.name(n)).font(.footnote).fontWeight(chosen ? .semibold : .regular).foregroundStyle(look.text).lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(chosen ? .isSelected : []).accessibilityIdentifier("icon-\(n)")
+    }
+
+    private static func name(_ n: String) -> LocalizedStringResource {
+        switch n {
+        case "Night": LocalizedStringResource("icon.night", defaultValue: "Night", comment: "Name of an app icon")
+        case "Paper": LocalizedStringResource("icon.paper", defaultValue: "Paper", comment: "Name of an app icon")
+        case "Ink": LocalizedStringResource("icon.ink", defaultValue: "Ink", comment: "Name of an app icon")
+        case "Coral": LocalizedStringResource("icon.coral", defaultValue: "Coral", comment: "Name of an app icon")
+        case "Moss": LocalizedStringResource("icon.moss", defaultValue: "Moss", comment: "Name of an app icon")
+        case "Sky": LocalizedStringResource("icon.sky", defaultValue: "Sky", comment: "Name of an app icon")
+        case "Butter": LocalizedStringResource("icon.butter", defaultValue: "Butter", comment: "Name of an app icon")
+        case "Grape": LocalizedStringResource("icon.grape", defaultValue: "Grape", comment: "Name of an app icon")
+        case "Cherry": LocalizedStringResource("icon.cherry", defaultValue: "Cherry", comment: "Name of an app icon")
+        case "Bubblegum": LocalizedStringResource("icon.bubblegum", defaultValue: "Bubblegum", comment: "Name of an app icon")
+        case "Compass": LocalizedStringResource("icon.compass", defaultValue: "Compass", comment: "Name of an app icon")
+        case "Wheel": LocalizedStringResource("icon.wheel", defaultValue: "Wheel", comment: "Name of an app icon")
+        case "Swoop": LocalizedStringResource("icon.swoop", defaultValue: "Swoop", comment: "Name of an app icon")
+        case "Space": LocalizedStringResource("icon.space", defaultValue: "Space", comment: "Name of an app icon")
+        case "Pixel": LocalizedStringResource("icon.pixel", defaultValue: "Pixel", comment: "Name of an app icon")
+        case "Groovy": LocalizedStringResource("icon.groovy", defaultValue: "Groovy", comment: "Name of an app icon")
+        case "Heart": LocalizedStringResource("icon.heart", defaultValue: "Heart", comment: "Name of an app icon")
+        case "Gold": LocalizedStringResource("icon.gold", defaultValue: "Gold", comment: "Name of an app icon")
+        case "Aurora": LocalizedStringResource("icon.aurora", defaultValue: "Aurora", comment: "Name of an app icon")
+        case "Neon": LocalizedStringResource("icon.neon", defaultValue: "Neon", comment: "Name of an app icon")
+        default: "\(n)"
+        }
     }
 
     private func pick(_ id: String?) {

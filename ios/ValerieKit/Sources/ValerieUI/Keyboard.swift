@@ -87,30 +87,30 @@ private struct KeyButton: View {
 
     private var title: String {
         switch shortcut.runs {
-        case .search: "Search or Go"
-        case .address: "Edit Address"
-        case .newTab: "New Tab"
-        case .closeTab: "Close Tab"
-        case .reopenTab: "Reopen Closed Tab"
-        case .privateTab: "New Private Tab"
-        case .copyLink: "Copy Link"
-        case .sidebar: browser.hasSidebar ? (browser.sidebarShown ? "Hide Sidebar" : "Show Sidebar") : "Show Tabs"
-        case .pin: "Pin or Unpin Tab"
-        case .reload: "Reload"
-        case .back: "Back"
-        case .forward: "Forward"
-        case .find: "Find on Page"
-        case .sync: "Sync Now"
-        case .settings: "Settings"
-        case .downloads: "Downloads"
-        case .nextTab: "Next Tab"
-        case .previousTab: "Previous Tab"
-        case .nextSpace: "Next Space"
-        case .previousSpace: "Previous Space"
-        case .endSplit: "Show One Page"
-        case .space(let i): browser.state.spaces.indices.contains(i) ? browser.state.spaces[i].name : "Space \(i + 1)"
-        case .tab(let i): "Tab \(i + 1)"
-        case .lastTab: "Last Tab"
+        case .search: String(localized: "Search or Go")
+        case .address: String(localized: "Edit Address")
+        case .newTab: String(localized: "New Tab")
+        case .closeTab: String(localized: "Close Tab")
+        case .reopenTab: String(localized: "Reopen Closed Tab")
+        case .privateTab: String(localized: "New Private Tab")
+        case .copyLink: String(localized: "Copy Link")
+        case .sidebar: browser.hasSidebar ? (browser.sidebarShown ? String(localized: "Hide Sidebar") : String(localized: "Show Sidebar")) : String(localized: "Show Tabs")
+        case .pin: String(localized: "Pin or Unpin Tab")
+        case .reload: String(localized: "Reload")
+        case .back: String(localized: "Back")
+        case .forward: String(localized: "Forward")
+        case .find: String(localized: "Find on Page")
+        case .sync: String(localized: "Sync Now")
+        case .settings: String(localized: "Settings")
+        case .downloads: String(localized: "Downloads")
+        case .nextTab: String(localized: "Next Tab")
+        case .previousTab: String(localized: "Previous Tab")
+        case .nextSpace: String(localized: "Next Space")
+        case .previousSpace: String(localized: "Previous Space")
+        case .endSplit: String(localized: "Show One Page")
+        case .space(let i): browser.state.spaces.indices.contains(i) ? browser.state.spaces[i].name : String(localized: "Space \(i + 1)")
+        case .tab(let i): String(localized: "Tab \(i + 1)")
+        case .lastTab: String(localized: "Last Tab")
         // No key has the others.
         default: ""
         }

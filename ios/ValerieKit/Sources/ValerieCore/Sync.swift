@@ -39,13 +39,13 @@ public enum SyncProblem: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .signedOut: "GitHub didn't accept this sign-in or token. It may have expired, or part of it is missing. Sign in again or make a new one."
-        case .notFound: "This sign-in or token can't open your sync repo. If you make a new token, pick the repo under “Repository access”."
-        case .readOnly: "This token can read your sync repo but not save to it. Make one with “Contents: Read and write”."
-        case .offline: "You're offline. Valerie syncs when you're back."
-        case .busy: "Another device was syncing. Valerie tries again soon."
-        case .rateLimited: "GitHub asked Valerie to slow down. It tries again later."
-        case .server(let code): "GitHub had a problem (\(code)). Valerie tries again later."
+        case .signedOut: String(localized: "GitHub didn’t accept this sign-in or token. It may have expired, or part of it is missing. Sign in again or make a new one.")
+        case .notFound: String(localized: "This sign-in or token can’t open your sync repo. If you make a new token, pick the repo under “Repository access”.")
+        case .readOnly: String(localized: "This token can read your sync repo but not save to it. Make one with “Contents: Read and write”.")
+        case .offline: String(localized: "You’re offline. Valerie syncs when you’re back.")
+        case .busy: String(localized: "Another device was syncing. Valerie tries again soon.")
+        case .rateLimited: String(localized: "GitHub asked Valerie to slow down. It tries again later.")
+        case .server(let code): String(localized: "GitHub had a problem (\(code)). Valerie tries again later.")
         }
     }
 

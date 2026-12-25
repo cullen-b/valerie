@@ -168,7 +168,7 @@ struct ExtensionButton: Identifiable {
     // MARK: the marketplace
 
     func readOffers() async {
-        guard works, let index = browser?.config.marketplaceIndex, index.hasPrefix("https://") else { offersTrouble = "The marketplace is switched off."; return }
+        guard works, let index = browser?.config.marketplaceIndex, index.hasPrefix("https://") else { offersTrouble = String(localized: "The marketplace is switched off."); return }
         do {
             offers = try ExtensionOffer.list(try await Self.fetch(index, atMost: 5 << 20))
             (offersRead, offersTrouble) = (true, nil)
@@ -290,11 +290,11 @@ struct ExtensionButton: Identifiable {
 
     private func ask(_ e: InstalledExtension, _ wants: [String]) async -> Bool {
         guard let top = Self.top else { return false }
-        let a = UIAlertController(title: "Let \(e.title) do more?", message: "It asks to:\n" + wants.map { "• \($0)" }.joined(separator: "\n"), preferredStyle: .alert)
+        let a = UIAlertController(title: String(localized: "Let \(e.title) do more?"), message: String(localized: "It asks to:") + "\n" + wants.map { "• \($0)" }.joined(separator: "\n"), preferredStyle: .alert)
         var said: Bool?
-        let no = UIAlertAction(title: "Don’t Allow", style: .cancel) { _ in said = false }
+        let no = UIAlertAction(title: String(localized: "Don’t Allow"), style: .cancel) { _ in said = false }
         a.addAction(no)
-        a.addAction(UIAlertAction(title: "Allow", style: .default) { _ in said = true })
+        a.addAction(UIAlertAction(title: String(localized: "Allow"), style: .default) { _ in said = true })
         a.preferredAction = no
         top.present(a, animated: true)
         // It can also go away unanswered, with the popup under it.
@@ -513,7 +513,7 @@ final class ExtensionHost: NSObject {
     /// The one a context belongs to.
     private func installed(_ c: WKWebExtensionContext) -> InstalledExtension? { desk?.list.first { $0.id == c.uniqueIdentifier } }
 
-    fileprivate struct Refused: LocalizedError { var errorDescription: String? { "Valerie doesn’t allow this." } }
+    fileprivate struct Refused: LocalizedError { var errorDescription: String? { String(localized: "Valerie doesn’t allow this.") } }
 
     /// Opens what an extension asks for: a web page in a tab, or its own page in a sheet, which isn't one.
     fileprivate func open(_ url: URL?, active: Bool, for c: WKWebExtensionContext) -> (ExtensionTab?, (any Error)?) {

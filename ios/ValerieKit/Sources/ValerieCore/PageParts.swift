@@ -143,11 +143,11 @@ public struct PageParts: Sendable {
     public var ideas: [String] {
         let all = parts.prefix(60).map { $0.heading + "\n" + $0.text }.joined(separator: "\n")
         var out: [String] = []
-        if all.contains(/(?i)\bingredients\b/) { out.append("What do I need for it?") }
-        if all.matches(of: /[$€£]\s?\d/).count > 1 { out.append("What does it cost?") }
-        if parts.contains(where: { $0.heading.contains(/(?i)\b(?:step \d|how to|instructions|directions)\b/) }) { out.append("What are the steps?") }
-        if all.contains(/(?i)\b(?:pros|cons|drawbacks|verdict|we tested)\b/) { out.append("What are the downsides?") }
-        if out.count < 2 { out.append("Explain it simply") }
+        if all.contains(/(?i)\bingredients\b/) { out.append(String(localized: "What do I need for it?")) }
+        if all.matches(of: /[$€£]\s?\d/).count > 1 { out.append(String(localized: "What does it cost?")) }
+        if parts.contains(where: { $0.heading.contains(/(?i)\b(?:step \d|how to|instructions|directions)\b/) }) { out.append(String(localized: "What are the steps?")) }
+        if all.contains(/(?i)\b(?:pros|cons|drawbacks|verdict|we tested)\b/) { out.append(String(localized: "What are the downsides?")) }
+        if out.count < 2 { out.append(String(localized: "Explain it simply")) }
         return Array(out.prefix(2))
     }
 

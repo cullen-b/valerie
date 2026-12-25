@@ -16,7 +16,7 @@ import ValerieCore
 extension Browser {
     func keep(_ id: TabID) {
         guard let place = state.place(of: id) else { return }
-        let name = state.spaces[place.space].kind == .mobile ? "Saved to \(state.spaces[place.space].name)" : "Kept"
+        let name = state.spaces[place.space].kind == .mobile ? String(localized: "Saved to \(state.spaces[place.space].name)") : String(localized: "Kept")
         var done: BrowserState.JustSaved?
         withAnimation(Motion.move) { edit { done = $0.keep(id) } }
         guard let done else { return }
@@ -155,7 +155,7 @@ struct Swipable: ViewModifier {
 
     private func button(_ side: RowSwipe.Side, width: CGFloat) -> some View {
         let closing = side == .close, mobile = browser.space.kind == .mobile, armed = swiped.armed
-        let symbol = closing ? (saved ? "minus" : "xmark") : mobile ? "bookmark.fill" : "tray.full.fill", name = closing ? "Close" : mobile ? "Save" : "Keep"
+        let symbol = closing ? (saved ? "minus" : "xmark") : mobile ? "bookmark.fill" : "tray.full.fill", name = closing ? String(localized: "Close") : mobile ? String(localized: "Save") : String(localized: "Keep")
         let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
         return Button { swiped.run(side) } label: {
             VStack(spacing: 2) {

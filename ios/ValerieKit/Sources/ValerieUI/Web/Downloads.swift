@@ -71,7 +71,7 @@ import WebKit
     func uses(_ web: WKWebView) -> Bool { live.values.contains { $0.web === web } }
 
     /// Where the next one goes, in words.
-    var folderName: String { usesOwn ? "Valerie’s folder" : list.folderName ?? "Downloads" }
+    var folderName: String { usesOwn ? String(localized: "Valerie’s folder") : list.folderName ?? String(localized: "Downloads") }
     private var usesOwn: Bool { list.folder == nil || browser?.config.mobile.downloadsFolder == false }
 
     // MARK: on their way
@@ -119,7 +119,7 @@ import WebKit
             guard let self else { return }
             if let data, let file = l.file, self.live[id] == nil, self.item(id)?.state == .failed { self.rest[id] = (data, file) } else { self.discard(l.file) }
         }
-        change(id) { ($0.state, $0.problem) = (.failed, "Stopped") }
+        change(id) { ($0.state, $0.problem) = (.failed, String(localized: "Stopped")) }
     }
 
     func retry(_ id: UUID) {
@@ -155,7 +155,7 @@ import WebKit
         away.remove(id)
         change(id) { ($0.state, $0.problem) = (.failed, why) }
         feel(.failed)
-        browser?.say("Couldn’t download \(item(id)?.name ?? "that file")", action: ("Show", { [weak self] in self?.browser?.sheet = .downloads }))
+        browser?.say(item(id).map { "Couldn’t download \($0.name)" } ?? "Couldn’t download the file", action: ("Show", { [weak self] in self?.browser?.sheet = .downloads }))
     }
 
     private func feel(_ f: Feel) { if UIApplication.shared.applicationState == .active { browser?.feel(f) } }
@@ -175,7 +175,7 @@ import WebKit
             }
         } catch {
             Log.line("download", "couldn't save: \((error as NSError).domain) \((error as NSError).code)")
-            return failed(id, (error as NSError).code == NSFileWriteOutOfSpaceError ? "This \(UIDevice.current.localizedModel) is full" : "Couldn’t save the file")
+            return failed(id, (error as NSError).code == NSFileWriteOutOfSpaceError ? String(localized: "This \(UIDevice.current.localizedModel) is full") : String(localized: "Couldn’t save the file"))
         }
         guard let put else { return }
         discard(file)
@@ -186,7 +186,7 @@ import WebKit
             $0.size = put.size
         }
         feel(.done)
-        browser?.say("Saved \(put.name) to \(folder == nil ? "Valerie’s folder" : folderName)", action: ("Open", { [weak self] in self?.preview(id) }))
+        browser?.say(folder == nil ? "Saved \(put.name) to Valerie’s folder" : "Saved \(put.name) to \(folderName)", action: ("Open", { [weak self] in self?.preview(id) }))
         if folder == nil, list.folder == nil, !list.asked, browser?.config.mobile.downloadsFolder == true { ask() }
     }
 
@@ -202,7 +202,7 @@ import WebKit
     func file(_ id: UUID) async -> URL? {
         guard let d = item(id), d.state == .done else { return nil }
         let found = await Task.detached { DownloadFolder.find(d.name, d.place) }.value
-        if found == nil { change(id) { ($0.state, $0.problem, $0.place) = (.failed, "The file isn’t there any more", nil) } }
+        if found == nil { change(id) { ($0.state, $0.problem, $0.place) = (.failed, String(localized: "The file isn’t there any more"), nil) } }
         return found
     }
 
@@ -265,11 +265,11 @@ import WebKit
         asksLater = false
         list.asked = true
         save()
-        let a = UIAlertController(title: "Save to your Downloads folder?",
-                                  message: "Choose it once, and Valerie saves everything there. On the next screen, tap Browse (the folder) if you see it, then open Downloads and tap Open. Until then, files are in Valerie’s own folder in the Files app.",
+        let a = UIAlertController(title: String(localized: "Save to your Downloads folder?"),
+                                  message: String(localized: "Choose it once, and Valerie saves everything there. On the next screen, tap Browse (the folder) if you see it, then open Downloads and tap Open. Until then, files are in Valerie’s own folder in the Files app."),
                                   preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: "Not Now", style: .cancel))
-        let yes = UIAlertAction(title: "Choose Folder", style: .default) { [weak self] _ in self?.chooseFolder() }
+        a.addAction(UIAlertAction(title: String(localized: "Not Now"), style: .cancel))
+        let yes = UIAlertAction(title: String(localized: "Choose Folder"), style: .default) { [weak self] _ in self?.chooseFolder() }
         a.addAction(yes)
         a.preferredAction = yes
         top.present(a, animated: true)
@@ -328,13 +328,13 @@ extension Downloads: WKDownloadDelegate {
         change(id) { ($0.name, $0.size) = (name, max(0, response.expectedContentLength)) }
         // Otherwise the site's error page would be saved under the file's name.
         if let code = (response as? HTTPURLResponse)?.statusCode, code >= 400 {
-            failed(id, code == 401 || code == 403 ? "The site didn’t allow it" : code == 404 || code == 410 ? "The site doesn’t have it any more" : "The site answered with error \(code)")
+            failed(id, code == 401 || code == 403 ? String(localized: "The site didn’t allow it") : code == 404 || code == 410 ? String(localized: "The site doesn’t have it any more") : String(localized: "The site answered with error \(code)"))
             return nil
         }
         let folder = arriving.appending(path: UUID().uuidString)
         do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) } catch {
             Log.line("download", "no room to download to: \((error as NSError).domain) \((error as NSError).code)")
-            failed(id, "Couldn’t save the file")
+            failed(id, String(localized: "Couldn’t save the file"))
             return nil
         }
         let file = folder.appending(path: name)
@@ -347,7 +347,7 @@ extension Downloads: WKDownloadDelegate {
         guard let id = id(of: download), let l = live[id] else { return }
         // Still among the running ones until it has its place, so that the app gets the time for it.
         Task {
-            if let file = l.file, FileManager.default.fileExists(atPath: file.path) { await arrived(id, file) } else { failed(id, "Couldn’t save the file") }
+            if let file = l.file, FileManager.default.fileExists(atPath: file.path) { await arrived(id, file) } else { failed(id, String(localized: "Couldn’t save the file")) }
             live[id] = nil
         }
     }
@@ -366,11 +366,11 @@ extension Downloads: WKDownloadDelegate {
             live[id] = nil
             if rest[id] == nil { discard(l.file) }
             away.remove(id)
-            change(id) { ($0.state, $0.problem) = (.failed, "Goes on when you’re back in Valerie") }
+            change(id) { ($0.state, $0.problem) = (.failed, String(localized: "Goes on when you’re back in Valerie")) }
             if UIApplication.shared.applicationState == .background { waiting.insert(id) } else { retry(id) }
             return
         }
-        failed(id, e.domain == NSURLErrorDomain && [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut].contains(e.code) ? "The connection was lost" : "It didn’t arrive")
+        failed(id, e.domain == NSURLErrorDomain && [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut].contains(e.code) ? String(localized: "The connection was lost") : String(localized: "It didn’t arrive"))
     }
 }
 

@@ -212,10 +212,10 @@ private nonisolated final class ListDownload: NSObject, URLSessionDataDelegate, 
         case answer(Int), tooBig, notAList, unsafe
         var words: String {
             switch self {
-            case .answer(let code): code == 404 ? "There’s no list at this address" : "The website answered with an error (\(code))"
-            case .tooBig: "The list is too big for this device"
-            case .notAList: "This address has no filter list"
-            case .unsafe: "The address leads to one without encryption"
+            case .answer(let code): code == 404 ? String(localized: "There’s no list at this address") : String(localized: "The website answered with an error (\(code))")
+            case .tooBig: String(localized: "The list is too big for this device")
+            case .notAList: String(localized: "This address has no filter list")
+            case .unsafe: String(localized: "The address leads to one without encryption")
             }
         }
     }

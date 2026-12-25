@@ -93,6 +93,11 @@ release page shows the same notes. So when you finish a change that people can s
 - No note for fixes nobody noticed, tests or refactoring. A release without a note says "Fixes and polish."
 - A new note opens the page as a background tab, at most once a day. The page draws its art from the `id`.
 
+## The iPhone app speaks seven languages (2026-12-25)
+
+After you add or change a text that people see in `ios/`, run `ios/scripts/strings.py`, translate what it lists as missing (`--missing <language>`, then
+`--take <language> <file>`) and commit the catalogs with the change. How texts become translatable: `ios/README.md`, "Languages". The Mac app is in English.
+
 ## The plugin marketplace
 
 - Lives in its own repo, `cullen-b/valerie-plugins`: `plugins/<name>/` (a `plugin.yaml`) and `extensions/<name>/` (an

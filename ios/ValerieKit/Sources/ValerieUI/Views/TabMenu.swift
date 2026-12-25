@@ -9,7 +9,18 @@ struct MenuEntry: Identifiable {
     var destructive = false
     var children: [MenuEntry] = []
     var run: () -> Void = {}
+    /// The words in English, whatever language it shows: what code compares.
+    private(set) var key: String
     var id: String { title + (symbol ?? "") }
+
+    init(title: LocalizedStringResource, symbol: String? = nil, destructive: Bool = false, children: [MenuEntry] = [], run: @escaping () -> Void = {}) {
+        self.init(title: String(localized: title), symbol: symbol, destructive: destructive, children: children, run: run)
+        key = title.key
+    }
+    /// A name of yours, as it is.
+    @_disfavoredOverload init(title: String, symbol: String? = nil, destructive: Bool = false, children: [MenuEntry] = [], run: @escaping () -> Void = {}) {
+        (self.title, key, self.symbol, self.destructive, self.children, self.run) = (title, title, symbol, destructive, children, run)
+    }
 
     var element: UIMenuElement {
         let image = symbol.flatMap { UIImage(systemName: $0) }
@@ -66,7 +77,7 @@ extension Browser {
 
     /// Everything a drag can do, for when you can't or would rather not drag.
     private func nudges(_ id: TabID) -> [MenuEntry] {
-        [(-1, "One Up", "arrow.up"), (1, "One Down", "arrow.down")].compactMap { step, title, symbol in
+        [(-1, LocalizedStringResource("One Up"), "arrow.up"), (1, LocalizedStringResource("One Down"), "arrow.down")].compactMap { step, title, symbol in
             var s = state
             guard s.nudge(id, by: step) else { return nil }
             return MenuEntry(title: title, symbol: symbol) { withAnimation(Motion.move) { self.edit { $0.nudge(id, by: step) } } }
@@ -93,7 +104,7 @@ extension Browser {
     private func spacesToMove(_ id: TabID, _ place: (space: Int, section: TabPlace)) -> [MenuEntry] {
         state.spaces.indices.filter { $0 != place.space && state.spaces[$0].kind != .private }.map { i in
             let section = place.section == .favorites ? .pinned : place.section, name = state.spaces[i].name
-            return MenuEntry(title: state.copies(id, to: section, in: i) ? "\(name) (a copy)" : name, symbol: "square.on.circle") { self.move(id, to: section, in: i) }
+            return MenuEntry(title: state.copies(id, to: section, in: i) ? String(localized: "\(name) (a copy)") : name, symbol: "square.on.circle") { self.move(id, to: section, in: i) }
         }
     }
 }
@@ -104,7 +115,7 @@ struct TabMenu: View {
     var link = true
     @Environment(Browser.self) private var browser
 
-    var body: some View { ForEach(browser.menu(for: id).filter { link || !["Copy Link", "Share…"].contains($0.title) }) { Entry(entry: $0) } }
+    var body: some View { ForEach(browser.menu(for: id).filter { link || !["Copy Link", "Share…"].contains($0.key) }) { Entry(entry: $0) } }
 
     private struct Entry: View {
         var entry: MenuEntry

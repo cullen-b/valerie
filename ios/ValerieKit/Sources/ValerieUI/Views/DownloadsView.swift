@@ -114,9 +114,9 @@ private struct DownloadRow: View {
         let d = download
         func bytes(_ n: Int64) -> String { n.formatted(.byteCount(style: .file)) }
         return switch d.state {
-        case .running: d.size > 0 ? "\(bytes(d.got)) of \(bytes(d.size))" : d.got > 0 ? bytes(d.got) : "Starting"
-        case .failed: d.problem ?? "It didn’t arrive"
-        case .done: bytes(d.size) + (Routing.site(d.url).isEmpty ? "" : " from \(Routing.site(d.url))")
+        case .running: d.size > 0 ? String(localized: "\(bytes(d.got)) of \(bytes(d.size))") : d.got > 0 ? bytes(d.got) : String(localized: "Starting")
+        case .failed: d.problem ?? String(localized: "It didn’t arrive")
+        case .done: Routing.site(d.url).isEmpty ? bytes(d.size) : String(localized: "\(bytes(d.size)) from \(Routing.site(d.url))")
         }
     }
 

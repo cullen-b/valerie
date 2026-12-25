@@ -5,10 +5,10 @@ public enum ImportProblem: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .nothing: "There are no bookmarks, passwords or history in this file that Valerie can read."
-        case .damaged: "The file is damaged. Export it again and try once more."
-        case .tooBig: "The file is too big for Valerie to read."
-        case .locked: "The file is locked with a password, or packed in a way that Valerie can’t read."
+        case .nothing: String(localized: "There are no bookmarks, passwords or history in this file that Valerie can read.")
+        case .damaged: String(localized: "The file is damaged. Export it again and try once more.")
+        case .tooBig: String(localized: "The file is too big for Valerie to read.")
+        case .locked: String(localized: "The file is locked with a password, or packed in a way that Valerie can’t read.")
         }
     }
 }

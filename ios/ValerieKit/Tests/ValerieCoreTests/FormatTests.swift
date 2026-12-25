@@ -106,7 +106,7 @@ struct FormatTests {
         }
     }
 
-    @Test(arguments: ["generate-defaults.py", "generate-page-scripts.py"]) func madeFromTheMacs(_ script: String) throws {
+    @Test(arguments: ["generate-defaults.py", "generate-page-scripts.py", "strings.py"]) func madeFromTheMacs(_ script: String) throws {
         let p = Process()
         p.executableURL = URL(filePath: "/usr/bin/python3")
         p.arguments = [repo.appending(path: "ios/scripts/" + script).path, "--check"]

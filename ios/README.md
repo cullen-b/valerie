@@ -102,11 +102,17 @@ GitHub), `VALERIE_ICLOUD_FOLDER` (a folder that stands in for iCloud, which a si
 | `Valerie`, `Config` | The app target: launch, background refresh, actions for Shortcuts, icon, Info.plist, build settings |
 | `ValerieWidgets`, `ValerieShare`, `Shared` | The widgets, the share sheet, and the actions that the widgets and the app both have |
 | `fixtures` | Files that both the phone's tests and `src/ios_compat.rs` read, so neither side can change a format alone |
-| `scripts` | `install-on-phone.sh`, `testflight.sh`, `publish-testflight.py`, `generate-defaults.py`, `build-blocklist.sh`, `make-shortcut.sh`, `make-icons.py` |
+| `scripts` | `install-on-phone.sh`, `testflight.sh`, `publish-testflight.py`, `generate-defaults.py`, `strings.py`, `build-blocklist.sh`, `make-shortcut.sh`, `make-icons.py` |
 | `screenshots` | What the app looks like on each device |
 
 - **Settings** come from the synced `config.yaml` on top of `config/default.yaml`. After changing a default that the
   phone uses, run `scripts/generate-defaults.py` (a test fails until you do). The phone's own settings are under `mobile:`.
+- **Languages**: German, Japanese, Spanish, French, Brazilian Portuguese and Simplified Chinese, else English; iOS has the switch (Settings, Apps,
+  Valerie, Language). `Text("…")`, `say("…")`, `MenuEntry(title: "…")` and `String(localized: "…")` are translated, a plain `String` isn't. The texts are in
+  `Shared/Localizable.xcstrings` (app and widgets), and beside the share sheet and AutoFill. After you add or change a text, run
+  `scripts/strings.py`: it builds the app, collects the texts and says what's missing. `--missing de` prints those and `--take de file.json` puts the
+  translations in. A text without one shows in English. Never compare a text that people see (`MenuEntry.key` stays English), and keep whole sentences
+  in one text. Claude wrote the translations; they're marked `needs_review` until somebody who speaks the language has read them.
 - **Blocking** uses the lists of `content_blocking.lists`, the site rules (`rules:`, block and hide) and lists that you add in Settings → Ad
   Blocking, which stay on this device. `ValerieCore/AdFilters.swift`, `AdRegex.swift` and `AdRules.swift` are `src/filters.rs`,
   `src/filter_regex.rs` and `webkit_rules` of `src/blocking.rs` again, and `fixtures/filters.json` holds both to the same rules, letter for letter

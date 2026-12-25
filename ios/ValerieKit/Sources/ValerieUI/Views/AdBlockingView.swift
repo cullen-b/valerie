@@ -66,12 +66,12 @@ struct AdBlockingView: View {
     }
 
     private var about: String {
-        if !blocker.settings.on { return "Ad blocking is off in your settings. You can turn it on for a site in Page Tools." }
-        let days = Int(browser.config.filterDays.rounded(.up)), often = days == 1 ? "every day" : "every \(days) days"
+        if !blocker.settings.on { return String(localized: "Ad blocking is off in your settings. You can turn it on for a site in Page Tools.") }
+        let days = Int(browser.config.filterDays.rounded(.up))
         return switch browser.config.mobile.adListDownloads {
-        case .any: "New copies are downloaded \(often)."
-        case .wifi: "New copies are downloaded \(often), on Wi-Fi."
-        case .never: "New copies are downloaded only when you tap Refresh Now."
+        case .any: String(localized: "New copies are downloaded every \(days) days.")
+        case .wifi: String(localized: "New copies are downloaded every \(days) days, on Wi-Fi.")
+        case .never: String(localized: "New copies are downloaded only when you tap Refresh Now.")
         }
     }
 
@@ -80,13 +80,13 @@ struct AdBlockingView: View {
         return VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: s?.title ?? (name.isEmpty || name == "/" ? site : name)).lineLimit(2)
             Text(verbatim: site).font(.footnote).lineLimit(1).foregroundStyle(look.dim)
-            if let p = s?.problem { Text(verbatim: s?.at == nil ? p : p + ". The copy from before is in use.").font(.footnote).foregroundStyle(.red) }
+            if let p = s?.problem { Text(verbatim: s?.at == nil ? p : String(localized: "\(p). The copy from before is in use.")).font(.footnote).foregroundStyle(.red) }
         }
     }
 
     private func add() {
-        guard let l = AdLists.address(typed) else { return problem = "That isn’t a web address." }
-        guard !blocker.settings.lists.contains(l) else { return problem = "That list is already here." }
+        guard let l = AdLists.address(typed) else { return problem = String(localized: "That isn’t a web address.") }
+        guard !blocker.settings.lists.contains(l) else { return problem = String(localized: "That list is already here.") }
         // One from the settings that's off here only has to come back.
         if browser.device.adListsOff.contains(l) { browser.device.adListsOff.removeAll { $0 == l } } else { browser.device.adLists.append(l) }
         typed = ""

@@ -652,7 +652,7 @@ import WebKit
         was.tabs.forEach { forget($0.id) }
         feel(.heavy)
         guard !hidden else { return endPrivateIfEmpty() }
-        say(was.tabs.count == 1 ? "Closed 1 tab" : "Closed \(was.tabs.count) tabs", action: ("Undo", { [weak self] in
+        say("Closed \(was.tabs.count) tabs", action: ("Undo", { [weak self] in
             guard let self else { return }
             var next = state
             next.putBack(was)
@@ -684,7 +684,7 @@ import WebKit
         if !state.isSaved(id) {
             sayNotSaved(was)
         } else if state.tabs.count(where: { $0.value.leaving == nil }) > count {
-            say("Copied. The original stays in \(was.section == .favorites ? "your favorites" : was.space)")
+            if was.section == .favorites { say("Copied. The original stays in your favorites") } else { say("Copied. The original stays in \(was.space)") }
         }
     }
 
@@ -1305,9 +1305,15 @@ import WebKit
     /// Seconds that a message with a button stays. Tests on iOS 27 need it longer.
     @ObservationIgnored public var undoStays = 4.5
 
-    func say(_ text: String, action: (label: String, run: () -> Void)? = nil) {
-        toast = Toast(text: text, label: action?.label) { [weak self] in
-            if action?.label == "Undo" { self?.feel(.snap) }
+    /// A message in Valerie's own words, which a literal is: those are in the catalog of translations.
+    func say(_ text: LocalizedStringResource, action: (label: LocalizedStringResource, run: () -> Void)? = nil) { say(ready: String(localized: text), action) }
+    /// Words that are finished already, such as an answer from a computer.
+    @_disfavoredOverload func say(_ text: String, action: (label: LocalizedStringResource, run: () -> Void)? = nil) { say(ready: text, action) }
+
+    private func say(ready text: String, _ action: (label: LocalizedStringResource, run: () -> Void)?) {
+        toast = Toast(text: text, label: action.map { String(localized: $0.label) }) { [weak self] in
+            // The key stays English in every language.
+            if action?.label.key == "Undo" { self?.feel(.snap) }
             action?.run()
         }
         UIAccessibility.post(notification: .announcement, argument: text)

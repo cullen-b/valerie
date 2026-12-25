@@ -349,7 +349,7 @@ import ValerieCore
             status = .idle
         } catch {
             guard engine === self.engine else { return }
-            let words = (error as? any LocalizedError)?.errorDescription ?? "Couldn’t sync. Valerie will try again."
+            let words = (error as? any LocalizedError)?.errorDescription ?? String(localized: "Couldn’t sync. Valerie will try again.")
             failures += 1
             let wait = SyncProblem.retry(after: error, failures: failures)
             Log.line("sync", "failed: \(error)\(wait.map { ", trying again in \(Int($0)) s" } ?? "")")

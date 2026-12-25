@@ -10,16 +10,16 @@ public enum GoogleProblem: Equatable, SyncTrouble {
 
     public var errorDescription: String? {
         switch self {
-        case .signedOut: "Google no longer accepts this sign-in. Sign in again. Everything here is kept."
-        case .full: "Your Google storage is full, so Valerie can’t save to Google Drive. Free some space there and try again."
-        case .busy: "Google Drive asked Valerie to slow down. It tries again later."
-        case .offline: "You’re offline. Valerie syncs when you’re back."
-        case .moved: "Another device was syncing. Valerie tries again soon."
-        case .newer: "A newer Valerie wrote what’s in Google Drive. Update Valerie here to go on syncing."
-        case .unreadable: "The list of synced files in Google Drive can’t be read. Nothing here was changed."
-        case .noFolder: "Google didn’t give Valerie its folder in your Drive. Sign in again and leave that box ticked."
-        case .server(let code): "Google Drive had a problem (\(code)). Valerie tries again later."
-        case .refused(let code, let reason): "Google Drive refused a request (\(code)\(reason.isEmpty ? "" : ", " + reason))."
+        case .signedOut: String(localized: "Google no longer accepts this sign-in. Sign in again. Everything here is kept.")
+        case .full: String(localized: "Your Google storage is full, so Valerie can’t save to Google Drive. Free some space there and try again.")
+        case .busy: String(localized: "Google Drive asked Valerie to slow down. It tries again later.")
+        case .offline: String(localized: "You’re offline. Valerie syncs when you’re back.")
+        case .moved: String(localized: "Another device was syncing. Valerie tries again soon.")
+        case .newer: String(localized: "A newer Valerie wrote what’s in Google Drive. Update Valerie here to go on syncing.")
+        case .unreadable: String(localized: "The list of synced files in Google Drive can’t be read. Nothing here was changed.")
+        case .noFolder: String(localized: "Google didn’t give Valerie its folder in your Drive. Sign in again and leave that box ticked.")
+        case .server(let code): String(localized: "Google Drive had a problem (\(code)). Valerie tries again later.")
+        case .refused(let code, let reason): String(localized: "Google Drive refused a request (\(code)\(reason.isEmpty ? "" : ", " + reason)).")
         }
     }
 

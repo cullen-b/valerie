@@ -141,12 +141,12 @@ struct PageChatSheet: View {
 
     private var asking: some View {
         VStack(spacing: 4) {
-            let used = Set(chat.turns.map(\.label))
+            let used = Set(chat.turns.map(\.label)), summarize = String(localized: "Summarize"), keyPoints = String(localized: "Key Points")
             if !chat.busy, text.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
-                        if !used.contains("Summarize") { chip("Summarize") { chat.ask(PagePrompt.summary, label: "Summarize", wholePage: true) } }
-                        if !used.contains("Key Points") { chip("Key Points") { chat.ask(PagePrompt.keyPoints, label: "Key Points", wholePage: true) } }
+                        if !used.contains(summarize) { chip(summarize) { chat.ask(PagePrompt.summary, label: summarize, wholePage: true) } }
+                        if !used.contains(keyPoints) { chip(keyPoints) { chat.ask(PagePrompt.keyPoints, label: keyPoints, wholePage: true) } }
                         ForEach(chat.ideas.filter { !used.contains($0) }, id: \.self) { idea in chip(idea) { chat.ask(idea) } }
                     }
                     .padding(.horizontal, 16)

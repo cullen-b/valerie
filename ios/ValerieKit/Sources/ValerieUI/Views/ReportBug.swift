@@ -197,7 +197,7 @@ struct ReportSheet: View {
         }
     }
 
-    private func done(_ action: (label: String, run: () -> Void)? = nil) {
+    private func done(_ action: (label: LocalizedStringResource, run: () -> Void)? = nil) {
         browser.feel(.done)
         finish()
         browser.say("Report sent. Thank you!", action: action)
