@@ -318,6 +318,40 @@ import XCTest
         check(loads("Mobile one") == 2, "the tile’s page was still open")
     }
 
+    /// The − is there while the page is open. It closes the page, and the tab stays.
+    func testMinus() async throws {
+        try await begin("")
+        visit("Kept one")
+        visit("Start")
+        list()
+        let y = middle("Kept one").y, minus = app.buttons["Close Kept one"].firstMatch
+        wait(minus)
+        check(abs(minus.frame.midY - y) < 6 && minus.frame.width > 43.9 && minus.frame.height > 43.9, "the − is at \(minus.frame), its row at \(y)")
+        check(!app.buttons["Close Kept two"].exists, "a closed tab has a −")
+        shot("saved-minus-1-open")
+        minus.tap()
+        until("the − stays") { !minus.exists }
+        shot("saved-minus-2-closed")
+        check(row("Kept one").exists && listOpen, "the tab or the list is gone")
+        putListAway()
+        check(text("Start").exists, "another tab is on screen")
+        expect("Kept one", closed: true, "the −")
+        // On screen itself: another tab takes its place.
+        list()
+        _ = middle("Kept one")
+        minus.tap()
+        until("the − of the tab on screen stays") { !minus.exists }
+        check(row("Kept one").exists && !row("Kept one").isSelected, "it’s still the tab on screen, or gone")
+    }
+
+    func testNoMinus() async throws {
+        try await begin(", minus_for_saved_tabs: false")
+        visit("Kept one")
+        list()
+        _ = middle("Kept one")
+        check(!app.buttons["Close Kept one"].exists, "the − is there with its setting off")
+    }
+
     func testOff() async throws {
         try await begin(", double_tap_saved_tab: off")
         pair {

@@ -111,6 +111,7 @@ pub struct MobileConfig {
     pub space_swipe_on_folders: bool,
     pub tab_drag_changes_space: bool,
     pub tab_close_buttons: bool,
+    pub minus_for_saved_tabs: bool,
     pub today_labels: bool,
     pub space_icons: u32,
     pub side_grip: bool,

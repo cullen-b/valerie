@@ -25,6 +25,7 @@ struct LinkTapSettingTests {
     @Test func whatTwoTapsOnASavedTabDo() {
         func closes(_ s: String) -> Bool { AppConfig(yaml: "mobile: {\(s)}").mobile.doubleTapSavedTab == .close }
         #expect(AppConfig.standard.mobile.doubleTapSavedTab == .menu && closes("double_tap_saved_tab: close") && !closes("double_tap_saved_tab: shut"))
+        #expect(AppConfig.standard.mobile.savedTabMinus && !AppConfig(yaml: "mobile: {minus_for_saved_tabs: false}").mobile.savedTabMinus)
         #expect(!closes("double_tap_saved_tab: off") && !closes("double_tap_saved_tab: \"off\""))
         func other(_ s: String) -> MobileConfig.TabTap { AppConfig(yaml: "mobile: {double_tap_tab: \(s)}").mobile.doubleTapTab }
         #expect(AppConfig.standard.mobile.doubleTapTab == .menu && other("off") == .off && other("close") == .menu)

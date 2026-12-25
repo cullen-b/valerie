@@ -234,7 +234,7 @@ import XCTest
     func showBar() { if sidebarShown { toggle.tap(); settle() } }
 
     /// A tab, tile or folder in the list (not the page's name in the bar).
-    func row(_ name: String) -> XCUIElement { app.collectionViews.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ AND NOT identifier IN {'close-tab', 'swipe-close', 'swipe-keep'}", name)).firstMatch }
+    func row(_ name: String) -> XCUIElement { app.collectionViews.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ AND NOT identifier IN {'close-tab', 'close-saved-tab', 'swipe-close', 'swipe-keep'}", name)).firstMatch }
 
     /// Scrolls down until the whole row is in view: the sheet of a folded iPhone Duo ends below the clock and shows only a part of the list.
     func reveal(_ name: String) {

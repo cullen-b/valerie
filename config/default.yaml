@@ -1628,7 +1628,8 @@ mobile:
   space_swipe_on_folders: true # a sideways swipe on a folder's name changes space too, as on blank space (not with controls). true | false
   tab_drag_changes_space: true # in the tab list, carry a tab to the left or right side and hold it there a moment to go to the next
                            # space with it. true | false (dropping it on a space's icon always works)
-  tab_close_buttons: true  # an x at the end of each open tab in the tab list, to close it. true | false
+  tab_close_buttons: true  # an x at the end of each of today's tabs in the tab list, to close it. true | false
+  minus_for_saved_tabs: true # a − at the end of each saved tab whose page is open: it closes the page and the tab stays in the list. true | false
   today_labels: false      # the words "Today" and "Clear" on the line above the open tabs. true | false (without them, hold the line
                            # or New Tab to close all of today's tabs)
   space_icons: 3           # how many spaces' icons show at once under the tab list and in an iPhone Duo's strip; the others scroll.

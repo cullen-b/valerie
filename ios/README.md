@@ -494,8 +494,8 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
   most 42% of the row (`RowSwipe`). So it works from anywhere on the row. The button changes and there's a tap under your finger
   at that point; going back over it calls it off. A flick (900 points a second) acts too, and a slow short swipe only shows
   the button. `mobile.swipe_closes` and `mobile.swipe_keeps` turn them off.
-- **The x** (`mobile.tab_close_buttons`) is only on Today's tabs. Closing a saved tab leaves its row where it is, so an x there
-  would look as if it didn't work; swipe it or use its menu to put its page away.
+- **The x** (`mobile.tab_close_buttons`) is only on Today's tabs. A saved tab has a − instead (`mobile.minus_for_saved_tabs`), and only while
+  its page is open: it closes the page, the row stays and the − goes away.
 - **Closing several tabs in a row**: the sheet keeps its height while you do, so the next tab comes up to your finger. It gets
   shorter a second after the last one, or at once when you scroll, drag or leave (`Browser.holdList`).
 - **Swiping between tabs** isn't there on purpose: sideways on the controls is for spaces.

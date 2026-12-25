@@ -628,8 +628,9 @@ private struct Row: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 11, style: .continuous), active = browser.activeTab == row.id, tab = browser.state.tabs[row.id]
-        // Closing a saved tab only puts its page away and the row stays, so an x there would look broken.
-        let closes = row.section == .today && browser.config.mobile.tabCloseButtons, today = browser.state.canKeep(row.id)
+        // Closing a saved tab only puts its page away and the row stays, so it has a minus, and only while its page is open.
+        let saved = row.section != .today
+        let closes = saved ? row.folderOpen == nil && browser.config.mobile.savedTabMinus && browser.canClose(row.id) : browser.config.mobile.tabCloseButtons, today = browser.state.canKeep(row.id)
         HStack(spacing: 10) {
             if let open = row.folderOpen {
                 Image(systemName: "chevron.forward").font(.system(size: 11, weight: .bold)).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 20)
@@ -651,12 +652,13 @@ private struct Row: View {
         .overlay(alignment: .trailing) {
             if closes {
                 Button {
-                    browser.holdList()
+                    // The minus goes away under the finger: a quick second tap must not open the tab again.
+                    if saved { browser.tapped = FirstTap(at: browser.touch.at, when: browser.touch.when, second: .nothing) { _ in } } else { browser.holdList() }
                     withAnimation(Motion.move) { browser.close(row.id) }
                 } label: {
-                    Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(look.dim).target()
+                    Image(systemName: saved ? "minus" : "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(look.dim).target()
                 }
-                .buttonStyle(.press).accessibilityLabel(Text(verbatim: "Close \(tab?.displayTitle ?? "")")).accessibilityIdentifier("close-tab")
+                .buttonStyle(.press).accessibilityLabel(Text(verbatim: "Close \(tab?.displayTitle ?? "")")).accessibilityIdentifier(saved ? "close-saved-tab" : "close-tab")
             }
         }
         .background { if active || target { shape.fill(look.active) } else if pressed || hovered { shape.fill(look.pressed) } }

@@ -149,7 +149,11 @@ import WebKit
     /// Saved passwords.
     @ObservationIgnored private(set) var logins: LoginDesk!
     @ObservationIgnored private(set) var extensions: ExtensionDesk!
-    @ObservationIgnored private var pages: [TabID: Page] = [:]
+    @ObservationIgnored private var pages: [TabID: Page] = [:] {
+        didSet { if pages.count != loadedTabs.count || !pages.keys.allSatisfy(loadedTabs.contains) { loadedTabs = Set(pages.keys) } }
+    }
+    /// The tabs in `pages`, for views that change as pages come and go.
+    private var loadedTabs: Set<TabID> = []
     /// Goes up when pages are made again, so that the ones on screen come back.
     private(set) var remakes = 0
     /// Where those pages were.
@@ -486,7 +490,7 @@ import WebKit
     /// Whether closing would do anything: a saved tab that rests at its own address is closed already.
     func canClose(_ id: TabID) -> Bool {
         guard state.isSaved(id), let t = state.tabs[id] else { return state.tabs[id] != nil }
-        return pages[id] != nil || activeTab == id || t.pinnedURL.map { $0 != t.url } == true
+        return loadedTabs.contains(id) || activeTab == id || t.pinnedURL.map { $0 != t.url } == true
     }
 
     /// Takes a saved tab, or a folder with its tabs, out of the list here and on your other devices.

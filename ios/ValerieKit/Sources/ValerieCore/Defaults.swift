@@ -143,6 +143,7 @@ enum Defaults {
       space_swipe_on_folders: true
       tab_drag_changes_space: true
       tab_close_buttons: true
+      minus_for_saved_tabs: true
       today_labels: false
       space_icons: 3
       side_grip: false

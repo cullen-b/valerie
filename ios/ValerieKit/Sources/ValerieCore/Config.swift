@@ -69,6 +69,7 @@ public struct MobileConfig: Sendable, Equatable {
     /// A tab carried to the side of the list and held there goes on to the next space.
     public var dragChangesSpace = true
     public var tabCloseButtons = true
+    public var savedTabMinus = true
     /// The words on the line above today's tabs.
     public var todayLabels = false
     /// How many spaces' icons show at once under the tabs; 0 is all of them.
@@ -395,6 +396,7 @@ public struct AppConfig: Sendable, Equatable {
         m.swipesOnFolders = pick(["mobile", "space_swipe_on_folders"], \.bool) ?? m.swipesOnFolders
         m.dragChangesSpace = pick(["mobile", "tab_drag_changes_space"], \.bool) ?? m.dragChangesSpace
         m.tabCloseButtons = pick(["mobile", "tab_close_buttons"], \.bool) ?? m.tabCloseButtons
+        m.savedTabMinus = pick(["mobile", "minus_for_saved_tabs"], \.bool) ?? m.savedTabMinus
         m.swipeCloses = pick(["mobile", "swipe_closes"], \.bool) ?? m.swipeCloses
         m.swipeKeeps = pick(["mobile", "swipe_keeps"], \.bool) ?? m.swipeKeeps
         m.tabMenuAfter = min(10, max(0, pick(["mobile", "tab_menu_after"], \.double) ?? m.tabMenuAfter))
