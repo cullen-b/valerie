@@ -14172,10 +14172,15 @@ impl App {
                     _ => {}
                 }
                 Ok(match v.and_then(crate::action_wait::now) {
-                    Some((r, loading)) => json!({ "started": r.started, "running": r.running, "idle": r.idle.min(1e9), "loading": loading }),
+                    Some((r, loading)) => json!({ "started": r.started, "running": r.running, "idle": r.idle.min(1e9), "loading": loading,
+                        "leaving": v.and_then(platform::leaving) }),
                     None => Value::Null,
                 })
             }
+            "load_state" => Ok(match self.target_tab(tab_arg).and_then(|t| self.views.get(&t)) {
+                Some(v) => json!({ "loading": platform::is_loading(v), "status": platform::status(v) }),
+                None => Value::Null,
+            }),
             "real_click" => {
                 let Some(v) = self.target_tab(tab_arg).and_then(|t| self.views.get(&t)) else {
                     let _ = reply.send(Err("tab has no page".into()));

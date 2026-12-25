@@ -28,6 +28,8 @@ pub struct PageHooks {
   pub stuck: fn(&objc2::runtime::AnyObject),
   /// A page is about to be shown or hidden, or it closes (`None`). `true`: it's left as it is.
   pub showing: fn(&objc2::runtime::AnyObject, Option<bool>) -> bool,
+  /// A server answered for a page (not an iframe) with this HTTP status.
+  pub answered: fn(&objc2::runtime::AnyObject, isize),
 }
 
 thread_local!(static PAGE_NAVIGATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
@@ -161,7 +163,7 @@ pub(crate) fn navigation_policy(
 // Navigation handler
 pub(crate) fn navigation_policy_response(
   this: &WryNavigationDelegate,
-  _webview: &WKWebView,
+  webview: &WKWebView,
   response: &WKNavigationResponse,
   handler: &block2::Block<dyn Fn(WKNavigationResponsePolicy)>,
 ) {
@@ -169,10 +171,14 @@ pub(crate) fn navigation_policy_response(
     let can_show_mime_type = response.canShowMIMEType();
     // Safari saves a "Content-Disposition: attachment" response even when it could show it (a PDF, a picture);
     // without this a hidden iframe's file (Google Sheets' File → Download) loads where no one sees it.
-    let attachment = response
+    let http = response
       .response()
       .downcast::<objc2_foundation::NSHTTPURLResponse>()
-      .ok()
+      .ok();
+    if let (Some(hooks), Some(r), true) = (PAGE_HOOKS.get(), &http, response.isForMainFrame()) {
+      (hooks.answered)(webview, r.statusCode());
+    }
+    let attachment = http
       .and_then(|r| r.valueForHTTPHeaderField(&NSString::from_str("Content-Disposition")))
       .is_some_and(|v| v.to_string().trim_start().to_ascii_lowercase().starts_with("attachment"));
 

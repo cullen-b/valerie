@@ -949,7 +949,12 @@ pub mod mac {
 
     /// A closed view's count (another view may get its address in memory).
     pub fn listen() {
-        wry::set_page_hooks(wry::PageHooks { navigating: |v, url, main| navigating(v, url, main), opened: |v| opened(v), resubmitting: crate::platform::resubmitting, blocked: |v, url| blocked(v, url), stuck: |v| crate::app::stuck::said(v as *const _ as usize), showing: crate::platform::showing });
+        wry::set_page_hooks(wry::PageHooks { navigating: |v, url, main| {
+            if main {
+                crate::platform::answered(v, 0);
+            }
+            navigating(v, url, main)
+        }, opened: |v| opened(v), resubmitting: crate::platform::resubmitting, blocked: |v, url| blocked(v, url), stuck: |v| crate::app::stuck::said(v as *const _ as usize), showing: crate::platform::showing, answered: crate::platform::answered });
     }
 }
 

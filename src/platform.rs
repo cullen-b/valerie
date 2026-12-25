@@ -883,6 +883,10 @@ mod mac {
         place: objc2::rc::Retained<AnyObject>,
         alpha: f64,
         uses: u64,
+        /// It was the page in front, of a window that is hidden or minimised.
+        front: bool,
+        /// Keys went to it.
+        keyed: bool,
     }
 
     thread_local! {
@@ -891,9 +895,106 @@ mod mac {
         static QUIET: std::cell::RefCell<std::collections::HashMap<usize, Option<objc2::rc::Retained<AnyObject>>>> = std::cell::RefCell::default();
     }
 
+    thread_local!(static STATUS: std::cell::RefCell<std::collections::HashMap<usize, isize>> = std::cell::RefCell::default());
+
+    /// A server answered for this view's page with this HTTP status (0: a new page is asked for).
+    pub fn answered(view: &AnyObject, status: isize) {
+        STATUS.with_borrow_mut(|s| s.insert(view as *const _ as usize, status));
+    }
+
+    /// The HTTP status of this view's page. None: nobody said, or it's in Chromium, whose pages know it themselves.
+    pub fn status(wv: &WebView) -> Option<isize> {
+        STATUS.with_borrow(|s| s.get(&(ptr(wv) as usize)).copied()).filter(|s| *s > 0)
+    }
+
+    /// The browser is fetching a page there, or something that belongs to it.
+    pub fn is_loading(wv: &WebView) -> bool {
+        unsafe { msg_send![ptr(wv), isLoading] }
+    }
+
+    /// Whether it's on the way to another page than the one that shows. None: it can't say.
+    pub fn leaving(wv: &WebView) -> Option<bool> {
+        let v = ptr(wv);
+        if crate::chromium_view::is_page(v) || !unsafe { msg_send![v, respondsToSelector: objc2::sel!(_committedURL)] } {
+            return None;
+        }
+        unsafe {
+            let (going, here): (*mut AnyObject, *mut AnyObject) = (msg_send![v, URL], msg_send![v, _committedURL]);
+            let same = going == here || !going.is_null() && msg_send![going, isEqual: here];
+            let loading: bool = msg_send![v, isLoading];
+            Some(loading && !same)
+        }
+    }
+
     /// Nobody can see this page: it's hidden, or only a program works in it.
     pub fn out_of_view(view: *mut AnyObject) -> bool {
         BEHIND.with_borrow(|b| b.contains_key(&(view as usize))) || unsafe { msg_send![view, isHiddenOrHasHiddenAncestor] }
+    }
+
+    /// The window is there to be seen: open, not minimised, and Valerie isn't hidden (Command-H).
+    fn in_view(window: *mut AnyObject) -> bool {
+        !window.is_null() && unsafe {
+            let mini: bool = msg_send![window, isMiniaturized];
+            let shows: bool = msg_send![window, isVisible];
+            shows && !mini
+        }
+    }
+
+    fn full_screen_window(window: *mut AnyObject) -> bool {
+        unsafe { (*window).class() }.name().to_string_lossy().contains("FullScreen")
+    }
+
+    thread_local!(static ATTIC: std::cell::RefCell<Option<objc2::rc::Retained<AnyObject>>> = const { std::cell::RefCell::new(None) });
+
+    /// A window that nobody can see or click, where pages of a hidden or minimised window go on while a program works in them:
+    /// WebKit stops drawing a page whose window isn't there. Its size is the size of the pages' own place.
+    fn attic(size: objc2_foundation::NSRect) -> *mut AnyObject {
+        use objc2::class;
+        use objc2::rc::Retained;
+        unsafe {
+            let window = ATTIC.with_borrow(Clone::clone).or_else(|| {
+                let w: *mut AnyObject = msg_send![class!(NSWindow), alloc];
+                let w: *mut AnyObject = msg_send![w, initWithContentRect: size, styleMask: 0usize, backing: 2usize, defer: false];
+                let w = Retained::from_raw(w)?;
+                let _: () = msg_send![&*w, setReleasedWhenClosed: false];
+                let _: () = msg_send![&*w, setCanHide: false];
+                let _: () = msg_send![&*w, setAlphaValue: 0.0f64];
+                let _: () = msg_send![&*w, setIgnoresMouseEvents: true];
+                let _: () = msg_send![&*w, setExcludedFromWindowsMenu: true];
+                let _: () = msg_send![&*w, setSharingType: 0usize];
+                // On every desktop, not moved by Mission Control, not in the window cycle.
+                let _: () = msg_send![&*w, setCollectionBehavior: 1usize | 1 << 4 | 1 << 6];
+                let _: () = msg_send![&*w, setAccessibilityHidden: true];
+                let inside: *mut AnyObject = msg_send![&*w, contentView];
+                let _: () = msg_send![inside, setAutoresizesSubviews: false];
+                let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+                for name in ["NSApplicationWillUnhideNotification", "NSWindowDidDeminiaturizeNotification", "NSWindowDidBecomeKeyNotification", "NSWindowDidChangeOcclusionStateNotification"] {
+                    let block = block2::RcBlock::new(move |_: *mut AnyObject| come_home(name == "NSApplicationWillUnhideNotification"));
+                    let _: *mut AnyObject = msg_send![center, addObserverForName: &*NSString::from_str(name), object: std::ptr::null_mut::<AnyObject>(), queue: std::ptr::null_mut::<AnyObject>(), usingBlock: &*block];
+                }
+                ATTIC.with_borrow_mut(|a| *a = Some(w.clone()));
+                Some(w)
+            });
+            let Some(w) = window else { return std::ptr::null_mut() };
+            let _: () = msg_send![&*w, setContentSize: size.size];
+            let _: () = msg_send![&*w, orderFrontRegardless];
+            msg_send![&*w, contentView]
+        }
+    }
+
+    /// Pages whose window shows again go back to their place in it. `all`: every window is about to.
+    fn come_home(all: bool) {
+        let there: Vec<(usize, bool)> = BEHIND.with_borrow(|b| {
+            b.iter().filter(|(v, b)| unsafe {
+                let (own, now): (*mut AnyObject, *mut AnyObject) = (msg_send![&*b.place, window], msg_send![**v as *mut AnyObject, window]);
+                own != now && !own.is_null() && (all || in_view(own))
+            }).map(|(v, b)| (*v, b.front)).collect()
+        });
+        for (v, front) in there {
+            let v = v as *mut AnyObject;
+            put_back(v, front);
+            unseen(v, false, false);
+        }
     }
 
     /// A program works in this page: for a minute it runs as fast as a page in front. `quiet`: its players wait, as nobody has looked at it yet.
@@ -903,22 +1004,37 @@ mod mac {
         let v = objc2::rc::Retained::as_ptr(&view) as *mut AnyObject;
         let key = v as usize;
         let null = std::ptr::null_mut::<AnyObject>();
-        if BEHIND.with_borrow(|b| !b.contains_key(&key)) {
+        let window: *mut AnyObject = unsafe { msg_send![v, window] };
+        let away = !in_view(window);
+        let back = BEHIND.with_borrow(|b| b.get(&key).map(|b| b.front));
+        if back.is_none() || away {
             unsafe {
                 let sup: *mut AnyObject = msg_send![v, superview];
-                if sup.is_null() || !msg_send![v, isHidden] {
+                let hidden: bool = msg_send![v, isHidden];
+                let keys: *mut AnyObject = if window.is_null() { null } else { msg_send![window, firstResponder] };
+                let keyed = keys == v;
+                // A page that fills the screen has a window of WebKit's.
+                if sup.is_null() || !away && !hidden || away && (window.is_null() || crate::chromium_view::is_page(v) || full_screen_window(window)) {
                     return;
                 }
-                let place: *mut AnyObject = msg_send![class!(NSView), new];
-                let Some(place) = objc2::rc::Retained::from_raw(place) else { return };
-                let _: () = msg_send![&*place, setHidden: true];
-                let alpha: f64 = msg_send![v, alphaValue];
-                BEHIND.with_borrow_mut(|b| b.insert(key, Behind { place: place.clone(), alpha, uses: 0 }));
-                unseen(v, true, quiet);
-                let _: () = msg_send![sup, replaceSubview: v, with: &*place];
-                let _: () = msg_send![v, setAlphaValue: 0.0f64];
-                let _: () = msg_send![v, setAccessibilityHidden: true];
-                let _: () = msg_send![sup, addSubview: v, positioned: -1isize, relativeTo: null];
+                if back.is_none() {
+                    let place: *mut AnyObject = msg_send![class!(NSView), new];
+                    let Some(place) = objc2::rc::Retained::from_raw(place) else { return };
+                    let _: () = msg_send![&*place, setHidden: true];
+                    let alpha: f64 = msg_send![v, alphaValue];
+                    BEHIND.with_borrow_mut(|b| b.insert(key, Behind { place: place.clone(), alpha, uses: 0, front: !hidden, keyed }));
+                    unseen(v, true, quiet);
+                    let _: () = msg_send![sup, replaceSubview: v, with: &*place];
+                    let _: () = msg_send![v, setAlphaValue: 0.0f64];
+                    let _: () = msg_send![v, setAccessibilityHidden: true];
+                }
+                let home = if away {
+                    let size: objc2_foundation::NSRect = msg_send![sup, bounds];
+                    attic(size)
+                } else {
+                    sup
+                };
+                let _: () = msg_send![home, addSubview: v, positioned: -1isize, relativeTo: null];
             }
             stay_drawn_when_covered(wv);
             if quiet {
@@ -936,8 +1052,9 @@ mod mac {
         later(60_000, move || {
             if let Some(view) = page.load().filter(|_| BEHIND.with_borrow(|b| b.get(&key).map(|b| b.uses) == n)) {
                 let v = objc2::rc::Retained::as_ptr(&view) as *mut AnyObject;
-                unseen(v, true, false);
-                put_back(v, false);
+                let front = BEHIND.with_borrow(|b| b.get(&key).is_some_and(|b| b.front));
+                unseen(v, !front, false);
+                put_back(v, front);
                 later(500, move || {
                     if BEHIND.with_borrow(|b| !b.contains_key(&key)) {
                         unseen(objc2::rc::Retained::as_ptr(&view) as *mut AnyObject, false, false);
@@ -1012,8 +1129,26 @@ mod mac {
                 let _: () = msg_send![v, setAlphaValue: b.alpha];
             }
             let _: () = msg_send![v, setAccessibilityHidden: false];
-            if !shown && msg_send![v, respondsToSelector: objc2::sel!(_setWindowOcclusionDetectionEnabled:)] {
+            let pause = super::PAUSE_WHEN_COVERED.load(std::sync::atomic::Ordering::Relaxed);
+            if (!shown || pause) && msg_send![v, respondsToSelector: objc2::sel!(_setWindowOcclusionDetectionEnabled:)] {
                 let _: () = msg_send![v, _setWindowOcclusionDetectionEnabled: true];
+            }
+            if shown && b.keyed && !sup.is_null() {
+                let window: *mut AnyObject = msg_send![sup, window];
+                if !window.is_null() {
+                    let _: bool = msg_send![window, makeFirstResponder: v];
+                }
+            }
+        }
+        // The attic goes too when nothing is left in it.
+        if let Some(w) = ATTIC.with_borrow(Clone::clone) {
+            unsafe {
+                let inside: *mut AnyObject = msg_send![&*w, contentView];
+                let pages: *mut AnyObject = msg_send![inside, subviews];
+                let n: usize = msg_send![pages, count];
+                if n == 0 {
+                    let _: () = msg_send![&*w, orderOut: std::ptr::null_mut::<AnyObject>()];
+                }
             }
         }
     }
@@ -1023,7 +1158,14 @@ mod mac {
         let v = v as *const AnyObject as *mut AnyObject;
         let behind = BEHIND.with_borrow(|b| b.contains_key(&(v as usize)));
         match on {
-            Some(false) => return behind,
+            Some(false) => {
+                BEHIND.with_borrow_mut(|b| {
+                    if let Some(b) = b.get_mut(&(v as usize)) {
+                        b.front = false;
+                    }
+                });
+                return behind;
+            }
             Some(true) => {
                 put_back(v, true);
                 if hush(v, false) || behind {
@@ -1031,6 +1173,7 @@ mod mac {
                 }
             }
             None => {
+                STATUS.with_borrow_mut(|s| s.remove(&(v as usize)));
                 QUIET.with_borrow_mut(|q| q.remove(&(v as usize)));
                 if let Some(b) = BEHIND.with_borrow_mut(|b| b.remove(&(v as usize))) {
                     let _: () = unsafe { msg_send![&*b.place, removeFromSuperview] };
@@ -5537,7 +5680,7 @@ pub fn local_timestamp() -> String {
 
 /// Make `alert()`, `confirm()` and `prompt()` in web pages show real dialogs (pass any webview Valerie made).
 #[cfg(target_os = "macos")]
-pub use mac::{address, agent_at_work, forget_page_history, give_keys, hold_keys, jpeg, later, leave_freely, leaves_at_once, may_close, mute, next_popup_id, note_popup, on_main, on_popup_navigation, out_of_view, page_history, page_says, page_sheet, passkey_panel, popup, popup_at, popup_window, restore_page_history, resubmitting, showing, HOLD_PLAYERS, PasskeyPanel, PopupPage};
+pub use mac::{address, agent_at_work, answered, is_loading, leaving, status, forget_page_history, give_keys, hold_keys, jpeg, later, leave_freely, leaves_at_once, may_close, mute, next_popup_id, note_popup, on_main, on_popup_navigation, out_of_view, page_history, page_says, page_sheet, passkey_panel, popup, popup_at, popup_window, restore_page_history, resubmitting, showing, HOLD_PLAYERS, PasskeyPanel, PopupPage};
 #[cfg(not(target_os = "macos"))]
 pub fn page_history(_wv: &wry::WebView) -> Option<Vec<u8>> {
     None

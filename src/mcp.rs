@@ -2654,8 +2654,8 @@ fn act_since(proxy: &EventLoopProxy<UserEvent>, a: &Value, before: Option<Vec<Va
             const shows = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'; \
             const busy = [...document.querySelectorAll('[aria-busy=true],[role=progressbar]')].some(shows) \
               || [...document.querySelectorAll('[class*=spinner i],[class*=loading i]')].some((e) => shows(e) && e.getAnimations && e.getAnimations({{ subtree: true }}).length > 0); \
-            const timers = !!(window.__vgTimers && window.__vgTimers.pending()); \
-            return {{ url: location.href, title: document.title, ready: document.readyState, timers, quiet: m ? performance.now() - m.at : null, n: m ? m.n : 0, \
+            const timers = !!(window.__vgTimers && window.__vgTimers.pending()), ready = {READY_JS}; \
+            return {{ url: location.href, title: document.title, ready, all: document.readyState === 'complete', timers, quiet: m ? performance.now() - m.at : null, n: m ? m.n : 0, \
                 fresh: !m || !!m.fresh, was: m && !m.fresh ? m.url : null, was_title: m && !m.fresh ? m.title : null, busy, suggests }};");
         let v = match eval_for(proxy, tab, check, 2) {
             Ok(v) => v,
@@ -2669,7 +2669,12 @@ fn act_since(proxy: &EventLoopProxy<UserEvent>, a: &Value, before: Option<Vec<Va
             Some(quiet) if quick => {
                 let r = requests("now");
                 let asked = r["started"].as_u64().map(|started| action_wait::Requests { started, running: r["running"].as_u64().unwrap_or(0), idle: r["idle"].as_f64().unwrap_or(f64::MAX) });
-                let page = action_wait::Page { ready, quiet, title_pending, loading: r["loading"] == true, busy: v["busy"] == true, timers: v["timers"] == true,
+                // A page that waits for something that never comes always counts as loading: only going to another one matters there.
+                let loading = r["loading"] == true && (v["all"] == true || !ready || match r["leaving"].as_bool() {
+                    Some(leaving) => leaving,
+                    None => start.elapsed() < Duration::from_millis(1200),
+                });
+                let page = action_wait::Page { ready, quiet, title_pending, loading, busy: v["busy"] == true, timers: v["timers"] == true,
                     fresh: v["fresh"] == true, suggests: v["suggests"] == true, changed: v["n"].as_u64().unwrap_or(0) > 0 };
                 action_wait::over(kind, &page, asked, start.elapsed().as_secs_f64() * 1000.0)
             }
@@ -2723,7 +2728,7 @@ pub(crate) fn wait_ready(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) ->
     let mut started = false;
     let mut pause = 20;
     while start.elapsed() < Duration::from_secs(if started { 10 } else { 30 }) {
-        if let Ok(v) = eval(proxy, tab, "return document.readyState") {
+        if let Ok(v) = eval(proxy, tab, &format!("return {READY_JS}")) {
             started = true;
             if v == "complete" || (v == "interactive" && start.elapsed() > Duration::from_secs(2)) {
                 break;
@@ -2740,6 +2745,57 @@ pub(crate) fn wait_ready(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) ->
         std::thread::sleep(Duration::from_millis(250));
     }
     Ok(tab)
+}
+
+/// What a page has to show: "" when there is something, "empty" while it's new and has nothing yet (its scripts still write it),
+/// "bare" when it's had its time.
+const DRAWN_JS: &str = "const b = document.body, said = pageText().trim(); \
+    if (!b || document.contentType !== 'text/html' || !document.scripts.length) return ''; \
+    if (said && !(said.length < 60 && /^(loading|please wait|one moment)\\b/i.test(said))) return ''; \
+    if (!said && [...document.querySelectorAll('a[href],button,input,select,textarea,canvas,video,iframe,embed,object')].some((e) => e.getClientRects().length)) return ''; \
+    const t = performance.timing.domContentLoadedEventEnd; \
+    return t && performance.timeOrigin + performance.now() - t < 6000 ? 'empty' : 'bare';";
+
+/// Like `wait_ready`, for reading a page: one whose scripts have yet to write its first words gets a few seconds for them, then
+/// a moment for the rest. The note says what to do about a page that stays empty.
+fn wait_drawn(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) -> Result<(Option<i64>, Option<String>), String> {
+    let tab = wait_ready(proxy, tab)?;
+    let js = format!("{FIND_JS}\n{DRAWN_JS}");
+    let start = Instant::now();
+    let mut waited = false;
+    loop {
+        match eval(proxy, tab, &js) {
+            Ok(v) if v == "empty" && start.elapsed() < Duration::from_secs(6) => waited = true,
+            Ok(v) if v == "empty" || v == "bare" => break,
+            Err(e) if e == CANCELLED => return Err(e),
+            _ => {
+                if waited {
+                    grown(proxy, tab);
+                }
+                return Ok((tab, None));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let check = eval(proxy, tab, BLOCKED_JS).is_ok_and(|v| v == "captcha");
+    Ok((tab, Some(if check {
+        "This is a robot check, not the page itself. It often passes by itself: wait_for something from the page, or ask_user if it stays."
+    } else {
+        "The page shows no words yet. wait_for waits for what you expect, screenshot shows what's there, and read_console says what went wrong."
+    }.into())))
+}
+
+/// Waits (up to 1.5 seconds) until the page stops gaining words.
+fn grown(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) {
+    let mut last = -1;
+    for _ in 0..6 {
+        let n = eval(proxy, tab, "return document.body ? document.body.innerText.length : 0").ok().and_then(|v| v.as_i64()).unwrap_or(0);
+        if n == last {
+            return;
+        }
+        last = n;
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }
 
 fn snapshot(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, a: &Value) -> Result<Value, String> {
@@ -4733,53 +4789,80 @@ fn poll(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, js: &str, secs: u64
     }
 }
 
-/// Wait (up to 15 seconds) for a tab to finish loading the page `navigate` sent it to, and say where it ended up. The old
-/// page carries `mark`, so a page still showing isn't taken for the new one. A page that couldn't load is an error.
+/// `document.readyState`, except that a page whose words and scripts have been here for a while counts as "complete": a picture
+/// or a tracker that never answers would keep it "interactive" for ever.
+const READY_JS: &str = "((t) => document.readyState === 'interactive' && t.domContentLoadedEventEnd > 0 \
+    && performance.timeOrigin + performance.now() - t.domContentLoadedEventEnd > 2500 ? 'complete' : document.readyState)(performance.timing)";
+
+/// Wait (up to 15 seconds, 30 for a server that takes its time to answer) for a tab to load the page `navigate` sent it to, and say where it ended up. The old
+/// document carries `mark` (WebKit hands the window of a view's first, empty document on to its first page), so a page still
+/// showing isn't taken for the new one. A page that couldn't load is an error.
 fn loaded(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, mark: &str, was: Option<&str>, went: Value) -> Result<Value, String> {
     let js = format!("const e = document.querySelector('meta[name=valerie-load-error]'), t = (s) => (document.querySelector(s) || {{}}).innerText || ''; \
-        return {{ old: window.__vgLeaving === '{mark}', ready: document.readyState, url: location.href, title: document.title, \
+        return {{ old: document.__vgLeaving === '{mark}', ready: {READY_JS}, all: document.readyState === 'complete', url: location.href, title: document.title, \
+        words: document.readyState === 'loading' && document.body ? document.body.textContent.trim().length : 0, \
         failed: e ? (t('h1') + '. ' + t('main p')).trim() : null, status: (performance.getEntriesByType('navigation')[0] || {{}}).responseStatus || null }};");
     let start = Instant::now();
     let mut last = Value::Null;
     let mut pause = 20;
-    while start.elapsed() < Duration::from_secs(15) {
-        if let Ok(v) = eval_for(proxy, tab, &js, 3) {
+    let (mut coming, mut still, mut words_since) = (false, 0, None);
+    while start.elapsed() < Duration::from_secs(if coming { 30 } else { 15 }) {
+        let page = eval_for(proxy, tab, &js, 3);
+        // Still the same page (or none yet), and the browser isn't waiting for another: the address downloaded a file or opened
+        // somewhere else. A server that takes long (a development server that compiles first) is waited for.
+        let same = match &page {
+            Ok(v) if was.is_none() => v["url"] == "about:blank",
+            Ok(v) => v["old"] == true && was.is_some_and(|w| v["url"] == w),
+            Err(_) => true,
+        };
+        let state = if same && start.elapsed() > Duration::from_millis(300) { call(proxy, "load_state", json!({ "tab": tab })).unwrap_or(Value::Null) } else { Value::Null };
+        coming = state["loading"] == true;
+        still = if state["loading"] == false && (page.is_ok() || was.is_none()) { still + 1 } else { 0 };
+        if still >= 3 {
+            let v = page.unwrap_or(Value::Null);
+            return Ok(json!({ "tab": tab, "url": if v["url"].is_string() { &v["url"] } else { &went["url"] }, "title": v["title"],
+                "note": "the page didn't change: the address may have downloaded a file (list_downloads) or opened in another tab (list_tabs)" }));
+        }
+        if let Ok(v) = page {
             let new_page = v["old"] != true;
             if new_page && v["failed"].is_string() {
                 return Err(format!("{} didn't load: {} The tab shows an error page; fix the address or try again.", went["url"].as_str().unwrap_or("the page"), v["failed"].as_str().unwrap_or("")));
             }
             // A new tab shows about:blank (complete) for a moment before its page starts.
-            let done = new_page && v["ready"] == "complete" && v["url"] != "about:blank";
+            let blank = v["url"].as_str().is_none_or(|u| u == "about:blank" || u.starts_with("chrome-error:"));
+            // A page that keeps being sent (a stream, a long log) has words to read long before its end.
+            let words = new_page && v["words"].as_u64().unwrap_or(0) > 0;
+            words_since = if words { words_since.or(Some(Instant::now())) } else { None };
+            let sent_so_far = words_since.is_some_and(|t| t.elapsed() > Duration::from_secs(5));
+            let done = new_page && !blank && (v["ready"] == "complete" || sent_so_far);
             // The same document at another #place: nothing more will load.
             let jumped = !new_page && was.is_some_and(|w| v["url"].as_str().is_some_and(|u| u != w && u.split('#').next() == w.split('#').next()));
-            // Still the same page well after asking: the address downloaded a file or opened somewhere else.
-            let stayed = !new_page && was.is_some_and(|w| v["url"] == w) && start.elapsed() > Duration::from_secs(3);
             last = v;
             if done || jumped {
                 last["old"] = json!(false);
                 break;
-            }
-            if stayed {
-                return Ok(json!({ "tab": tab, "url": last["url"], "title": last["title"],
-                    "note": "the page didn't change: the address may have downloaded a file (list_downloads) or opened in another tab (list_tabs)" }));
             }
         }
         std::thread::sleep(Duration::from_millis(pause));
         pause = (pause * 3 / 2).min(150);
     }
     let mut out = json!({ "tab": tab.map(Value::from).unwrap_or(went["tab"].clone()) });
+    let waited = format!("after {} seconds; wait_for waits for something on the page", start.elapsed().as_secs());
     if last.is_null() || last["old"] == true {
         out["url"] = went["url"].clone();
-        out["note"] = json!("still loading after 15 seconds; wait_for waits for something on the page");
+        out["note"] = json!(if coming { format!("the server hasn't answered {waited}") } else { format!("still loading {waited}") });
         return Ok(out);
     }
     out["url"] = last["url"].clone();
     out["title"] = last["title"].clone();
-    if let Some(s) = last["status"].as_u64().filter(|s| *s >= 400) {
+    let status = last["status"].as_u64().or_else(|| call(proxy, "load_state", json!({ "tab": tab })).ok()?["status"].as_u64());
+    if let Some(s) = status.filter(|s| *s >= 400) {
         out["status"] = json!(s);
     }
-    if last["ready"] != "complete" {
-        out["note"] = json!("still loading after 15 seconds; wait_for waits for something on the page");
+    if last["ready"] == "complete" && last["all"] != true {
+        out["note"] = json!("the page can be used; something in it (a picture, a frame, a tracker) still hasn't answered");
+    } else if last["ready"] != "complete" {
+        out["note"] = json!(format!("the page is still being sent {waited}"));
     }
     Ok(out)
 }
@@ -6371,7 +6454,9 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
         }
         "navigate" => {
             let mark = random_hex()[..12].to_string();
-            let was = eval_for(proxy, tab, &format!("window.__vgLeaving = '{mark}'; return location.href;"), 3).ok().and_then(|v| v.as_str().map(str::to_string));
+            // A tab that's asleep has no page to leave, and doesn't load its old one for this.
+            let awake = !call(proxy, "load_state", json!({ "tab": tab })).unwrap_or(Value::Null).is_null();
+            let was = awake.then(|| eval_for(proxy, tab, &format!("document.__vgLeaving = '{mark}'; return location.href;"), 3).ok()).flatten().and_then(|v| v.as_str().map(str::to_string));
             let went = call(proxy, name, a)?;
             let t = went["tab"].as_i64().or(tab);
             let out = loaded(proxy, t, &mark, was.as_deref(), went)?;
@@ -6563,7 +6648,7 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
             Ok(out)
         }
         "read_page" => {
-            let tab = wait_ready(proxy, tab)?;
+            let (tab, bare) = wait_drawn(proxy, tab)?;
             let format = a["format"].as_str().unwrap_or(if a["html"].as_bool() == Some(true) { "html" } else { "text" });
             let max = a["max_chars"].as_u64().unwrap_or(20000) as usize;
             // focus picks from the whole page, so it's read whole first.
@@ -6582,6 +6667,9 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
                 eval(proxy, tab, &js)?
             };
             keep_focus(&mut page, &focus_on, max, a["highlights"] == true);
+            if let (Some(note), true) = (bare, page["note"].is_null()) {
+                page["note"] = json!(note);
+            }
             Ok(page)
         }
         "extract" => {
@@ -6712,12 +6800,17 @@ pub(crate) fn call_tool(name: &str, mut a: Value, proxy: &EventLoopProxy<UserEve
             eval(proxy, tab, &js)
         }
         "snapshot" => {
-            let tab = wait_ready(proxy, tab)?;
-            let page = snapshot(proxy, tab, &a)?;
-            if !cached_config().mcp.snapshot_frames {
-                return Ok(page);
+            let (tab, bare) = wait_drawn(proxy, tab)?;
+            let mut page = snapshot(proxy, tab, &a)?;
+            if cached_config().mcp.snapshot_frames {
+                page = with_frames(proxy, tab, &a, page, 2);
             }
-            Ok(with_frames(proxy, tab, &a, page, 2))
+            match (bare, page.is_object()) {
+                (Some(note), true) if page["note"].is_null() => page["note"] = json!(note),
+                (Some(note), false) => page = with_notes(page, vec![note]),
+                _ => {}
+            }
+            Ok(page)
         }
         "click" => {
             let script_click = with_args(&a, &format!("{END_SCRIPT_GUARDS_JS}\n{FIND_JS}\n{POINTER_JS}\nreturn clickOn(find());"));

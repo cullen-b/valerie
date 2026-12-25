@@ -1784,6 +1784,10 @@ extern "C-unwind" fn snapshot(this: This, _: Sel, config: This, done: *mut Done)
         let n: This = if config.is_null() { config } else { msg_send![config, snapshotWidth] };
         (if n.is_null() { 0.0 } else { msg_send![n, doubleValue] }, msg_send![this, bounds])
     };
+    let scale: f64 = unsafe {
+        let window: This = msg_send![this, window];
+        if window.is_null() { 2.0 } else { msg_send![window, backingScaleFactor] }
+    };
     call(&p, "Page.captureScreenshot", json!({ "format": "png", "optimizeForSpeed": true }), move |r| {
         let image = data(r).and_then(|png| unsafe {
             let image: This = msg_send![class!(NSImage), alloc];
@@ -1792,15 +1796,30 @@ extern "C-unwind" fn snapshot(this: This, _: Sel, config: This, done: *mut Done)
             if wide <= 0.0 || view.size.width <= 0.0 {
                 return Ok(image);
             }
-            // Drawn at the width that was asked for, like WebKit's.
+            // Drawn at the width that was asked for, like WebKit's. In 8 bits: drawing on an image of the screen's kind (16 bits
+            // on newer Macs) takes ten times as long.
             let size = NSSize::new(wide, (view.size.height * wide / view.size.width).round());
+            let across = (size.width * scale).round() as isize;
+            let down = (size.height * scale).round() as isize;
+            let none = std::ptr::null_mut::<*mut u8>();
+            let sheet: This = msg_send![class!(NSBitmapImageRep), alloc];
+            let sheet: This = msg_send![sheet, initWithBitmapDataPlanes: none, pixelsWide: across, pixelsHigh: down, bitsPerSample: 8isize, samplesPerPixel: 4isize,
+                hasAlpha: true, isPlanar: false, colorSpaceName: &*NSString::from_str("NSCalibratedRGBColorSpace"), bytesPerRow: 0isize, bitsPerPixel: 0isize];
+            let sheet = Retained::from_raw(sheet).ok_or("no room for the picture")?;
+            let srgb: This = msg_send![class!(NSColorSpace), sRGBColorSpace];
+            let tagged: This = msg_send![&*sheet, bitmapImageRepByRetaggingWithColorSpace: srgb];
+            let sheet = Retained::retain(tagged).unwrap_or(sheet);
+            let () = msg_send![&*sheet, setSize: size];
+            let context: This = msg_send![class!(NSGraphicsContext), graphicsContextWithBitmapImageRep: &*sheet];
+            let () = msg_send![class!(NSGraphicsContext), saveGraphicsState];
+            let () = msg_send![class!(NSGraphicsContext), setCurrentContext: context];
+            let zero = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0));
+            let () = msg_send![&*image, drawInRect: NSRect::new(NSPoint::new(0.0, 0.0), size), fromRect: zero, operation: 1usize, fraction: 1.0f64];
+            let () = msg_send![class!(NSGraphicsContext), restoreGraphicsState];
             let small: This = msg_send![class!(NSImage), alloc];
             let small: This = msg_send![small, initWithSize: size];
             let small = Retained::from_raw(small).ok_or("no room for the picture")?;
-            let _: () = msg_send![&*small, lockFocus];
-            let zero = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0));
-            let _: () = msg_send![&*image, drawInRect: NSRect::new(NSPoint::new(0.0, 0.0), size), fromRect: zero, operation: 2usize, fraction: 1.0f64];
-            let _: () = msg_send![&*small, unlockFocus];
+            let () = msg_send![&*small, addRepresentation: &*sheet];
             Ok(small)
         });
         give(&done, image);

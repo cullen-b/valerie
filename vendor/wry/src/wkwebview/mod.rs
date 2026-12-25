@@ -743,7 +743,10 @@ impl InnerWebView {
 
   pub fn eval(&self, js: &str, callback: Option<impl Fn(String) + Send + 'static>) -> Result<()> {
     if let Some(scripts) = &mut *self.pending_scripts.lock().unwrap() {
-      scripts.push(js.into());
+      // A question isn't kept: it was about the page that isn't here yet, and would run in another one without an answer.
+      if callback.is_none() {
+        scripts.push(js.into());
+      }
     } else {
       // Safety: objc runtime calls are unsafe
       unsafe {

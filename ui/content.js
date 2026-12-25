@@ -33,7 +33,7 @@ if (CFG.page_tools) (function webMcp() {
     }
     return { type: "object", properties: props, required };
   };
-  window.__valerieWebMcp = {
+  Object.defineProperty(window, "__valerieWebMcp", { value: {
     list() {
       const out = [...tools.values()].map((t) => ({ name: t.name, description: String(t.description || ""), inputSchema: t.inputSchema || { type: "object" }, ...(t.annotations ? { annotations: t.annotations } : {}) }));
       for (const f of forms()) out.push({ name: f.getAttribute("toolname"), description: f.getAttribute("tooldescription") || "", inputSchema: schemaOf(f), form: true });
@@ -56,7 +56,7 @@ if (CFG.page_tools) (function webMcp() {
       f.requestSubmit ? f.requestSubmit() : f.submit();
       return "Filled in and sent the form “" + name + "”.";
     },
-  };
+  } });
 })();
 
 // ---------- tabs nobody sees (an agent's): animation frames from a timer while hidden ----------
