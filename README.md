@@ -59,6 +59,7 @@ switch there (`sidebar:`, `start_page`, `command_bar:`). `valerie paths` shows w
 | `⌘⇧V` / `⌘⌥⇧C` | Paste and go / copy the page as a Markdown link |
 | `⌘P` | Print |
 | `⌘,` | Open config |
+| Hold `⌘` | Tab numbers, then a list of every shortcut as it's set now (also "Keyboard Shortcuts" in the command bar; `shortcut_list`) |
 
 **Tab to search a site:** type `youtube`, `claude`, `chatgpt`, `gh`, `wiki`… in the command bar, press Tab, and
 type your search (Backspace on an empty box goes back). Add any site with one line under `site_search:` in your
@@ -115,7 +116,8 @@ Selected Text, Close Duplicate Tabs, and dark mode: sites show their own dark lo
 it. Agents open tabs at a size too.
 
 **Localhost tabs** say which branch or project they run from, so three copies of one app look different, and a page whose server
-is down opens by itself when the server starts. "Local Sites" lists all that runs on your Mac, and ⌥⌘G goes from
+is down opens by itself when the server starts. When a dev server opens your browser again, you go to the tab that shows it already
+(`links.switch_to_open_tab`). "Local Sites" lists all that runs on your Mac, and ⌥⌘G goes from
 a localhost page to its branch's pull request and back. A sign-in that starts on `localhost:3012` comes back there, also when
 the provider only knows `localhost:3000`. "Pull Requests" lists yours and the ones waiting for your review, with their checks,
 and goes to the tab that has one open. "This Page on Localhost, Preview or Production" opens the page you're on in the project's
