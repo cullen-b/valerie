@@ -35,7 +35,8 @@ COLORS = {
     "Cherry": ("#8f0f2e #c81e3f #ff7d6e #fff3ea #ffd3c9 #7be08a", "#2d0610 #400b18 #a8303a #ffb9b0 #ff7d7d #7be08a"),
     "Bubblegum": ("#ffb3d9 #ff8fc4 #fff0c9 #ffffff #fff0f8 #3ec6e0", "#301126 #3d102d #b04a80 #ffcbe5 #ff94c8 #3ec6e0"),
 }
-V = '<path d="M270.9 298.3L449.9 745.6Q512 884.8 574.1 745.6L753.1 298.3" fill="none" stroke="#fff" stroke-width="114.3" stroke-linecap="round" stroke-linejoin="round"/>'
+# An outline and not a stroked line: Apple's tools fill the space between the arms of an open line.
+V = '<path d="M217.8 319.5A57.15 57.15 0 0 1 324.0 277.1L502.1 722.3C505.8 730.5 508.1 735.4 512.0 742.4C515.9 735.4 518.2 730.5 521.9 722.3L700.0 277.1A57.15 57.15 0 0 1 806.2 319.5L626.3 768.9C609.0 807.6 574.6 872.3 512.0 872.3C449.4 872.3 415.0 807.6 397.7 768.9Z" fill="#fff"/>'
 DOT = '<circle cx="797.8" cy="765.5" r="67.1" fill="#fff"/>'
 
 
