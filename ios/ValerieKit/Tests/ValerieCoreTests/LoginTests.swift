@@ -336,6 +336,14 @@ struct LoginTests {
         #expect(c.profile(of: space("Home", .shared)) == "Home" && c.logins.vaults(of: "Home") == ["Me"], "a space without a profile keeps its cookies")
     }
 
+    @Test func givesEveryLoginWithItsPassword() throws {
+        final class Box: LoginBox, @unchecked Sendable { var data: Data?; func read() -> Data? { data }; func write(_ d: Data) { data = d } }
+        let logins = Logins(box: Box()), a = Login(vault: "Me", origin: "https://a.example", username: "x"), b = Login(vault: "Me", origin: "https://b.example", username: "x")
+        try logins.save(b, password: "2"); try logins.save(a, password: "1"); try logins.delete(b)
+        let all = try logins.allWithPasswords()
+        #expect(all.map(\.login) == [a] && all.map(\.password) == ["1"])
+    }
+
     @Test func settingsAndVaults() {
         let c = AppConfig(yaml: "profiles: [{name: Me}, {name: Job}]\nspaces: [{name: Home}, {name: Office, profile: Job}]\npasswords: {shared: [{name: Both, profiles: [Me, Job]}, {name: Team, profiles: [Job]}]}").logins
         #expect(c.vaults == ["Me", "Job", "Both", "Team"] && c.vaults(of: "Home") == ["Me", "Both"] && c.vaults(of: "Job") == ["Job", "Both", "Team"])
@@ -344,6 +352,9 @@ struct LoginTests {
         #expect(c.inFrames && !AppConfig(yaml: "passwords: {in_frames: false}").logins.inFrames)
         let off = AppConfig(yaml: "passwords: {enabled: false, other_spaces: false}\nmobile: {passwords: {face_id: false}}").logins
         #expect(!off.enabled && !off.fills && !off.offersToSave && !off.syncs && !off.needsFaceID && off.offered(for: "Personal") == ["Personal"])
+        #expect(c.autofills && c.applesButton && !off.autofills && !off.applesButton)
+        let without = AppConfig(yaml: "mobile: {passwords: {other_apps: false, apple_button: false}}").logins
+        #expect(!without.autofills && !without.applesButton && without.fills)
         #expect(!AppConfig(yaml: "sync: {encrypt: false}").logins.syncs && !AppConfig(yaml: "sync: {passwords: false}").logins.syncs)
         #expect(!AppConfig(yaml: "mobile: {passwords: {fill: false}}").logins.fills && !AppConfig(yaml: "mobile: {passwords: {offer_to_save: false}}").logins.offersToSave)
     }

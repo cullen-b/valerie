@@ -270,6 +270,15 @@ GitHub), `VALERIE_ICLOUD_FOLDER` (a folder that stands in for iCloud, which a si
   site (App Store Connect's sign-in is one) they're that site's, the bar names it, and `passwords.in_frames: false` turns it off.
   After your tap and Face ID, one password goes into that frame, and the script takes it only with that key. Copies stay on this device's
   clipboard for a minute. In tests, `VALERIE_LOCK=1` stands for a Face ID that says yes, `no` for one that doesn't, and `yes,no` for one after the other.
+- **Passwords in other apps** (`ValerieAutoFill`, `ValerieUI/AutoFill.swift`, `ValerieLinks/AutoFillBox.swift`; `mobile.passwords.other_apps`): an AutoFill
+  extension, off until you turn it on in iOS. While it's on, the app leaves it a copy of the logins in a keychain group of its own
+  (`dev.valerie.browser.autofill`), the only one that the extension can read. The Keychain opens that copy only with Face ID, Touch ID or the passcode,
+  each time and whatever `face_id` says. Only the app writes it, when a login changes and when Valerie comes to the front, and removes it when AutoFill is off.
+  iOS itself knows the sites and names, for its suggestions, but no password.
+- **Passwords from another app** (iOS 26): Apple's Passwords and Chrome can export to Valerie, because the extension says `SupportsCredentialExchange`. iOS then
+  opens the app with a token (`TakesExports`), and the import screen shows what came. Passkeys can't come along.
+- **Apple Passwords…** in the bar over a sign-in field (`PickPassword`; `mobile.passwords.apple_button`) opens two real sign-in fields. iOS offers its Passwords
+  key there, and no app can open that list by itself. What you pick goes into the page the same way as one of Valerie's logins.
 - **The app's icon** comes in ten colors and six fun drawings (`Views/IconView.swift`, `mobile.icon_choice`). `scripts/make-icons.py` makes them all, for
   the Mac too, from layers that say what they become in each look: default, dark, and tinted (which clear uses as well). The usual icon is a layered
   Icon Composer file (`Valerie/AppIcon.icon`), so it gets real glass. The others are flat pictures of each look in the asset catalog, because Xcode
@@ -436,7 +445,7 @@ GitHub), `VALERIE_ICLOUD_FOLDER` (a folder that stands in for iCloud, which a si
   (`dev.valerie.browser.shared`, `SharedLinks`), and Valerie takes it from there. That's not an app group, because each profile of the team allows any keychain group
   that starts with its ID, so nothing has to be set up at Apple. It can't read the app's own group with the sync key. iOS has no sure way to open
   an app from there: it asks the app that shares, as Firefox does, and otherwise the page opens the next time you go to Valerie.
-- **Versions**: both extensions get the app's settings through `Config/Extension.xcconfig`, and the build number that `scripts/testflight.sh` gives is for all targets.
+- **Versions**: all extensions get the app's settings through `Config/Extension.xcconfig`, and the build number that `scripts/testflight.sh` gives is for all targets.
   They use no API that Apple wants a reason for, so they have no privacy manifest. `ValerieLinks` must stay free of `ValerieCore`, whose libsodium would need one.
 
 ## Extensions

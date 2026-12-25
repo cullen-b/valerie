@@ -34,6 +34,12 @@ public struct BrowserExport: Sendable, Equatable {
     public var withoutSite = 0
     /// Logins with a key for one-time codes. The phone can’t make those, so you should know before you throw the old ones away.
     public var codes = 0
+    /// Passkeys, which can’t leave the app that has them for Valerie.
+    public var passkeys = 0
+    /// Cards, Wi-Fi networks, keys and whatever else another app keeps.
+    public var others = 0
+    /// The app that sent these; nil when they come from a file.
+    public var app: String?
     /// Rows of a .csv that don’t add up, and notes kept with a password: both stay behind.
     public var skipped = 0, notes = 0
     /// Files in the .zip that should have held something but can’t be read.
@@ -65,6 +71,37 @@ public struct BrowserExport: Sendable, Equatable {
         history = Array(history.prefix(Self.mostOfAKind))
         readingList = Array(readingList.prefix(Self.mostOfAKind))
         if isEmpty && withoutSite == 0 { throw unread.isEmpty && skipped == 0 ? .nothing : .damaged }
+    }
+
+    /// One entry of another app’s passwords, as that app hands it over.
+    public struct Handed: Sendable, Equatable {
+        public var sites: [String], username = "", password = ""
+        public var hasCode = false, hasNote = false, hasPasskey = false
+        public var others = 0
+        public init(sites: [String]) { self.sites = sites }
+    }
+
+    /// What another app sent, with the same rules as for a file.
+    public init(from app: String, _ logins: [Handed]) {
+        self.app = app
+        for l in logins {
+            if l.hasPasskey { passkeys += 1 }
+            if l.hasNote { notes += 1 }
+            others += l.others
+            // A code without a password still stays behind.
+            if l.password.isEmpty, l.hasCode { codes += 1 }
+            takeLogin(site: l.sites.first { Self.origin(ofSite: $0) != nil } ?? "", username: l.username, password: l.password, hasCode: l.hasCode)
+        }
+    }
+
+    private static func origin(ofSite site: String) -> String? { Logins.origin(of: site.contains("://") || !site.contains(".") ? site : "https://" + site) }
+
+    private mutating func takeLogin(site: String, username: String, password: String, hasCode: Bool) {
+        guard !password.isEmpty else { return }
+        guard password.utf8.count <= Logins.longest, username.utf8.count <= Logins.longest, !username.contains(where: \.isNewline) else { skipped += 1; return }
+        guard let origin = Self.origin(ofSite: site) else { withoutSite += 1; return }
+        if hasCode { codes += 1 }
+        passwords.append(Password(origin: origin, username: username, password: password))
     }
 
     /// False: it’s one of ours, but broken.
@@ -213,13 +250,9 @@ public struct BrowserExport: Sendable, Equatable {
             // More or fewer fields than the heading has: a comma in the password without quotes around it, or a row cut off.
             guard row.count == head.count, let password = text(secret), let username = text(name), let sites = text(site) else { skipped += 1; continue }
             if text(note) != "" { notes += 1 }
-            guard !password.isEmpty else { continue }
-            guard password.utf8.count <= Logins.longest, username.utf8.count <= Logins.longest, !username.contains(where: \.isNewline) else { skipped += 1; continue }
             // One login can have several addresses; the first is the one it was made on.
             let first = sites.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-            guard let origin = Logins.origin(of: first.contains("://") || !first.contains(".") ? first : "https://" + first) else { withoutSite += 1; continue }
-            if text(code) != "" { codes += 1 }
-            passwords.append(Password(origin: origin, username: username, password: password))
+            takeLogin(site: first, username: username, password: password, hasCode: text(code) != "")
         }
         return true
     }

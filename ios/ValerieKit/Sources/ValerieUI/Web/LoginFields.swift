@@ -9,7 +9,8 @@ import WebKit
 /// tapped a sign-in field, and gets one password after you picked it here and showed that it's you.
 @Observable final class LoginDesk: NSObject, WKScriptMessageHandler {
     /// The logins for the sign-in field you're in.
-    struct Offer {
+    struct Offer: Identifiable {
+        var id: String { key }
         weak var page: Page?
         var frame: WKFrameInfo
         var origin: String
@@ -33,13 +34,15 @@ import WebKit
     }
 
     private(set) var offer: Offer?
+    /// The field that you're getting one of Apple's passwords for.
+    var picking: Offer?
     private(set) var saving: Saving?
     /// You showed that it's you, for the list of passwords, until you leave it.
     private(set) var open = false
     /// The device has no passcode, so nobody can show that it's them.
     private(set) var needsPasscode = false
     /// Goes up when a login changes, here or by a sync.
-    private(set) var changes = 0
+    private(set) var changes = 0 { didSet { browser.autofill.refresh(browser) } }
     @ObservationIgnored let logins: Logins
     @ObservationIgnored private unowned let browser: Browser
     @ObservationIgnored private var filling: Offer?
@@ -214,7 +217,8 @@ import WebKit
             guard config.fills, let key = body["key"] as? String, let takes = body["password"] as? Bool else { return }
             do {
                 let found = try logins.offered(for: origin, in: config.offered(for: page.profile))
-                if !found.isEmpty { offer = Offer(page: page, frame: message.frameInfo, origin: origin, key: key, framed: framed, takesPassword: takes, logins: found) }
+                // Without a login of ours, only at a password: a box for a newsletter takes an address too.
+                if !found.isEmpty || config.applesButton && takes { offer = Offer(page: page, frame: message.frameInfo, origin: origin, key: key, framed: framed, takesPassword: takes, logins: found) }
             } catch { Self.log("reading the saved logins", error) }
         case "name":
             guard mayOffer(page, origin), let name = body["name"] as? String else { return }
@@ -248,17 +252,39 @@ import WebKit
             guard filling != nil, o.page != nil else { return browser.say(String(localized: "The page changed. Tap the field again.")) }
             do {
                 guard let password = try logins.password(of: login) else { return browser.say(String(localized: "That password isn’t saved any more")) }
-                let about: [String: Any] = ["key": o.key, "name": login.username, "password": o.takesPassword ? password : NSNull()]
-                let done = await withCheckedContinuation { c in
-                    page.web.__callAsyncJavaScript("return globalThis.valerieFill?.(key, name, password) === true", arguments: about, inFrame: o.frame, in: Self.world) { found, _ in
-                        c.resume(returning: found as? Bool ?? false)
-                    }
-                }
-                guard done else { return browser.say(String(localized: "The page changed. Tap the field again.")) }
-                if offer?.key == o.key { offer = nil }
-                if !o.takesPassword { names[page.id] = (o.origin, login.username, .now) }
-                browser.feel(.done)
+                await put(login.username, password, in: page, o)
             } catch { failed("reading a password", error) }
+        }
+    }
+
+    private func put(_ name: String, _ password: String, in page: Page, _ o: Offer) async {
+        let about: [String: Any] = ["key": o.key, "name": name, "password": o.takesPassword ? password : NSNull()]
+        let done = await withCheckedContinuation { c in
+            page.web.__callAsyncJavaScript("return globalThis.valerieFill?.(key, name, password) === true", arguments: about, inFrame: o.frame, in: Self.world) { found, _ in
+                c.resume(returning: found as? Bool ?? false)
+            }
+        }
+        guard done else { return browser.say(String(localized: "The page changed. Tap the field again.")) }
+        if offer?.key == o.key { offer = nil }
+        if !o.takesPassword { names[page.id] = (o.origin, name, .now) }
+        browser.feel(.done)
+    }
+
+    /// Whether the bar offers Apple's passwords too.
+    var picksApples: Bool { config.applesButton }
+
+    /// The same for a login that you just got from Apple's passwords or typed, so nobody has to ask who you are.
+    func fill(name: String, password: String) {
+        guard let o = picking, filling == nil else { return }
+        picking = nil
+        guard let page = o.page else { return browser.say(String(localized: "The page changed. Tap the field again.")) }
+        filling = o
+        Task {
+            defer { filling = nil }
+            // An empty password would wipe what's in the page's box.
+            var o = o
+            if password.isEmpty { o.takesPassword = false }
+            await put(name, password, in: page, o)
         }
     }
 
@@ -268,6 +294,7 @@ import WebKit
     func left(_ page: Page) {
         if offer?.page == nil || offer?.page === page { offer = nil }
         if filling?.page === page { filling = nil }
+        if picking?.page === page { picking = nil }
         if unanswered?.saving.page === page, unanswered?.again.comesBack(at: ProcessInfo.processInfo.systemUptime) == true { ask() }
     }
 

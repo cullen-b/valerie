@@ -12,11 +12,15 @@
 	<array>
 		<string>CloudKit</string>
 	</array>
+	<key>com.apple.developer.authentication-services.autofill-credential-provider</key>
+	<true/>
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)dev.valerie.browser</string>
 		<!-- Second, so that what the app saves stays in its own. The share sheet has only this one. -->
 		<string>$(AppIdentifierPrefix)dev.valerie.browser.shared</string>
+		<!-- The copy of the logins for the AutoFill extension, which has only this one. -->
+		<string>$(AppIdentifierPrefix)dev.valerie.browser.autofill</string>
 	</array>
 </dict>
 </plist>

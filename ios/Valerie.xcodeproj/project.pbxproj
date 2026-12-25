@@ -12,7 +12,9 @@
 		A10000000000000000000185 /* ValerieWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000130 /* ValerieWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A10000000000000000000187 /* ValerieLinks in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000186 /* ValerieLinks */; };
 		A10000000000000000000195 /* ValerieShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000131 /* ValerieShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A10000000000000000000295 /* ValerieAutoFill.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000231 /* ValerieAutoFill.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A10000000000000000000197 /* ValerieLinks in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000196 /* ValerieLinks */; };
+		A10000000000000000000297 /* ValerieLinks in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000296 /* ValerieLinks */; };
 		A10000000000000000000199 /* ValerieLinks in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000198 /* ValerieLinks */; };
 /* End PBXBuildFile section */
 
@@ -45,6 +47,13 @@
 			remoteGlobalIDString = A10000000000000000000121;
 			remoteInfo = ValerieShare;
 		};
+		A10000000000000000000293 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000010 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000221;
+			remoteInfo = ValerieAutoFill;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -67,6 +76,7 @@
 			files = (
 				A10000000000000000000185 /* ValerieWidgets.appex in Embed Foundation Extensions */,
 				A10000000000000000000195 /* ValerieShare.appex in Embed Foundation Extensions */,
+				A10000000000000000000295 /* ValerieAutoFill.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -82,9 +92,12 @@
 		A10000000000000000000035 /* ValerieModel.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = ValerieModel.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000130 /* ValerieWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ValerieWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000131 /* ValerieShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ValerieShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000231 /* ValerieAutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ValerieAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000133 /* Widgets.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Widgets.plist; sourceTree = "<group>"; };
 		A10000000000000000000134 /* Share.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Share.plist; sourceTree = "<group>"; };
+		A10000000000000000000234 /* AutoFill.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = AutoFill.plist; sourceTree = "<group>"; };
 		A10000000000000000000135 /* Share.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Share.entitlements; sourceTree = "<group>"; };
+		A10000000000000000000235 /* AutoFill.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AutoFill.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000132 /* Extension.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Extension.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -94,6 +107,7 @@
 		A10000000000000000000042 /* ValerieModel */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ValerieModel; sourceTree = "<group>"; };
 		A10000000000000000000140 /* ValerieWidgets */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ValerieWidgets; sourceTree = "<group>"; };
 		A10000000000000000000141 /* ValerieShare */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ValerieShare; sourceTree = "<group>"; };
+		A10000000000000000000241 /* ValerieAutoFill */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ValerieAutoFill; sourceTree = "<group>"; };
 		A10000000000000000000142 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
@@ -137,6 +151,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000251 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000297 /* ValerieLinks in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -148,6 +170,7 @@
 				A10000000000000000000042 /* ValerieModel */,
 				A10000000000000000000140 /* ValerieWidgets */,
 				A10000000000000000000141 /* ValerieShare */,
+				A10000000000000000000241 /* ValerieAutoFill */,
 				A10000000000000000000142 /* Shared */,
 				A10000000000000000000061 /* Config */,
 				A10000000000000000000062 /* Products */,
@@ -162,7 +185,9 @@
 				A10000000000000000000034 /* Valerie.entitlements */,
 				A10000000000000000000133 /* Widgets.plist */,
 				A10000000000000000000134 /* Share.plist */,
+				A10000000000000000000234 /* AutoFill.plist */,
 				A10000000000000000000135 /* Share.entitlements */,
+				A10000000000000000000235 /* AutoFill.entitlements */,
 				A10000000000000000000132 /* Extension.xcconfig */,
 			);
 			path = Config;
@@ -176,6 +201,7 @@
 				A10000000000000000000035 /* ValerieModel.framework */,
 				A10000000000000000000130 /* ValerieWidgets.appex */,
 				A10000000000000000000131 /* ValerieShare.appex */,
+				A10000000000000000000231 /* ValerieAutoFill.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -199,6 +225,7 @@
 				A10000000000000000000008 /* PBXTargetDependency */,
 				A10000000000000000000184 /* PBXTargetDependency */,
 				A10000000000000000000194 /* PBXTargetDependency */,
+				A10000000000000000000294 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000040 /* Valerie */,
@@ -301,6 +328,29 @@
 			productReference = A10000000000000000000131 /* ValerieShare.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		A10000000000000000000221 /* ValerieAutoFill */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000000000000000000290 /* Build configuration list for PBXNativeTarget "ValerieAutoFill" */;
+			buildPhases = (
+				A10000000000000000000261 /* Sources */,
+				A10000000000000000000251 /* Frameworks */,
+				A10000000000000000000271 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A10000000000000000000241 /* ValerieAutoFill */,
+			);
+			name = ValerieAutoFill;
+			packageProductDependencies = (
+				A10000000000000000000296 /* ValerieLinks */,
+			);
+			productName = ValerieAutoFill;
+			productReference = A10000000000000000000231 /* ValerieAutoFill.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -338,6 +388,7 @@
 				A10000000000000000000022 /* ValerieModel */,
 				A10000000000000000000120 /* ValerieWidgets */,
 				A10000000000000000000121 /* ValerieShare */,
+				A10000000000000000000221 /* ValerieAutoFill */,
 			);
 		};
 /* End PBXProject section */
@@ -372,6 +423,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A10000000000000000000171 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000271 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -416,6 +474,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000261 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -438,6 +503,11 @@
 			isa = PBXTargetDependency;
 			target = A10000000000000000000121 /* ValerieShare */;
 			targetProxy = A10000000000000000000193 /* PBXContainerItemProxy */;
+		};
+		A10000000000000000000294 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000221 /* ValerieAutoFill */;
+			targetProxy = A10000000000000000000293 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -585,6 +655,17 @@
 			};
 			name = Debug;
 		};
+		A10000000000000000000291 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000000000000000000132 /* Extension.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/AutoFill.entitlements;
+				INFOPLIST_FILE = Config/AutoFill.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.valerie.browser.autofill;
+				PRODUCT_NAME = ValerieAutoFill;
+			};
+			name = Debug;
+		};
 		A10000000000000000000192 /* Release */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A10000000000000000000132 /* Extension.xcconfig */;
@@ -593,6 +674,17 @@
 				INFOPLIST_FILE = Config/Share.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.valerie.browser.share;
 				PRODUCT_NAME = ValerieShare;
+			};
+			name = Release;
+		};
+		A10000000000000000000292 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000000000000000000132 /* Extension.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/AutoFill.entitlements;
+				INFOPLIST_FILE = Config/AutoFill.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.valerie.browser.autofill;
+				PRODUCT_NAME = ValerieAutoFill;
 			};
 			name = Release;
 		};
@@ -653,6 +745,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		A10000000000000000000290 /* Build configuration list for PBXNativeTarget "ValerieAutoFill" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000291 /* Debug */,
+				A10000000000000000000292 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -672,6 +773,10 @@
 			productName = ValerieLinks;
 		};
 		A10000000000000000000196 /* ValerieLinks */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ValerieLinks;
+		};
+		A10000000000000000000296 /* ValerieLinks */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ValerieLinks;
 		};

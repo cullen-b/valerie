@@ -52,6 +52,7 @@ struct PasswordsView: View {
                 }
                 .listRowBackground(look.tile)
             }
+            if words.isEmpty, browser.config.logins.autofills { AutoFillSection() }
             if words.isEmpty, !browser.device.neverSave.isEmpty {
                 Section("Never Saved For") {
                     ForEach(browser.device.neverSave, id: \.self) { origin in

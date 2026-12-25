@@ -7,6 +7,7 @@ struct LoginLayer: View {
     /// The page of a window of its own; nil for the window with your tabs.
     var window: TabID?
     @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
 
     var body: some View {
         let desk: LoginDesk = browser.logins
@@ -23,6 +24,11 @@ struct LoginLayer: View {
             .padding(.horizontal, 10).padding(.bottom, g.safeAreaInsets.bottom > 120 ? 8 : 76)
             .frame(maxWidth: .infinity)
         }
+        .sheet(item: Binding(get: { desk.picking.flatMap { isHere($0.page) ? $0 : nil } }, set: { if $0 == nil { desk.picking = nil } })) {
+            PickPassword(offer: $0).environment(browser).environment(\.look, look).tint(look.accentText)
+        }
+        // Gone to another tab: it doesn't come back with this one.
+        .onChange(of: desk.picking.map { isHere($0.page) }) { was, here in if was == true, here == false { desk.picking = nil } }
         .animation(Motion.move, value: desk.offer?.key).animation(Motion.move, value: desk.saving?.id)
     }
 
@@ -54,6 +60,12 @@ private struct LoginBar: View {
                             .padding(.horizontal, 14).frame(minHeight: 36).background(look.active, in: Capsule()).target()
                         }
                         .buttonStyle(.press).accessibilityLabel(Text("Fill in \((l.username.isEmpty ? l.site : l.username) + (offer.framed ? ", \(l.site)" : ""))")).accessibilityIdentifier("login-choice")
+                    }
+                    if browser.logins.picksApples {
+                        Button { browser.logins.picking = offer } label: {
+                            Text("Apple Passwords…").font(.subheadline).lineLimit(1).foregroundStyle(look.text).padding(.horizontal, 14).frame(minHeight: 36).background(look.active, in: Capsule()).target()
+                        }
+                        .buttonStyle(.press).accessibilityIdentifier("pick-apples")
                     }
                 }
                 .padding(.horizontal, 10)

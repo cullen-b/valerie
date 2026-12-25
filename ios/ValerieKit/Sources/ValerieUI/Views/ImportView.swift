@@ -19,6 +19,9 @@ struct ImportView: View {
     @State private var space = ""
     @State private var vault = ""
     @State private var done: Done?
+    /// What another app just sent, instead of a file.
+    var given: BrowserExport?
+    var givenID: UUID?
     /// Something came in.
     var imported: () -> Void = {}
 
@@ -27,6 +30,8 @@ struct ImportView: View {
             if let done { result(done) } else if let found { choices(found) } else { start }
         }
         .scrollContentBackground(.hidden).background(Backdrop().ignoresSafeArea())
+        .onAppear { if let given, found == nil, done == nil { show(given) } }
+        .onDisappear { if given != nil, givenID == browser.handedOverID { browser.handedOver = nil } }
         .navigationTitle("Import").navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $picking, allowedContentTypes: [.zip, .html, .commaSeparatedText, .json, .plainText]) { if let file = try? $0.get() { read(file) } }
     }
@@ -43,6 +48,14 @@ struct ImportView: View {
                 }
             } footer: { Text("Opens Settings, where Safari puts your bookmarks, history and passwords in one .zip file. Then come back and choose it here.") }
             .listRowBackground(look.tile)
+            if browser.config.logins.enabled {
+                Section {
+                    steps("Apple Passwords", "Open the Passwords app and tap More, then Export Data to Another App. Pick Valerie.")
+                    steps("Chrome", "In Chrome, open Google Password Manager, then Settings, and export to another app. Pick Valerie.")
+                    steps("Edge, Brave or Firefox", "These can’t send passwords from an iPhone. Export them as a .csv file on a computer, and choose it below.")
+                } header: { Text("Passwords From").textCase(nil) }
+                .listRowBackground(look.tile)
+            }
         }
         Section {
             Button(action: choose) { HStack { Text("Choose File…"); Spacer(); if reading { ProgressView() } } }.disabled(reading).accessibilityIdentifier("import-choose")
@@ -52,6 +65,10 @@ struct ImportView: View {
             }
         }
         .listRowBackground(look.tile)
+    }
+
+    private func steps(_ app: LocalizedStringKey, _ what: LocalizedStringKey) -> some View {
+        DisclosureGroup { Text(what).font(.subheadline).foregroundStyle(look.dim) } label: { Text(app).foregroundStyle(look.text) }
     }
 
     private func choose() {
@@ -67,20 +84,25 @@ struct ImportView: View {
         Task {
             defer { reading = false }
             do {
-                found = try await Task.detached(priority: .userInitiated) {
+                let e = try await Task.detached(priority: .userInitiated) {
                     let opened = file.startAccessingSecurityScopedResource()
                     defer { if opened { file.stopAccessingSecurityScopedResource() } }
                     guard ((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) <= 100 << 20 else { throw ImportProblem.tooBig }
                     return try BrowserExport(Data(contentsOf: file))
                 }.value
-                wanted = Set(Part.allCases)
-                space = (browser.space.kind == .private ? spaces.first : browser.space.name) ?? ""
-                vault = browser.config.logins.vaults(of: browser.profile(of: browser.space))[0]
+                show(e)
             } catch {
                 trouble = (error as? ImportProblem)?.errorDescription ?? String(localized: "The file can’t be opened.")
                 browser.feel(.failed)
             }
         }
+    }
+
+    private func show(_ e: BrowserExport) {
+        wanted = Set(Part.allCases)
+        space = (browser.space.kind == .private ? spaces.first : browser.space.name) ?? ""
+        vault = browser.config.logins.vaults(of: browser.profile(of: browser.space))[0]
+        found = e
     }
 
     // MARK: what's in it
@@ -103,7 +125,7 @@ struct ImportView: View {
     @ViewBuilder private func choices(_ e: BrowserExport) -> some View {
         let there = Part.allCases.filter { count($0, e) > 0 }, chosen = there.filter(wanted.contains)
         Section {
-            if there.isEmpty { Text("Nothing in this file fits Valerie on this \(UIDevice.current.localizedModel).").foregroundStyle(look.dim) }
+            if there.isEmpty { Text(e.app == nil ? "Nothing in this file fits Valerie on this \(UIDevice.current.localizedModel)." : browser.config.logins.enabled ? "No passwords for websites came along." : "Passwords are turned off in your settings.").foregroundStyle(look.dim) }
             ForEach(there, id: \.self) { p in
                 Toggle(isOn: Binding(get: { wanted.contains(p) }, set: { if $0 { wanted.insert(p) } else { wanted.remove(p) } })) {
                     HStack {
@@ -113,10 +135,14 @@ struct ImportView: View {
                     }
                 }
             }
-        } header: { Text("In This File").textCase(nil) } footer: {
+        } header: { (e.app.map { Text("From \($0)") } ?? Text("In This File")).textCase(nil) } footer: {
             if !e.unread.isEmpty { Text("These couldn’t be read: \(e.unread.formatted(.list(type: .and)))") }
         }
         .listRowBackground(look.tile)
+        // Before anybody deletes the originals. From a file, the result says it.
+        if e.app != nil, !e.leftBehind.isEmpty {
+            Section { ForEach(e.leftBehind, id: \.self) { Text(verbatim: $0).foregroundStyle(look.text) } } header: { Text("Stays Behind").textCase(nil) }.listRowBackground(look.tile)
+        }
 
         if chosen.contains(.bookmarks) {
             Section {
@@ -138,7 +164,7 @@ struct ImportView: View {
         }
         Section {
             Button("Import") { bring(e, chosen) }.fontWeight(.semibold).disabled(chosen.isEmpty).accessibilityIdentifier("import-go")
-            Button("Choose Another File…") { found = nil }
+            if e.app == nil { Button("Choose Another File…") { found = nil } }
         }
         .listRowBackground(look.tile)
     }
@@ -181,7 +207,7 @@ struct ImportView: View {
         if !notes.isEmpty {
             Section { ForEach(notes, id: \.self) { Text(verbatim: $0).foregroundStyle(look.text) } } header: { Text("Good to Know").textCase(nil) }.listRowBackground(look.tile)
         }
-        Section { Button("Import Another File") { (found, done) = (nil, nil) } }.listRowBackground(look.tile)
+        if found?.app == nil { Section { Button("Import Another File") { (found, done) = (nil, nil) } }.listRowBackground(look.tile) }
     }
 
     private func notes(_ d: Done) -> [String] {
@@ -191,11 +217,22 @@ struct ImportView: View {
         if !e.unread.isEmpty { out.append(String(localized: "Files that couldn’t be read: \(e.unread.formatted(.list(type: .and)))")) }
         guard d.added.contains(where: { $0.part == .passwords }) else { return out }
         if d.logins.different > 0 { out.append(String(localized: "Passwords that differ from the ones you have here, which stayed as they are: \(d.logins.different)")) }
-        if e.withoutSite > 0 { out.append(String(localized: "Passwords without a website, which stayed out: \(e.withoutSite)")) }
-        if e.codes > 0 { out.append(String(localized: "Logins that also make one-time codes: \(e.codes). The codes didn’t come along, so keep them where they are.")) }
-        if e.skipped > 0 { out.append(String(localized: "Lines with something wrong in them, which stayed out: \(e.skipped)")) }
-        if e.notes > 0 { out.append(String(localized: "Notes kept with a password, which stayed in the file: \(e.notes)")) }
-        out.append(String(localized: "Anybody who opens the file can read your passwords. Delete it once you have everything you need from it."))
+        out += e.leftBehind
+        if e.app == nil { out.append(String(localized: "Anybody who opens the file can read your passwords. Delete it once you have everything you need from it.")) }
+        return out
+    }
+}
+
+private extension BrowserExport {
+    /// Everything that isn't coming in, in words.
+    var leftBehind: [String] {
+        var out: [String] = []
+        if withoutSite > 0 { out.append(String(localized: "Passwords without a website, which stayed out: \(withoutSite)")) }
+        if codes > 0 { out.append(String(localized: "Logins that also make one-time codes: \(codes). The codes didn’t come along, so keep them where they are.")) }
+        if skipped > 0 { out.append(app == nil ? String(localized: "Lines with something wrong in them, which stayed out: \(skipped)") : String(localized: "Logins with something wrong in them, which stayed out: \(skipped)")) }
+        if passkeys > 0 { out.append(String(localized: "Passkeys, which stay in \(app ?? ""): \(passkeys)")) }
+        if notes > 0 { out.append(String(localized: "Notes kept with a password, which didn’t come along: \(notes)")) }
+        if others > 0 { out.append(String(localized: "Other things, such as cards and Wi-Fi networks: \(others)")) }
         return out
     }
 }

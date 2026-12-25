@@ -324,9 +324,102 @@ import XCTest
         until("the button stayed") { !self.app.buttons["sync-passwords"].exists }
     }
 
+    /// Apple's list can't be used in a test, so this types into the fields that it would fill.
+    func testApplesPasswordsGoIntoThePage() async throws {
+        try await begin()
+        let secret = app.webViews.secureTextFields["Password"], pick = app.buttons["pick-apples"]
+        wait(secret, 40)
+        settle(1)
+        check(!pick.exists, "offered before a tap")
+        secret.tap()
+        wait(pick)
+        settle(0.8)
+        shot("apple-passwords-button")
+        pick.tap()
+        let name = app.textFields["pick-name"], own = app.secureTextFields["pick-password"]
+        wait(own)
+        settle(1)
+        shot("apple-passwords-sheet")
+        name.tap()
+        name.typeText("me@example.com")
+        own.tap()
+        own.typeText("a-long-secret")
+        app.buttons["pick-fill"].tap()
+        until("nothing was filled in") { self.words["Lengths 14 and 13"].exists }
+        until("the sheet stayed") { !own.exists }
+        try launch("passwords", fresh: false, synced: false, open: [site.address + "/"], settings: "mobile: {passwords: {apple_button: false}}")
+        wait(secret, 40)
+        secret.tap()
+        settle(2)
+        check(!pick.exists, "offered though it's turned off")
+    }
+
+    /// Valerie among the system's AutoFill apps: turned on, and then the extension gives a saved login to a sign-in field that isn't a page's.
+    func testFillsThroughTheSystem() async throws {
+        try await begin()
+        signIn()
+        wait(app.buttons["save-login"])
+        app.buttons["save-login"].tap()
+        openList()
+        let on = app.buttons["autofill-turn-on"], system = XCUIApplication(bundleIdentifier: "com.apple.springboard"), settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        wait(on)
+        settle(0.6)
+        shot("autofill-off")
+        on.tap()
+        settle(4)
+        shot("autofill-asks")
+        let yes = system.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Turn On' OR label == 'Allow'")).firstMatch
+        if yes.exists { yes.tap() } else {
+            if !settings.wait(for: .runningForeground, timeout: 10) { on.tap() }
+            let mine = settings.switches.matching(NSPredicate(format: "label CONTAINS 'Valerie'")).firstMatch
+            guard mine.waitForExistence(timeout: 30) else { print(settings.debugDescription); return XCTFail("Valerie isn’t in the system’s AutoFill settings") }
+            // It stays on from an earlier try.
+            if mine.value as? String != "1" { mine.switches.firstMatch.exists ? mine.switches.firstMatch.tap() : mine.tap() }
+            settle(2)
+            shot("autofill-settings")
+            app.activate()
+        }
+        settle(2)
+        let note = FileManager.default.temporaryDirectory.appending(path: "autofill-\(UUID().uuidString)")
+        more["VALERIE_AUTOFILL"] = note.path
+        try launch("passwords", fresh: false, synced: false, open: [other.address + "/"])
+        let secret = app.webViews.secureTextFields["Password"], pick = app.buttons["pick-apples"]
+        wait(secret, 40)
+        settle(2)
+        print("AUTOFILL:", (try? String(contentsOf: note, encoding: .utf8)) ?? "nothing")
+        secret.tap()
+        wait(pick)
+        pick.tap()
+        wait(app.secureTextFields["pick-password"])
+        settle(2)
+        shot("autofill-keyboard")
+        // The key above the letters isn't among the app's elements.
+        app.windows.firstMatch.at(0.5, 0.641).tap()
+        settle(2)
+        shot("autofill-which")
+        let valerie = [app, system].map { $0.buttons["Valerie"].firstMatch }.first { $0.exists }
+        if let valerie { valerie.tap() } else { app.windows.firstMatch.at(0.5, 0.509).tap() }
+        settle(4)
+        shot("autofill-extension")
+        let extensions = XCUIApplication(bundleIdentifier: "dev.valerie.browser.autofill")
+        let choice = app.buttons["autofill-choice"].firstMatch, there = system.buttons["autofill-choice"].firstMatch
+        until("the extension shows no login", 15) { choice.exists || there.exists || extensions.buttons["autofill-choice"].firstMatch.exists }
+        (choice.exists ? choice : there.exists ? there : extensions.buttons["autofill-choice"].firstMatch).tap()
+        until("nothing came back") { self.app.buttons["pick-fill"].exists && self.app.buttons["pick-fill"].isEnabled }
+        settle(1)
+        shot("autofill-came-back")
+        print("CAME BACK:", app.textFields["pick-name"].value ?? "-", app.secureTextFields["pick-password"].value ?? "-")
+        app.buttons["pick-fill"].tap()
+        settle(3)
+        shot("autofill-filled")
+        print("PAGE:", words.allElementsBoundByIndex.map(\.label))
+        until("nothing was filled in") { self.words["Lengths 14 and 13"].exists }
+    }
+
     private func passwordsLink() -> XCUIElement {
         let link = app.buttons["Passwords"].firstMatch
-        for _ in 0..<5 where !(link.exists && link.isHittable) { app.windows.firstMatch.at(0.5, 0.8).press(forDuration: 0.05, thenDragTo: app.windows.firstMatch.at(0.5, 0.4)); settle() }
+        // A row that only peeks over the edge takes no tap.
+        for _ in 0..<5 where !(link.exists && link.isHittable && link.frame.maxY < app.windows.firstMatch.frame.maxY - 40) { app.windows.firstMatch.at(0.5, 0.8).press(forDuration: 0.05, thenDragTo: app.windows.firstMatch.at(0.5, 0.4)); settle() }
         return link
     }
 

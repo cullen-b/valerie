@@ -75,6 +75,21 @@ struct ImportTests {
         #expect(throws: ImportProblem.damaged) { try BrowserExport(Data("url,username,password\nhttps://a.example,u,p".utf8) + [0xE4]) }
     }
 
+    @Test func takesWhatAnotherAppHandsOver() {
+        func handed(_ site: String?, _ name: String, _ password: String, code: Bool = false, passkey: Bool = false) -> BrowserExport.Handed {
+            var h = BrowserExport.Handed(sites: site.map { [$0, "https://second.example"] } ?? [])
+            (h.username, h.password, h.hasCode, h.hasPasskey) = (name, password, code, passkey)
+            return h
+        }
+        let e = BrowserExport(from: "Passwords", [
+            handed("https://Shop.example/login?a=1", "sam", "a,\"secret", code: true), handed("bare.example", "", "b"), handed("https://key.example", "sam", "", passkey: true),
+            handed(nil, "sam", "wifi"), handed("https://long.example", "sam", String(repeating: "x", count: 2000)), handed("https://line.example", "a\nb", "c"),
+            handed("androidapp://x", "two", "d"), handed("https://code.example", "sam", "", code: true),
+        ])
+        #expect(e.passwords == [.init(origin: "https://shop.example", username: "sam", password: "a,\"secret"), .init(origin: "https://bare.example", username: "", password: "b"), .init(origin: "https://second.example", username: "two", password: "d")])
+        #expect(e.app == "Passwords" && e.codes == 2 && e.passkeys == 1 && e.withoutSite == 1 && e.skipped == 2)
+    }
+
     @Test func leavesOutWhatMightBeWrong() throws {
         // A quote that never ends would take the rows after it along, other passwords included.
         #expect(throws: ImportProblem.damaged) { try read("url,username,password\nhttps://a.example,u,\"hunter2\nhttps://b.example,u,two") }

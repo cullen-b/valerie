@@ -10,6 +10,13 @@
 	<string>$(VALERIE_GITHUB_CLIENT_ID)</string>
 	<key>ValerieGoogleClientID</key>
 	<string>$(VALERIE_GOOGLE_CLIENT_ID)</string>
+	<key>ValerieAutoFillGroup</key>
+	<string>$(AppIdentifierPrefix)dev.valerie.browser.autofill</string>
+	<!-- Another app exports its passwords to Valerie. -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>ASCredentialExchangeActivity</string>
+	</array>
 	<key>ValerieDefaultBrowser</key>
 	<string>$(VALERIE_DEFAULT_BROWSER)</string>
 	<key>CFBundleURLTypes</key>

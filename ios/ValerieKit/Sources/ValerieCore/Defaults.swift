@@ -228,6 +228,8 @@ enum Defaults {
         fill: true
         offer_to_save: true
         face_id: true
+        other_apps: true
+        apple_button: true
       ad_blocking_button: true
       ad_list_downloads: any
       picture_menu: true

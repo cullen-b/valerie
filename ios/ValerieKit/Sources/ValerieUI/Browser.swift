@@ -7,7 +7,7 @@ import WebKit
 /// The app's model: the tabs and spaces, the pages that are loaded, and what's open on top of them.
 @Observable public final class Browser {
     enum Sheet: Identifiable, Equatable {
-        case settings, spaceColors, space, sync, scanner, voice, downloads, defaultBrowser, customize, filter, compare, askPage, pageTools, reader, readingList, history, passwords, extensions, sendTab, watching, report, usage
+        case settings, spaceColors, space, sync, scanner, voice, downloads, defaultBrowser, customize, filter, compare, askPage, pageTools, reader, readingList, history, passwords, extensions, sendTab, watching, report, usage, importing
         var id: Self { self }
     }
 
@@ -29,6 +29,10 @@ import WebKit
     private(set) var history = History()
     /// Other devices' tabs as last read, so they're there before the first sync of the day.
     private(set) var devices: [DeviceTabs] = []
+    /// What another app sent to be imported, until you've said what to do with it. Only in memory: it has passwords in it.
+    var handedOver: BrowserExport? { didSet { handedOverID = UUID() } }
+    private(set) var handedOverID = UUID()
+    let autofill = AutoFillDesk()
     var device = DeviceSettings() { didSet { if device != oldValue { store.save(device, "device.json"); updateBlocking(); if device.welcomed, !oldValue.welcomed { tellCameSoon() } } } }
     /// What you asked your computer's AI to change, and the code that you let run here.
     var asks = Asks() { didSet { if asks != oldValue { store.save(asks, "asks.json") } } }
@@ -443,6 +447,7 @@ import WebKit
         let next = withEdits
         guard next != config else { return }
         config = next
+        autofill.refresh(self)
         withAnimation(Motion.move) { edit { $0.reconcile(with: next) } }
     }
 
@@ -1206,6 +1211,7 @@ import WebKit
         agents.cameBack()
         takeShared()
         blocker.check()
+        autofill.refresh(self)
     }
 
     /// Everything on disk before the system may stop the app.

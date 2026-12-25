@@ -245,6 +245,8 @@ pub struct MobilePasswordsConfig {
     pub fill: bool,
     pub offer_to_save: bool,
     pub face_id: bool,
+    pub other_apps: bool,
+    pub apple_button: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

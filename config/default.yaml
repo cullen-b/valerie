@@ -1797,6 +1797,9 @@ mobile:
     offer_to_save: true    # after you sign in, offer to save or update the login, never in a private tab. true | false
     face_id: true          # ask for Face ID, Touch ID or the passcode before a password is filled in, and to see the list. true | false
                            # (false starts on a phone once you agree there: Settings, Passwords, "Stop Asking on This Device")
+    other_apps: true       # offer "Fill In Other Apps" in Settings, Passwords: these logins in other apps too, once you allow it there. false
+                           # also takes back what other apps were offered. true | false
+    apple_button: true     # "Apple Passwords…" above the keyboard in a sign-in field, to pick a login that Apple keeps (iCloud). true | false
   ad_blocking_button: true # "Ad Blocking" in Settings: the lists of content_blocking.lists, when they were last refreshed, and lists of your own
                            # for this phone. true | false (blocking itself is content_blocking.enabled)
   ad_list_downloads: any   # how the phone gets new copies of those lists every content_blocking.refresh_days (about 6 MB). one of: any (Wi-Fi or

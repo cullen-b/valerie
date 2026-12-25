@@ -69,6 +69,7 @@ public struct RootView: View {
                 case .extensions: ListSheet { ExtensionsView(showsButtons: true) }
                 case .report: ReportSheet()
                 case .usage: ListSheet { UsageNumbersView() }
+                case .importing: ListSheet { ImportView(given: browser.handedOver, givenID: browser.handedOverID).id(browser.handedOverID) }
                 }
             }
             .modifier(SpaceQuestions(inSheet: true))
@@ -86,14 +87,17 @@ public struct RootView: View {
                 browser.lockPrivate()
                 browser.lockSpaces()
                 browser.logins.lock()
+                browser.logins.picking = nil
             }
         }
         .onOpenURL { browser.openFromOutside($0) }
+        .modifier(TakesExports()).environment(browser)
         .onAppear {
             LaunchClock.firstFrame()
             browser.cameOnScreen()
             // The app can start in front already, and then `phase` never changes to active.
             browser.agents.cameBack()
+            browser.autofill.refresh(browser)
             if phase == .active { browser.tellCame(); browser.tellNews() }
         }
     }

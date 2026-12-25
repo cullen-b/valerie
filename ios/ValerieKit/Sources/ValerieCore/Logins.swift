@@ -114,6 +114,11 @@ public final class Logins: Sendable {
         try lock.withLock { try load() }.values.filter { !$0.deleted }.map(\.login).sorted { ($0.site, $0.username, $0.vault) < ($1.site, $1.username, $1.vault) }
     }
 
+    /// Every login with its password, read at once: asking for them one by one reads the whole list each time.
+    public func allWithPasswords() throws -> [(login: Login, password: String)] {
+        try lock.withLock { try load() }.values.filter { !$0.deleted }.map { ($0.login, $0.password) }.sorted { $0.0.id < $1.0.id }
+    }
+
     /// The logins saved for exactly this site in these vaults, in the vaults' order.
     public func offered(for origin: String, in vaults: [String]) throws -> [Login] {
         let here = try all().filter { $0.origin == origin }
@@ -284,6 +289,8 @@ public struct SaveAgain: Sendable {
 public struct LoginConfig: Sendable, Equatable {
     private struct Shared: Equatable { var name: String, profiles: [String] }
     public private(set) var enabled, fills, offersToSave, needsFaceID, syncs, otherSpaces: Bool
+    /// Whether other apps may be offered these logins, and whether the bar over a sign-in field leads to Apple's.
+    public private(set) var autofills, applesButton: Bool
     /// Also in sign-in boxes that a page shows from another site.
     public private(set) var inFrames: Bool
     /// How long the offer to save stays.
@@ -296,6 +303,7 @@ public struct LoginConfig: Sendable, Equatable {
         let p = raw["passwords"], m = raw["mobile"]["passwords"]
         enabled = p["enabled"].bool ?? true
         (fills, offersToSave, needsFaceID) = (enabled && m["fill"].bool ?? true, enabled && m["offer_to_save"].bool ?? true, m["face_id"].bool ?? true)
+        (autofills, applesButton) = (enabled && m["other_apps"].bool ?? true, fills && m["apple_button"].bool ?? true)
         syncs = enabled && raw["sync"]["encrypt"].bool ?? true && raw["sync"]["passwords"].bool ?? true
         otherSpaces = p["other_spaces"].bool ?? true
         inFrames = p["in_frames"].bool ?? true
