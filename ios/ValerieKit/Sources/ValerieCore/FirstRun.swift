@@ -2,7 +2,7 @@ import Foundation
 
 /// The ways to sync that the setup offers, in the order it shows them. Another one is another case, and the compiler then
 /// lists what it needs. One that only works on some devices goes in `available` when it does.
-public enum SyncRoute: String, Sendable, CaseIterable, Identifiable {
+public enum SyncRoute: String, Codable, Sendable, CaseIterable, Identifiable {
     case gitHub
 
     public var id: Self { self }

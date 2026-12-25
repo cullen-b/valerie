@@ -49,7 +49,7 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     /// Which news you've had (WhatsNew.swift); nil before a version that has any.
     public var news: WhatsNew?
 
-    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater, aiOff, noModelIn, sites, adLists, adListsOff, neverSave, loginsGoTo, loginsStayFrom, opensLoginsOn, reader, usage, news, supporter }
+    enum CodingKeys: CodingKey { case id, name, searchEngine, repo, syncsThrough, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater, aiOff, noModelIn, sites, adLists, adListsOff, neverSave, loginsGoTo, loginsStayFrom, opensLoginsOn, reader, usage, news, supporter }
     public init() {}
 
     /// The time you open the app on which you're asked once more.
