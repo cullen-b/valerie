@@ -56,6 +56,13 @@ fn passwords_open_with_the_right_key_only() {
 
     let wrong = passwords(&d.0, &Key::new("another").unwrap()).unwrap();
     assert!(wrong.all.is_empty() && wrong.rows == 6);
+    // On every system: a wrong length, wrong padding, and no padding at all.
+    let whole = key.lock("a password", None);
+    for bad in [&b"v10"[..], b"v10short", &whole[..whole.len() - 1], &key.lock("0123456789abcdef", None)[..19]] {
+        assert!(key.open_bytes(bad).is_err());
+    }
+    assert!((0..40).filter(|i| Key::new(&format!("k{i}")).unwrap().open_bytes(&whole).is_ok()).count() < 5);
+    assert_eq!((key.open_bytes(&whole).unwrap(), key.open_bytes(&key.lock("", None)).unwrap()), (b"a password".to_vec(), Vec::new()));
 }
 
 #[cfg(target_os = "macos")]

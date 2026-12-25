@@ -359,16 +359,20 @@ pub mod cc {
         (status == 0 && n == data.len()).then_some(out)
     }
 
-    /// CBC mode with padding.
+    /// CBC mode with padding, which is checked here: some systems open a value with the wrong key or length without an error.
     pub fn open(algorithm: u32, key: &[u8], iv: &[u8], data: &[u8]) -> Option<Vec<u8>> {
         let (sizes, block) = if algorithm == DES3 { (&[24usize][..], 8) } else { (&[16, 24, 32][..], 16) };
-        if !sizes.contains(&key.len()) || iv.len() != block {
+        if !sizes.contains(&key.len()) || iv.len() != block || data.is_empty() || !data.len().is_multiple_of(block) {
             return None;
         }
-        let (mut out, mut n) = (vec![0u8; data.len() + 16], 0usize);
-        let status = unsafe { CCCrypt(1, algorithm, 1, key.as_ptr(), key.len(), iv.as_ptr(), data.as_ptr(), data.len(), out.as_mut_ptr(), out.len(), &mut n) };
-        out.truncate(n);
-        (status == 0).then_some(out)
+        let (mut out, mut n) = (vec![0u8; data.len()], 0usize);
+        let status = unsafe { CCCrypt(1, algorithm, 0, key.as_ptr(), key.len(), iv.as_ptr(), data.as_ptr(), data.len(), out.as_mut_ptr(), out.len(), &mut n) };
+        let pad = usize::from(*out.last()?);
+        if status != 0 || n != data.len() || !(1..=block).contains(&pad) || out[n - pad..].iter().any(|b| usize::from(*b) != pad) {
+            return None;
+        }
+        out.truncate(n - pad);
+        Some(out)
     }
 
     /// AES-256 in GCM mode, without looking at the tag: what's inside is JSON, which a wrong key doesn't give.
@@ -431,12 +435,13 @@ impl Key {
         Ok(Self(key))
     }
 
-    /// AES-128 in CBC mode with padding: `op` 0 locks, 1 opens.
-    fn run(&self, op: u32, data: &[u8]) -> Result<Vec<u8>> {
+    /// AES-128 in CBC mode with padding.
+    #[cfg(test)]
+    fn close(&self, data: &[u8]) -> Result<Vec<u8>> {
         let (iv, mut out, mut n) = ([b' '; 16], vec![0u8; data.len() + 16], 0usize);
-        let status = unsafe { cc::CCCrypt(op, 0, 1, self.0.as_ptr(), 16, iv.as_ptr(), data.as_ptr(), data.len(), out.as_mut_ptr(), out.len(), &mut n) };
+        let status = unsafe { cc::CCCrypt(0, 0, 1, self.0.as_ptr(), 16, iv.as_ptr(), data.as_ptr(), data.len(), out.as_mut_ptr(), out.len(), &mut n) };
         if status != 0 {
-            bail!("it can't be opened with this key");
+            bail!("it can't be locked with this key");
         }
         out.truncate(n);
         Ok(out)
@@ -448,7 +453,8 @@ impl Key {
     pub fn new(_: &str) -> Result<Self> {
         bail!("not on this system yet")
     }
-    fn run(&self, _: u32, _: &[u8]) -> Result<Vec<u8>> {
+    #[cfg(test)]
+    fn close(&self, _: &[u8]) -> Result<Vec<u8>> {
         bail!("not on this system yet")
     }
 }
@@ -473,7 +479,7 @@ impl Key {
 
     pub fn open_bytes(&self, locked: &[u8]) -> Result<Vec<u8>> {
         let Some(data) = locked.strip_prefix(b"v10") else { bail!("it's locked in a way Valerie doesn't know") };
-        self.run(1, data)
+        cc::open(cc::AES, &self.0, &[b' '; 16], data).context("it can't be opened with this key")
     }
 
     #[cfg(test)]
@@ -485,7 +491,7 @@ impl Key {
 
     #[cfg(test)]
     pub fn lock_bytes(&self, data: &[u8]) -> Vec<u8> {
-        [b"v10".to_vec(), self.run(0, data).unwrap()].concat()
+        [b"v10".to_vec(), self.close(data).unwrap()].concat()
     }
 }
 
