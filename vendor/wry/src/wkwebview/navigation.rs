@@ -24,6 +24,10 @@ pub struct PageHooks {
   pub resubmitting: fn(&objc2::runtime::AnyObject, &str, bool) -> bool,
   /// A content rule stopped this address from loading.
   pub blocked: fn(&objc2::runtime::AnyObject, &str),
+  /// A page hasn't reacted to the mouse or the keyboard for some seconds.
+  pub stuck: fn(&objc2::runtime::AnyObject),
+  /// A page is about to be shown or hidden, or it closes (`None`). `true`: it's left as it is.
+  pub showing: fn(&objc2::runtime::AnyObject, Option<bool>) -> bool,
 }
 
 thread_local!(static PAGE_NAVIGATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
@@ -45,6 +49,10 @@ pub fn set_page_hooks(hooks: PageHooks) {
   let _ = PAGE_HOOKS.set(hooks);
 }
 
+pub(crate) fn showing(webview: &WKWebView, on: Option<bool>) -> bool {
+  PAGE_HOOKS.get().is_some_and(|h| (h.showing)(webview, on))
+}
+
 pub(crate) fn rule_performed(
   webview: &WKWebView,
   action: &objc2::runtime::AnyObject,
@@ -57,6 +65,12 @@ pub(crate) fn rule_performed(
   };
   if let (true, Some(url)) = (stopped, url.absoluteString()) {
     (hooks.blocked)(webview, &url.to_string());
+  }
+}
+
+pub(crate) fn became_unresponsive(webview: &WKWebView) {
+  if let Some(hooks) = PAGE_HOOKS.get() {
+    (hooks.stuck)(webview);
   }
 }
 

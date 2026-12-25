@@ -154,7 +154,7 @@ changed in plain words. Some translations:
 | "Turn my tabs into sheep / fish / anything" | a panel and layout of your own, starting from `pasture` (see "Make Valerie into anything") |
 | "Bigger window" / "smaller window" | `window.width`, `window.height` |
 | "Pretty / friendlier font" | `layout.font: "Georgia"` (any installed font) |
-| "Videos shouldn't play by themselves" | `tabs.autoplay_in_background: false`, `tabs.picture_in_picture_on_leave: false` |
+| "Videos shouldn't play by themselves" / "stop autoplay" | `pages.self_playing_videos: block` (they wait for a click), or `muted` (only silent ones start); one site: `sites: {{ example.com: {{ self_playing_videos: block }} }}`. It's for tabs opened from then on. Tabs you haven't looked at yet: `tabs.autoplay_in_background: false` |
 | "A video tab should start playing when I open it" / "…shouldn't" | `tabs.play_when_shown: true` / `false` |
 | "Don't close my tabs" | `tabs.archive_after_hours: 0`, `tabs.unload_after_minutes: 0` |
 | "Free memory of unused tabs even while the window is open" | `tabs.unload_while_window_open: true` |
@@ -235,6 +235,7 @@ changed in plain words. Some translations:
 | "Swiping skips two spaces" / "swipes feel too touchy" | `sidebar.swipe_distance: 140`; on Windows and Linux also `sidebar.swipe_settle_ms: 900` (longer wait before a hard swipe can switch again) |
 | "Let me switch spaces with the mouse" / "dragging the sidebar shouldn't switch spaces" | `sidebar.drag_between_spaces: true` (on by default: drag sideways on empty space below the tabs) or `false` |
 | "Pinch to zoom" / "no swiping back" | `gestures.pinch_to_zoom: true`, `gestures.swipe_to_go_back: false` |
+| "Open links from other apps / my scripts without Valerie coming forward" | nothing to set: `open -g https://example.com` opens a tab in the background, and so do apps with an "open in background" choice |
 | "Stop cmd+D taking over other apps" / "give cmd+D back" | `global_keybindings: {{ "CmdOrCtrl+D": null }}` (cmd+D still opens the command bar inside Valerie) |
 | "cmd+D from another app should bring Valerie's window forward too" | `command_bar: {{ over_other_apps: false }}` |
 | "A shortcut that works from any app" | `global_keybindings: {{ "Ctrl+Alt+Space": open_command_bar }}` |
@@ -251,6 +252,7 @@ changed in plain words. Some translations:
 | "Quit when I close the window" / "stay running in the Dock" | `app.keep_running_when_closed: false` (quits) / `true` (stays; ⌘Q quits) on macOS; on Windows and Linux `app.keep_running_when_closed_without_dock` (`false` quits, the default; `true` stays, and opening Valerie again shows it) |
 | "Don't leave Valerie running after an agent opened it" / "keep it running" | `mcp.quit_when_unused_minutes: 10` (minutes with no agent calls) / `0` (stays) |
 | "Stop asking about AI apps" / "ask before an agent uses my browser" / "agents without my logins" | `mcp.new_programs: allow` / `ask` / `mcp.agent_space: clean` |
+| "Valerie crashed and opened again by itself" / "stop reopening after a crash" | `window.reopen_after_crash: false` (Mac; the log's `[crash]` lines say what happened) |
 | "Use less memory when the window is closed" | `app.unload_when_closed_minutes: 1` (sooner) / `0` (keep pages loaded); `app.reload_when_reopened: false` (pages load only when clicked after reopening) |
 | "Video stops playing after Valerie has been open a long time" | `app.refresh_graphics: true` (on by default), `app.graphics_buffers_budget` (lower reacts sooner) |
 | "Stop putting my tabs to sleep" / "tabs reload when I switch spaces" | `app.sleep_tabs_at_buffers: 0` (never; default 14000, near macOS's limit) |
@@ -834,7 +836,8 @@ browser tools work in both. Say this before you switch someone, because it can't
 - **Films with copy protection**: it has no Widevine, so Netflix, Spotify and the like stay in WebKit unless the site has
   `engine: chromium` of its own. Other video and sound plays, H.264, HEVC and AAC included.
 - **Logins** are kept apart from WebKit's. The command copies the site's cookies over (`pages.bring_logins_to_chromium`), and
-  `pages.engine: chromium` copies every site's, once for each profile; most sites stay signed in, and some ask again. Nothing is
+  `pages.engine: chromium` copies every site's, once for each profile. What a site keeps in local storage comes along the first time that it opens there (not
+  IndexedDB). Most sites stay signed in, and some ask again. Nothing is
   copied back when a site returns to WebKit.
 - **Extensions** from the Chrome Web Store and unpacked ones run there too, on Chrome's own code (`extensions.in_chromium`), so what
   Safari's engine lacks works. Safari extensions that come with an app only run in WebKit. See "Browser extensions" below.

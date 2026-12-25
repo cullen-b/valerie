@@ -149,8 +149,20 @@ impl App {
                 }
             }
         }
+        // A frame from another site has a process of its own in Chromium.
+        let mut frames: HashMap<u32, Vec<String>> = HashMap::new();
+        for (id, v) in &self.views {
+            for pid in sys::frame_pids(v) {
+                frames.entry(pid).or_default().extend(self.state.tabs.get(id).map(|t| t.display_title().to_string()));
+            }
+        }
         let views: Vec<&WebView> = self.views.values().chain(self.tm_own_views().into_iter().map(|(_, v)| v)).collect();
         for (pid, name) in sys::helpers(&views) {
+            let name = match frames.get(&pid).map(Vec::as_slice) {
+                None | Some([]) => name,
+                Some([one]) => format!("Embedded in “{one}”"),
+                Some(more) => format!("Embedded in {} tabs", more.len()),
+            };
             rows.entry(pid).or_insert_with(|| Row { kind: "helper", name, tabs: vec![] });
         }
         let chromium = rows.values().any(|r| r.name.starts_with("Chromium "));
@@ -180,6 +192,12 @@ impl App {
             "asleep": asleep.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
             "total": { "memory": measured.then_some(memory), "cpu": (!cpu.is_empty()).then_some(total_cpu) },
         })
+    }
+
+    /// The process that draws `view` if it holds nothing but web pages, so that it can be ended.
+    pub(super) fn page_process(&self, view: &WebView) -> Option<u32> {
+        let pid = sys::web_pid(view)?;
+        (pid != std::process::id() && !self.tm_own_views().iter().any(|(_, v)| sys::web_pid(v) == Some(pid))).then_some(pid)
     }
 
     /// End the web process a tab is in (page op `end_tab_process` { tab, pid }): Mac only, only a process that holds
@@ -218,6 +236,10 @@ impl App {
     }
 }
 
+pub(super) fn end_web_process(pid: u32) -> Result<(), String> {
+    sys::end_web_process(pid)
+}
+
 #[cfg(target_os = "macos")]
 mod sys {
     use super::Usage;
@@ -236,11 +258,17 @@ mod sys {
         fn mach_timebase_info(info: *mut [u32; 2]) -> i32;
         fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
         fn kill(pid: i32, signal: i32) -> i32;
+        fn sysctl(name: *const i32, parts: u32, old: *mut c_void, size: *mut usize, new: *const c_void, new_size: usize) -> i32;
     }
 
     fn ptr(wv: &WebView) -> *mut AnyObject {
         let v = wv.webview();
         objc2::rc::Retained::as_ptr(&v) as *mut AnyObject
+    }
+
+    /// The processes of a page's frames that aren't in its own (Chromium's; WebKit keeps them together).
+    pub fn frame_pids(wv: &WebView) -> Vec<u32> {
+        crate::chromium_view::processes(wv).map(|(_, frames)| frames).unwrap_or_default()
     }
 
     /// WebKit's private process ids on a WKWebView (0 when it has none, or this WebKit doesn't say).
@@ -255,6 +283,9 @@ mod sys {
     }
 
     pub fn web_pid(wv: &WebView) -> Option<u32> {
+        if let Some((page, _)) = crate::chromium_view::processes(wv) {
+            return Some(page);
+        }
         Some(ids(wv)[0]).filter(|p| *p > 0)
     }
 
@@ -306,20 +337,37 @@ mod sys {
         out
     }
 
-    /// Chromium's processes, which Valerie starts itself. Chromium doesn't say which of its pages is in which.
+    /// Chromium's processes, which Valerie starts itself.
     fn chromium() -> Vec<(u32, String)> {
         if !crate::chromium_view::running() {
             return vec![];
         }
         let mut pids = vec![0i32; 1024];
         let found = unsafe { proc_listchildpids(std::process::id() as i32, pids.as_mut_ptr().cast(), (pids.len() * 4) as i32) };
-        pids.into_iter().take(found.max(0) as usize).filter(|p| *p > 0).filter_map(|p| Some((p as u32, chromium_label(&name_of(p as u32))?))).collect()
+        pids.into_iter().take(found.max(0) as usize).filter(|p| *p > 0).filter_map(|p| Some((p as u32, chromium_label(&name_of(p as u32), &arguments(p as u32))?))).collect()
     }
 
-    /// The system cuts names off at 32 letters: "Valerie Chromium Helper (Rendere".
-    pub fn chromium_label(name: &str) -> Option<String> {
-        let kind = name.strip_prefix("Valerie Chromium Helper")?;
-        Some(if kind.contains("(Rend") { "Chromium page" } else if kind.contains("(GPU") { "Chromium graphics (GPU)" } else { "Chromium networking and services" }.into())
+    /// One program runs all of Chromium's kinds of process: how it was started tells which this is.
+    pub fn chromium_label(name: &str, arguments: &str) -> Option<String> {
+        if !name.starts_with("Valerie Chromium Helper") {
+            return None;
+        }
+        let kind = arguments.split('\0').find_map(|a| a.strip_prefix("--type="));
+        Some(match kind {
+            Some("renderer") if arguments.split('\0').any(|a| a == "--extension-process") => "Chromium extension",
+            Some("renderer") => "Chromium page",
+            Some("gpu-process") => "Chromium graphics (GPU)",
+            _ => "Chromium networking and services",
+        }.into())
+    }
+
+    /// What a process was started with, with a 0 after each part.
+    fn arguments(pid: u32) -> String {
+        const KERN_PROCARGS2: i32 = 49;
+        let mut buffer = vec![0u8; 256 * 1024];
+        let mut size = buffer.len();
+        let asked = unsafe { sysctl([1, KERN_PROCARGS2, pid as i32].as_ptr(), 3, buffer.as_mut_ptr().cast(), &mut size, std::ptr::null(), 0) };
+        if asked != 0 { String::new() } else { String::from_utf8_lossy(&buffer[..size.min(buffer.len())]).into_owned() }
     }
 
     /// Memory as Activity Monitor counts it (the footprint) and CPU time, from proc_pid_rusage.
@@ -336,7 +384,8 @@ mod sys {
     }
 
     pub fn end_web_process(pid: u32) -> Result<(), String> {
-        if !name_of(pid).starts_with("com.apple.WebKit.WebContent") {
+        let name = name_of(pid);
+        if !name.starts_with("com.apple.WebKit.WebContent") && !matches!(chromium_label(&name, &arguments(pid)).as_deref(), Some("Chromium page" | "Chromium extension")) {
             return Err("that isn't a web page process".into());
         }
         if unsafe { kill(pid as i32, 9) } != 0 {
@@ -380,6 +429,10 @@ mod sys {
 
     pub fn web_pid(_wv: &WebView) -> Option<u32> {
         None
+    }
+
+    pub fn frame_pids(_wv: &WebView) -> Vec<u32> {
+        vec![]
     }
 
     /// Every process of each view's WebView2 environment, by kind.
@@ -455,6 +508,10 @@ mod sys {
 
     pub fn web_pid(_wv: &WebView) -> Option<u32> {
         None
+    }
+
+    pub fn frame_pids(_wv: &WebView) -> Vec<u32> {
+        vec![]
     }
 
     /// WebKit's processes under Valerie (its children, or theirs when sandboxed).
@@ -535,11 +592,12 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn chromiums_processes_have_names() {
-        let label = |n| super::sys::chromium_label(n);
-        assert_eq!(label("Valerie Chromium Helper (Rendere").as_deref(), Some("Chromium page"));
-        assert_eq!(label("Valerie Chromium Helper (GPU)").as_deref(), Some("Chromium graphics (GPU)"));
-        assert_eq!(label("Valerie Chromium Helper").as_deref(), Some("Chromium networking and services"));
-        assert_eq!(label("valerie"), None);
+        let label = |arguments| super::sys::chromium_label("Valerie Chromium Helper", arguments);
+        assert_eq!(label("\u{3}\0\0/A/Helper\0--type=renderer\0--lang=en").as_deref(), Some("Chromium page"));
+        assert_eq!(label("/A/Helper\0--type=renderer\0--extension-process\0").as_deref(), Some("Chromium extension"));
+        assert_eq!(label("/A/Helper\0--type=gpu-process").as_deref(), Some("Chromium graphics (GPU)"));
+        assert_eq!(label("/A/Helper\0--type=utility").as_deref(), Some("Chromium networking and services"));
+        assert_eq!(super::sys::chromium_label("valerie", "--type=renderer"), None);
     }
 
     #[test]

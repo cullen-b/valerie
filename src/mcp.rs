@@ -2246,6 +2246,8 @@ pub fn call(proxy: &EventLoopProxy<UserEvent>, op: &str, args: Value) -> Result<
     call_wait(proxy, op, args, 30)
 }
 
+const TIMED_OUT: &str = "timed out waiting for the browser";
+
 /// Like `call`, waiting up to `secs` (asking the user takes longer than the browser does).
 fn call_wait(proxy: &EventLoopProxy<UserEvent>, op: &str, args: Value, secs: u64) -> Result<Value, String> {
     let (tx, rx) = channel();
@@ -2258,7 +2260,7 @@ fn call_wait(proxy: &EventLoopProxy<UserEvent>, op: &str, args: Value, secs: u64
         match rx.recv_timeout(left.min(Duration::from_millis(500))) {
             Ok(answer) => return answer,
             Err(RecvTimeoutError::Timeout) if cancelled() => return Err(CANCELLED.into()),
-            Err(RecvTimeoutError::Timeout) if left.is_zero() => return Err("timed out waiting for the browser".into()),
+            Err(RecvTimeoutError::Timeout) if left.is_zero() => return Err(TIMED_OUT.into()),
             Err(RecvTimeoutError::Timeout) => {}
             // WebKit drops a script's answer when its page navigates or closes first.
             Err(RecvTimeoutError::Disconnected) => return Err("the page navigated or closed before it answered; try again".into()),
@@ -2416,9 +2418,61 @@ pub(crate) fn eval(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, script: 
     eval_for(proxy, tab, script, 30)
 }
 
+/// Why nothing came back from a page: its scripts run one after another, and the one before never ended.
+const STUCK: &str = "the page doesn't answer: one of its scripts runs without an end, or it waits for a dialog to be answered. Reload it (the history tool), send it elsewhere (navigate) or close it: Valerie then ends that script. The page's own address may get stuck again";
+
+/// Its process ended (it crashed, ran out of memory, or was ended), and it's loading again.
+pub(crate) const PAGE_COMES_BACK: &str = "the page's process ended, so it's loading again: what was typed or opened in it is gone. Look at the page before you go on";
+pub(crate) const PAGE_GAVE_UP: &str = "the page's process ended several times within a minute, so Valerie stopped loading it. Reload it (the history tool) or send it elsewhere (navigate)";
+
+/// Tabs whose page didn't answer lately, so the next question doesn't wait as long.
+static SILENT: std::sync::Mutex<Vec<(Option<i64>, Instant)>> = std::sync::Mutex::new(Vec::new());
+
+fn silent(tab: Option<i64>) -> bool {
+    SILENT.lock().is_ok_and(|s| s.iter().any(|(t, at)| *t == tab && at.elapsed() < Duration::from_secs(60)))
+}
+
+fn set_silent(tab: Option<i64>, on: bool) {
+    if let Ok(mut s) = SILENT.lock() {
+        s.retain(|(t, at)| *t != tab && at.elapsed() < Duration::from_secs(60));
+        if on {
+            s.push((tab, Instant::now()));
+        }
+    }
+}
+
+/// One script to the page (or the frame we're in), which has `secs` to answer.
+fn ask_page(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, script: &str, secs: u64) -> Result<Value, String> {
+    let known = silent(tab);
+    let ask = || call_wait(proxy, "eval", json!({ "tab": tab, "script": script, "frame": FRAME.get() }), if known { 3 } else { secs });
+    let mut r = ask();
+    // The script never ran there, so it can run once the page is back.
+    let start = Instant::now();
+    while r.as_ref().is_err_and(|e| e == PAGE_COMES_BACK) && start.elapsed() < Duration::from_secs(8) {
+        std::thread::sleep(Duration::from_millis(200));
+        r = ask();
+    }
+    match &r {
+        Err(e) if e == TIMED_OUT => {
+            // A page on its way elsewhere may take a moment, and that's asked with less patience.
+            if secs >= 8 {
+                set_silent(tab, true);
+            }
+            Err(STUCK.into())
+        }
+        _ => {
+            if known {
+                set_silent(tab, false);
+            }
+            r
+        }
+    }
+}
+
 /// Like `eval`, letting a promise take up to `secs` (reading a long PDF).
 pub(crate) fn eval_for(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, script: &str, secs: u64) -> Result<Value, String> {
-    let r = call(proxy, "eval", json!({ "tab": tab, "script": script, "frame": FRAME.get() }))?;
+    let ask = |script: &str| ask_page(proxy, tab, script, secs.clamp(3, 30));
+    let r = ask(script)?;
     if let Some(id) = r.get("pending").and_then(|p| p.as_str()) {
         let poll = format!("var a = window.__vres; if (!a || !('{id}' in a)) return {{gone: location.href}}; var r = a['{id}']; if (r) delete a['{id}']; return r || {{waiting: true}};");
         let start = Instant::now();
@@ -2427,7 +2481,7 @@ pub(crate) fn eval_for(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, scri
         loop {
             std::thread::sleep(Duration::from_millis(pause));
             pause = (pause * 3 / 2).min(100);
-            let v = call(proxy, "eval", json!({ "tab": tab, "script": poll, "frame": FRAME.get() }))?;
+            let v = ask(&poll)?;
             let inner = v.get("ok").cloned().unwrap_or(Value::Null);
             if let Some(at) = inner.get("gone").and_then(Value::as_str) {
                 return Err(format!("the page went elsewhere before the script answered; it's at {at} now"));
@@ -2449,7 +2503,7 @@ fn unwrap_result(r: Value) -> Result<Value, String> {
     }
     // Every wrapped script answers with an object (ok, error or pending): anything else means it never ran.
     if !r.is_object() {
-        return Err("the script didn't run: it has a syntax error (check brackets and quotes), or the page refused it".into());
+        return Err("the script gave no answer: it has a syntax error (check brackets and quotes), or the page went elsewhere, or its process ended, while it ran. Look at the page before you run it again".into());
     }
     Ok(r.get("ok").cloned().unwrap_or(Value::Null))
 }
@@ -2661,6 +2715,9 @@ fn act_since(proxy: &EventLoopProxy<UserEvent>, a: &Value, before: Option<Vec<Va
 pub(crate) fn wait_ready(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) -> Result<Option<i64>, String> {
     let t = call(proxy, "ensure_loaded", json!({ "tab": tab }))?;
     let tab = t["tab"].as_i64();
+    if t["open"] == true {
+        ask_page(proxy, tab, "return 1", 8)?;
+    }
     let start = Instant::now();
     // Until a page starts loading, scripts sent to it go unanswered: give a busy computer longer to get it going.
     let mut started = false;
@@ -2674,6 +2731,9 @@ pub(crate) fn wait_ready(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>) ->
         }
         std::thread::sleep(Duration::from_millis(pause));
         pause = (pause * 3 / 2).min(150);
+    }
+    if !started && silent(tab) {
+        return Err(STUCK.into());
     }
     // Let a hidden page that waits on animation frames draw before it's read or pictured.
     if eval(proxy, tab, FRAMES_JS) == Ok(Value::Bool(true)) {

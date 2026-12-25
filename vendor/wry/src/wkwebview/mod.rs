@@ -1082,6 +1082,10 @@ impl InnerWebView {
   }
 
   pub fn set_visible(&self, visible: bool) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    if navigation::showing(&self.webview, Some(visible)) {
+      return Ok(());
+    }
     self.webview.setHidden(!visible);
     Ok(())
   }
@@ -1474,6 +1478,8 @@ impl Drop for InnerWebView {
         let _: () = objc2::msg_send![&self.webview, _close];
       }
 
+      #[cfg(target_os = "macos")]
+      navigation::showing(&self.webview, None);
       // Remove webview from window's NSView before dropping.
       self.webview.removeFromSuperview();
       self.webview.retain();

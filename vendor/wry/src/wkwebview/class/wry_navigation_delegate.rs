@@ -21,7 +21,7 @@ use crate::{
   wkwebview::{
     download::{navigation_download_action, navigation_download_response},
     navigation::{
-      did_commit_navigation, did_finish_navigation, navigation_policy, navigation_policy_response, rule_performed,
+      became_unresponsive, did_commit_navigation, did_finish_navigation, navigation_policy, navigation_policy_response, rule_performed,
       web_content_process_did_terminate,
     },
   },
@@ -115,6 +115,12 @@ define_class!(
       url: &objc2_foundation::NSURL,
     ) {
       rule_performed(webview, action, url);
+    }
+
+    // Private too: the page's process hasn't reacted to an event in time.
+    #[unsafe(method(_webViewWebProcessDidBecomeUnresponsive:))]
+    fn unresponsive(&self, webview: &WKWebView) {
+      became_unresponsive(webview);
     }
   }
 );

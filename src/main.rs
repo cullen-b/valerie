@@ -11,6 +11,8 @@ mod chromium_extensions;
 #[cfg(target_os = "macos")]
 mod chromium_view;
 #[cfg(target_os = "macos")]
+mod webkit_storage;
+#[cfg(target_os = "macos")]
 mod early_zone;
 #[cfg(target_os = "macos")]
 mod client_certs;
@@ -73,6 +75,8 @@ mod programs;
 mod projects;
 mod cli;
 mod remote;
+#[cfg(target_os = "macos")]
+mod reopen;
 mod skills;
 mod routing;
 mod saved_settings;
@@ -411,6 +415,9 @@ pub fn config_problems() -> (Vec<String>, usize) {
             if !["off", "system", "always"].contains(&c.pages.dark_mode.as_str()) {
                 problems.push(format!("pages: dark_mode is {:?}; use off, system or always", c.pages.dark_mode));
             }
+            if !["allow", "muted", "block"].contains(&c.pages.self_playing_videos.as_str()) {
+                problems.push(format!("pages: self_playing_videos is {:?}; use allow, muted or block", c.pages.self_playing_videos));
+            }
             if !["adapt", "off"].contains(&c.pages.strict_sites.as_str()) {
                 problems.push(format!("pages: strict_sites is {:?}; use adapt or off", c.pages.strict_sites));
             }
@@ -682,6 +689,9 @@ fn check_new_settings(c: &Config) -> Vec<String> {
         }
         if let Some(v) = &s.engine {
             one_of(&mut p, format!("sites.{site}: engine"), v, &["webkit", "chromium"]);
+        }
+        if let Some(v) = &s.self_playing_videos {
+            one_of(&mut p, format!("sites.{site}: self_playing_videos"), v, &["allow", "muted", "block"]);
         }
         if let Some(v) = &s.strict_sites {
             one_of(&mut p, format!("sites.{site}: strict_sites"), v, &["adapt", "off"]);
@@ -1203,6 +1213,8 @@ fn main() -> anyhow::Result<()> {
     if update::roll_back_if_crashing(crash.as_ref(), config.updates.roll_back_on_crash) {
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
+    reopen::after_a_crash(config.window.reopen_after_crash);
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(log::HEALTHY_SECS));
         log::note_healthy();
@@ -1218,7 +1230,11 @@ fn main() -> anyhow::Result<()> {
     }
     #[cfg(target_os = "linux")]
     linux_nvidia_fix(&config.app.linux_nvidia_fix);
-    let result = app::run(config, base_config, urls);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app::run(config, base_config, urls))).unwrap_or_else(|panic| {
+        #[cfg(target_os = "macos")]
+        reopen::now();
+        std::panic::resume_unwind(panic)
+    });
     if let Err(e) = &result {
         log::line("app", format!("couldn't start: {e:#}"));
         #[cfg(windows)]

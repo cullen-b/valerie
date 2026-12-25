@@ -131,6 +131,8 @@ pub fn note_healthy() {
 
 /// When Valerie quits normally.
 pub fn note_quit() {
+    #[cfg(target_os = "macos")]
+    crate::reopen::no_more();
     let _ = std::fs::remove_file(marker());
 }
 

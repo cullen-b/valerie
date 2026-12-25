@@ -67,6 +67,13 @@ pub enum UserEvent {
     /// The system ended a page's process (often to free memory while it was hidden); it's blank until reloaded.
     /// `rebuild`: the whole engine went with it (WebView2's browser process), so the view must be built again.
     PageCrashed { target: Target, rebuild: bool },
+    /// Pages whose script never ends (stuck.rs): the engine says that this web view doesn't react; a page that's being left
+    /// answered; it stayed silent for too long.
+    PageStuck { view: usize },
+    PageAnswers { tab: TabId, number: u64, really: bool },
+    PageSilent { tab: TabId, number: u64 },
+    /// Tabs were opened, closed or went elsewhere a moment ago: keep that (`save_tabs_soon`).
+    SaveTabs,
     /// The next picture is due of a tab that's being filmed (record_video).
     #[cfg(target_os = "macos")]
     VideoFrame(TabId),
@@ -577,6 +584,8 @@ pub struct App {
     preload_seq: u64,
     /// Tabs whose page process ended while out of sight: they reload when they're shown again.
     crashed: std::collections::HashSet<TabId>,
+    /// Tabs whose process ended and that haven't loaded again since. A time: that happens by itself, and it began then.
+    ended: HashMap<TabId, Option<std::time::Instant>>,
     /// When each page's process last ended, for stopping reloads of a page that keeps crashing.
     page_crashes: HashMap<Target, Vec<std::time::Instant>>,
     /// Valerie offered to send a ticket about a problem it noticed (once a run), and the one-time key that lets the
@@ -585,6 +594,13 @@ pub struct App {
     ticket_auto: Option<String>,
     /// Tabs whose process the user ended in the Task Manager, and when: they sleep instead of reloading.
     ended_by_user: HashMap<TabId, std::time::Instant>,
+    /// Pages that are being left or reloaded and haven't answered yet, tabs whose stuck page was ended (when, and where they go
+    /// next), and when Valerie last said that a tab doesn't respond (stuck.rs).
+    asked_pages: HashMap<TabId, stuck::Asked>,
+    left_stuck: HashMap<TabId, (std::time::Instant, Option<String>)>,
+    /// When a stuck page's process was last ended.
+    ended_stuck: Option<std::time::Instant>,
+    stuck_said: HashMap<TabId, std::time::Instant>,
     /// The settings files as Valerie last read them, so only someone else's change says "Config reloaded".
     settings_seen: String,
     /// The next reload_config says so (someone else changed the settings, or the user asked for it).
@@ -652,6 +668,10 @@ pub struct App {
     bar_height: f64,
     remote: Vec<sync::DeviceTabs>,
     dirty: bool,
+    /// Which tabs the state file has (`tabs_mark`), and whether a `SaveTabs` is on its way.
+    kept_tabs: u64,
+    keeping_tabs: bool,
+    kept_tabs_at: Option<std::time::Instant>,
     last_sync: u64,
     syncing: bool,
     /// What phones ask this computer's AI to change (`agents.phone_requests`), what this computer's file said about it
@@ -975,6 +995,8 @@ const PAGE_OPS: &[&str] = &["open_download", "reveal_download", "forget_download
 
 #[path = "task_manager.rs"]
 mod task_manager;
+#[path = "stuck.rs"]
+pub mod stuck;
 #[path = "agents_ui.rs"]
 mod agents_ui;
 #[path = "approvals_ui.rs"]
@@ -1696,6 +1718,7 @@ pub fn ui(name: &str) -> String {
         "hide-passkeys.js" => include_str!("../ui/hide-passkeys.js"),
         "phone-passkeys.js" => include_str!("../ui/phone-passkeys.js"),
         "frame-media.js" => include_str!("../ui/frame-media.js"),
+        "self-playing.js" => include_str!("../ui/self-playing.js"),
         "filters.js" => include_str!("../ui/filters.js"),
         "youtube-ads.js" => include_str!("../ui/youtube-ads.js"),
         "pages/downloads.html" => include_str!("../ui/pages/downloads.html"),
@@ -2142,10 +2165,15 @@ impl App {
             update_told: Default::default(),
             preload_seq: 0,
             crashed: Default::default(),
+            ended: HashMap::new(),
             page_crashes: HashMap::new(),
             ticket_offered: false,
             ticket_auto: None,
             ended_by_user: HashMap::new(),
+            asked_pages: HashMap::new(),
+            left_stuck: HashMap::new(),
+            ended_stuck: None,
+            stuck_said: HashMap::new(),
             settings_seen: settings_text(),
             announce_reload: false,
             window_focused: true,
@@ -2185,6 +2213,9 @@ impl App {
             bar_height: 120.0,
             remote: Vec::new(),
             dirty: false,
+            kept_tabs: 0,
+            keeping_tabs: false,
+            kept_tabs_at: None,
             last_sync: 0,
             syncing: false,
             phone_desk: crate::phone_requests::Desk::load(),
@@ -2451,6 +2482,16 @@ impl App {
         let sites: Vec<_> = self.config.sites.iter().filter_map(|(site, s)| Some((site, s.as_ref()?.autoplay?))).collect();
         let cfg = json!({ "autoplay_in_background": tabs.autoplay_in_background, "picture_in_picture_on_leave": tabs.picture_in_picture_on_leave, "sites": sites });
         format!("(function (CFG) {{\n{}\n}})({cfg});", ui("frame-media.js"))
+    }
+
+    /// pages.self_playing_videos, or nothing when every site may.
+    fn self_playing_script(&self) -> String {
+        let sites: Vec<_> = self.config.sites.iter().filter_map(|(site, s)| Some((site, s.as_ref()?.self_playing_videos.as_ref()?))).collect();
+        let all = &self.config.pages.self_playing_videos;
+        if all == "allow" && sites.iter().all(|(_, s)| *s == "allow") {
+            return String::new();
+        }
+        format!("(function (CFG) {{\n{}\n}})({});", ui("self-playing.js"), json!({ "all": all, "sites": sites }))
     }
 
     fn content_script(&self, target: Target) -> String {
@@ -2746,6 +2787,7 @@ impl App {
             .with_accept_first_mouse(true)
             .with_initialization_script_for_main_only(if self.offer_passkeys() { String::new() } else { ui("hide-passkeys.js") }, false)
             .with_initialization_script_for_main_only(if self.phone_passkeys() { ui("phone-passkeys.js") } else { String::new() }, true)
+            .with_initialization_script_for_main_only(self.self_playing_script(), false)
             .with_initialization_script_for_main_only(self.frame_media_script(), false)
             .with_initialization_script_for_main_only(self.frame_logins_script(), false)
             .with_initialization_script(self.content_script(target))
@@ -2935,6 +2977,7 @@ impl App {
                     downloaded: downloaded.clone(),
                     cookies,
                     bring_logins: self.config.pages.engine == "chromium" && self.config.pages.bring_logins_to_chromium,
+                    bring_storage: self.config.pages.bring_logins_to_chromium,
                 }))
             }
             None => built,
@@ -2982,7 +3025,8 @@ impl App {
         }
         self.view_agents.insert(tab, self.page_agent(&url, in_chromium));
         let slow = self.site_settings(&url).slow_in_background.unwrap_or(self.config.pages.slow_background_tabs);
-        let site = site_of(&url).filter(|_| self.config.pages.share_process_by_site && !in_chromium);
+        // A page that somebody is building is the likeliest to hang: it only takes itself along.
+        let site = site_of(&url).filter(|_| self.config.pages.share_process_by_site && !in_chromium && !crate::projects::is_local(&url));
         let mate = site.and_then(|site| {
             self.views.keys().copied().find(|t| {
                 self.view_profiles.get(t) == Some(&profile) && !self.in_chromium(*t) && self.state.tabs.get(t).and_then(|o| site_of(&o.url)).as_ref() == Some(&site)
@@ -3102,6 +3146,7 @@ impl App {
 
     /// Every page goes away through here so its sound stops with it, not a moment later.
     fn drop_view(&mut self, tab: TabId) {
+        self.closing(tab);
         self.keep_history(tab);
         self.history_at.remove(&tab);
         let profile = self.view_profiles.get(&tab).cloned();
@@ -3124,6 +3169,7 @@ impl App {
     fn unload(&mut self, tab: TabId) {
         self.drop_view(tab);
         self.crashed.remove(&tab);
+        self.ended.remove(&tab);
         self.preloaded.remove(&tab);
         self.ready_views.remove(&tab);
         self.waiting_draw.remove(&tab);
@@ -3502,9 +3548,7 @@ impl App {
         }
         for id in panes.iter().filter(|id| self.crashed.contains(id)).copied().collect::<Vec<_>>() {
             self.crashed.remove(&id);
-            if let Some(v) = self.views.get(&id) {
-                let _ = v.reload();
-            }
+            self.load_again(id);
         }
         for (i, id) in panes.iter().enumerate() {
             if let Some(v) = self.views.get(id).filter(|v| !platform::in_page_fullscreen(v)) {
@@ -5140,6 +5184,13 @@ impl App {
         }
     }
 
+    /// A message in the sidebar, for when the page can't show it.
+    fn toast_beside(&self, msg: &str) {
+        crate::log::line("toast", msg);
+        let m = serde_json::to_string(&self.translate(msg)).unwrap_or_default();
+        let _ = self.chrome.evaluate_script(&format!("window.valerie && valerie.toast({m})"));
+    }
+
     // ---------------------------------------------------------------- tab operations
 
     fn activate(&mut self, tab: TabId) {
@@ -5273,9 +5324,9 @@ impl App {
             self.forget_offers(Target::Tab(tab));
             self.keyed.remove(&Target::Tab(tab));
             self.page_answers.remove(&Target::Tab(tab));
-            self.background_opened.remove(&tab);
             self.ready_views.remove(&tab);
         }
+        self.leaving(tab, Some(url));
         match self.views.get(&tab) {
             Some(v) => {
                 local_sign_in::asked_for(url);
@@ -6651,7 +6702,7 @@ impl App {
             for (label, mode) in [("Open Link in New Tab", "new_tab"), ("Open Link in Background", "background_tab"), ("Open in Split View", "split"), ("Peek", "peek"), ("Open in Little Window", "little_window")] {
                 e.push(Some((label.into(), json!({ "cmd": "open_link", "url": link, "mode": mode }))));
             }
-            e.push(Some(("Copy Link".into(), json!({ "cmd": "copy_text", "text": link }))));
+            e.push(Some(("Copy Link".into(), json!({ "cmd": "copy_text", "text": self.clean(&link) }))));
         }
         if let Some(sel) = ctx.get("selection").cloned() {
             e.push(Some(("Copy".into(), json!({ "cmd": "copy_text", "text": sel }))));
@@ -7253,6 +7304,21 @@ impl App {
         {
             use tao::platform::unix::WindowExtUnix;
             menu.show_context_menu_for_gtk_window(l.window.gtk_window().as_ref(), pos);
+        }
+    }
+
+    /// Links that another app opened without bringing Valerie forward (`open -g`, "open in background"): tabs in the
+    /// background. macOS brings an app forward before it hands over any other link.
+    fn open_behind(&mut self, urls: Vec<String>, elwt: &EventLoopWindowTarget<UserEvent>) {
+        let (pages, rest): (Vec<_>, Vec<_>) = urls.into_iter().partition(|u| u.starts_with("http") || u.starts_with("file:"));
+        for url in pages {
+            let url = self.clean(&url);
+            let space = routing::route(&self.config.routes, &url).and_then(|s| self.state.space_index(s));
+            self.open_tab(&url, space, false);
+        }
+        self.render();
+        if !rest.is_empty() {
+            self.open_external(rest, elwt);
         }
     }
 
@@ -9397,7 +9463,42 @@ impl App {
             crate::log::line("state", format!("could not save state: {e}"));
         }
         self.dirty = false;
+        self.kept_tabs = self.tabs_mark();
         self.schedule_sync();
+    }
+
+    /// Changes with the open tabs and their addresses.
+    fn tabs_mark(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        self.state.tabs.iter().fold(self.state.tabs.len() as u64, |sum, (id, t)| {
+            let mut h = std::hash::DefaultHasher::new();
+            (id, &t.url).hash(&mut h);
+            sum.wrapping_add(h.finish())
+        })
+    }
+
+    /// The state file is written now and then. Tabs don't wait for that, so that a crash or a power cut costs none.
+    fn save_tabs_soon(&mut self) {
+        if !self.dirty || self.keeping_tabs || self.tabs_mark() == self.kept_tabs {
+            return;
+        }
+        self.keeping_tabs = true;
+        // Some pages change their address all the time.
+        let wait = if self.kept_tabs_at.is_some_and(|at| at.elapsed().as_secs() < 5) { 10 } else { 2 };
+        let p = self.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(wait));
+            send(&p, UserEvent::SaveTabs);
+        });
+    }
+
+    fn save_tabs(&mut self) {
+        self.keeping_tabs = false;
+        self.kept_tabs_at = Some(std::time::Instant::now());
+        self.kept_tabs = self.tabs_mark();
+        if let Err(e) = self.state.save(&state_path()) {
+            crate::log::line("state", format!("could not save the tabs: {e}"));
+        }
     }
 
     /// The tabs on screen count as in use (activating one only marks the moment it was opened), so a page you've been
@@ -9729,7 +9830,7 @@ impl App {
                     return;
                 }
                 Command::CopyUrl { tab: None } => {
-                    let url = self.peek.as_ref().map(|p| p.url.clone()).unwrap_or_default();
+                    let url = self.clean(self.peek.as_ref().map_or("", |p| &p.url));
                     let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(url));
                     return self.toast("Copied URL");
                 }
@@ -9790,7 +9891,7 @@ impl App {
                 Command::MoveToMainWindow { space } => return self.little_to_main(id, space.clone()),
                 Command::MoveToLittleWindow { tab: None } => return,
                 Command::CopyUrl { tab: None } => {
-                    let url = l.url.clone();
+                    let url = self.clean(&l.url);
                     let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(url));
                     return self.toast("Copied URL");
                 }
@@ -10163,12 +10264,20 @@ impl App {
                 }
             }
             Command::Back { tab } | Command::Forward { tab } | Command::Reload { tab } | Command::HardReload { tab } => {
+                if let (Command::Reload { .. } | Command::HardReload { .. }, Some(t)) = (&cmd, self.target_tab(tab)) {
+                    self.leaving(t, None);
+                }
                 if let Some(v) = self.target_tab(tab).and_then(|t| self.views.get(&t)) {
                     let _ = match cmd {
                         Command::Back { .. } => v.go_back(),
                         Command::Forward { .. } => v.go_forward(),
                         Command::HardReload { .. } => Ok(platform::hard_reload(v)),
-                        _ => v.reload(),
+                        _ => {
+                            if let Some(t) = self.target_tab(tab) {
+                                self.load_again(t);
+                            }
+                            Ok(())
+                        }
                     };
                 } else if let Some(t) = self.target_tab(tab) {
                     self.ensure_view(t);
@@ -12579,6 +12688,7 @@ impl App {
                     self.render();
                 }
                 Target::Tab(id) => {
+                    self.asked_pages.remove(&id);
                     if !self.revealed {
                         trace(if finished { "tab page finished" } else { "tab page started" });
                     }
@@ -12603,6 +12713,7 @@ impl App {
                     if let Some(t) = self.state.tabs.get_mut(&id) {
                         if !url.is_empty() && url != "about:blank" {
                             t.url = url.clone();
+                            self.ended.remove(&id);
                         }
                         if finished {
                             self.committed_url.insert(id, t.url.clone());
@@ -12754,6 +12865,7 @@ impl App {
                 self.for_agent = false;
             }
             UserEvent::Tick => self.tick(),
+            UserEvent::SaveTabs => self.save_tabs(),
             UserEvent::Chromium(ev) => self.chromium_event(ev),
             UserEvent::Moving(ev) => self.moving_event(ev),
             UserEvent::TabNumbersOff => self.show_tab_numbers(false),
@@ -13201,6 +13313,10 @@ impl App {
                 self.layout();
                 self.render();
             }
+            UserEvent::PageStuck { view } => self.page_stuck(view),
+            UserEvent::PageAnswers { tab, number, really } => self.page_answers(tab, number, really),
+            UserEvent::PageSilent { tab, number } => self.page_silent(tab, number),
+            UserEvent::PageCrashed { target: Target::Tab(id), .. } if self.after_stuck(id) => {}
             UserEvent::PageCrashed { target, rebuild } => {
                 trace(&format!("page process ended: {target:?}"));
                 let url = self.view_for(target).and_then(platform::page_url).unwrap_or_default();
@@ -13213,6 +13329,9 @@ impl App {
                 times.push(std::time::Instant::now());
                 let (count, limit) = (times.len(), self.config.pages.crash_reloads_per_minute as usize);
                 let too_often = count > limit;
+                if let Target::Tab(id) = target {
+                    self.ended.insert(id, (!too_often).then(std::time::Instant::now));
+                }
                 if too_often {
                     crate::log::line("page", format!("not reloading {target:?}: it crashed {count} times in a minute (pages.crash_reloads_per_minute: {limit})"));
                     if count == limit + 1 && limit > 0 && !hidden {
@@ -13239,6 +13358,7 @@ impl App {
                     Target::Tab(id) if hidden => {
                         self.crashed.insert(id);
                     }
+                    Target::Tab(id) => self.load_again(id),
                     _ => {
                         if let Some(v) = self.view_for(target) {
                             let _ = v.reload();
@@ -13712,7 +13832,7 @@ impl App {
     fn handle_mcp(&mut self, req: McpRequest, elwt: &EventLoopWindowTarget<UserEvent>) {
         let McpRequest { op, args, reply, by } = req;
         let tab_arg = args.get("tab").and_then(|t| t.as_u64());
-        if let Err(why) = self.agent_uses(&op, tab_arg, by.as_ref()) {
+        if let Err(why) = self.agent_uses(&op, tab_arg, by.as_ref()).and_then(|()| self.page_runs(&op, tab_arg)) {
             let _ = reply.send(Err(why));
             return;
         }
@@ -13825,6 +13945,7 @@ impl App {
                         if let (Some(a), Some(b)) = (self.agent_tabs.get_mut(&id), by.as_ref().filter(|b| !b.own)) {
                             a.by.clone_from(&b.name);
                         }
+                        self.agent_works_in(id);
                         json!({ "tab": id, "url": url, "hidden": true })
                     })
                 }
@@ -13840,6 +13961,7 @@ impl App {
                             self.page_sizes.insert(id, size);
                             self.layout();
                         }
+                        self.agent_works_in(id);
                         Ok(json!({ "tab": id, "url": url }))
                     }
                 }
@@ -13861,6 +13983,7 @@ impl App {
                     let size = args["width"].as_f64().zip(args["height"].as_f64());
                     self.place_for(by.as_deref(), &args).map(|(_, profile)| {
                         let id = self.open_web_tab(&url, false, size, profile);
+                        self.agent_works_in(id);
                         json!({ "tab": id, "url": url })
                     })
                 }
@@ -13953,9 +14076,11 @@ impl App {
             },
             "ensure_loaded" => match self.target_tab(tab_arg).filter(|t| self.state.tabs.contains_key(t)) {
                 Some(t) => {
+                    // Whether it has shown a page already, which answers at once unless it's stuck.
+                    let open = self.views.contains_key(&t) && self.committed_url.contains_key(&t);
                     self.load_view(t);
                     self.layout();
-                    Ok(json!({ "tab": t }))
+                    Ok(json!({ "tab": t, "open": open }))
                 }
                 None => Err("no tab (open one first)".into()),
             },
@@ -14566,7 +14691,9 @@ impl App {
         // Started by a link that opened alone: the main window stays hidden until asked for.
         if !self.main_hidden {
             self.window.set_visible(true);
-            self.window.set_focus();
+            if !crate::reopen::behind() {
+                self.window.set_focus();
+            }
             self.focus_active();
         }
         trace(&format!("window shown ({why})"));
@@ -15139,6 +15266,10 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
         use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
         event_loop.set_activation_policy(ActivationPolicy::Prohibited);
     }
+    #[cfg(target_os = "macos")]
+    if crate::reopen::behind() {
+        tao::platform::macos::EventLoopExtMacOS::set_activate_ignoring_other_apps(&mut event_loop, false);
+    }
     let proxy = event_loop.create_proxy();
     crate::streaming::watch_views();
     let p = proxy.clone();
@@ -15148,6 +15279,11 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
     crate::mcp::set_web_tools(config.mcp.web_tools);
     crate::mcp::set_ask_user(config.mcp.ask_user);
     std::thread::spawn(crate::game_host::clean_up_leftovers);
+    stuck::start(&proxy);
+    #[cfg(target_os = "macos")]
+    if config.pages.bring_logins_to_chromium && crate::chromium::installed().is_some() {
+        config.profiles.iter().for_each(|p| crate::webkit_storage::prepare(&p.name));
+    }
     crate::programs::start();
     std::thread::spawn(crate::skills::update);
     crate::programs::configure(&config.mcp);
@@ -15218,7 +15354,11 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
                 for u in &urls {
                     crate::log::event("links", format!("another app opened a {} link to {}", u.scheme(), u.host_str().unwrap_or("(no host)")));
                 }
-                app.open_external(urls.into_iter().map(|u| u.to_string()).collect(), elwt);
+                let urls = urls.into_iter().map(|u| u.to_string()).collect();
+                match app.revealed && !platform::is_in_front() {
+                    true => app.open_behind(urls, elwt),
+                    false => app.open_external(urls, elwt),
+                }
             }
             Event::LoopDestroyed => {
                 app.keep_all_history();
@@ -18934,6 +19074,7 @@ impl App {
 
     /// Run the hooks for queued events: their actions here (aimed at the event's tab), their scripts in the background.
     pub fn drain_events(&mut self, elwt: &EventLoopWindowTarget<UserEvent>) {
+        self.save_tabs_soon();
         for c in std::mem::take(&mut self.event_queue_cmds) {
             self.dispatch(c, elwt);
         }

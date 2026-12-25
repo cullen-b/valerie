@@ -240,6 +240,12 @@ fn run(id: u64, b: &Browser, c: Value) {
                 f.send_process_message(ProcessId::RENDERER, Some(&mut m));
             }
         }
+        // The answer comes as an event of the same name.
+        "process" => {
+            if let Some((f, mut m)) = b.main_frame().zip(process_message_create(Some(&"process".into()))) {
+                f.send_process_message(ProcessId::RENDERER, Some(&mut m));
+            }
+        }
         // One DevTools protocol call; its result comes back as an event with the same number.
         "cdp" if c["method"] == "Page.printToPDF" && with(id, |v| v.full) == Some(true) => print_to_pdf(id, &host, &c),
         "cdp" => {
@@ -647,6 +653,11 @@ wrap_display_handler! {
             emit(self.id, json!({ "on": "title", "title": s(title) }));
         }
 
+        /// Taken care of: otherwise each line that a page writes is made ready for the log, and a page that writes without end fills the memory.
+        fn on_console_message(&self, _browser: Option<&mut Browser>, _level: LogSeverity, _message: Option<&CefString>, _source: Option<&CefString>, _line: i32) -> i32 {
+            1
+        }
+
         fn on_fullscreen_mode_change(&self, browser: Option<&mut Browser>, fullscreen: i32) {
             if !own_page(self.id, &browser) {
                 return;
@@ -702,6 +713,15 @@ wrap_request_handler! {
             let who = |p: Option<X509CertPrincipal>| p.map(|p| own(p.display_name())).unwrap_or_default();
             let names: Vec<String> = all.iter().map(|c| format!("{} (issued by {})", who(c.subject()), who(c.issuer()))).collect();
             ask(self.id, Question::Certificate(cb.clone(), all), json!({ "on": "certificate", "host": s(host), "names": names }));
+            1
+        }
+
+        // Answered here, or Chrome's own "Page unresponsive" window opens in extension mode. It goes on waiting: Valerie ends
+        // the process when the page is left or reloaded.
+        fn on_render_process_unresponsive(&self, browser: Option<&mut Browser>, _callback: Option<&mut UnresponsiveProcessCallback>) -> i32 {
+            if own_page(self.id, &browser) {
+                emit(self.id, json!({ "on": "stuck" }));
+            }
             1
         }
 

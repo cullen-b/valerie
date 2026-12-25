@@ -241,6 +241,46 @@ impl App {
         })
     }
 
+    /// A page that a program works in runs as one in front does, also behind other tabs and on a busy computer.
+    pub(super) fn agent_works_in(&self, tab: TabId) {
+        #[cfg(target_os = "macos")]
+        if let Some(v) = self.views.get(&tab) {
+            let muted = self.state.tabs.get(&tab).is_some_and(|t| t.muted);
+            crate::platform::agent_at_work(v, !muted && !self.config.tabs.autoplay_in_background && self.never_looked_at(tab));
+            crate::chromium_view::agent_at_work(v);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = tab;
+    }
+
+    /// A page whose process ended answers nothing until it has loaded again. One that waits for you to show it loads now.
+    pub(super) fn page_runs(&mut self, op: &str, tab: Option<TabId>) -> Result<(), String> {
+        if !["eval", "real_click", "screenshot", "page_pdf"].contains(&op) {
+            return Ok(());
+        }
+        let Some(t) = self.target_tab(tab).filter(|t| self.views.contains_key(t)) else { return Ok(()) };
+        match self.ended.get(&t) {
+            None => Ok(()),
+            Some(None) => Err(crate::mcp::PAGE_GAVE_UP.into()),
+            Some(Some(_)) if self.crashed.remove(&t) => {
+                self.ended.insert(t, Some(std::time::Instant::now()));
+                self.load_again(t);
+                Err(crate::mcp::PAGE_COMES_BACK.into())
+            }
+            Some(Some(at)) if at.elapsed().as_secs() < 5 => Err(crate::mcp::PAGE_COMES_BACK.into()),
+            // It was only the process of a page that it was going to, and the one before is still there.
+            Some(Some(_)) => {
+                self.ended.remove(&t);
+                Ok(())
+            }
+        }
+    }
+
+    /// Nobody has seen this tab's page: its players wait until somebody does.
+    fn never_looked_at(&self, tab: TabId) -> bool {
+        self.background_opened.contains(&tab) || self.agent_tabs.contains_key(&tab)
+    }
+
     /// The tab a program's call works on: checked, shown in the sidebar, and its site noted for the log.
     pub(super) fn agent_uses(&mut self, op: &str, tab: Option<TabId>, by: Option<&Arc<By>>) -> Result<(), String> {
         const ON_PAGE: &[&str] = &["eval", "real_click", "screenshot", "page_pdf", "record_steps", "record_video", "navigate", "ensure_loaded"];
@@ -256,10 +296,10 @@ impl App {
         if let Some(why) = page_refused(&url, by.map(|b| b.as_ref())) {
             return Err(why);
         }
-        #[cfg(target_os = "macos")]
-        if let Some(v) = self.views.get(&t) {
-            crate::chromium_view::agent_at_work(v);
+        if op == "navigate" && !self.panes().contains(&t) {
+            self.background_opened.insert(t);
         }
+        self.agent_works_in(t);
         let Some(b) = by.filter(|b| !b.own) else { return Ok(()) };
         if let Some(host) = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_string)).filter(|_| url.starts_with("http")) {
             *b.site.lock().unwrap_or_else(|e| e.into_inner()) = host;

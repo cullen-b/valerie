@@ -284,18 +284,22 @@ mod mac {
         LOADED.with(|l| l.borrow().iter().map(|(n, _)| n.clone()).collect())
     }
 
-    /// WebKit on macOS 26 keeps each extension's background service worker and runs that saved copy instead of the
-    /// extension's files, and can't replace it, so updates and Valerie's fixes never reach it (Bitwarden's popup spun
-    /// forever on a worker saved before them). Drop the saved workers before WebKit starts, so each launch registers the
-    /// background afresh from the folder. Only the ServiceWorkers folder goes: the extension's own storage stays.
-    pub fn forget_saved_backgrounds() {
+    /// What this app's folder in ~/Library/WebKit is called.
+    pub fn webkit_folder() -> Option<String> {
         let id: Option<String> = unsafe {
             let b: *mut AnyObject = msg_send![objc2::class!(NSBundle), mainBundle];
             let id: *mut NSString = msg_send![b, bundleIdentifier];
             (!id.is_null()).then(|| (*id).to_string())
         };
-        let folder = id.or_else(|| std::env::current_exe().ok()?.file_name().map(|n| n.to_string_lossy().into_owned()));
-        let (Some(home), Some(folder)) = (dirs::home_dir(), folder) else { return };
+        id.or_else(|| std::env::current_exe().ok()?.file_name().map(|n| n.to_string_lossy().into_owned()))
+    }
+
+    /// WebKit on macOS 26 keeps each extension's background service worker and runs that saved copy instead of the
+    /// extension's files, and can't replace it, so updates and Valerie's fixes never reach it (Bitwarden's popup spun
+    /// forever on a worker saved before them). Drop the saved workers before WebKit starts, so each launch registers the
+    /// background afresh from the folder. Only the ServiceWorkers folder goes: the extension's own storage stays.
+    pub fn forget_saved_backgrounds() {
+        let (Some(home), Some(folder)) = (dirs::home_dir(), webkit_folder()) else { return };
         let root = home.join("Library/WebKit").join(folder);
         let mut dropped = 0;
         // Theirs are in WebKit's own store, or in a profile's since extensions.logins_from.

@@ -45,8 +45,10 @@ wrap_render_process_handler! {
         /// A question that a page on its way out can still answer: Chromium holds DevTools calls back for the next one.
         fn on_process_message_received(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _source_process: ProcessId, message: Option<&mut ProcessMessage>) -> i32 {
             let (Some(frame), Some(message)) = (frame, message) else { return 0 };
-            if CefString::from(&message.name()).to_string() != "ask" {
-                return 0;
+            match CefString::from(&message.name()).to_string().as_str() {
+                "ask" => {}
+                "process" => return tell_process(frame),
+                _ => return 0,
             }
             let (Some(args), Some(context)) = (message.argument_list(), frame.v8_context()) else { return 1 };
             let (mut value, mut error) = (None, None);
@@ -62,6 +64,10 @@ wrap_render_process_handler! {
             // Each extension has a world of its own in the page. Valerie's scripts belong in the page's.
             if frame.v8_context().is_none_or(|mut page| context.is_same(Some(&mut page)) == 0) {
                 return;
+            }
+            // A frame says it too if the page itself is in another process.
+            if frame.is_main() != 0 || browser.main_frame().is_none() {
+                tell_process(frame);
             }
             let Some(scripts) = SCRIPTS.with(|m| m.borrow().get(&browser.identifier()).cloned()) else { return };
             let mut run = RunScripts::new(frame.clone(), scripts);
@@ -136,6 +142,12 @@ wrap_v8_handler! {
             1
         }
     }
+}
+
+/// Which process this is, for the Task Manager.
+fn tell_process(frame: &Frame) -> i32 {
+    send(frame, "process", &std::process::id().to_string());
+    1
 }
 
 fn send(frame: &Frame, name: &str, text: &str) {

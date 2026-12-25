@@ -80,6 +80,24 @@ pub fn startup_error(text: &str) {
     unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Valerie"), MB_ICONERROR) };
 }
 
+/// Questions of pages (and of Valerie) that wait for an answer: an alert, "Leave site?". Its page stands still until then.
+static QUESTIONS_OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn question_open() -> bool {
+    QUESTIONS_OPEN.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
+
+/// Whether Valerie is the app in front. Only a Mac says so here.
+pub fn is_in_front() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let app: *mut objc2::runtime::AnyObject = objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
+        objc2::msg_send![app, isActive]
+    }
+    #[cfg(not(target_os = "macos"))]
+    true
+}
+
 /// Open a URL or file with the OS default handler.
 pub fn open_external(target: &str) {
     #[cfg(target_os = "macos")]
@@ -859,6 +877,169 @@ mod mac {
         }
     }
 
+    /// A hidden page that a program works in: it lies transparent behind everything, so that WebKit and Chromium count it as in
+    /// view and don't slow it down. Its own place among the views is kept by an empty one.
+    struct Behind {
+        place: objc2::rc::Retained<AnyObject>,
+        alpha: f64,
+        uses: u64,
+    }
+
+    thread_local! {
+        static BEHIND: std::cell::RefCell<std::collections::HashMap<usize, Behind>> = std::cell::RefCell::default();
+        /// Pages whose players wait until somebody looks at them.
+        static QUIET: std::cell::RefCell<std::collections::HashMap<usize, Option<objc2::rc::Retained<AnyObject>>>> = std::cell::RefCell::default();
+    }
+
+    /// Nobody can see this page: it's hidden, or only a program works in it.
+    pub fn out_of_view(view: *mut AnyObject) -> bool {
+        BEHIND.with_borrow(|b| b.contains_key(&(view as usize))) || unsafe { msg_send![view, isHiddenOrHasHiddenAncestor] }
+    }
+
+    /// A program works in this page: for a minute it runs as fast as a page in front. `quiet`: its players wait, as nobody has looked at it yet.
+    pub fn agent_at_work(wv: &WebView, quiet: bool) {
+        use objc2::class;
+        let Some(view) = (unsafe { objc2::rc::Retained::retain(ptr(wv)) }) else { return };
+        let v = objc2::rc::Retained::as_ptr(&view) as *mut AnyObject;
+        let key = v as usize;
+        let null = std::ptr::null_mut::<AnyObject>();
+        if BEHIND.with_borrow(|b| !b.contains_key(&key)) {
+            unsafe {
+                let sup: *mut AnyObject = msg_send![v, superview];
+                if sup.is_null() || !msg_send![v, isHidden] {
+                    return;
+                }
+                let place: *mut AnyObject = msg_send![class!(NSView), new];
+                let Some(place) = objc2::rc::Retained::from_raw(place) else { return };
+                let _: () = msg_send![&*place, setHidden: true];
+                let alpha: f64 = msg_send![v, alphaValue];
+                BEHIND.with_borrow_mut(|b| b.insert(key, Behind { place: place.clone(), alpha, uses: 0 }));
+                unseen(v, true, quiet);
+                let _: () = msg_send![sup, replaceSubview: v, with: &*place];
+                let _: () = msg_send![v, setAlphaValue: 0.0f64];
+                let _: () = msg_send![v, setAccessibilityHidden: true];
+                let _: () = msg_send![sup, addSubview: v, positioned: -1isize, relativeTo: null];
+            }
+            stay_drawn_when_covered(wv);
+            if quiet {
+                hush(v, true);
+            }
+            let _: () = unsafe { msg_send![v, setHidden: false] };
+        } else {
+            unseen(v, true, quiet);
+            if quiet {
+                hush(v, true);
+            }
+        }
+        let n = BEHIND.with_borrow_mut(|b| b.get_mut(&key).map(|b| { b.uses += 1; b.uses }));
+        let page = objc2::rc::Weak::from_retained(&view);
+        later(60_000, move || {
+            if let Some(view) = page.load().filter(|_| BEHIND.with_borrow(|b| b.get(&key).map(|b| b.uses) == n)) {
+                let v = objc2::rc::Retained::as_ptr(&view) as *mut AnyObject;
+                unseen(v, true, false);
+                put_back(v, false);
+                later(500, move || {
+                    if BEHIND.with_borrow(|b| !b.contains_key(&key)) {
+                        unseen(objc2::rc::Retained::as_ptr(&view) as *mut AnyObject, false, false);
+                    }
+                });
+            }
+        });
+    }
+
+    /// Tells the page's own script, which then doesn't take "in view" for somebody looking. `hold`: its players wait.
+    fn unseen(v: *mut AnyObject, on: bool, hold: bool) {
+        let js = objc2_foundation::NSString::from_str(&format!("window.__valerie && __valerie.unseen && __valerie.unseen({on}, {hold})"));
+        let _: () = unsafe { msg_send![v, evaluateJavaScript: &*js, completionHandler: std::ptr::null_mut::<AnyObject>()] };
+    }
+
+    /// Said again in each page that loads there, before the page's own scripts.
+    pub const HOLD_PLAYERS: &str = "window.__valerie && __valerie.unseen && __valerie.unseen(true, true)";
+
+    /// Players in the page wait (or go on), in its frames and in pages that load there later too. False: nothing changed.
+    fn hush(v: *mut AnyObject, on: bool) -> bool {
+        use objc2::{class, sel};
+        use objc2::rc::Retained;
+        let key = v as usize;
+        let known = QUIET.with_borrow(|q| q.contains_key(&key));
+        if known == on {
+            return false;
+        }
+        unsafe {
+            if crate::chromium_view::is_page(v) {
+                // Players in its frames can't be told to wait: they're silent.
+                let _: () = msg_send![v, _setPageMuted: usize::from(on)];
+                crate::chromium_view::hold_players(v, on);
+                QUIET.with_borrow_mut(|q| if on { q.insert(key, None); } else { q.remove(&key); });
+            } else {
+                let config: *mut AnyObject = msg_send![v, configuration];
+                let scripts: *mut AnyObject = msg_send![config, userContentController];
+                if on {
+                    let source = objc2_foundation::NSString::from_str(HOLD_PLAYERS);
+                    let script: *mut AnyObject = msg_send![class!(WKUserScript), alloc];
+                    let script: *mut AnyObject = msg_send![script, initWithSource: &*source, injectionTime: 0isize, forMainFrameOnly: true];
+                    let script = Retained::from_raw(script);
+                    if let Some(s) = &script {
+                        let _: () = msg_send![scripts, addUserScript: &**s];
+                    }
+                    QUIET.with_borrow_mut(|q| q.insert(key, script));
+                } else if let Some(s) = QUIET.with_borrow_mut(|q| q.remove(&key)).flatten() {
+                    if msg_send![scripts, respondsToSelector: sel!(_removeUserScript:)] {
+                        let _: () = msg_send![scripts, _removeUserScript: &*s];
+                    }
+                }
+                if msg_send![v, respondsToSelector: sel!(setAllMediaPlaybackSuspended:completionHandler:)] {
+                    let _: () = msg_send![v, setAllMediaPlaybackSuspended: on, completionHandler: std::ptr::null_mut::<AnyObject>()];
+                }
+            }
+        }
+        true
+    }
+
+    fn put_back(v: *mut AnyObject, shown: bool) {
+        let Some(b) = BEHIND.with_borrow_mut(|b| b.remove(&(v as usize))) else { return };
+        unsafe {
+            let sup: *mut AnyObject = msg_send![&*b.place, superview];
+            if !shown {
+                let _: () = msg_send![v, setHidden: true];
+            }
+            if !sup.is_null() {
+                let _: () = msg_send![sup, replaceSubview: &*b.place, with: v];
+            }
+            // Unless something faded it in meanwhile.
+            let alpha: f64 = msg_send![v, alphaValue];
+            if alpha == 0.0 {
+                let _: () = msg_send![v, setAlphaValue: b.alpha];
+            }
+            let _: () = msg_send![v, setAccessibilityHidden: false];
+            if !shown && msg_send![v, respondsToSelector: objc2::sel!(_setWindowOcclusionDetectionEnabled:)] {
+                let _: () = msg_send![v, _setWindowOcclusionDetectionEnabled: true];
+            }
+        }
+    }
+
+    /// wry is about to show or hide a page, or closes it (None). True: it stays as it is, out of view and at work.
+    pub fn showing(v: &AnyObject, on: Option<bool>) -> bool {
+        let v = v as *const AnyObject as *mut AnyObject;
+        let behind = BEHIND.with_borrow(|b| b.contains_key(&(v as usize)));
+        match on {
+            Some(false) => return behind,
+            Some(true) => {
+                put_back(v, true);
+                if hush(v, false) || behind {
+                    unseen(v, false, false);
+                }
+            }
+            None => {
+                QUIET.with_borrow_mut(|q| q.remove(&(v as usize)));
+                if let Some(b) = BEHIND.with_borrow_mut(|b| b.remove(&(v as usize))) {
+                    let _: () = unsafe { msg_send![&*b.place, removeFromSuperview] };
+                }
+            }
+        }
+        false
+    }
+
     /// Ask WebKit to collect freed JS objects and clear its unused WebProcess cache in this view's process pool.
     pub fn reclaim_memory(wv: &WebView) {
         let v = ptr(wv);
@@ -1327,7 +1508,7 @@ mod mac {
             );
             unsafe extern "C-unwind" fn before_unload(_: *mut AnyObject, _: Sel, wv: *mut AnyObject, _msg: *mut objc2_foundation::NSString, frame: *mut AnyObject, done: &DoneBool) {
                 let id = wv as usize;
-                let hidden: bool = msg_send![wv, isHiddenOrHasHiddenAncestor];
+                let hidden: bool = super::out_of_view(wv);
                 let freely = LEAVES_FREELY.with_borrow_mut(|l| l.remove(&id)).is_some_and(|t| t.elapsed().as_secs() < 3);
                 if let Some(close) = (hidden && !freely).then(|| closing(id, None)).flatten() {
                     done.call((Bool::new(false),));
@@ -1630,7 +1811,9 @@ mod mac {
             let url: *mut AnyObject = if info.is_null() { std::ptr::null_mut() } else { msg_send![info, objectForKey: &*NSString::from_str("NSErrorFailingURLKey")] };
             let address = if url.is_null() { String::new() } else { text(msg_send![url, absoluteString]) };
             // Stopped on purpose (another page asked for, a download, a link another app opens): nothing went wrong.
-            if domain != "NSURLErrorDomain" || code == -999 || code == -1002 || !(address.starts_with("http://") || address.starts_with("https://")) {
+            // A port that browsers keep shut: WebKit has its own error for it, and would show nothing at all.
+            let shut = domain == "WebKitErrorDomain" && code == super::PORT_KEPT_SHUT;
+            if (domain != "NSURLErrorDomain" && !shut) || code == -999 || code == -1002 || !(address.starts_with("http://") || address.starts_with("https://")) {
                 return;
             }
             let why = text(msg_send![error, localizedDescription]);
@@ -1700,7 +1883,7 @@ mod mac {
         }
         /// Valerie's own sign-in box, once the page can be seen.
         unsafe fn show(wv: *mut AnyObject, host: String, secure: bool, failures: isize, done: block2::RcBlock<dyn Fn(isize, *mut AnyObject)>) {
-            let hidden: bool = msg_send![wv, isHiddenOrHasHiddenAncestor];
+            let hidden: bool = super::out_of_view(wv);
             if !hidden {
                 return ask(wv, host, secure, failures, done);
             }
@@ -1711,7 +1894,7 @@ mod mac {
             let held = std::cell::RefCell::new(Some((host, done)));
             let later = block2::RcBlock::new(move |_timer: *mut AnyObject| {
                 let Some((host, done)) = held.borrow_mut().take() else { return };
-                let hidden: bool = msg_send![wv, isHiddenOrHasHiddenAncestor];
+                let hidden: bool = super::out_of_view(wv);
                 if hidden {
                     crate::log::line("page", format!("{host} asked for a name and password in a tab out of sight: left signed out"));
                     done.call((0, std::ptr::null_mut()));
@@ -2252,7 +2435,7 @@ mod mac {
     }
 
     unsafe fn out_of_sight(webview: *mut AnyObject, msg: *mut objc2_foundation::NSString) -> bool {
-        let hidden: bool = msg_send![webview, isHiddenOrHasHiddenAncestor];
+        let hidden: bool = super::out_of_view(webview);
         if hidden {
             let text = if msg.is_null() { String::new() } else { (*msg).to_string() };
             crate::log::line("page", format!("dismissed a dialog from a tab out of sight: {}", text.chars().take(120).collect::<String>()));
@@ -2319,7 +2502,9 @@ mod mac {
             None => std::ptr::null_mut(),
         };
         let reply = std::cell::RefCell::new(Some(reply));
+        super::QUESTIONS_OPEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let finish = move |code: isize| {
+            super::QUESTIONS_OPEN.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             let text = (!field.is_null()).then(|| {
                 let s: *mut NSString = msg_send![field, stringValue];
                 if s.is_null() { String::new() } else { (*s).to_string() }
@@ -2372,7 +2557,7 @@ mod mac {
     /// Whether a page is left without a question: it's out of sight, an agent sends it on, or pages.ask_before_leaving is off.
     pub fn leaves_at_once(view: *mut AnyObject) -> bool {
         let freely = LEAVES_FREELY.with_borrow_mut(|l| l.remove(&(view as usize))).is_some_and(|t| t.elapsed().as_secs() < 3);
-        let hidden: bool = !view.is_null() && unsafe { msg_send![view, isHiddenOrHasHiddenAncestor] };
+        let hidden: bool = !view.is_null() && out_of_view(view);
         freely || hidden || !super::ASK_BEFORE_LEAVING.load(std::sync::atomic::Ordering::Relaxed)
     }
 
@@ -5352,7 +5537,7 @@ pub fn local_timestamp() -> String {
 
 /// Make `alert()`, `confirm()` and `prompt()` in web pages show real dialogs (pass any webview Valerie made).
 #[cfg(target_os = "macos")]
-pub use mac::{address, forget_page_history, give_keys, hold_keys, jpeg, later, leave_freely, leaves_at_once, may_close, mute, next_popup_id, note_popup, on_main, on_popup_navigation, page_history, page_says, page_sheet, passkey_panel, popup, popup_at, popup_window, restore_page_history, resubmitting, PasskeyPanel, PopupPage};
+pub use mac::{address, agent_at_work, forget_page_history, give_keys, hold_keys, jpeg, later, leave_freely, leaves_at_once, may_close, mute, next_popup_id, note_popup, on_main, on_popup_navigation, out_of_view, page_history, page_says, page_sheet, passkey_panel, popup, popup_at, popup_window, restore_page_history, resubmitting, showing, HOLD_PLAYERS, PasskeyPanel, PopupPage};
 #[cfg(not(target_os = "macos"))]
 pub fn page_history(_wv: &wry::WebView) -> Option<Vec<u8>> {
     None
@@ -5628,6 +5813,9 @@ const OFFLINE_CASINO: &str = concat!(
     "</script></section>"
 );
 
+/// WebKit's "not allowed to use restricted network port".
+pub const PORT_KEPT_SHUT: isize = 103;
+
 /// The page shown in place of a site that didn't load. `code` is the system's (NSURLError…), `why` its own words.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn error_page_html(address: &str, code: isize, why: &str, game: bool) -> String {
@@ -5641,6 +5829,7 @@ pub fn error_page_html(address: &str, code: isize, why: &str, game: bool) -> Str
         -1004 => (format!("{host} refused to connect"), "The site may be down, or nothing is answering at this address."),
         -1001 => (format!("{host} took too long to answer"), "The site may be busy, or your connection slow."),
         -1005 => ("The connection was lost".to_string(), "It dropped while the page was loading."),
+        PORT_KEPT_SHUT => ("Browsers don't open this port".to_string(), "Some ports belong to other services, so browsers refuse them, whatever runs there. If it's your own server, start it on another port, such as 3000 or 8080."),
         -1007 => (format!("{host} redirected too many times"), "Clearing this site's cookies often fixes it."),
         -1206..=-1200 => (format!("The connection to {host} isn't private"), "The site's security certificate couldn't be checked, so someone could be reading what you send. It wasn't opened."),
         _ => ("This page didn't load".to_string(), ""),
@@ -6417,6 +6606,7 @@ mod error_page_tests {
         let cert = error_page_html("https://example.com/", -1202, "untrusted", true);
         assert!(cert.contains("isn't private") && !cert.contains("Try without https"));
         assert!(error_page_html("https://example.com/", -1009, "offline", true).contains("You're offline"));
+        assert!(error_page_html("http://localhost:6000/", super::PORT_KEPT_SHUT, "blocked", true).contains("Browsers don't open this port"));
     }
 
     #[test]

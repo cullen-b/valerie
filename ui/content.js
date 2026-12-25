@@ -228,9 +228,22 @@ const consoleKept = [];
       if (consoleKept.length > 300) consoleKept.shift();
     } catch (_) {}
   };
+  // Chromium takes every line to Valerie's own process, one by one: a page that writes without end filled the memory. Such a
+  // page may write 20,000 lines at once and 1,000 a second after that.
+  const limited = !window.webkit;
+  let room = 20000, at = 0, left = 0;
+  const fits = (warn) => {
+    const now = performance.now();
+    room = Math.min(20000, room + (now - at)); at = now;
+    if (room < 1) { left++; return false; }
+    if (left && room > 500) { warn.call(console, `Valerie left out ${left} lines: this page writes too many.`); left = 0; }
+    room--;
+    return true;
+  };
+  const warn = console.warn;
   for (const level of ["log", "info", "warn", "error", "debug"]) {
     const orig = console[level];
-    if (typeof orig === "function") console[level] = function (...a) { keep(level, a); return orig.apply(this, a); };
+    if (typeof orig === "function") console[level] = function (...a) { keep(level, a); if (!limited || fits(warn)) return orig.apply(this, a); };
   }
   addEventListener("error", (e) => {
     const t = e.target;
@@ -397,8 +410,9 @@ const locationHooks = { fix() {} };
   const failure = (code, message) => ({ code, message, PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 });
   const later = (f, v) => { if (typeof f === "function") setTimeout(() => f(v)); };
   // A tab out of sight holds its question: nobody could answer it there.
-  const ask = () => { if (asking || document.visibilityState !== "visible") return; asking = true; post({ t: "location" }); };
-  document.addEventListener("visibilitychange", () => { if (once.size || watches.size) ask(); });
+  const ask = () => { if (asking || !inView()) return; asking = true; post({ t: "location" }); };
+  const again = () => { if (once.size || watches.size) ask(); };
+  document.addEventListener("visibilitychange", again); locationHooks.seen = again;
   const need = (ok) => { if (typeof ok !== "function") throw new TypeError("Location needs a success callback"); };
   const define = (name, value) => Object.defineProperty(Geolocation.prototype, name, { value, writable: true, configurable: true });
   define("getCurrentPosition", function (ok, no, options) {
@@ -455,9 +469,10 @@ const locationHooks = { fix() {} };
 // A tab Valerie hasn't shown yet is a hidden document. Until it becomes visible (or Valerie says it's shown), play() is
 // held (and resumed then); after that, media behaves normally (switching away doesn't pause anything).
 let releaseHeld = null;
-(() => {
+let unseen = false; // a program works in this tab: it counts as in view, but nobody looks at it
+const inView = () => !unseen && document.visibilityState === "visible";
+const holdMedia = () => {
   const C0 = withSite(CFG);
-  if (document.visibilityState === "visible") return;
   const realPlay = HTMLMediaElement.prototype.play;
   // WebKit doesn't start a video with sound in a hidden page, and doesn't try again once the page shows.
   const unstarted = () => [...document.querySelectorAll("video[autoplay], audio[autoplay]")].filter((m) => m.paused && !m.ended && !m.played.length);
@@ -467,20 +482,20 @@ let releaseHeld = null;
   }
   const waiting = new Map(); // element -> the [resolve, reject] of each promise play() returned while held
   HTMLMediaElement.prototype.play = function () {
-    if (document.visibilityState === "visible" || !releaseHeld) return realPlay.call(this);
+    if (inView() || !releaseHeld) return realPlay.call(this);
     return new Promise((resolve, reject) => waiting.set(this, [...(waiting.get(this) || []), [resolve, reject]]));
   };
   // Media started by the `autoplay` attribute doesn't go through play(): pause it and remember it.
   const onPlay = (e) => {
     const m = e.target;
-    if (document.visibilityState !== "visible" && m instanceof HTMLMediaElement && !waiting.has(m)) {
+    if (!inView() && m instanceof HTMLMediaElement && !waiting.has(m)) {
       m.pause();
       waiting.set(m, []);
     }
   };
   document.addEventListener("play", onPlay, true);
   const release = (shown) => {
-    if (!releaseHeld || (!shown && document.visibilityState !== "visible")) return;
+    if (!releaseHeld || (!shown && !inView())) return;
     releaseHeld = null;
     document.removeEventListener("play", onPlay, true);
     HTMLMediaElement.prototype.play = realPlay;
@@ -502,7 +517,10 @@ let releaseHeld = null;
   };
   releaseHeld = release;
   document.addEventListener("visibilitychange", () => release(false));
-})();
+  // Started before a program came to work here.
+  for (const m of document.querySelectorAll("video, audio")) if (!m.paused) { m.pause(); waiting.set(m, []); }
+};
+if (document.visibilityState !== "visible") holdMedia();
 // Capture natives before page scripts run, so pages can't intercept what we send or fill.
 const stringify = JSON.stringify, keysOf = Object.keys, isArray = Array.isArray;
 // A file:// page's messages never reach Valerie (wry can't make a request out of a file:// address), so there they go
@@ -2322,7 +2340,7 @@ function leftView(gone, asked) {
     autoPip = null;
   }
 }
-document.addEventListener("visibilitychange", () => leftView(document.hidden));
+document.addEventListener("visibilitychange", () => { if (!unseen) leftView(document.hidden); });
 
 // ---------- page metadata for the sidebar ----------
 const ICON_LINKS = "link[rel~='icon'], link[rel='shortcut icon'], link[rel='apple-touch-icon']";
@@ -3085,7 +3103,8 @@ Object.defineProperty(window, "__valerie", {
     api: pluginApi, pluginReply, once,
     closeFind, media, reader, request, askAction,
     notificationPermission: (s) => notifyHooks.permission(s), notificationClicked: (id) => notifyHooks.clicked(id), locationFix: (r) => locationHooks.fix(r), keyed: () => kbArm(true), ask: (q) => { openFind(q); askPage(q); },
-    configure: (c) => { if (c.edge && !cfg.edge) edgeArmedAt = performance.now() + 700; cfg = withSite(c); applyBoostCss(); applyDark(); applyUserCss(); mdHooks.theme(); }, splitPill: (on) => { splitPill = !!on; }, shown: () => { if (releaseHeld) releaseHeld(true); }, covered: (on) => leftView(!!on, true), scrollBack, acted: () => { userActed = true; }, touched: () => kb.touched, toast, find: openFind, findStep, hints: startHints, keepHints, prepHints, endHints,
+    configure: (c) => { if (c.edge && !cfg.edge) edgeArmedAt = performance.now() + 700; cfg = withSite(c); applyBoostCss(); applyDark(); applyUserCss(); mdHooks.theme(); }, splitPill: (on) => { splitPill = !!on; }, shown: () => { if (releaseHeld) releaseHeld(true); },
+    unseen: (on, hold) => { const was = unseen; unseen = !!on; if (on && hold && !releaseHeld) holdMedia(); if (was && inView()) { if (releaseHeld) releaseHeld(false); leftView(false); if (locationHooks.seen) locationHooks.seen(); } }, covered: (on) => leftView(!!on, true), scrollBack, acted: () => { userActed = true; }, touched: () => kb.touched, toast, find: openFind, findStep, hints: startHints, keepHints, prepHints, endHints,
     nextKey,
     accounts: logins.accounts, codes: logins.codes, fillCode: logins.fillCode, loginSpot: logins.loginSpot, fillHere: logins.fillHere,
     fill: logins.fill, offerSave, cookieOffer, popupOffer, passkeyOffer,
