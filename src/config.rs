@@ -340,6 +340,7 @@ pub struct MobileSpaceConfig {
 pub struct MobileVpnConfig {
     pub shortcut_on: String,
     pub shortcut_off: String,
+    pub shortcut_when: String,
     pub shortcut_off_after: f64,
     pub shortcut_list: bool,
     pub tailscale: MobileTailscaleConfig,
@@ -360,6 +361,9 @@ impl MobileVpnConfig {
         let (mut out, t) = (vec![], &self.tailscale);
         if !self.shortcut_off.is_empty() && self.shortcut_on.is_empty() {
             out.push("mobile: vpn.shortcut_off does nothing without vpn.shortcut_on".into());
+        }
+        if !["button", "open"].contains(&self.shortcut_when.as_str()) {
+            out.push(format!("mobile: vpn.shortcut_when is {:?}; use button or open", self.shortcut_when));
         }
         if !(0.0..=600.0).contains(&self.shortcut_off_after) {
             out.push(format!("mobile: vpn.shortcut_off_after is {}; use seconds from 0 to 600", self.shortcut_off_after));

@@ -11,8 +11,8 @@ Private pages need a VPN. Before, that meant opening the VPN's own app before an
 
 - **Tailscale** (Settings, VPN): sign in once. After that, opening an address on your tailnet connects by itself, and Valerie disconnects
   10 minutes after the last such page left the screen. Only Tailscale addresses go through it; other apps don't.
-- **Any other VPN app**: a space can name two shortcuts made with the "Set VPN" action. One runs when you open a page in the space,
-  the other 2 seconds after you leave it. iOS shows the Shortcuts app for a moment each time.
+- **Any other VPN app**: a space can name two shortcuts made with the "Set VPN" action. A Turn On VPN button on a page that
+  doesn't load runs one (`shortcut_when: open` runs it as you open any page), and the other runs 2 seconds after you leave the space. iOS shows the Shortcuts app for a moment each time.
 - All of it is configurable: `mobile.vpn` in `config/default.yaml`, also for one space through its `settings`. Choices made on
   the phone go before the file and stay on that phone.
 - Before you've signed in to Tailscale in Valerie, nothing changes, so the Tailscale app keeps working as it did.

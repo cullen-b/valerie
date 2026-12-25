@@ -117,6 +117,7 @@ enum Defaults {
         buttons: false
       vpn:
         shortcut_on: ""
+        shortcut_when: button
         shortcut_off: ""
         shortcut_off_after: 2
         shortcut_list: true

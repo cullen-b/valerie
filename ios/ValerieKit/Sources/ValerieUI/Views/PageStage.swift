@@ -263,10 +263,12 @@ struct ProblemView: View {
                     .padding(.leading, -16)
                 Text(problem.title).font(.title2.weight(.bold)).foregroundStyle(look.text).accessibilityAddTraits(.isHeader)
                 Text(problem.detail).font(.body).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
-                Button(action: retry) {
-                    Text("Try Again").font(.body.weight(.semibold)).foregroundStyle(look.onAccent).padding(.horizontal, 22).frame(minHeight: 46).background(look.tint, in: Capsule())
+                // One below the other when large text needs the width.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { buttons }
+                    VStack(alignment: .leading, spacing: 12) { buttons }
                 }
-                .buttonStyle(.press).padding(.top, 10)
+                .padding(.top, 10)
                 if problem.fix == .openAnyway {
                     Button("Open Anyway") { if let page = browser.activePage { browser.openAnyway(problem, in: page) } }
                         .font(.body.weight(.medium)).foregroundStyle(look.accentText).frame(minHeight: 44).buttonStyle(.press)
@@ -286,6 +288,19 @@ struct ProblemView: View {
         .safeAreaPadding(.bottom, layout.covered + 8)
         .modifier(Clear(layout: layout))
         .background(Backdrop())
+    }
+
+    @ViewBuilder private var buttons: some View {
+        Button(action: retry) {
+            Text("Try Again").font(.body.weight(.semibold)).foregroundStyle(look.onAccent).padding(.horizontal, 22).frame(minHeight: 46).background(look.tint, in: Capsule())
+        }
+        .buttonStyle(.press)
+        if problem.mayNeedVPN, browser.vpn.canTurnOn {
+            Button { browser.vpn.turnOn() } label: {
+                Text("Turn On VPN").font(.body.weight(.semibold)).foregroundStyle(look.text).padding(.horizontal, 22).frame(minHeight: 46).background(look.tile, in: Capsule())
+            }
+            .buttonStyle(.press).accessibilityIdentifier("vpn-turn-on")
+        }
     }
 }
 

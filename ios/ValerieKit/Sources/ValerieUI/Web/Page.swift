@@ -12,6 +12,8 @@ struct PageProblem: Equatable {
     /// A button that can help more than trying again.
     enum Fix { case signIn, setUp, openAnyway }
     var fix: Fix?
+    /// It could be a site that only opens with a VPN on.
+    var mayNeedVPN = false
 
     init(title: String, detail: String, url: String, fix: Fix? = nil) { (self.title, self.detail, self.url, self.fix) = (title, detail, url, fix) }
 
@@ -25,9 +27,11 @@ struct PageProblem: Equatable {
             (title, detail, fix) = ("\(site) is blocked", "It’s on the lists of ads and trackers that Valerie blocks. Links in emails and ads often pass through such a site on their way.", .openAnyway)
             return
         }
+        mayNeedVPN = true
         switch e.code {
         case NSURLErrorNotConnectedToInternet, NSURLErrorDataNotAllowed, NSURLErrorInternationalRoamingOff:
             (title, detail) = ("You’re offline", "Connect to Wi‑Fi or turn on mobile data, then try again.")
+            mayNeedVPN = false
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
             (title, detail) = ("Can’t find \(site)", "Check the address for typos. If it’s right, the site may be down.")
         case NSURLErrorTimedOut:
@@ -37,8 +41,10 @@ struct PageProblem: Equatable {
         case NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateHasUnknownRoot,
              NSURLErrorServerCertificateNotYetValid, NSURLErrorSecureConnectionFailed, NSURLErrorClientCertificateRejected:
             (title, detail) = ("\(site) isn’t secure", "Its certificate can’t be trusted, so someone could read or change what you send. Valerie didn’t open it.")
+            mayNeedVPN = false
         case NSURLErrorAppTransportSecurityRequiresSecureConnection:
             (title, detail) = ("\(site) isn’t secure", "This address only works without encryption.")
+            mayNeedVPN = false
         default:
             (title, detail) = ("This page didn’t open", e.localizedDescription)
         }

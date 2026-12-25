@@ -1611,9 +1611,11 @@ mobile:
   vpn:                     # VPNs on the phone. For one space only, put `settings: { mobile: { vpn: { shortcut_on: Work VPN On,
                            # shortcut_off: Work VPN Off } } }` in it under `spaces`
     shortcut_on: ""        # any VPN app (ZeroTier, WireGuard, NordVPN…): the name of a shortcut in the Shortcuts app, made with its
-                           # "Set VPN" action, that runs when you open a page in the space. "" = none. iOS shows the Shortcuts app
-                           # for a moment. You can also choose these on the phone, in Settings, VPN
-    shortcut_off: ""       # the shortcut that turns it off again when you leave the space. "" = it stays on
+                           # "Set VPN" action, that turns the VPN on. "" = none. iOS shows the Shortcuts app for a moment. You can
+                           # also choose these on the phone, in Settings, VPN
+    shortcut_when: button  # when that one runs. one of: button (you tap Turn On VPN on a page that doesn't load) | open (by itself, as
+                           # you open a page in the space)
+    shortcut_off: ""       # the shortcut that turns it off again when you leave the space, if Valerie turned it on. "" = it stays on
     shortcut_off_after: 2  # seconds in another space before that one runs, 0 to 600, so that a quick look doesn't switch it off
     shortcut_list: true    # pick shortcuts from a list on the phone, in Settings, VPN. Your Macs send the names of their shortcuts
                            # (nothing else of them) with sync, once a phone syncs too. true | false (= type the names)

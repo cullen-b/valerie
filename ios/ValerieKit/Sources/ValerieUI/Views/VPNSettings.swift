@@ -20,8 +20,14 @@ struct VPNSettings: View {
                     }
                     .accessibilityIdentifier("vpn-space-\(name)")
                 }
+                Picker("Turn on", selection: Binding(get: { vpn.when }, set: { vpn.when = $0 })) {
+                    Text("With a button").tag(VPNConfig.When.button)
+                    Text("When a page opens").tag(VPNConfig.When.open)
+                }
+                .accessibilityIdentifier("vpn-when")
             } header: { Text("Other VPNs, by space") } footer: {
-                Text("For ZeroTier, WireGuard, NordVPN and any other VPN app: a shortcut turns it on when you open a page in a space, and off when you leave the space.")
+                vpn.when == .button ? Text("For ZeroTier, WireGuard, NordVPN and any other VPN app. When a page in the space doesn’t load, a button there runs the shortcut that turns the VPN on. It goes off again when you leave the space.") :
+                    Text("For ZeroTier, WireGuard, NordVPN and any other VPN app: a shortcut turns it on when you open a page in a space, and off when you leave the space.")
             }
             .listRowBackground(look.tile)
             Section { NavigationLink("Licenses") { Licenses() } }.listRowBackground(look.tile)

@@ -4,7 +4,10 @@ import Foundation
 public struct VPNConfig: Sendable, Equatable {
     /// When Valerie's own Tailscale connects: as you open one of its addresses, while Valerie is open, or by hand.
     public enum Connect: String, Codable, Sendable, CaseIterable { case links, open, off }
+    /// When a space's shortcut turns its VPN on: with a button on a page that doesn't load, or as you open any page there.
+    public enum When: String, Codable, Sendable, CaseIterable { case button, open }
     public var shortcuts = VPNShortcuts()
+    public var when = When.button
     /// Seconds in another space before the shortcut that turns the VPN off runs.
     public var offAfter = 2.0
     /// Pick shortcuts from a list; false = type their names.
@@ -32,6 +35,7 @@ extension AppConfig {
         let y = (space.map(forSpace) ?? self).raw["mobile"]["vpn"], t = y["tailscale"]
         var v = VPNConfig()
         v.shortcuts = VPNShortcuts(on: y["shortcut_on"].string ?? "", off: y["shortcut_off"].string ?? "")
+        v.when = y["shortcut_when"].string.flatMap(VPNConfig.When.init) ?? v.when
         v.offAfter = min(600, max(0, y["shortcut_off_after"].double ?? v.offAfter))
         v.listsShortcuts = y["shortcut_list"].bool ?? v.listsShortcuts
         // YAML reads a bare `off` as false.
@@ -50,20 +54,23 @@ public struct VPNSwitch: Codable, Sendable, Equatable {
     public private(set) var current: VPNShortcuts?
     public init() {}
 
-    /// Which shortcut to run in a space that has `want`: "on" waits until a page is open there.
-    public func next(for want: VPNShortcuts?, hasPage: Bool) -> String? {
+    /// Which shortcut to run in a space that has `want`: "on" waits until a page is open there, or with `.button` until you tap it.
+    public func next(for want: VPNShortcuts?, hasPage: Bool, when: VPNConfig.When) -> String? {
         let want = want.flatMap { $0.on.isEmpty ? nil : $0 }
         guard want != current else { return nil }
-        if let want, hasPage { return want.on }
+        if let want, hasPage, when == .open { return want.on }
         return current.flatMap { $0.off.isEmpty || $0 == want ? nil : $0.off }
     }
 
     /// After `next`, whether or not there was something to run.
-    public mutating func did(for want: VPNShortcuts?, hasPage: Bool) {
+    public mutating func did(for want: VPNShortcuts?, hasPage: Bool, when: VPNConfig.When) {
         let want = want.flatMap { $0.on.isEmpty ? nil : $0 }
         guard want != current else { return }
-        current = hasPage ? want : nil
+        current = hasPage && when == .open ? want : nil
     }
+
+    /// You tapped the button that turns it on; nil when its shortcut didn't finish.
+    public mutating func turnedOn(_ s: VPNShortcuts?) { current = s }
 
     /// The address that runs a shortcut and comes back to Valerie. `key` tells our own way back from a website's link.
     /// `listing` is for Valerie's own shortcut, which answers with the names of all the others.
@@ -176,6 +183,7 @@ public struct VPNDevice: Codable, Sendable, Equatable {
     public var signedIn = false
     /// Your choice here; nil = as the settings say.
     public var connect: VPNConfig.Connect?
+    public var when: VPNConfig.When?
     /// Shortcuts you picked here, by space; they go before the ones in the settings.
     public var shortcuts: [String: VPNShortcuts] = [:]
     public var places = TailnetPlaces()

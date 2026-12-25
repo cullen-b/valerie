@@ -28,6 +28,8 @@ import WebKit
     @ObservationIgnored private var switching: Task<Void, Never>?
     /// The shortcut that `switching` is about to run.
     @ObservationIgnored private var next: String?
+    /// The button's shortcut is running.
+    @ObservationIgnored private var turningOn = false
     @ObservationIgnored private var retrying: Task<Void, Never>?
     @ObservationIgnored private var seen: Set<String> = []
     @ObservationIgnored private var proxied: [String] = []
@@ -53,6 +55,14 @@ import WebKit
         set {
             device.connect = newValue
             if newValue != .off { stoppedByHand = false }
+            look()
+        }
+    }
+
+    var when: VPNConfig.When {
+        get { device.when ?? config.when }
+        set {
+            device.when = newValue
             look()
         }
     }
@@ -306,12 +316,15 @@ import WebKit
         return (shortcuts(in: browser.space.name), browser.activeTab != nil)
     }
 
+    /// Your choice on this device, or else the settings, where a space can have its own.
+    private var whenHere: VPNConfig.When { device.when ?? browser.map { $0.config.vpn(in: $0.space.name).when } ?? .button }
+
     private func lookAtShortcuts() {
-        let now = wanted, run = device.switched.next(for: now.shortcuts, hasPage: now.hasPage)
+        let now = wanted, run = device.switched.next(for: now.shortcuts, hasPage: now.hasPage, when: whenHere)
         if run != nil, run == next { return }
         switching?.cancel()
         next = run
-        guard let run else { return device.switched.did(for: now.shortcuts, hasPage: now.hasPage) }
+        guard let run else { return device.switched.did(for: now.shortcuts, hasPage: now.hasPage, when: whenHere) }
         // Not for a space you only swipe past.
         let wait = run == now.shortcuts?.on ? 0.6 : config.offAfter
         switching = Task { [weak self] in
@@ -320,10 +333,23 @@ import WebKit
             next = nil
             // Where you are by now decides.
             let now = wanted
-            guard UIApplication.shared.applicationState == .active, browser?.between == nil, device.switched.next(for: now.shortcuts, hasPage: now.hasPage) == run else { return }
-            device.switched.did(for: now.shortcuts, hasPage: now.hasPage)
+            guard UIApplication.shared.applicationState == .active, browser?.between == nil, device.switched.next(for: now.shortcuts, hasPage: now.hasPage, when: whenHere) == run else { return }
+            device.switched.did(for: now.shortcuts, hasPage: now.hasPage, when: whenHere)
             self.run(run)
         }
+    }
+
+    /// This space has a shortcut that turns a VPN on. Whether that VPN is on already, iOS doesn't say.
+    var canTurnOn: Bool { wanted.shortcuts?.on.isEmpty == false }
+
+    /// The button on a page that didn't load.
+    func turnOn() {
+        guard canTurnOn, let s = wanted.shortcuts else { return }
+        switching?.cancel()
+        next = nil
+        device.switched.turnedOn(s)
+        turningOn = true
+        run(s.on)
     }
 
     /// iOS shows the Shortcuts app while it runs, and then comes back here.
@@ -331,8 +357,16 @@ import WebKit
         guard let url = VPNSwitch.address(running: name, key: key, listing: listing) else { return }
         Log.line("vpn", "running a shortcut")
         UIApplication.shared.open(url) { [weak self] ok in
-            if !ok { self?.browser?.say(String(localized: "The Shortcuts app isn’t on this device")) }
+            guard !ok, let self else { return }
+            didNotTurnOn()
+            browser?.say(String(localized: "The Shortcuts app isn’t on this device"))
         }
+    }
+
+    /// Nothing to turn off again when you leave the space.
+    private func didNotTurnOn() {
+        if turningOn { device.switched.turnedOn(nil) }
+        turningOn = false
     }
 
     /// True when the address is a shortcut's way back.
@@ -347,16 +381,18 @@ import WebKit
         guard let went = VPNSwitch.result(url, key: key) else { return true }
         guard went else {
             Log.line("vpn", "a shortcut didn't finish")
+            didNotTurnOn()
             browser?.say(String(localized: "The VPN shortcut didn’t finish. Check its name in Settings, VPN."))
             return true
         }
+        turningOn = false
         // The VPN needs a moment after its shortcut has ended.
         retrying?.cancel()
         retrying = Task { [weak self] in
             for _ in 0..<4 {
                 try? await Task.sleep(for: .seconds(1.5))
-                guard !Task.isCancelled, let p = self?.browser?.activePage else { return }
-                if p.problem != nil { p.reload() }
+                guard !Task.isCancelled, let browser = self?.browser else { return }
+                for p in browser.visible.map(browser.page) where p.problem != nil { p.reload() }
             }
         }
         return true

@@ -60,9 +60,34 @@ import XCTest
         shot("vpn-8-off")
     }
 
-    /// Going into a space with a page open runs its shortcut once, and coming back from the Shortcuts app doesn't run it again.
+    /// A page that loads leaves the VPN alone. One that doesn't has a button that runs the space's shortcut and comes back.
+    func testShortcutButton() throws {
+        let settings = "mobile: {tour: false, vpn: {shortcut_on: No Such Shortcut, shortcut_off: Nor This}}\n"
+        try launch("shortcut-button", synced: false, open: ["https://example.com/"], settings: settings)
+        let turnOn = app.buttons["vpn-turn-on"]
+        for _ in 0..<12 {
+            settle(0.5)
+            check(app.state == .runningForeground, "it went to the Shortcuts app by itself")
+        }
+        check(!turnOn.exists, "the button is on a page that loads")
+        app.terminate()
+
+        try launch("shortcut-button", synced: false, open: ["https://no-such-site.invalid/"], settings: settings)
+        wait(turnOn, 60)
+        settle()
+        shot("vpn-button-1")
+        check(app.state == .runningForeground && app.buttons["Try Again"].exists, "Try Again is gone")
+        turnOn.tap()
+        let trouble = app.staticTexts["The VPN shortcut didn’t finish. Check its name in Settings, VPN."].firstMatch
+        until("no word from the Shortcuts app", 90) { self.app.state == .runningForeground && trouble.exists }
+        wait(turnOn)
+        openVPN()
+        shot("vpn-button-2-settings")
+    }
+
+    /// With `shortcut_when: open`, going into a space with a page open runs its shortcut once, and coming back from the Shortcuts app doesn't run it again.
     func testShortcut() throws {
-        try launch("shortcut", synced: false, open: ["https://example.com/"], settings: "mobile: {tour: false, vpn: {shortcut_on: No Such Shortcut, shortcut_off: Nor This}}\n")
+        try launch("shortcut", synced: false, open: ["https://example.com/"], settings: "mobile: {tour: false, vpn: {shortcut_when: open, shortcut_on: No Such Shortcut, shortcut_off: Nor This}}\n")
         let trouble = app.staticTexts["The VPN shortcut didn’t finish. Check its name in Settings, VPN."].firstMatch
         // Its first start on a new device is slow.
         until("no word from the Shortcuts app", 90) { self.app.state == .runningForeground && trouble.exists }

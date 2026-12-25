@@ -22,11 +22,12 @@ struct VPNTests {
     }
 
     /// Every step is where you are now: the shortcuts of that space, and whether a page is open.
-    private func runs(_ steps: [(VPNShortcuts?, Bool)]) -> [String] {
+    private func runs(_ steps: [(VPNShortcuts?, Bool)], when: VPNConfig.When = .open, tapped: VPNShortcuts? = nil) -> [String] {
         var s = VPNSwitch()
+        if let tapped { s.turnedOn(tapped) }
         return steps.compactMap { want, page in
-            defer { s.did(for: want, hasPage: page) }
-            return s.next(for: want, hasPage: page)
+            defer { s.did(for: want, hasPage: page, when: when) }
+            return s.next(for: want, hasPage: page, when: when)
         }
     }
 
@@ -44,6 +45,18 @@ struct VPNTests {
         let always = VPNShortcuts(on: "On")
         #expect(runs([(always, true), (nil, true), (always, true)]) == ["On", "On"])
         #expect(runs([(VPNShortcuts(on: "", off: "Off"), true), (nil, true)]).isEmpty)
+    }
+
+    @Test func theButtonTurnsItOn() {
+        let c = AppConfig(yaml: "mobile: {vpn: {shortcut_when: open}}")
+        #expect(AppConfig.standard.vpn().when == .button && c.vpn().when == .open)
+        // Nothing runs by itself, and without the button there's nothing to turn off.
+        #expect(runs([(work, false), (work, true), (nil, true), (work, true)], when: .button).isEmpty)
+        // After the button it goes off once, when you leave.
+        #expect(runs([(work, true), (work, false), (nil, true), (nil, true), (work, true)], when: .button, tapped: work) == ["Work VPN off"])
+        // Another space's VPN doesn't come on in its place.
+        #expect(runs([(work, true), (VPNShortcuts(on: "Lab on", off: "Lab off"), true), (nil, true)], when: .button, tapped: work) == ["Work VPN off"])
+        #expect(runs([(nil, true)], when: .button, tapped: VPNShortcuts(on: "On")).isEmpty)
     }
 
     @Test func theListOfShortcuts() throws {
