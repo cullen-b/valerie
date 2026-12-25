@@ -455,7 +455,20 @@ fn frame_js(origin: &str, call: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{PendingSave, Target};
     use super::{best_spot, only_for_the_page, same_site, Spot};
+
+    #[test]
+    fn the_save_question_comes_back_after_a_slow_second_step() {
+        let asked = || PendingSave { target: Target::Tab(1), origin: String::new(), username: String::new(), password: String::new(), nonce: String::new(), at: 1000, late: None };
+        // Redirects right after the password.
+        assert!(asked().again(1003));
+        // The code from the phone took 40 seconds: the page after it and its redirects ask, pages opened later don't.
+        let mut p = asked();
+        assert!(p.again(1040) && p.again(1045));
+        assert!(!p.again(1060));
+        assert!(!asked().again(1121));
+    }
 
     #[test]
     fn fill_in_picks_the_box_you_were_in_and_the_page_before_its_frames() {

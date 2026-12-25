@@ -865,6 +865,16 @@ struct PendingSave {
     password: String,
     nonce: String,
     at: u64,
+    /// When the first page after a slow second step (a code from your phone) came.
+    late: Option<u64>,
+}
+
+impl PendingSave {
+    /// Whether a page that just loaded asks again: the redirects right after the password, or those after a slow second step.
+    fn again(&mut self, now: u64) -> bool {
+        let since = now.saturating_sub(self.at);
+        since <= 10 || since <= 120 && now.saturating_sub(*self.late.get_or_insert(now)) <= 10
+    }
 }
 
 /// Per-site CSS/JS from `<config dir>/boosts/<host>.css|.js`; a host also matches its subdomains.
@@ -8181,7 +8191,7 @@ impl App {
         // A login form that navigates on submit: the page it lands on shows the prompt. Its own word is what counts, since
         // Windows says "finished" before that page exists. A repeat on one page is ignored there.
         if kind == "page_ready" {
-            if self.pending_save.as_ref().is_some_and(|p| p.target == target && now().saturating_sub(p.at) <= 10) {
+            if self.pending_save.as_mut().is_some_and(|p| p.target == target && p.again(now())) {
                 self.offer_pending_save();
             }
             return;
@@ -8369,7 +8379,7 @@ impl App {
         if known || self.is_private(target) {
             return crate::log::line("passwords", if known { "not offering to save: this password is already saved" } else { "not offering to save: private window" });
         }
-        self.pending_save = Some(PendingSave { target, origin, username, password, nonce: crate::mcp::random_hex(), at: now() });
+        self.pending_save = Some(PendingSave { target, origin, username, password, nonce: crate::mcp::random_hex(), at: now(), late: None });
         self.offer_pending_save();
     }
 
