@@ -19,6 +19,7 @@ extension Browser {
         (sheet, commandBar) = (nil, nil)
         showTabs(false)
         if r != .privateTab, privateHidden, space.kind == .private { leavePrivate() }
+        if hides(state.activeSpace), hasOpenSpace { leaveHidden() }
         switch r {
         case .show: break
         case .open(let url, let name):
@@ -93,7 +94,7 @@ extension Browser {
     public func currentPage() throws -> (url: URL, title: String) {
         try allowed()
         guard config.mobile.shortcutsReadPage else { throw Refusal.pageOff }
-        guard space.kind != .private, let t = activeTab.flatMap({ state.tabs[$0] }), let url = OutsideRequest.webAddress(t.url) else { throw Refusal.noPage }
+        guard space.kind != .private, !hides(state.activeSpace), let t = activeTab.flatMap({ state.tabs[$0] }), let url = OutsideRequest.webAddress(t.url) else { throw Refusal.noPage }
         return (url, t.displayTitle)
     }
 }

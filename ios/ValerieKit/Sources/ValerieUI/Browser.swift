@@ -61,6 +61,8 @@ import WebKit
     /// You left Valerie with private tabs open; they show again once you've proved it's you.
     var privateLocked = false { didSet { if oldValue, !privateLocked { tellCameSoon() } } }
     @ObservationIgnored var unlocking = false
+    /// Spaces with a lock are hidden: from the start, and again whenever you leave Valerie.
+    var spacesLocked = true { didSet { if oldValue, !spacesLocked { tellCameSoon() } } }
     /// Sites that you opened although a filter list blocks them, until Valerie closes.
     @ObservationIgnored var passed: Set<String> = []
     var gridOpen = false

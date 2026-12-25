@@ -15,13 +15,13 @@ extension Browser {
 
     /// The page you're on, never one in a private tab.
     fileprivate var pageToReport: String? {
-        guard space.kind != .private, let url = activeTab.flatMap({ state.tabs[$0]?.url }), url.hasPrefix("http") else { return nil }
+        guard space.kind != .private, !isLocked(state.activeSpace), let url = activeTab.flatMap({ state.tabs[$0]?.url }), url.hasPrefix("http") else { return nil }
         return url
     }
 
-    /// Every open tab, without the private ones.
+    /// Every open tab, without the private ones and those of a locked space.
     fileprivate var tabsToReport: [BugReport.Tab] {
-        state.spaces.filter { $0.kind != .private }.flatMap(\.today).compactMap { state.tabs[$0] }.filter { $0.url.hasPrefix("http") }.map { .init(title: $0.displayTitle, url: $0.url) }
+        state.spaces.indices.filter { state.spaces[$0].kind != .private && !isLocked($0) }.flatMap { state.spaces[$0].today }.compactMap { state.tabs[$0] }.filter { $0.url.hasPrefix("http") }.map { .init(title: $0.displayTitle, url: $0.url) }
     }
 
     /// Nothing in here says who you are: not the phone's name, and not your repo.

@@ -181,6 +181,9 @@ GitHub), `VALERIE_ICLOUD_FOLDER` (a folder that stands in for iCloud, which a si
   it goes to the first space.
   The phone never sends saved tabs for a space that the settings dropped. A computer makes a space again when another
   device's file still has pinned tabs in it, so one that was just deleted or renamed can come back there.
+- **A space can have a lock** (`mobile.space_lock`; `Space.locked`, `PrivateCover`). It's kept on the phone. The cover is there from the start and
+  whenever you leave Valerie; one check opens all locked spaces. Search, closed tabs, links from other apps and bug reports leave a hidden space
+  out, but History can't: visits don't say which space they were in. `VALERIE_LOCK=4` says yes after 4 seconds in a test.
 - **Spaces can be made, renamed and removed on the phone** (`mobile.space_editing`; `SpaceEdits.swift`, and `src/space_edits.rs` on computers). It
   shows on the phone at once. The phone still never writes `config.yaml`: it lists what you did as `space_edits` in its own file, a computer
   writes that into the settings, once, and says in `took_space_edits` of its file how far it got. Until then the phone puts its edits on top of

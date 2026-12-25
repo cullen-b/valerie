@@ -10,6 +10,7 @@ extension Browser {
     func menu(forSpace i: Int) -> [MenuEntry] {
         guard state.spaces.indices.contains(i), state.spaces[i].kind != .private else { return [] }
         let name = state.spaces[i].name
+        guard !hides(i) else { return [MenuEntry(title: "Unlock…", symbol: "lock.open") { self.unlockSpaces() }] }
         guard config.mobile.spaceEditing else {
             return config.mobile.spaceColors ? [MenuEntry(title: "Color…", symbol: "paintpalette") { self.pickColors(for: i) }] : []
         }
@@ -125,7 +126,7 @@ struct SpacesView: View {
 
     private func row(_ i: Int, _ s: Space) -> some View {
         let count = browser.tabCount(in: i)
-        return Button { browser.coloring = s.name } label: {
+        return Button { if browser.hides(i) { browser.unlockSpaces { browser.coloring = s.name } } else { browser.coloring = s.name } } label: {
             HStack(spacing: 14) {
                 SpaceTile(space: i, size: 42)
                 VStack(alignment: .leading, spacing: 2) {
@@ -133,6 +134,7 @@ struct SpacesView: View {
                     Text(count == 0 ? "No tabs" : count == 1 ? "1 tab" : "\(count) tabs").font(.footnote).monospacedDigit().foregroundStyle(look.dim)
                 }
                 Spacer(minLength: 0)
+                if browser.isLocked(i) { Image(systemName: "lock.fill").font(.footnote).foregroundStyle(look.dim).accessibilityLabel("Locked") }
             }
             .padding(.vertical, 4).contentShape(Rectangle())
         }
@@ -163,6 +165,14 @@ struct SpaceEditor: View {
                     Section("Color") { SpaceSwatches(space: i).padding(.vertical, 10) }.listRowBackground(look.tile)
                 }
                 Section("Icon") { SpaceIconPicker(space: i).padding(.vertical, 10) }.listRowBackground(look.tile)
+                if browser.config.mobile.spaceLock {
+                    Section {
+                        Toggle("Lock with \(Browser.proof)", isOn: Binding(get: { browser.isLocked(i) }, set: { browser.setLock($0, for: i) })).foregroundStyle(look.text).accessibilityIdentifier("space-lock")
+                    } footer: {
+                        Text("Asks before it shows this space, each time you come back to Valerie. Until then its tabs aren’t in search either. Pages you visited still show in History. Only on this \(UIDevice.current.localizedModel).").foregroundStyle(look.dim)
+                    }
+                    .listRowBackground(look.tile)
+                }
                 if browser.canRemoveSpace(i) {
                     Section { Button("Remove Space", role: .destructive) { browser.removingSpace = browser.state.spaces[i].name } }.listRowBackground(look.tile)
                 } else {

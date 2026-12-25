@@ -200,7 +200,7 @@ struct TabCount: View {
             if browser.config.mobile.tabGrid { Button("All Tabs as Pictures", systemImage: "square.grid.2x2") { browser.openGrid() } }
             if browser.config.mobile.historyButton { Button("History", systemImage: "clock") { browser.sheet = .history } }
             if browser.config.mobile.readingList { Button("Reading List", systemImage: "eyeglasses") { browser.sheet = .readingList } }
-            if let c = browser.state.closed.first { Button("Reopen \(c.tab.displayTitle)", systemImage: "arrow.uturn.backward") { browser.reopen() } }
+            if let c = browser.closedShown.first { Button("Reopen \(c.tab.displayTitle)", systemImage: "arrow.uturn.backward") { browser.reopen(c.id) } }
             if let id = browser.activeTab { Button("Close This Tab", systemImage: "xmark", role: .destructive) { browser.close(id) } }
             ChangeThis("the button with the tab count, which opens the tab list")
         }

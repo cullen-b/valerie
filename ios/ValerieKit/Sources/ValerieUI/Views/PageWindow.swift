@@ -13,7 +13,7 @@ public struct WindowPage: Codable, Hashable, Sendable {
 extension Browser {
     /// Takes a tab out of the list into a window of its own; a saved one stays where it is, and its address opens there.
     func windowPage(for id: TabID) -> WindowPage? {
-        guard config.mobile.pageWindows, !isPrivate(id), let t = state.tabs[id], t.url.hasPrefix("http"), let place = state.place(of: id) else { return nil }
+        guard config.mobile.pageWindows, !isPrivate(id), let t = state.tabs[id], t.url.hasPrefix("http"), let place = state.place(of: id), !isLocked(place.space) else { return nil }
         return WindowPage(url: t.url, profile: profile(of: state.spaces[place.space]))
     }
 

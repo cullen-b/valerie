@@ -302,18 +302,18 @@ private struct CommandBar: View {
         if hidden { return browser.space.today.compactMap { tab($0, .tab($0), browser.space) } }
         var out: [CommandItem] = []
         let order = [s.activeSpace] + s.spaces.indices.filter { $0 != s.activeSpace }
-        for i in order where s.spaces[i].kind != .private {
+        for i in order where s.spaces[i].kind != .private && !browser.hides(i) {
             out += s.spaces[i].today.sorted { (s.tabs[$0]?.lastActive ?? 0) > (s.tabs[$1]?.lastActive ?? 0) }.compactMap { tab($0, .tab($0), s.spaces[i]) }
         }
         out = Array(out.prefix(80))
-        for i in order where s.spaces[i].kind != .private {
+        for i in order where s.spaces[i].kind != .private && !browser.hides(i) {
             out += s.savedTabs(in: i).compactMap { tab($0, .saved($0), s.spaces[i]) }
         }
         out += s.shownFavorites.compactMap { tab($0, .saved($0), browser.space) }
         out += browser.config.mobile.buttons.map { CommandItem(kind: .button, title: $0.name, url: "valerie-button:" + $0.name) }
         out += browser.fromOtherDevices.map { CommandItem(kind: .synced(device: $0.device), title: $0.tab.title, url: $0.tab.url, detail: $0.device) }
         out += browser.history.entries.prefix(2000).map { CommandItem(kind: .history, title: $0.title.isEmpty ? Routing.site($0.url) : $0.title, url: $0.url, visits: $0.visits) }
-        out += s.closed.map { CommandItem(kind: .closed($0.id), title: $0.tab.displayTitle, url: $0.tab.url) }
+        out += browser.closedShown.map { CommandItem(kind: .closed($0.id), title: $0.tab.displayTitle, url: $0.tab.url) }
         return out
     }
 

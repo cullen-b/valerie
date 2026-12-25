@@ -17,6 +17,7 @@ import XCTest
 
     private func openSpaces() {
         openAllSettings()
+        pageSwitch(app.buttons["Spaces"].firstMatch)
         app.buttons["Spaces"].firstMatch.tap()
         wait(app.navigationBars["Spaces"])
         settle()
@@ -83,6 +84,32 @@ import XCTest
         openSpaces()
         check(space("Trips").exists && space("Work").exists && space("Personal").exists && !space("Class").exists && !space("School").exists, "the spaces aren’t what they were")
         check(space("Trips").frame.minY < space("Work").frame.minY, "the order isn’t what it was")
+    }
+
+    /// Lock the space you're in: gone from view when you come back, until it knows you. "Face ID" says yes after 8 seconds here.
+    func testLock() throws {
+        more["VALERIE_LOCK"] = "8"
+        try launch("space-lock", synced: false, space: "Personal", settings: quiet)
+        openSpaces()
+        space("Personal").tap()
+        let lock = app.switches["space-lock"].firstMatch
+        for _ in 0..<5 where !(lock.exists && lock.isHittable) { app.swipeUp(); settle() }
+        lock.switches.firstMatch.tap()
+        until("the lock isn’t on", 25) { lock.value as? String == "1" }
+        shot("space-lock-on")
+        XCUIDevice.shared.press(.home)
+        settle(2)
+        app.activate()
+        wait(app.buttons["unlock-space"])
+        shot("space-locked")
+        check(!app.navigationBars["Personal"].exists, "its page stayed over the cover")
+        app.buttons["Other Tabs"].tap()
+        until("it stayed in the locked space") { !self.app.buttons["unlock-space"].exists }
+        app.terminate()
+        try launch("space-lock", fresh: false, synced: false, space: "Personal", settings: quiet)
+        until("a fresh start doesn’t hide it", 20) { self.app.buttons["unlock-space"].exists }
+        until("it didn’t open", 25) { !self.app.buttons["unlock-space"].exists }
+        shot("space-unlocked")
     }
 
     /// Holding the name above the tabs: rename, make one and be in it, and remove it again.
@@ -160,6 +187,7 @@ import XCTest
     func testNoSpaceEditing() throws {
         try launch("space-off", synced: false, space: "Personal", settings: "mobile: { tour: false, space_editing: false }")
         openAllSettings()
+        pageSwitch(app.buttons["Space Colors"].firstMatch)
         check(app.buttons["Space Colors"].exists && !app.buttons["Spaces"].exists, "Spaces is still in Settings")
     }
 }

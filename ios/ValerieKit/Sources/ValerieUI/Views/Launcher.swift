@@ -19,7 +19,7 @@ struct Launcher: View {
     @ScaledMetric private var message: CGFloat = 60
 
     var body: some View {
-        let tiles = order ?? browser.state.tiles(in: space), closed = browser.state.closed.prefix(3)
+        let tiles = order ?? browser.state.tiles(in: space), closed = browser.closedShown.prefix(3)
         let bottom = covered + 12 + (browser.toast == nil ? 0 : covered == 0 ? message + 12 : message)
         GeometryReader { g in
             // Just above the tiles, where nothing else is while one moves.

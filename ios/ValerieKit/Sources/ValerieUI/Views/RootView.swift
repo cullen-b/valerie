@@ -81,6 +81,7 @@ public struct RootView: View {
             if now == .active { browser.becameActive() } else if now == .background {
                 browser.away = true
                 browser.lockPrivate()
+                browser.lockSpaces()
                 browser.logins.lock()
             }
         }

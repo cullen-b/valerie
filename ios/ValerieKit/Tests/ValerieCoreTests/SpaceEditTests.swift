@@ -6,6 +6,23 @@ struct SpaceEditTests {
     private func settings(_ names: String...) -> AppConfig { AppConfig(yaml: "spaces: [" + names.map { "{name: \($0)}" }.joined(separator: ", ") + "]") }
     private func names(_ c: AppConfig) -> [String] { c.spaces.map(\.name) }
 
+    /// A computer's new name for a locked space mustn't open it.
+    @Test func aLockOutlivesANewName() throws {
+        var s = BrowserState()
+        s.reconcile(with: settings("Home", "Work"))
+        s.spaces[s.sharedSpace(named: "Work")!].locked = true
+        _ = s.open("https://work.example", in: s.sharedSpace(named: "Work")!)
+        s.reconcile(with: settings("Home", "Work"))
+        #expect(s.spaces.filter { $0.locked == true }.map(\.name) == ["Work"])
+        // Nor may closing Valerie.
+        s = try JSONDecoder().decode(BrowserState.self, from: JSONEncoder().encode(s))
+        #expect(s.spaces.filter { $0.locked == true }.map(\.name) == ["Work"])
+        s.reconcile(with: settings("Home", "Job"))
+        #expect(Set(s.spaces.filter { $0.locked == true }.map(\.name)) == ["Work", "Job"])
+        s.reconcile(with: settings("Home", "Job", "Trips"))
+        #expect(s.spaces.first { $0.name == "Trips" }?.locked == nil)
+    }
+
     @Test func whatNobodySawYetBecomesOneEdit() {
         let c = settings("Home", "Work")
         var e = SpaceEdits()

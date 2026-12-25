@@ -78,6 +78,7 @@ extension Space {
             elsewhere = (try? c.decodeIfPresent(Elsewhere.self, forKey: .elsewhere)) ?? Elsewhere()
         }
         inSettings = try c.decodeIfPresent(Bool.self, forKey: .inSettings)
+        locked = try c.decodeIfPresent(Bool.self, forKey: .locked)
     }
 
     /// Nothing to compare with: the next sync adds this list to the others' instead of taking away what's missing here.

@@ -55,7 +55,7 @@ extension Browser {
     /// Waits while something hides the message or would replace it. Until you were told, the tab isn't archived.
     func tellCame() {
         guard state.mail.hasNews, sheet == nil, commandBar == nil, preview == nil, tour == nil, toast == nil, !isSending, device.welcomed,
-              !(privateHidden && space.kind == .private), UIApplication.shared.applicationState != .background else { return }
+              !(privateHidden && space.kind == .private), !hides(state.activeSpace), UIApplication.shared.applicationState != .background else { return }
         var came: [(from: String, id: TabID)] = []
         edit { came = $0.tellArrived() }
         guard let last = came.last, let text = state.news(came) else { return }

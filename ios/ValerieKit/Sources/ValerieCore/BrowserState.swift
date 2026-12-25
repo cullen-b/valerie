@@ -55,12 +55,14 @@ public struct Space: Codable, Sendable, Equatable {
     public var elsewhere = Elsewhere()
     /// Whether the settings name it; false = they did once, nil = they never have (a computer made it without them).
     public var inSettings: Bool?
+    /// You want to be asked who you are before this phone shows it; nil = no.
+    public var locked: Bool?
 
     public init(name: String, kind: Kind = .shared) { (self.name, self.kind) = (name, kind) }
 
     var isEmpty: Bool { pinned.isEmpty && kept.isEmpty && today.isEmpty }
 
-    enum CodingKeys: CodingKey { case name, kind, pinned, kept, today, active, splits, pinnedModified, pinnedHash, elsewhere, inSettings }
+    enum CodingKeys: CodingKey { case name, kind, pinned, kept, today, active, splits, pinnedModified, pinnedHash, elsewhere, inSettings, locked }
 }
 
 public struct ClosedTab: Codable, Sendable, Equatable, Identifiable {
@@ -128,15 +130,18 @@ public struct BrowserState: Codable, Sendable, Equatable {
     /// name, plus the phone-only Mobile space.
     public mutating func reconcile(with config: AppConfig) {
         let active = spaces.indices.contains(activeSpace) ? spaces[activeSpace] : nil
-        var old = spaces, out: [Space] = []
+        var old = spaces, out: [Space] = [], new: [Int] = []
         for sc in config.spaces where !out.contains(where: { Self.sameName($0.name, sc.name) }) {
             var all = old.filter { $0.kind == .shared && Self.sameName($0.name, sc.name) }
             old.removeAll { $0.kind == .shared && Self.sameName($0.name, sc.name) }
+            if all.isEmpty { new.append(out.count) }
             var s = all.isEmpty ? Space(name: sc.name) : all.removeFirst()
-            for x in all { s = joined(s, x) }
+            for x in all { (s, s.locked) = (joined(s, x), s.locked ?? x.locked) }
             (s.name, s.inSettings) = (sc.name, true)
             out.append(s)
         }
+        // A computer that renamed a locked space shows here as one gone and one new, so the new one is locked too.
+        if old.contains(where: { $0.kind == .shared && $0.locked == true && $0.inSettings == true }) { for i in new { out[i].locked = true } }
         // One that only a computer has waits here until that has heard that it's empty.
         func waits(_ s: Space) -> Bool { s.inSettings == nil && s.elsewhere.synced.map { s.pinnedModified > $0.modified } == true }
         out += old.filter { $0.kind == .shared && (!$0.isEmpty || waits($0)) }.map { s in

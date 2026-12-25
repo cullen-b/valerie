@@ -47,8 +47,8 @@ struct PageChatSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .overlay {
-            // The cover for private tabs lies under a sheet.
-            if phase != .active, browser.space.kind == .private, browser.config.mobile.coversPrivate { Backdrop().ignoresSafeArea() }
+            // The cover for private tabs and locked spaces lies under a sheet.
+            if phase != .active, browser.space.kind == .private && browser.config.mobile.coversPrivate || browser.isLocked(browser.state.activeSpace) { Backdrop().ignoresSafeArea() }
         }
         .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
         .presentationBackground { Backdrop().ignoresSafeArea() }
