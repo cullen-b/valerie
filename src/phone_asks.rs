@@ -323,7 +323,7 @@ mod tests {
     use super::*;
 
     fn cookie(domain: &str, expires: f64) -> Cookie {
-        Cookie { domain: domain.into(), name: "sid".into(), path: "/".into(), value: "v".into(), expires, secure: true, http_only: true }
+        Cookie { domain: domain.into(), name: "sid".into(), path: "/".into(), value: "v".into(), expires, secure: true, http_only: true, ..Default::default() }
     }
 
     #[test]

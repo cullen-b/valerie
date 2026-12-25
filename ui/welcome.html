@@ -93,6 +93,24 @@ button[disabled] { opacity: .4; pointer-events: none; }
 .source { display: flex; align-items: center; gap: 14px; }
 .source .ico { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; background: var(--card2); font-weight: 700; font-size: 17px; }
 .source .what { flex: 1; } .source .what small { display: block; color: var(--dim); font-size: 13px; }
+.moving { margin-bottom: 12px; padding: 20px 22px; }
+.moving .head { display: flex; align-items: center; gap: 14px; } .moving .head .what { flex: 1; min-width: 0; }
+.moving .head b { font-size: 17px; font-weight: 650; } .moving .head small { display: block; color: var(--dim); font-size: 14px; max-width: 58ch; text-wrap: pretty; }
+.moving .ico { width: 40px; height: 40px; flex: none; border-radius: 11px; display: grid; place-items: center; background: var(--card2); font-weight: 700; font-size: 17px; }
+.moving .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
+.moving .note { margin: 12px 0 0; color: var(--dim); font-size: 13.5px; max-width: 64ch; text-wrap: pretty; }
+.moving .ask { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); } .moving .ask b { font-size: 15.5px; }
+.tally { display: flex; flex-wrap: wrap; gap: 10px 26px; margin: 18px 0 0; font-variant-numeric: tabular-nums; }
+.tally div { display: flex; flex-direction: column-reverse; } .tally dt { color: var(--dim); font-size: 13px; } .tally dd { margin: 0; font-size: 17px; font-weight: 650; }
+h1 + .moving { margin-top: 24px; }
+.moving details { margin-top: 4px; } .moving .tally + details, .moving .note + details { margin-top: 16px; } .moving summary { cursor: default; padding: 4px 0; font-size: 14px; font-weight: 600; border-radius: 6px; } .moving summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.moving details ul { margin: 6px 0 4px; padding: 0 0 0 18px; list-style: none; max-height: 260px; overflow-y: auto; overscroll-behavior: contain; font-size: 13.5px; }
+.moving details li { padding: 3px 0; overflow-wrap: anywhere; } .moving details li small { color: var(--dim); font-size: 13px; }
+.picks { display: grid; gap: 2px; margin-top: 16px; } .picks + .picks { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.picks label { display: flex; align-items: center; gap: 10px; min-height: 34px; } .picks label small { color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+.picks input { all: revert; width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent); } .picks input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.picks details { margin: 0 0 4px 26px; } .picks details summary { color: var(--dim); font-weight: 500; font-size: 13px; }
+.picks details li ul { max-height: none; margin: 0; }
 .access { margin-top: 4px; } .howto { margin-top: 16px; } .howto p { margin: 0 0 6px; } .howto .note { margin: 0; color: var(--dim); }
 .note.plain { color: var(--dim); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -253,7 +271,7 @@ function hello(root) {
   h.append(el("div", "mark", "✦"), el("h1", null, "Welcome to Valerie"),
     el("p", "lead", "A fast browser where everything is yours to change. Let's set up the few things that make it yours. It takes about two minutes, and you can skip anything."));
   const ag = el("div", "agenda");
-  [["1", "Bring your bookmarks"], ["2", "Pick your AI"], ["3", "Sync your computers"], ["4", W.agent_setup ? "Your AI sets up the rest" : "Describe your browser"], ["5", "A quick tour"], ...(W.icon_step ? [["6", "Your own icon"]] : [])]
+  [["1", "Bring your things"], ["2", "Pick your AI"], ["3", "Sync your computers"], ["4", W.agent_setup ? "Your AI sets up the rest" : "Describe your browser"], ["5", "A quick tour"], ...(W.icon_step ? [["6", "Your own icon"]] : [])]
     .forEach(([n, t]) => { const s = el("span"); s.append(el("b", null, n), t); ag.append(s); });
   h.append(ag);
   root.append(h);
@@ -270,39 +288,181 @@ function permissionsStep(root) {
   if (a.granted) c.append(el("span", "chip ok", "Allowed"));
   else c.append(btn(S.helper ? "Open Settings again" : "Allow", S.helper ? "small" : "primary", grantAccess));
   root.append(c);
-  if (S.helper && !a.granted) {
-    const h = el("div", "howto"); h.setAttribute("role", "status");
-    h.append(W.access_drag !== false
-      ? el("p", null, "Drag Valerie from the small window beside System Settings into the list, then turn on its switch. This page updates by itself.")
-      : el("p", null, "In System Settings, open Full Disk Access, click + under the list and choose Valerie, then turn on its switch. If you're offered a choice of folders, choose full access: folders alone don't cover Safari's bookmarks and logins. This page updates by itself."),
-      el("p", "note", "If your Mac quits Valerie to apply it, open Valerie again: it comes back to this step."));
-    root.append(h);
-  }
+  if (S.helper && !a.granted) root.append(accessHelp());
   root.append(el("p", "note plain", "Anything you run inside Valerie, including your AI and its terminal, gets the same access."));
+}
+function accessHelp(src) {
+  const h = el("div", "howto"); h.setAttribute("role", "status");
+  h.append(W.access_drag !== false
+    ? el("p", null, "Drag Valerie from the small window beside System Settings into the list, then turn on its switch. This page updates by itself.")
+    : el("p", null, "In System Settings, open Full Disk Access, click + under the list and choose Valerie, then turn on its switch. If you're offered a choice of folders, choose full access: folders alone don't cover Safari's bookmarks and logins. This page updates by itself."),
+    el("p", "note", src && S.only ? `If your Mac quits Valerie to apply it, open Valerie again and choose ${src} under Import From in the File menu.` : "If your Mac quits Valerie to apply it, open Valerie again: it comes back to this step."));
+  return h;
 }
 let accessTimer = 0;
 function grantAccess() {
-  S.helper = true; send({ t: "grant_access" }); draw();
+  S.helper = true; send({ t: "grant_access", step: visibleSteps()[S.step] }); draw();
   clearInterval(accessTimer); accessTimer = setInterval(() => send({ t: "check_access" }), 400);
 }
 function stopAccessHelper() { S.helper = false; clearInterval(accessTimer); send({ t: "close_access_helper" }); }
 
-function importStep(root) {
-  root.append(el("div", "kicker", "Step 1 · Bring your stuff"), el("h1", null, "Start with what you already have"),
-    el("p", "lead", "Valerie can bring over your bookmarks, and from Arc and Ardia your spaces, pinned tabs and folders too. Your old browser isn't changed."));
-  const names = { arc: ["Arc", "Spaces, pinned tabs and folders"], ardia: ["Ardia", "Profiles, pinned tabs and folders"], helium: ["Helium", "Bookmarks"], chrome: ["Chrome", "Bookmarks"], brave: ["Brave", "Bookmarks"], edge: ["Edge", "Bookmarks"],
-    vivaldi: ["Vivaldi", "Bookmarks"], chromium: ["Chromium", "Bookmarks"], safari: ["Safari", "Bookmarks"], firefox: ["Firefox", "Bookmarks"], dia: ["Dia", "Bookmarks"], zen: ["Zen", "Bookmarks"] };
-  const g = el("div", "grid");
-  for (const src of W.imports) {
-    const [name, what] = names[src] || [src, "Bookmarks"];
-    const c = el("div", "card source"), r = S.imported[src];
-    const w = el("div", "what"); w.append(el("b", null, name), el("small", null, r ? r.detail : what));
-    c.append(el("div", "ico", name[0]), w);
-    if (r && r.ok) c.append(el("span", "chip ok", "Brought over"));
-    else c.append(btn(r ? "Try again" : "Import", "small", () => send({ t: "import", source: src })));
-    g.append(c);
+// ---------- moving over from a browser that Valerie reads whole ----------
+const COMPUTER = IS_MAC ? "Your Mac" : "Your computer";
+const num = (n) => Number(n || 0).toLocaleString("en-US");
+const count = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+function moving(src, act, more) { send({ t: "moving", source: src, do: act, ...more }); }
+function movingCard(src) {
+  const m = W.moving[src] || {}, r = m.receipt, c = el("div", "card moving"), look = (S.look || {})[src];
+  c.dataset.source = src;
+  const head = el("div", "head"), what = el("div", "what"), acts = el("div", "acts");
+  const say = (title, line) => what.append(el("b", null, title), el("small", null, line));
+  const wait = (t) => { const s = el("span", "chip wait", t); s.setAttribute("role", "status"); return s; };
+  head.append(el("div", "ico", m.title[0]), what);
+  c.append(head);
+  const locked = m.locks_tabs ? "tabs and passwords" : "passwords";
+  const question = () => el("p", "note", IS_MAC ? `Your Mac asks about “${m.title} Safe Storage”, the key to ${m.title}'s ${locked}. Type your Mac password and choose Allow. Valerie uses the key once and doesn't keep it.` : `${COMPUTER} asks for permission to read ${m.title}'s ${locked}.`);
+  const bring = () => btn("Bring Everything Over", "primary", () => moving(src, "bring"));
+  if (look) {
+    say(`Choose what comes over from ${m.title}`, "This is how it will look in Valerie. Nothing has moved yet.");
+    movingPicks(c, src, m, look);
+    return c;
   }
-  root.append(g, el("p", "note", "Logins and passwords stay in your old browser: sign in once in Valerie and it remembers."));
+  if (m.step === "looking" || m.step === "reading") {
+    say(m.title, m.step === "looking" ? `Looking through ${m.title}.` : "Reading your spaces, tabs, bookmarks and history.");
+    head.append(wait(m.step === "looking" ? "Looking…" : "Moving…"));
+    if (m.first) c.append(question());
+    return c;
+  }
+  const failed = m.step === "failed";
+  if (m.access) {
+    if (S.access.granted) {
+      say(m.title, `Valerie can read ${m.title} now.`);
+      acts.append(bring());
+      c.append(acts);
+      return c;
+    }
+    say(`Valerie can't read ${m.title} yet`, "Its files are protected, so Valerie needs Full Disk Access.");
+    acts.append(btn(S.helper ? "Open Settings Again" : "Allow", S.helper ? "" : "primary", grantAccess), btn("Try Again", "ghost", () => moving(src, "bring")));
+    if (S.helper) c.append(accessHelp(m.title));
+    c.append(acts);
+    return c;
+  }
+  if (failed && (!r || r.undone)) {
+    say(`Nothing came over from ${m.title}`, m.detail + ".");
+    acts.append(btn("Try Again", "primary", () => moving(src, "bring")));
+    c.append(acts);
+    return c;
+  }
+  if (!r || r.undone) {
+    say(m.title, r ? "The import was undone, and Valerie is as it was before." : m.file ? "Profiles, tab groups, tabs, bookmarks, history and sign-ins, all where they belong. Passwords come afterwards, from a file." : "Spaces, folders, favorites, tabs, bookmarks, history, passwords and sign-ins, all where they belong.");
+    acts.append(bring(), btn("Choose What Comes Over", "ghost", () => moving(src, "look")));
+    c.append(acts, el("p", "note", `${m.asks ? `${COMPUTER} asks once for permission to read ${m.title}'s ${locked}. ` : ""}${m.title} itself isn't changed, and you can undo the import.`));
+    return c;
+  }
+  // The receipt.
+  const busy = m.step === "logins";
+  if (busy) {
+    say("Your tabs are here", m.detail ? m.detail + "." : m.asks ? `Passwords and sign-ins are next. ${COMPUTER} asks for permission to read them.` : "Passwords and sign-ins are next.");
+    head.append(wait("Moving…"));
+    if (IS_MAC && m.asks && !m.detail) c.append(question());
+  } else if (failed) say("The last try didn't work", `${m.detail}. What came over from ${m.title} before is still here.`);
+  else if (m.everything) say("Everything came over", `Valerie checked its tabs against ${m.title}'s own count.`);
+  else say(`Your things came over from ${m.title}`, r.left.length ? `${count(r.left.length, "thing", "things")} couldn't move. The list is below.`
+    : ["refused", "stopped", "failed"].includes(r.secrets) ? "Passwords and sign-ins aren't here yet."
+    : r.skipped ? `${count(r.skipped, "tab", "tabs")} stayed behind because you left them out or removed them earlier.`
+    : r.partly ? "The rest stayed behind because you left it out." : `Only the latest ${num(r.history)} pages of history fit. The history.max_pages setting makes more room.`);
+  const of = (a, b) => a === b ? num(a) : `${num(a)} of ${num(b)}`;
+  const tally = el("dl", "tally");
+  [["Tabs", of(r.here.tabs, r.found.tabs), r.found.tabs], ["Folders", of(r.here.folders, r.found.folders), r.found.folders], ["Spaces", of(r.here.spaces, r.found.spaces), r.found.spaces],
+    ["Split views", of(r.here.splits, r.found.splits), r.found.splits], ["Bookmarks", num(r.bookmarks), r.bookmarks], ["Pages of history", r.history < r.history_total ? `Latest ${of(r.history, r.history_total)}` : num(r.history), r.history],
+    ["Passwords", num(r.passwords), r.passwords], ["Sites with your sign-in", num(r.sites), r.sites]]
+    .filter((x) => x[2]).forEach(([k, v]) => { const d = el("div"); d.append(el("dt", null, k), el("dd", null, v)); tally.append(d); });
+  c.append(tally);
+  if (busy) return c;
+  if (r.secrets === "locked" && m.file) {
+    c.append(el("p", "note", `No other app can read ${m.title}'s passwords. Export them in the Passwords app (File > Export All Passwords to File; without that app, File > Export > Passwords in ${m.title}), then choose that file here. Delete it afterwards.`));
+    acts.append(btn("Choose Passwords File", "primary", () => moving(src, "file")));
+  } else if (r.secrets === "done" && m.file && !busy) acts.append(btn("Choose Passwords File", "", () => moving(src, "file")));
+  else if (r.secrets === "locked") acts.append(btn("Unlock Passwords", "primary", () => moving(src, "unlock")));
+  if (["refused", "stopped", "failed"].includes(r.secrets)) {
+    c.append(el("p", "note", r.secrets === "refused" ? "Passwords and sign-ins stayed behind because the permission was refused." : "Passwords and sign-ins didn't finish."));
+    acts.append(btn("Unlock Passwords and Sign-Ins", "primary", () => moving(src, "unlock")));
+  }
+  const list = (key, title, rows) => {
+    const d = el("details"), ul = el("ul");
+    d.open = !!(S.opened || {})[src + key];
+    d.ontoggle = () => { (S.opened = S.opened || {})[src + key] = d.open; };
+    rows.forEach(([a, b]) => { const li = el("li", null, a + " "); if (b) li.append(el("small", null, b)); ul.append(li); });
+    d.append(el("summary", null, title), ul);
+    c.append(d);
+  };
+  const KINDS = { login: ["password didn't come over", "passwords didn't come over"], tab: ["tab only " + m.title + " can open", "tabs only " + m.title + " can open"], locked: ["set of passwords is still locked", "sets of passwords are still locked"], extension: ["extension doesn't move by itself", "extensions don't move by themselves"], boost: ["change to a site's look", "changes to how sites look"], other: ["other thing", "other things"] };
+  for (const [kind, [one, many]] of Object.entries(KINDS)) {
+    const rows = r.left.filter((l) => (KINDS[l.kind] ? l.kind : "other") === kind);
+    if (rows.length) list(kind, count(rows.length, one, many), rows.map((l) => [l.what, l.why]));
+  }
+  list("places", "Where things went", r.places.map(([s, p]) => [s, `signs in with the profile ${p}`]).concat(r.notes.map((n) => [n])));
+  if (m.held) acts.append(btn("Keep", "", () => moving(src, "keep")), btn("Undo Import", "ghost", () => moving(src, "undo")));
+  else acts.append(btn("Import Again", "", () => moving(src, "bring")));
+  c.append(acts, el("p", "note", m.held ? "Keep sends it to your other devices. Until then it stays on this computer, and you can undo it for a day." : m.waiting ? "It goes to your other devices with the next sync." : "Importing again adds only what's new."));
+  if (chosenWorks()) agentAsk(c, src);
+  return c;
+}
+// The very last step, and only when something is left over.
+function agentAsk(c, src) {
+  const m = W.moving && W.moving[src], r = m && m.receipt;
+  if (!W.import_agent || !r || r.undone || m.step !== "done" || !r.left.length || (S.noAgent || {})[src]) return false;
+  const a = el("div", "ask"), f = S.finishing && S.finishing.source === src ? S.finishing : null;
+  if (f) {
+    a.append(el("b", null, f.state === "idle" ? `${agentTitle(S.chosen)} answered` : `${agentTitle(S.chosen)} is working on it`), el("p", "note", "Follow along and answer in the chat beside this guide."));
+  } else {
+    const row = el("div", "acts");
+    row.append(btn("Let My Agent Finish", "", () => { S.finishing = { state: "running", source: src }; moving(src, "agent"); draw(); }), btn("No Thanks", "ghost", () => { (S.noAgent = S.noAgent || {})[src] = true; draw(); }));
+    a.append(el("b", null, "Let your agent finish anything we couldn't move?"), el("p", "note", `${agentTitle(S.chosen)} gets this receipt, looks for replacements and asks before it installs anything. It never sees your passwords or sign-ins.`), row);
+  }
+  c.append(a);
+  return true;
+}
+function outline(items) {
+  const ul = el("ul");
+  items.forEach((i) => {
+    if (i.s) return i.s.forEach((t) => ul.append(el("li", null, `${t.t} (split view)`)));
+    const li = el("li", null, i.t || i.f);
+    if (i.f) { li.style.fontWeight = "600"; const inner = outline(i.in); inner.style.fontWeight = "400"; li.append(inner); }
+    ul.append(li);
+  });
+  return ul;
+}
+function movingPicks(c, src, m, look) {
+  const pick = look.pick, tick = (box, on, set, name, about) => {
+    const l = el("label"), i = el("input"); i.type = "checkbox"; i.checked = on; i.onchange = () => { set(i.checked); go.disabled = !look.spaces.some((s) => pick.spaces[s.id]); };
+    l.append(i, el("span", null, name)); if (about) l.append(el("small", null, about)); box.append(l);
+  };
+  const spaces = el("div", "picks"), rest = el("div", "picks");
+  const chosen = () => ({ skip_spaces: look.spaces.filter((s) => !pick.spaces[s.id]).map((s) => s.id), favorites: pick.favorites, open_tabs: pick.open_tabs, bookmarks: pick.bookmarks, history: pick.history,
+    passwords: pick.passwords, sign_ins: pick.sign_ins, join: Object.fromEntries(look.join.filter((j) => pick.join[j.key]).map((j) => [j.key, j.to])) });
+  const stop = () => { delete S.look[src]; draw(); };
+  const go = btn("Bring These Over", "primary", () => { const choices = chosen(); moving(src, "bring", { choices }); });
+  look.spaces.forEach((s) => {
+    tick(spaces, pick.spaces[s.id], (v) => { pick.spaces[s.id] = v; }, `${s.icon ? s.icon + " " : ""}${s.name}`, [count(s.count.tabs, "tab", "tabs"), s.count.folders ? count(s.count.folders, "folder", "folders") : "", s.open ? count(s.open, "open tab", "open tabs") : ""].filter(Boolean).join(", "));
+    if (s.pinned.length) { const d = el("details"); d.append(el("summary", null, "Show tabs and folders"), outline(s.pinned)); spaces.append(d); }
+  });
+  [["favorites", "Favorites", look.favorites, true], ["open_tabs", "Open tabs", look.spaces.reduce((n, s) => n + s.open, 0), look.open_tabs], ["bookmarks", "Bookmarks", look.bookmarks, true], ["history", "History", look.history, look.with_history], ["passwords", "Passwords", null, look.passwords], ["sign_ins", "Sign-ins", null, look.sign_ins]]
+    .filter((x) => x[3] && x[2] !== 0).forEach(([k, name, n]) => tick(rest, pick[k], (v) => { pick[k] = v; }, name, n == null ? "" : num(n)));
+  look.join.forEach((j) => tick(rest, pick.join[j.key], (v) => { pick.join[j.key] = v; }, `Put ${m.title}'s ${j.name} profile into my ${j.to} profile`, "Only if both are the same accounts"));
+  const acts = el("div", "acts"); acts.append(go, btn("Cancel", "ghost", stop));
+  c.append(acts, spaces, rest);
+}
+
+function importStep(root) {
+  const whole = W.imports.filter((s) => W.moving && W.moving[s]);
+  if (S.only && S.source && whole.includes(S.source)) {
+    root.append(el("h1", null, `Moving from ${W.moving[S.source].title}`), movingCard(S.source));
+    return;
+  }
+  root.append(el("div", "kicker", "Step 1 · Bring your stuff"), el("h1", null, "Start with what you already have"),
+    el("p", "lead", "Your old browser isn't changed."));
+  whole.forEach((src) => root.append(movingCard(src)));
 }
 
 function aiStep(root) {
@@ -540,6 +700,8 @@ function yoursStep(root) {
       btn("Back to AI setup", "", () => go(visibleSteps().indexOf("ai"))));
     return;
   }
+  // An import that left something over, from before there was an AI to ask.
+  for (const src of Object.keys(W.moving || {})) { const card = el("div", "card moving"); if (agentAsk(card, src)) root.append(card); }
   if (W.agent_setup) return agentSetup(root);
   const c = S.custom;
   if (c && c.state === "working") {
@@ -910,8 +1072,9 @@ function go(i) {
 function draw() {
   if (!W) return;
   const vs = visibleSteps(), name = vs[S.step];
-  if (name !== "permissions" && S.helper) stopAccessHelper();
-  const pane = name === "yours" && !!S.agentSetup;
+  const asks = name === "permissions" || name === "import" && Object.values(W.moving || {}).some((m) => m.access);
+  if (!asks && S.helper) stopAccessHelper();
+  const pane = (name === "yours" && !!(S.agentSetup || S.finishing)) || (name === "import" && !!S.finishing);
   if (pane !== !!S.paneShown) { S.paneShown = pane; send({ t: "agent_pane", show: pane }); }
   const top = $("#top"); top.replaceChildren();
   vs.forEach((_, i) => top.append(el("div", "dot" + (i === S.step ? " on" : i < S.step ? " past" : ""))));
@@ -933,9 +1096,10 @@ function draw() {
     foot.append(btn("Back", "ghost", () => go(S.step - 1)), el("span", "grow"));
     const busy = (name === "yours" && S.custom && S.custom.state === "working");
     if (!last) {
-      const skipLabel = { permissions: S.access.granted ? "" : "Not now", import: "Skip", ai: chosenWorks() ? "" : "Skip for now", sync: (S.sync && S.sync.step === "done") || W.sync ? "" : "Skip", yours: (S.custom && S.custom.state === "done") || S.agentSetup ? "" : "Skip" }[name];
+      const moved = Object.values(S.imported).some((r) => r.ok) || Object.values(W.moving || {}).some((m) => m.receipt && !m.receipt.undone);
+      const skipLabel = { permissions: S.access.granted ? "" : "Not now", import: moved ? "" : "Skip", ai: chosenWorks() ? "" : "Skip for now", sync: (S.sync && S.sync.step === "done") || W.sync ? "" : "Skip", yours: (S.custom && S.custom.state === "done") || S.agentSetup ? "" : "Skip" }[name];
       if (skipLabel) foot.append(btn(skipLabel, "ghost", () => go(S.step + 1)));
-      const done = { permissions: S.access.granted, ai: chosenWorks(), sync: (S.sync && S.sync.step === "done") || !!W.sync, yours: (S.custom && S.custom.state === "done") || (S.agentSetup && S.agentSetup.state === "idle"), import: Object.values(S.imported).some((r) => r.ok) }[name];
+      const done = { permissions: S.access.granted, ai: chosenWorks(), sync: (S.sync && S.sync.step === "done") || !!W.sync, yours: (S.custom && S.custom.state === "done") || (S.agentSetup && S.agentSetup.state === "idle"), import: moved }[name];
       const b = btn(busy ? "Working…" : "Continue", done ? "primary" : "", () => go(S.step + 1)); if (busy) b.disabled = true;
       foot.append(b);
     } else foot.append(btn("Start browsing", "primary", () => send({ t: "done" })));
@@ -958,6 +1122,7 @@ window.welcome = {
     S.chosen = d.default_agent || "";
     S.effort = d.effort || "";
     S.only = d.only || "";
+    S.source = d.only_source || "";
     if (d.sync_key) S.key = { state: d.sync_key, suggestion: d.suggestion };
     S.access = { granted: d.full_disk_access === true };
     S.askAccess = IS_MAC && d.permission_step && (d.full_disk_access === false || d.resume === "permissions");
@@ -965,7 +1130,7 @@ window.welcome = {
     draw();
     send({ t: "probe" });
   },
-  restart() { S.step = 0; S.dir = 1; S.qi = 0; S.only = ""; if (S.custom && S.custom.state !== "working") S.custom = null; if (S.agentSetup && S.agentSetup.state !== "running") S.agentSetup = null; S.paneShown = false; draw(); send({ t: "probe" }); },
+  restart() { S.step = 0; S.dir = 1; S.qi = 0; S.only = ""; if (S.finishing && S.finishing.state !== "running") S.finishing = null; if (S.custom && S.custom.state !== "working") S.custom = null; if (S.agentSetup && S.agentSetup.state !== "running") S.agentSetup = null; S.paneShown = false; draw(); send({ t: "probe" }); },
   event(ev) {
     if (ev.type === "agent") { S.agents[ev.id] = { works: ev.works, detail: ev.detail }; pickDefault(); }
     else if (ev.type === "using") S.chosen = ev.id;
@@ -975,7 +1140,19 @@ window.welcome = {
     }
     else if (ev.type === "free") { S.free = ev; if (ev.step === "done") { S.agents.opencode = { works: true }; const a = W.agents.find((x) => x.id === "opencode"); if (a) a.installed = true; S.chosen = "opencode"; S.model.opencode = ev.model; } }
     else if (ev.type === "access") { if (S.access.granted === ev.granted) return; S.access.granted = ev.granted; if (ev.granted) { S.helper = false; clearInterval(accessTimer); } }
-    else if (ev.type === "agent_setup") { if (!S.agentSetup) return; S.agentSetup.state = ev.state; if (ev.state === "running") S.agentSetup.at = Date.now(); }
+    else if (ev.type === "moving") {
+      const was = (W.moving[ev.source] || {}).step;
+      W.moving[ev.source] = ev.moving;
+      const card = `.moving[data-source="${ev.source}"]`, line = $(card + " .head small");
+      if (S.look && ["reading", "done"].includes(ev.moving.step)) delete S.look[ev.source];
+      if (was === "logins" && ev.moving.step === "logins" && ev.moving.detail && line && $(card + " .chip.wait") && !$(card + " > .note")) { line.textContent = ev.moving.detail + "."; return; }
+    }
+    else if (ev.type === "moving_look") {
+      W.moving[ev.source] = ev.moving;
+      const all = { favorites: true, open_tabs: true, bookmarks: true, history: true, passwords: true, sign_ins: true, join: {}, spaces: Object.fromEntries(ev.look.spaces.map((s) => [s.id, true])) };
+      (S.look = S.look || {})[ev.source] = { ...ev.look, pick: all };
+    }
+    else if (ev.type === "agent_setup") { if (S.finishing) S.finishing.state = ev.state; if (!S.agentSetup) return S.finishing && draw(); S.agentSetup.state = ev.state; if (ev.state === "running") S.agentSetup.at = Date.now(); }
     else if (ev.type === "imported") S.imported[ev.source] = ev;
     else if (ev.type === "keys") { W.keys = ev.keys; W.keys_like = ev.like; }
     else if (ev.type === "models") { W.models = ev.models; if (document.activeElement && document.activeElement.tagName === "SELECT") return; }
@@ -989,7 +1166,7 @@ window.welcome = {
       S.key = ev;
     }
     else if (ev.type === "colors") { W.colors = ev.colors; if (S.coloring) return; }
-    else if (ev.type === "only") { S.only = ev.step; S.step = 0; if (ev.step === "colors") S.space = ev.space || null; }
+    else if (ev.type === "only") { S.only = ev.step; S.step = 0; if (ev.step === "colors") S.space = ev.space || null; if (ev.step === "import") S.source = ev.source || ""; }
     else if (ev.type === "usage") W.usage = ev.usage;
     else if (ev.type === "ai_apps") { W.ai_apps = ev.apps; S.connectError = ev.failed && ev.failed.length ? ev.failed.join("; ") : ""; }
     else if (ev.type === "customized") S.custom = { state: "done", ok: ev.ok, summary: ev.summary };

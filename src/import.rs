@@ -10,12 +10,6 @@ const SOURCES: [&str; 12] = [
     "arc", "ardia", "chrome", "helium", "brave", "edge", "vivaldi", "chromium", "dia", "safari", "firefox", "zen",
 ];
 const MAX_DEPTH: usize = 64;
-const ARC_SIDEBAR: &str = "Library/Application Support/Arc/StorableSidebar.json";
-/// The release's folder, then a developer build's.
-const ARDIA_SESSIONS: [&str; 2] = ["Library/Application Support/com.ardia.browser/session.json", "Library/Application Support/Ardia/session.json"];
-const SAFARI_BOOKMARKS: &str = "Library/Safari/Bookmarks.plist";
-const FIREFOX_PROFILES: &str = "Library/Application Support/Firefox/Profiles";
-const ZEN_PROFILES: &str = "Library/Application Support/zen/Profiles";
 const FIREFOX_QUERY: &str = "SELECT b.id AS id, b.parent AS parent, b.type AS kind, \
     b.title AS title, p.url AS url FROM moz_bookmarks b \
     LEFT JOIN moz_places p ON p.id = b.fk;";
@@ -90,7 +84,7 @@ pub fn import(source: &str) -> Result<Imported> {
 }
 
 /// Where a browser built on Chromium keeps its profiles.
-fn chromium_folder(source: &str) -> Option<PathBuf> {
+pub fn chromium_folder(source: &str) -> Option<PathBuf> {
     let folder = match source {
         "arc" => "Arc/User Data",
         "helium" => "net.imput.helium",
@@ -184,32 +178,22 @@ pub fn found() -> Vec<&'static str> {
 }
 
 fn locate(source: &str) -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
     let path = match source {
-        "arc" => home.join(ARC_SIDEBAR),
-        "ardia" => return ARDIA_SESSIONS.iter().map(|p| home.join(p)).find(|p| p.is_file()),
-        "safari" => home.join(SAFARI_BOOKMARKS),
-        "firefox" => return firefox_places(&home.join(FIREFOX_PROFILES)),
-        "zen" => return firefox_places(&home.join(ZEN_PROFILES)),
+        "arc" => crate::moving_arc::folder()?.join("StorableSidebar.json"),
+        "ardia" => crate::moving_ardia::folder()?.join("session.json"),
+        "safari" => {
+            let file = crate::moving_safari::bookmarks_file(&crate::moving_safari::home()?);
+            // Without permission it's there all the same, and its card says what to do.
+            let hidden = file.metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+            return (hidden || file.is_file()).then_some(file);
+        }
+        "firefox" => crate::moving_firefox_tabs::folders()?.0.first()?.folder.join("places.sqlite"),
+        "zen" => crate::moving_zen::folder()?.0.join("places.sqlite"),
+        "dia" => crate::moving_dia::user_data(&crate::moving_dia::folder()?).join("Local State"),
+        "chrome" | "vivaldi" | "edge" | "brave" | "helium" | "chromium" => crate::moving_chrome::folder(source)?.join("Local State"),
         _ => return profiles_with(&chromium_folder(source)?, "Bookmarks").into_iter().next().map(|(_, p)| p),
     };
     path.is_file().then_some(path)
-}
-
-fn firefox_places(profiles: &Path) -> Option<PathBuf> {
-    let mut found: Vec<PathBuf> = fs::read_dir(profiles)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path().join("places.sqlite"))
-        .filter(|p| p.is_file())
-        .collect();
-    found.sort();
-    let chosen = found
-        .iter()
-        .find(|p| p.to_string_lossy().contains("default-release"))
-        .or_else(|| found.first())
-        .cloned();
-    chosen
 }
 
 fn read_json(path: &Path) -> Result<Value> {

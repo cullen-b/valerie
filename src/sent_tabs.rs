@@ -240,7 +240,7 @@ impl State {
             .iter()
             .flat_map(|s| s.today.iter().copied().filter(|id| !s.active.is_some_and(|a| a == *id || s.splits.iter().any(|g| g.contains(&a) && g.contains(id)))))
             .filter(|id| !self.mail.unseen.contains(id))
-            .filter(|id| self.tabs.get(id).is_some_and(|tab| !tab.playing && now.saturating_sub(tab.last_active) > secs))
+            .filter(|id| self.tabs.get(id).is_some_and(|tab| !tab.playing && !tab.imported && now.saturating_sub(tab.last_active) > secs))
             .collect()
     }
 }

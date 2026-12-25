@@ -91,12 +91,23 @@ Go down this list until it matches what they pictured:
   Valerie's own sidebar (`classic`) and want `shortcuts_like: arc`.
 - `shortcuts_like: <browser>` in config.yaml gives that browser's shortcuts (⌘T, ⌘D bookmarks, ⌘J downloads, ⌘Y
   history...); Valerie's own move to ⌥ (⌥⌘J chats, ⌥⌘K command bar, ⌥⌘S sidebar). Tell the user where they went.
-- Bring their things: `run_command` `import` with `source: <browser>` (every profile's bookmarks, and its history: `history.import`; from Arc and Ardia the spaces, pinned tabs and folders),
+- Bring their things: `run_command` `import` with `source: <browser>` (everything comes over: see "Moving from another browser" below). Then their settings:
   their search engine (Edge uses Bing: `search_engine: "https://www.bing.com/search?q=%s"`), `start_page`, `pages.dark_mode`.
 - Then make it closer. Look at the real browser first: `web_search` for a current screenshot or description of it, and
   compare. To change the toolbar, `duplicate_layout` the like-* layout and copy `plugins/window-panels/browser-bar.html`
   into a plugin of your own (window-panels is replaced when Valerie updates), point the copy of the layout at it, and edit
   colours, icons, spacing and buttons until they match. A browser that isn't listed: start from the closest one.
+
+**Moving from another browser** (`run_command` `import`, `source: arc | ardia | dia | zen | chrome | vivaldi | edge | brave | helium | chromium | firefox | safari`):
+spaces, folders, favorites, pinned and open tabs, splits, bookmarks, history (`history.import`), passwords and sign-ins, each in the profile it belongs to.
+In browsers without spaces, each profile's windows become one space; tab groups, stacks and collections become folders; Vivaldi's workspaces and
+Firefox's containers become spaces. Tell the user first what will be asked: most browsers need one permission to read their passwords, which only the
+user can give. Dia and newer Chromium browsers lock their tabs or bookmarks with it too. Firefox and Zen ask for nothing, but a primary password has to be
+turned off there first. Safari needs Full Disk Access, and its passwords come from a file that the user exports and picks on the card. You never see a
+password or a cookie. When it's done, read `imports/<browser>-receipt.txt` in the data folder (`valerie paths`): what came over, where it went and what
+couldn't. The command `import_receipt` shows the same to the user. `undo_import` takes it all back (Valerie asks
+them), and only they can press Keep, which sends it to their other devices; after a day it's kept by itself. Importing again adds only what's new. The
+settings `import.passwords`, `import.sign_ins`, `import.open_tabs` and `import.agent_help` (the offer to let their AI finish) switch parts off.
 
 **"Turn my tabs into …"** (sheep, fish in a tank, books on a shelf, cards on a table): the `pasture` layout is a worked
 example. Copy `plugins/window-panels/pasture.html` into `plugins/<name>/` and change what it draws; keep what it does:

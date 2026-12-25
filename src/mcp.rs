@@ -833,7 +833,7 @@ fn why_each_time(name: &str, args: &Value) -> &'static str {
     match (name, args["command"]["cmd"].as_str().unwrap_or("")) {
         ("set_setting", _) => "This changes what agents may do or what you see of them, so Valerie asks every time.",
         ("run_command", "quit" | "restart") => "It stops what's running, so Valerie asks every time (the mcp.ask_before_quitting setting).",
-        ("run_command", "delete_space" | "close_other_tabs") => "It takes away tabs of yours, so Valerie asks every time.",
+        ("run_command", "delete_space" | "close_other_tabs" | "undo_import") => "It takes away tabs of yours, so Valerie asks every time.",
         _ => "It may cost money, so Valerie asks first (the mcp.ask_before_paying setting).",
     }
 }
@@ -990,6 +990,7 @@ fn allowed(name: &str, args: &Value, who: &Caller, proxy: &EventLoopProxy<UserEv
         let what = match args["command"]["cmd"].as_str().unwrap_or("") {
             "delete_space" => Some(format!("remove the space {}", args["command"]["name"].as_str().map(|n| format!("“{n}”")).unwrap_or_else(|| "you're in".into()))),
             "close_other_tabs" => Some("close all your other tabs".to_string()),
+            "undo_import" => Some("take back everything that was imported from your other browser".to_string()),
             "restart" if cached_config().mcp.ask_before_quitting => Some("restart Valerie".to_string()),
             "quit" if cached_config().mcp.ask_before_quitting => Some("quit Valerie".to_string()),
             _ => None,

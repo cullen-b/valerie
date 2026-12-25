@@ -114,6 +114,8 @@ pub struct Outcome {
     /// Plugins and agent programs from other machines now waiting to be allowed.
     pub held_plugins: Vec<String>,
     pub held_programs: Vec<String>,
+    /// The repo's config.yaml took the place of this machine's (kept in config.before-sync.yaml).
+    pub joined: bool,
     /// The repo is encrypted and this machine doesn't have the passphrase yet.
     pub locked: bool,
     /// The repo has a sync passphrase.
@@ -464,6 +466,7 @@ fn ensure_repo(g: &Git, remote: &str, opt: &Options, out: &mut Outcome) -> Resul
     let cfg = dir.join("config.yaml");
     if cfg.exists() && g.ok(&["cat-file", "-e", &format!("{rev}:config.yaml")]) {
         std::fs::copy(&cfg, dir.join("config.before-sync.yaml"))?;
+        out.joined = true;
     }
     g.run(&["checkout", "-q", "-f", "-B", "main", &rev])?;
     Ok(true)

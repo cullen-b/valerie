@@ -62,7 +62,9 @@ impl App {
                 let i = self.state.space_index(name).ok_or_else(|| format!("There's no space called “{name}”"))?;
                 let name = self.state.spaces[i].name.clone();
                 self.state.spaces[i].theme = if self.space_cfg(i).is_some() {
-                    write(&["spaces", &name, "theme"])?;
+                    if !crate::moving::color(&name, &to).map_err(|e| format!("Couldn't save the color: {e:#}"))? {
+                        write(&["spaces", &name, "theme"])?;
+                    }
                     None
                 } else if let Some(n) = to.as_str() {
                     Some(n.to_string())

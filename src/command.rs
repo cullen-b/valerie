@@ -337,6 +337,21 @@ pub enum Command {
     Import {
         source: String,
     },
+    /// Take back what an import added (the newest one that isn't kept yet).
+    UndoImport {
+        #[serde(default)]
+        source: Option<String>,
+    },
+    /// Done looking: the import goes to your other devices, and can't be undone any more.
+    KeepImport {
+        #[serde(default)]
+        source: Option<String>,
+    },
+    /// What came over from another browser, and what didn't.
+    ImportReceipt {
+        #[serde(default)]
+        source: Option<String>,
+    },
     /// Run a headless agent: a configured job by name, or an ad-hoc prompt.
     RunAgent {
         #[serde(default)]
@@ -1026,6 +1041,8 @@ impl Command {
                 | Command::ConnectAiApps
                 // Only a person opts in.
                 | Command::UsageNumbers
+                // It sends the import to the person's other devices, and ends Undo.
+                | Command::KeepImport { .. }
                 // Who may use Valerie is decided by the person, not by the programs that would like to.
                 | Command::AnswerProgram { .. }
                 | Command::StopProgram { .. }
@@ -1192,6 +1209,9 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("watch_page", "Watch This Page… (an agent tells you when something changes)"),
     ("restart", "Restart Valerie (use a newly installed version)"),
     ("check_for_updates", "Check for Updates"),
+    ("import_receipt", "Import Receipt (what came over from your old browser, and what didn't)"),
+    ("undo_import", "Undo Import (take back everything it added)"),
+    ("keep_import", "Keep Import (send it to your other devices; ends Undo)"),
     ("welcome", "Welcome Tour (set up AI and sync, make Valerie yours, see what it does)"),
     ("space_colors", "Space Colors… (pick a color for each space)"),
     ("make_icon", "Change App Icon… (pick one, use your own picture, or have your AI draw it)"),
@@ -1302,6 +1322,9 @@ pub const WITH_ARGS: &[(&str, &str)] = &[
     ("move_to_main_window", "{ space? }"),
     ("peek", "{ url }"),
     ("import", "{ source: arc | ardia | chrome | helium | brave | edge | vivaldi | chromium | dia | safari | firefox | zen }"),
+    ("undo_import", "{ source: arc, or nothing for the newest import that isn't kept yet }"),
+    ("keep_import", "{ source: arc, or nothing for the newest import }"),
+    ("import_receipt", "{ source: arc, or nothing for the newest import }"),
     ("find_in_page", "{ query? }"),
     ("add_password", "{ site?, username? }  (asks for what's left, and always for the password itself; the user's command only: agents use the add_password tool)"),
     ("toggle_mute", "{ tab? }"),

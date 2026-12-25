@@ -3091,6 +3091,9 @@ mod mac {
         if c.http_only {
             put("HttpOnly", st("TRUE"));
         }
+        if matches!(c.same_site.as_str(), "strict" | "lax") {
+            put("SameSite", st(&c.same_site));
+        }
         let cookie: *mut AnyObject = msg_send![class!(NSHTTPCookie), cookieWithProperties: props];
         let _: () = msg_send![props, release];
         cookie
@@ -3122,6 +3125,116 @@ mod mac {
                     let _: () = msg_send![jar, setCookie: *c, completionHandler: std::ptr::null::<block2::Block<dyn Fn()>>()];
                 }
             }
+        }
+    }
+
+    /// The cookie jar of a profile, open tab or not, and its store: without the store held too, WebKit may never answer.
+    unsafe fn jar_of(profile: &str) -> (objc2::rc::Retained<AnyObject>, objc2::rc::Retained<AnyObject>) {
+        let config = profile_configuration(super::profile_id(profile));
+        let store: *mut AnyObject = msg_send![&*config, websiteDataStore];
+        let jar: *mut AnyObject = msg_send![store, httpCookieStore];
+        (objc2::rc::Retained::retain(jar).expect("a profile has a cookie jar"), objc2::rc::Retained::retain(store).expect("a profile has a store"))
+    }
+
+    /// `then` gets the jar, all its cookies, and the domain of each.
+    unsafe fn with_cookies(profile: &str, then: impl FnOnce(&AnyObject, Vec<(*mut AnyObject, String)>) + 'static) {
+        let (jar, store) = jar_of(profile);
+        let (held, then) = (jar.clone(), std::cell::Cell::new(Some(then)));
+        let got = block2::RcBlock::new(move |all: *mut AnyObject| {
+            let _ = &store;
+            let Some(then) = then.take() else { return };
+            let n: usize = if all.is_null() { 0 } else { msg_send![all, count] };
+            let list = (0..n)
+                .map(|i| {
+                    let c: *mut AnyObject = msg_send![all, objectAtIndex: i];
+                    let d: *mut objc2_foundation::NSString = msg_send![c, domain];
+                    (c, if d.is_null() { String::new() } else { (*d).to_string() })
+                })
+                .collect();
+            then(&held, list);
+        });
+        let _: () = msg_send![&*jar, getAllCookies: &*got];
+    }
+
+    pub fn cookies_for_chromium(profile: &str, done: impl FnOnce(Vec<serde_json::Value>) + 'static) {
+        unsafe {
+            let (jar, store) = jar_of(profile);
+            let held = (jar.clone(), store);
+            crate::chromium_view::jar_cookies(objc2::rc::Retained::as_ptr(&jar).cast_mut(), None, move |all| {
+                let _ = &held;
+                done(all);
+            });
+        }
+    }
+
+    pub fn cookie_domains(profile: &str, done: impl FnOnce(Vec<String>) + 'static) {
+        unsafe { with_cookies(profile, move |_, all| done(all.into_iter().map(|c| c.1).collect())) }
+    }
+
+    /// WebKit writes cookies down some seconds later; this does it now, so that quitting straight after loses nothing.
+    unsafe fn write_cookies(jar: &AnyObject, done: impl FnOnce() + 'static) {
+        let can: bool = msg_send![jar, respondsToSelector: objc2::sel!(_flushCookiesToDiskWithCompletionHandler:)];
+        if !can {
+            return done();
+        }
+        let done = std::cell::Cell::new(Some(done));
+        let then = block2::RcBlock::new(move || done.take().into_iter().for_each(|d| d()));
+        let _: () = msg_send![jar, _flushCookiesToDiskWithCompletionHandler: &*then];
+    }
+
+    pub fn add_cookies(profile: &str, cookies: Vec<super::Cookie>, done: impl FnOnce() + 'static) {
+        unsafe {
+            let (jar, store) = jar_of(profile);
+            let made: Vec<*mut AnyObject> = cookies.iter().map(|c| ns_cookie(c)).filter(|c| !c.is_null()).collect();
+            let (left, done) = (std::cell::Cell::new(made.len()), std::cell::Cell::new(Some(done)));
+            if made.is_empty() {
+                return done.take().into_iter().for_each(|d| d());
+            }
+            let held = (jar.clone(), store);
+            let one = block2::RcBlock::new(move || {
+                left.set(left.get() - 1);
+                if left.get() == 0 {
+                    if let Some(done) = done.take() {
+                        let kept = held.clone();
+                        write_cookies(&held.0, move || {
+                            let _ = &kept;
+                            done()
+                        });
+                    }
+                }
+            });
+            for c in made {
+                let _: () = msg_send![&*jar, setCookie: c, completionHandler: &*one];
+            }
+        }
+    }
+
+    /// `done` gets how many of them are still there afterwards.
+    pub fn forget_cookies(profile: &str, of: impl Fn(&str) -> bool + 'static, done: impl FnOnce(usize) + 'static) {
+        let name = profile.to_string();
+        unsafe {
+            // Kept until Valerie quits: WebKit writes deletions down later, and forgets them if the store goes first.
+            std::mem::forget(jar_of(profile));
+            with_cookies(profile, move |jar, all| {
+                let gone: Vec<*mut AnyObject> = all.iter().filter(|c| of(&c.1)).map(|c| c.0).collect();
+                if gone.is_empty() {
+                    return done(0);
+                }
+                let (left, then) = (std::cell::Cell::new(gone.len()), std::cell::Cell::new(Some((of, done))));
+                let jar_after = objc2::rc::Retained::retain(std::ptr::from_ref(jar).cast_mut()).expect("a cookie jar");
+                let one = block2::RcBlock::new(move || {
+                    left.set(left.get() - 1);
+                    if left.get() == 0 {
+                        if let Some((of, done)) = then.take() {
+                            let name = name.clone();
+                            write_cookies(&jar_after, move || cookie_domains(&name, move |all| done(all.iter().filter(|d| of(d)).count())));
+                        }
+                    }
+                });
+                for c in gone {
+                    let _: () = msg_send![jar, deleteCookie: c, completionHandler: &*one];
+                }
+            })
         }
     }
 
@@ -5976,6 +6089,9 @@ pub struct Cookie {
     pub expires: f64,
     pub secure: bool,
     pub http_only: bool,
+    /// strict | lax | none; empty when the site didn't say.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub same_site: String,
 }
 
 #[cfg(target_os = "macos")]
@@ -5993,6 +6109,12 @@ impl Cookie {
         if self.expires > 0.0 {
             c["expires"] = self.expires.into();
         }
+        match self.same_site.as_str() {
+            "strict" => c["sameSite"] = "Strict".into(),
+            "lax" => c["sameSite"] = "Lax".into(),
+            "none" if self.secure => c["sameSite"] = "None".into(),
+            _ => {}
+        }
         c
     }
 }
@@ -6000,6 +6122,11 @@ impl Cookie {
 /// Read WebKit's Cookies.binarycookies: "cook", page count and sizes (big-endian), then pages of cookie records
 /// (little-endian) with null-terminated strings and dates counted from 2001.
 pub fn read_binary_cookies(data: &[u8]) -> Vec<Cookie> {
+    binary_cookies(data).into_iter().map(|c| c.0).collect()
+}
+
+/// The same with each cookie's flags, and whether it only counts inside another site (a partitioned one).
+pub fn binary_cookies(data: &[u8]) -> Vec<(Cookie, usize, bool)> {
     let be = |b: &[u8], i: usize| b.get(i..i + 4).map(|s| u32::from_be_bytes(s.try_into().unwrap()) as usize);
     let le = |b: &[u8], i: usize| b.get(i..i + 4).map(|s| u32::from_le_bytes(s.try_into().unwrap()) as usize);
     let f64le = |b: &[u8], i: usize| b.get(i..i + 8).map(|s| f64::from_le_bytes(s.try_into().unwrap()));
@@ -6009,18 +6136,22 @@ pub fn read_binary_cookies(data: &[u8]) -> Vec<Cookie> {
         return out;
     }
     let Some(pages) = be(data, 4) else { return out };
-    let sizes: Vec<usize> = (0..pages).filter_map(|i| be(data, 8 + i * 4)).collect();
+    let sizes: Vec<usize> = (0..pages).map_while(|i| be(data, 8 + i * 4)).collect();
     let mut at = 8 + pages * 4;
     for size in sizes {
         let Some(page) = data.get(at..at + size) else { break };
         at += size;
         let n = le(page, 4).unwrap_or(0);
         for k in 0..n {
-            let Some(off) = le(page, 8 + k * 4) else { continue };
+            let Some(off) = le(page, 8 + k * 4) else { break };
             let Some(c) = page.get(off..) else { continue };
             let (Some(flags), Some(u), Some(nm), Some(p), Some(v), Some(exp)) = (le(c, 8), le(c, 16), le(c, 20), le(c, 24), le(c, 28), f64le(c, 40)) else { continue };
             let (Some(domain), Some(name), Some(path), Some(value)) = (text(c, u), text(c, nm), text(c, p), text(c, v)) else { continue };
-            out.push(Cookie { domain, name, path, value, expires: exp + 978_307_200.0, secure: flags & 1 != 0, http_only: flags & 4 != 0 });
+            // A property list may follow the strings; the flags say how long it is.
+            let more = le(c, 0).and_then(|size| c.get(size.checked_sub(flags >> 8)?..size)).filter(|m| !m.is_empty());
+            let apart = more.is_some_and(|m| plist::Value::from_reader(std::io::Cursor::new(m)).ok().and_then(plist::Value::into_dictionary).is_none_or(|d| d.contains_key("StoragePartition")));
+            let cookie = Cookie { domain, name, path, value, expires: exp + 978_307_200.0, secure: flags & 1 != 0, http_only: flags & 4 != 0, ..Default::default() };
+            out.push((cookie, flags, apart));
         }
     }
     out
@@ -6084,6 +6215,69 @@ pub fn set_cookies(wv: &WebView, cookies: Vec<Cookie>, done: impl FnOnce(usize) 
     {
         let _ = (wv, cookies);
         done(0);
+    }
+}
+
+/// The site that a cookie's domain belongs to: "accounts.example.com" → "example.com".
+fn cookie_site(domain: &str) -> String {
+    let host = domain.trim_start_matches('.').to_ascii_lowercase();
+    crate::filters::base_domain(&host).to_string()
+}
+
+/// Every cookie that WebKit keeps for a profile, the way Chromium takes them.
+#[cfg(target_os = "macos")]
+pub use mac::cookies_for_chromium;
+
+/// The sites that have cookies in a profile, whether or not a tab of it is open.
+pub fn sites_with_cookies(profile: &str, done: impl FnOnce(std::collections::BTreeSet<String>) + 'static) {
+    #[cfg(target_os = "macos")]
+    mac::cookie_domains(profile, move |all| done(all.iter().map(|d| cookie_site(d)).collect()));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = profile;
+        done(Default::default());
+    }
+}
+
+/// Which of another browser's cookies a profile can take: sites that have cookies there already keep theirs. `done` gets
+/// those cookies, their sites, and the sites left as they are.
+pub fn cookies_to_bring(profile: &str, cookies: Vec<Cookie>, done: impl FnOnce(Vec<Cookie>, std::collections::BTreeSet<String>, std::collections::BTreeSet<String>) + 'static) {
+    sites_with_cookies(profile, move |have| {
+        let (stay, new): (Vec<Cookie>, Vec<Cookie>) = cookies.into_iter().partition(|c| have.contains(&cookie_site(&c.domain)));
+        let sites = |l: &[Cookie]| l.iter().map(|c| cookie_site(&c.domain)).collect();
+        let (kept, brought) = (sites(&stay), sites(&new));
+        done(new, brought, kept);
+    });
+}
+
+/// Signs a profile in with these cookies.
+pub fn bring_cookies(profile: &str, cookies: Vec<Cookie>, done: impl FnOnce() + 'static) {
+    #[cfg(target_os = "macos")]
+    mac::add_cookies(profile, cookies, done);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (profile, cookies);
+        done();
+    }
+}
+
+/// Signs a profile out of these sites. `done` hears whether all of their cookies are gone.
+pub fn forget_sites(profile: &str, sites: std::collections::BTreeSet<String>, done: impl FnOnce(bool) + 'static) {
+    #[cfg(target_os = "macos")]
+    mac::forget_cookies(
+        profile,
+        move |d| sites.contains(&cookie_site(d)),
+        |left| {
+            if left > 0 {
+                crate::log::line("import", format!("{left} imported cookies are still there after they were deleted"));
+            }
+            done(left == 0);
+        },
+    );
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (profile, sites);
+        done(true);
     }
 }
 

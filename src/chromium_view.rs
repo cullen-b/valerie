@@ -437,6 +437,9 @@ extern "C" fn event(id: u64, text: *const c_char) {
     let at = |k: &str| v[k].as_str().unwrap_or_default().to_string();
     let yes = |k: &str| v[k].as_bool().unwrap_or(false);
     let what = at("on");
+    if !matches!(what.as_str(), "ipc" | "cdp" | "cdp_event") {
+        crate::log::verbose("chromium", format!("page {id}: {what}"));
+    }
     if let Some((opener, named)) = POPUPS.with_borrow(|p| p.get(&id).map(|p| (p.opener, p.id))) {
         match what.as_str() {
             // It runs the same page script as its opener.
@@ -1928,6 +1931,27 @@ pub fn clear_site(wv: &wry::WebView, host: &str, done: impl FnOnce(bool) + 'stat
     });
 }
 
+/// Signs a profile out of these sites. Only an open page of it can do that; `done` is called when it has.
+pub fn forget_sites(profile: &str, sites: std::collections::BTreeSet<String>, done: impl FnOnce() + 'static) {
+    let Some(p) = PAGES.with_borrow(|p| p.values().find(|p| p.on.profile == profile && p.open.get()).cloned()) else { return };
+    let page = p.clone();
+    let of_them = move |r: &Value| -> Vec<Value> {
+        let host = |c: &Value| c["domain"].as_str().unwrap_or_default().trim_start_matches('.').to_ascii_lowercase();
+        r["cookies"].as_array().into_iter().flatten().filter(|c| sites.contains(crate::filters::base_domain(&host(c)))).cloned().collect()
+    };
+    call(&p, "Network.getAllCookies", json!({}), move |r| {
+        let Ok(r) = r else { return };
+        for c in of_them(&r) {
+            say(&page, "Network.deleteCookies", json!({ "name": c["name"], "domain": c["domain"], "path": c["path"] }));
+        }
+        call(&page, "Network.getAllCookies", json!({}), move |r| {
+            if r.is_ok_and(|r| of_them(&r).is_empty()) {
+                done();
+            }
+        });
+    });
+}
+
 /// Clears what Chromium keeps for a profile: its cache, and with `cookies` its logins. Storage goes at the next start,
 /// since Chromium holds those files open until then.
 pub fn clear_profile(profile: &str, cookies: bool) {
@@ -2024,24 +2048,28 @@ fn every_cookie(view: This, done: impl FnOnce(Vec<Value>) + 'static) {
 pub fn webkit_cookies(wv: &wry::WebView, url: &str, done: impl FnOnce(Vec<Value>) + 'static) {
     use wry::WebViewExtMacOS;
     let site = crate::filters::base_domain(&crate::filters::host_of(url).to_ascii_lowercase()).to_string();
+    unsafe {
+        let config: This = msg_send![&*wv.webview(), configuration];
+        let store: This = msg_send![config, websiteDataStore];
+        jar_cookies(msg_send![store, httpCookieStore], Some(site), done);
+    }
+}
+
+/// The same from any of WebKit's jars, for one site or all of them.
+pub unsafe fn jar_cookies(jar: This, site: Option<String>, done: impl FnOnce(Vec<Value>) + 'static) {
     let done = Cell::new(Some(done));
     let got = RcBlock::new(move |all: *mut AnyObject| {
         let Some(done) = done.take() else { return };
         let n: usize = unsafe { msg_send![all, count] };
-        done((0..n).filter_map(|i| unsafe { cookie(msg_send![all, objectAtIndex: i], &site) }).collect());
+        done((0..n).filter_map(|i| unsafe { cookie(msg_send![all, objectAtIndex: i], site.as_deref()) }).collect());
     });
-    unsafe {
-        let config: This = msg_send![&*wv.webview(), configuration];
-        let store: This = msg_send![config, websiteDataStore];
-        let jar: This = msg_send![store, httpCookieStore];
-        let _: () = msg_send![jar, getAllCookies: &*got];
-    }
+    let _: () = msg_send![jar, getAllCookies: &*got];
 }
 
-unsafe fn cookie(c: This, site: &str) -> Option<Value> {
+unsafe fn cookie(c: This, site: Option<&str>) -> Option<Value> {
     let domain = text(msg_send![c, domain]);
     let host = domain.trim_start_matches('.').to_ascii_lowercase();
-    if !crate::filters::site_matches(site, &host) {
+    if site.is_some_and(|s| !crate::filters::site_matches(s, &host)) {
         return None;
     }
     let expires: This = msg_send![c, expiresDate];

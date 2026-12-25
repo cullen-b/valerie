@@ -245,8 +245,13 @@ pub(crate) mod keychain {
     }
 
     pub fn save(service: &str, account: &str, label: &str, password: &str) -> Result<()> {
+        save_where(service, account, label, password, syncs(service))
+    }
+
+    /// `icloud`: also in iCloud Keychain, where the build and the settings allow it.
+    pub fn save_where(service: &str, account: &str, label: &str, password: &str, icloud: bool) -> Result<()> {
         if modern() {
-            return save_modern(service, account, label, password);
+            return save_modern(service, account, label, password, icloud);
         }
         let (s, a, l) = (ns(service), ns(account), ns(label));
         let _asking = may_ask();
@@ -272,9 +277,8 @@ pub(crate) mod keychain {
         Ok(())
     }
 
-    fn save_modern(service: &str, account: &str, label: &str, password: &str) -> Result<()> {
+    fn save_modern(service: &str, account: &str, label: &str, password: &str, sync: bool) -> Result<()> {
         let (s, a, l) = (ns(service), ns(account), ns(label));
-        let sync = syncs(service);
         unsafe {
             let lp = &*l as *const NSString as *const AnyObject;
             let pw = data(password.as_bytes());
@@ -323,7 +327,7 @@ pub(crate) mod keychain {
         if !modern() {
             return;
         }
-        if let Err(e) = save_modern(service, account, label, password) {
+        if let Err(e) = save_modern(service, account, label, password, syncs(service)) {
             crate::log::line("passwords", &format!("couldn't move a saved item to the modern keychain: {e:#}"));
             return;
         }
@@ -348,6 +352,12 @@ pub(crate) mod keychain {
         };
         move_to_modern(service, account, &found);
         Ok(found.map(|(pw, _)| pw))
+    }
+
+    /// Another app's item, which stays exactly as it is (`get` moves what it finds into Valerie's own store).
+    pub fn peek(service: &str, account: &str) -> Result<Option<String>> {
+        let _asking = may_ask();
+        Ok(read(Some(service), account)?.map(|(pw, _)| pw))
     }
 
     /// Like `get`, but fails where the Keychain would put up its window (after an update it asks again for every item).
@@ -451,9 +461,23 @@ pub(crate) mod keychain {
     }
 
     pub fn delete(service: &str, account: &str) -> Result<()> {
+        delete_from(service, account, true)
+    }
+
+    /// Only this Mac's own copy, not one in iCloud Keychain.
+    pub fn delete_here(service: &str, account: &str) -> Result<()> {
+        delete_from(service, account, false)
+    }
+
+    fn delete_from(service: &str, account: &str, icloud: bool) -> Result<()> {
         let (s, a) = (ns(service), ns(account));
         if modern() {
-            match unsafe { SecItemDelete(dict(&modern_item(&s, &a))) } {
+            let mut item = unsafe { modern_item(&s, &a) };
+            if !icloud {
+                item.pop();
+                item.push((unsafe { kSecAttrSynchronizable }, unsafe { boolean(false) }));
+            }
+            match unsafe { SecItemDelete(dict(&item)) } {
                 0 | NOT_FOUND => {}
                 status => bail!("keychain delete failed ({status})"),
             }
@@ -560,6 +584,10 @@ pub(crate) mod keychain {
             ..Default::default()
         };
         unsafe { CredWriteW(&credential, 0) }.map_err(|e| anyhow::anyhow!("Windows Credential Manager refused it: {}", e.message()))
+    }
+
+    pub fn delete_here(service: &str, account: &str) -> Result<()> {
+        delete(service, account)
     }
 
     pub fn get(service: &str, account: &str) -> Result<Option<String>> {
@@ -719,6 +747,10 @@ pub(crate) mod keychain {
         Ok(())
     }
 
+    pub fn delete_here(service: &str, account: &str) -> Result<()> {
+        delete(service, account)
+    }
+
     pub fn get(service: &str, account: &str) -> Result<Option<String>> {
         let keyring = Keyring::open()?;
         let Some(item) = keyring.find(named(service, Some(account)))?.into_iter().next() else { return Ok(None) };
@@ -809,7 +841,117 @@ pub fn seed(copy: &[Synced]) {
     }
 }
 
+/// Logins from another browser that aren't kept yet (moving.rs): they stay on this computer until they are, or until the
+/// person changes one, which gives it a stamp.
+/// Each with when the other browser last changed it.
+static HELD: std::sync::Mutex<std::collections::BTreeMap<String, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+pub fn hold(logins: &[crate::moving::Login]) {
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).extend(logins.iter().map(|l| (id(&l.vault, &l.origin, &l.username), l.modified.max(1))));
+}
+
+fn let_go(logins: &[crate::moving::Login]) {
+    let gone: std::collections::BTreeSet<String> = logins.iter().map(|l| id(&l.vault, &l.origin, &l.username)).collect();
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| !gone.contains(k));
+}
+
+fn held_since(k: &str) -> Option<u64> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).get(k).copied()
+}
+
+/// Held while a password and its date are changed together, so two changes to one never mix.
+static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn writing() -> std::sync::MutexGuard<'static, ()> {
+    WRITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The profiles among these with a login of the person's own in them, not one that's held.
+pub fn with_own_logins(vaults: &[String]) -> std::collections::BTreeSet<String> {
+    let st = stamps();
+    list(vaults).into_iter().filter(|e| { let k = id(&e.vault, &e.origin, &e.username); st.contains_key(&k) || held_since(&k).is_none() }).map(|e| e.vault).collect()
+}
+
+/// What became of a login here: true when it was deleted, false when it was saved or changed, None when nobody touched it.
+pub fn touched(l: &crate::moving::Login) -> Option<bool> {
+    stamps().get(&id(&l.vault, &l.origin, &l.username)).map(|s| s.deleted)
+}
+
+/// Saves a login on this computer only, with no word to the others.
+pub fn save_held(vault: &str, origin: &str, username: &str, password: &str) -> Result<()> {
+    let host = url::Url::parse(origin).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+    let label = format!("Valerie: {host} ({username})");
+    #[cfg(target_os = "macos")]
+    keychain::save_where(&service(vault), &account(origin, username), &label, password, false)?;
+    #[cfg(not(target_os = "macos"))]
+    keychain::save(&service(vault), &account(origin, username), &label, password)?;
+    known().insert(id(vault, origin, username), password.to_string());
+    Ok(())
+}
+
+/// Held logins become ordinary ones, dated when the other browser last changed them, so an old one never wins from a newer one
+/// on another computer. Returns the ones that couldn't be: those stay held.
+pub fn release(logins: &[crate::moving::Login]) -> Vec<crate::moving::Login> {
+    let vaults: std::collections::BTreeSet<String> = logins.iter().map(|l| l.vault.clone()).collect();
+    // An import that stopped halfway named logins that it never saved. Those get no date, or they could never come again.
+    let here: std::collections::BTreeSet<String> = match try_list(&vaults.into_iter().collect::<Vec<_>>()) {
+        Ok(all) => all.iter().map(|e| id(&e.vault, &e.origin, &e.username)).collect(),
+        Err(e) => {
+            crate::log::line("import", format!("couldn't list the brought logins: {e}"));
+            return logins.to_vec();
+        }
+    };
+    let (mut done, mut failed) = (Vec::new(), Vec::new());
+    for l in logins {
+        let _one = writing();
+        let e = Entry { vault: l.vault.clone(), origin: l.origin.clone(), username: l.username.clone() };
+        if touched(l).is_none() && here.contains(&id(&l.vault, &l.origin, &l.username)) {
+            if let Some(Err(err)) = password_quiet(&e).map(|pw| store(&l.vault, &l.origin, &l.username, &pw)) {
+                crate::log::line("import", format!("a brought login stays on this computer for now: {err}"));
+                failed.push(l.clone());
+                continue;
+            }
+        }
+        done.push(l.clone());
+    }
+    {
+        // Another change may have been noted meanwhile, so the list is read again.
+        let _one = STAMPING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = stamps();
+        for l in &done {
+            let k = id(&l.vault, &l.origin, &l.username);
+            if here.contains(&k) {
+                all.entry(k).or_insert(Stamp { modified: l.modified.max(1), deleted: false });
+            }
+        }
+        save_stamps(&all);
+    }
+    let_go(&done);
+    failed
+}
+
+/// Takes held logins away again. One that the person has changed since is theirs and stays. Returns the ones that couldn't
+/// be: those stay held.
+pub fn take_back(logins: &[crate::moving::Login]) -> Vec<crate::moving::Login> {
+    let (mut done, mut failed) = (Vec::new(), Vec::new());
+    for l in logins {
+        let _one = writing();
+        if touched(l).is_none() {
+            if let Err(e) = keychain::delete_here(&service(&l.vault), &account(&l.origin, &l.username)) {
+                crate::log::line("import", format!("couldn't take a login back: {e}"));
+                failed.push(l.clone());
+                continue;
+            }
+            known().remove(&id(&l.vault, &l.origin, &l.username));
+        }
+        done.push(l.clone());
+    }
+    let_go(&done);
+    failed
+}
+
 pub fn save(vault: &str, origin: &str, username: &str, password: &str) -> Result<()> {
+    let _one = writing();
     store(vault, origin, username, password)?;
     stamp_now(vault, origin, username, false);
     Ok(())
@@ -845,6 +987,7 @@ pub fn password_quiet(e: &Entry) -> Option<String> {
 }
 
 pub fn delete(e: &Entry) -> Result<()> {
+    let _one = writing();
     keychain::delete(&service(&e.vault), &account(&e.origin, &e.username))?;
     known().remove(&id(&e.vault, &e.origin, &e.username));
     stamp_now(&e.vault, &e.origin, &e.username, true);
@@ -955,6 +1098,19 @@ pub fn list(vaults: &[String]) -> Vec<Entry> {
         .collect()
 }
 
+/// The same, or why they couldn't be read: for work that would take "none" for an answer.
+pub fn try_list(vaults: &[String]) -> Result<Vec<Entry>> {
+    let mut out = Vec::new();
+    for v in vaults {
+        for a in keychain::accounts(&service(v))? {
+            if let Some((origin, username)) = a.split_once('\n') {
+                out.push(Entry { vault: v.clone(), origin: origin.to_string(), username: username.to_string() });
+            }
+        }
+    }
+    Ok(out)
+}
+
 // ---------------------------------------------------------------- sync (sync.rs encrypts these before they leave)
 
 /// One saved password as it travels between machines; `deleted` marks one removed (so it goes everywhere).
@@ -986,12 +1142,20 @@ fn stamps() -> std::collections::BTreeMap<String, Stamp> {
     std::fs::read_to_string(stamps_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
+/// Only one at a time reads the list, changes it and writes it.
+static STAMPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn stamp(vault: &str, origin: &str, username: &str, modified: u64, deleted: bool) {
+    let _one = STAMPING.lock().unwrap_or_else(|e| e.into_inner());
     let mut all = stamps();
     all.insert(format!("{vault}\n{origin}\n{username}"), Stamp { modified, deleted });
+    save_stamps(&all);
+}
+
+fn save_stamps(all: &std::collections::BTreeMap<String, Stamp>) {
     let p = stamps_path();
     let _ = std::fs::create_dir_all(p.parent().unwrap_or(&p));
-    if let Ok(s) = serde_json::to_string(&all) {
+    if let Ok(s) = serde_json::to_string(all) {
         let _ = std::fs::write(p, s);
     }
 }
@@ -1022,7 +1186,13 @@ pub fn export(vaults: &[String], previous: &[Synced]) -> (Vec<Synced>, bool) {
     let st = stamps();
     let before: std::collections::HashMap<String, &Synced> =
         previous.iter().filter(|p| !p.deleted && !p.password.is_empty()).map(|p| (format!("{}\n{}\n{}", p.vault, p.origin, p.username), p)).collect();
-    let all = list(vaults);
+    let all: Vec<Entry> = list(vaults)
+        .into_iter()
+        .filter(|e| {
+            let k = id(&e.vault, &e.origin, &e.username);
+            st.contains_key(&k) || held_since(&k).is_none()
+        })
+        .collect();
     let total = all.len();
     let mut out: Vec<Synced> = all
         .into_iter()
@@ -1067,13 +1237,17 @@ pub fn import(remote: &[Synced], vaults: &[String]) -> usize {
     let mut n = 0;
     for e in remote.iter().filter(|e| vaults.contains(&e.vault)) {
         let k = format!("{}\n{}\n{}", e.vault, e.origin, e.username);
-        let mine = st.get(&k).copied();
         let have = here.contains(&k);
-        let newer = match mine {
-            Some(m) => e.modified > m.modified,
+        let newer = |st: &std::collections::BTreeMap<String, Stamp>| match st.get(&k).map(|s| s.modified).or_else(|| held_since(&k)) {
+            Some(modified) => e.modified > modified,
             None => !have || e.modified > 0,
         };
-        if !newer {
+        if !newer(&st) {
+            continue;
+        }
+        // It may have changed here since the list was read.
+        let _one = writing();
+        if !newer(&stamps()) {
             continue;
         }
         let (ok, changed) = if e.deleted {

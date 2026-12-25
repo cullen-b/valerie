@@ -1,6 +1,6 @@
 # Import from another browser
 
-Status: written up on 2026-12-24, waiting for the owner's approval.
+Status: approved by the owner on 2026-12-24.
 
 ## Why
 
@@ -52,17 +52,18 @@ The owner chose one button over the earlier design's compulsory preview, wants p
 - **Splits** come over as splits. **Names people gave tabs** stay after the page loads. A pinned tab keeps the address it returns to.
 - **Favorites** go to the top of the pinned tabs in the first space of their profile, so they open with the right login. If the favorites row is
   on (`sidebar.favorites`, off by default), the old default profile's favorites go there instead. The import doesn't change that setting.
-- **Bookmarks** become a space called "Chrome Bookmarks" (or the browser's name) with the same folders. They also stay
-  searchable. The same address in two folders stays in both.
+- **Bookmarks** become a closed folder called "Chrome Bookmarks" (or the browser's name) at the end of the pinned tabs, with the same folders. They
+  also stay searchable. The same address in two folders stays in both. The reading list, closed tab groups, Edge's Collections and Vivaldi's saved
+  sessions and web panels are folders in it.
 - **Open tabs** go to the space they were in; for browsers without spaces, to one named after their profile. Tab groups become folders.
   They aren't archived automatically until they've been opened once; today's 24-hour rule would clear them away the next day.
 - **Passwords** go to the vault of the matching profile. If Valerie already has a different password for that login, Valerie's stays and the
   receipt lists the login, without showing either password.
-- **Sign-ins** go to both of Valerie's engines, WebKit and, where it's installed, Chromium. In a profile the person chose to join, a site that already has
+- **Sign-ins** go to WebKit, and along to Chromium the first time it shows a page in that profile. A profile Chromium already has data for keeps its own. In a profile the person chose to join, a site that already has
   cookies keeps them, and the receipt lists it. Some sites tie a login to the old browser (Google can); the receipt says that a few may ask again.
   Private-window data is never read.
-- **History** never pushes out Valerie's own. The limit of 5,000 pages goes up as far as speed allows, and the receipt says "the latest 5,000 of 21,300" when
-  not all of it fits.
+- **History** never pushes out Valerie's own. The limit is `history.max_pages` (5,000), and the receipt says "the latest 5,000 of 21,300" when not all of it
+  fits.
 - **Extensions** can't be moved as they are. They're on the receipt, with a link to the store or a matching Valerie plugin.
 - **Importing again** adds only what's new, and doesn't bring back what the person deleted from Valerie since. Each import keeps a record
   of source items by the old browser's own id (or its place and address where it has none).
@@ -72,7 +73,17 @@ The owner chose one button over the earlier design's compulsory preview, wants p
 ## Safari is the exception
 
 macOS gives other apps no way to read Safari's saved passwords, so the receipt asks for a password export from Safari, with one button to open it and one to pick the file.
-Sign-ins need Full Disk Access, which means reopening Valerie. Everything else is one click like the others.
+All its files need Full Disk Access, so the card asks for that first. Its profiles become spaces, its tab groups folders, and its windows the open tabs.
+
+## What each browser has of its own
+
+- **Chrome, Edge, Brave, Helium, Chromium:** one space for each profile, window by window; a window with a name of its own is a space. Newer versions lock their
+  bookmarks (and tabs) with the key to the passwords, so that is asked for first.
+- **Vivaldi:** workspaces are spaces, stacks folders, tiled tabs splits. Notes stay behind.
+- **Firefox:** containers are spaces with a profile of their own; one without an open tab only becomes a profile. All containers share the passwords.
+- **Zen:** the same containers, but its workspaces are the spaces. **Dia:** chats and notes stay behind, and nothing can be read without the key.
+- **Two browsers at once:** the second import never goes into spaces or profiles that the first one made. Undoing one leaves what both brought.
+- **What the count shows and reading didn't find** is on the receipt as left over; the rest still comes.
 
 ## If permission is refused
 
@@ -86,6 +97,11 @@ Sign-ins need Full Disk Access, which means reopening Valerie. Everything else i
 Before it writes, Valerie saves its state and settings. The sidebar part goes in whole or not at all. Undo removes only what the import added: tabs, folders,
 spaces, profiles, passwords, history, and the sign-ins of sites the import signed in. Things the person has added since stay, with their space and profile.
 
+New spaces and profiles stay in the import's own notes until then, also when the person renames, moves or colors them, and only Keep writes them to the
+settings. Imported tabs in a space the person already had are held one by one. With sync on, Keep first takes in what the other devices changed: a space
+of theirs with the same name stays theirs, and the imported one becomes "Work (Arc)". What Undo and Keep still have to do is written down first, so quitting
+halfway loses nothing.
+
 Undo is offered for a day, or until the person presses **Keep** on the receipt. Until then, nothing imported goes to sync, iCloud Keychain or the phone, so undo can't
 delete anything on another device. The receipt says "On your other devices after you press Keep". When passwords do sync, they carry the date the old
 browser changed them, so an old one never beats a newer one from another device.
@@ -94,9 +110,10 @@ browser changed them, so an old one never beats a newer one from another device.
 
 The import itself never needs an AI. An agent gets what code can't know in advance:
 
-- **"Let My Agent Finish"** on the receipt, shown when something is left over and an agent is set up. It gets the list of leftovers and handles
-  what it can: a plugin that does what an extension did, Arc's Boosts, search engines, shortcuts, site settings. It extends today's
-  setup chat in the welcome guide, and ends with what it did and what it couldn't.
+- **The last step, after our own import is done and checked** (owner): "Let your agent finish anything we couldn't move?" with **Let My Agent Finish** and
+  **No Thanks**. It's asked only when something is left over, and never starts by itself. The agent gets a brief written for this import: the browser and where
+  its files are, what came over and where each profile and space went, the check's result, every leftover with its reason, what it may do about each kind,
+  and what it must leave alone (everything already imported, passwords, cookies). It asks before it installs anything, and ends with what it did and what it couldn't.
 - **Browsers Valerie doesn't know.** An agent reads that browser's files or export and writes a **Valerie import file** (documented JSON: spaces,
   folders, tabs, splits, favorites, bookmarks). `valerie import <file>` runs it through the same check, receipt and undo as a built-in browser.
 - **Asking from outside.** Any connected agent can start an import, read the receipt and undo it, so "move me over from Arc" works in a chat.
@@ -118,7 +135,7 @@ Each stage ships on its own once its checks pass. The website and the guide for 
 - Each browser gets a reader that turns its files into one common form, which holds ids, profiles, splits, custom names, icons and colors as well as
   today's titles and addresses. Reading, planning and applying are separate, so the preview, the import and its check use one plan.
 - **The check:** the reader counts the raw items in the source without using the conversion code. After applying, Valerie's real state is compared
-  with the plan and those counts. A difference puts the saved state back and is reported.
+  with the plan and those counts. When Valerie's state differs from the plan, the saved state goes back; what couldn't be read is on the receipt.
 - Files are read from a private copy, with their `-wal`, so a running browser doesn't matter. The copy is deleted straight after.
 - Today's gaps to close: `src/import.rs` drops Arc's profiles, splits, icons and colors; imported names aren't kept as `custom_title`; `apply_import`
   drops repeated bookmarks and reports them as imported; Ardia's `parkedPins` are missed and pins copied across windows (`pinKey`) come twice; only one

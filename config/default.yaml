@@ -432,13 +432,20 @@ history:
   max_closed_tabs: 50      # closed tabs ⌘⇧T can bring back; many closed at once (Close Other Tabs) count as one
   reopen_together: true    # Reopen Closed Tab brings back all the tabs that one command closed; false = one at a time (true | false)
   hide_sign_in_codes: true # leave tokens and one-time sign-in codes out of the addresses kept in history (true | false)
-  import: true             # "Import" also brings the last pages visited in the other browser (not from Safari). true | false
+  import: true             # "Import" also brings the last pages visited in the other browser. true | false
   page:                    # the History page ("History" in the command bar). Your own pages/history.html in the
                            # config folder replaces it entirely
     group_by: day          # one of: day | site | none
     site_icons: true       # show each site's icon (loaded from the site). false = its first letter
     show_visits: true      # show how many times you've visited a page. true | false
     show_address: true     # show the page's address under its title. true | false
+
+# Moving over from another browser ("Import from …" in the command bar).
+import:
+  passwords: true          # bring saved passwords, each into the profile it belongs to. Most browsers need your permission once. true | false
+  sign_ins: true           # bring cookies too, so you stay signed in. A site that has cookies here already keeps them. true | false
+  open_tabs: true          # bring open tabs as well as pinned ones; they aren't archived before you've opened them. true | false
+  agent_help: true         # afterwards, offer to let your AI finish what couldn't be moved. It starts only if you say yes. true | false
 
 downloads:
   folder: ""               # where downloads and page captures go (e.g. "~/Desktop"); empty = your Downloads folder

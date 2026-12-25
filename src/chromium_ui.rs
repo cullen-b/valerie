@@ -28,6 +28,8 @@ pub(super) struct State {
 pub enum Event {
     /// The cookies that WebKit keeps for a tab's site.
     Logins(TabId, Vec<Value>),
+    /// The cookies of a profile that another browser's sign-ins were brought into (moving_ui.rs).
+    Imported(TabId, Vec<Value>),
     /// Make a page again, in a new view.
     Rebuild(Target),
     /// "View Page Source" in a page's right-click menu.
@@ -363,6 +365,12 @@ impl App {
             Event::Logins(tab, cookies) => {
                 self.chromium.logins.insert(tab, cookies);
                 self.change_engine(tab);
+            }
+            Event::Imported(tab, cookies) => {
+                if self.state.tabs.contains_key(&tab) && !self.views.contains_key(&tab) {
+                    self.chromium.logins.insert(tab, cookies);
+                    self.rebuild_page(tab);
+                }
             }
             Event::Rebuild(target) => match self.adopted_target(target) {
                 Target::Tab(tab) => self.rebuild_page(tab),

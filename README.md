@@ -364,8 +364,15 @@ for example, right ⌥A for Valerie and right ⌥V for a little window:
 
 ## Import
 
-Open the command bar and type "import": Arc (spaces, pinned tabs, folders, favorites), Chrome, Brave, Edge,
-Vivaldi, Safari (needs Full Disk Access) and Firefox.
+Open the command bar and type "import".
+
+- **Your browser comes over whole** from Arc, Ardia, Dia, Zen, Chrome, Vivaldi, Edge, Brave, Helium, Chromium, Firefox and Safari: spaces with their icons
+  and colors, folders, favorites, pinned and open tabs, splits, bookmarks, history, passwords and sign-ins, each in the profile it belongs to. Tab groups,
+  stacks and collections become folders. Your Mac asks once for permission to read the passwords. Valerie checks the result against its own count of the
+  old browser's files and shows a receipt of what came over and what couldn't. **Undo Import** takes it all back for a day, or until you
+  press **Keep**; until then none of it goes to your other devices. Then your AI can finish what couldn't be moved, if you say yes.
+- Safari needs Full Disk Access. No app can read its passwords, so you export them from the Passwords app and pick that file.
+- Firefox and Zen: turn off a primary password first, or the passwords stay behind until you do.
 
 ## Signing and passkeys (macOS)
 

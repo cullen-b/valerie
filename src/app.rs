@@ -262,6 +262,8 @@ pub enum UserEvent {
     ClearBrowsingData { cookies: bool },
     ClearEverything,
     Chromium(chromium_ui::Event),
+    /// Moving over from another browser (moving_ui.rs).
+    Moving(moving_ui::Event),
     /// Ad-blocking rules for WebKit to compile or look up, and which try this is (see `start_blocklist`).
     #[cfg(target_os = "macos")]
     BlocklistBuilt(Box<blocking::Built>, u8),
@@ -836,6 +838,7 @@ pub struct App {
     /// The user agent each tab's page was made with (a site can have its own).
     view_agents: HashMap<TabId, String>,
     chromium: chromium_ui::State,
+    moving: moving_ui::State,
     /// Extensions the user turned down this session, and whether "Load this extension?" is showing.
     ext_denied: std::collections::HashSet<String>,
     ext_asking: bool,
@@ -992,6 +995,8 @@ mod logins_ui;
 mod passkeys_ui;
 #[path = "chromium_ui.rs"]
 pub(crate) mod chromium_ui;
+#[path = "moving_ui.rs"]
+mod moving_ui;
 
 fn pages_dir() -> PathBuf {
     config::config_dir().join("pages")
@@ -1921,6 +1926,7 @@ impl App {
         platform::set_pause_when_covered(config.pages.pause_when_covered);
         // Last session's size and place (if it still fits a screen), else the configured size, else most of the screen.
         let mut state = State::load(&state_path());
+        crate::moving::fit(&mut state);
         trace("  state read");
         let media_shared: MediaSites = std::sync::Arc::new(std::sync::RwLock::new((state.camera_sites.clone(), state.microphone_sites.clone())));
         // Downloads that were running when Valerie last quit didn't finish.
@@ -2286,6 +2292,7 @@ impl App {
             media_shared,
             view_agents: HashMap::new(),
             chromium: Default::default(),
+            moving: moving_ui::State::load(),
             ext_denied: Default::default(),
             ext_asking: false,
             ext_loading: 0,
@@ -2969,6 +2976,10 @@ impl App {
         let profile = self.tab_profiles.get(&tab).cloned().or_else(|| self.own_profile(&url, space)).unwrap_or_else(|| self.profile_for(space));
         self.view_profiles.insert(tab, profile.clone());
         let in_chromium = self.choose_engine(tab, &url);
+        #[cfg(target_os = "macos")]
+        if in_chromium && self.bring_sign_ins_to_chromium(tab, &profile) {
+            return; // The page opens with them in a moment.
+        }
         self.view_agents.insert(tab, self.page_agent(&url, in_chromium));
         let slow = self.site_settings(&url).slow_in_background.unwrap_or(self.config.pages.slow_background_tabs);
         let site = site_of(&url).filter(|_| self.config.pages.share_process_by_site && !in_chromium);
@@ -5166,6 +5177,7 @@ impl App {
         self.state.space_mut().active = Some(tab);
         if let Some(t) = self.state.tabs.get_mut(&tab) {
             t.last_active = now();
+            t.imported = false;
         }
         if self.state.tabs.get(&tab).is_some_and(|t| crate::projects::is_local(&t.url)) {
             self.look_at_local_sites();
@@ -5961,6 +5973,8 @@ impl App {
             .iter()
             .filter(|(name, _)| on_this_system(name) && (codes_on || *name != "add_one_time_code"))
             .filter(|(name, _)| match *name {
+                "undo_import" | "keep_import" => self.moving.has_held(),
+                "import_receipt" => self.moving.has_any(),
                 "add_password" => self.config.passwords.enabled,
                 "fill_password" => self.config.passwords.enabled && self.config.passwords.fill_from_command_bar,
                 _ => true,
@@ -7312,7 +7326,7 @@ impl App {
         if !self.started_for_agent || minutes <= 0.0 || !self.main_hidden || !self.littles.is_empty() {
             return;
         }
-        let working = !self.terminals.is_empty() || !self.chat_running.is_empty() || !self.tasks_running.is_empty() || !self.agents_running.is_empty();
+        let working = !self.terminals.is_empty() || !self.chat_running.is_empty() || !self.tasks_running.is_empty() || !self.agents_running.is_empty() || self.moving.busy();
         if !working && crate::mcp::idle_for(t) >= (minutes * 60.0) as u64 {
             crate::log::line("mcp", "no agent has needed Valerie for a while: quitting");
             self.quit = true;
@@ -7343,6 +7357,9 @@ impl App {
     }
 
     fn reload_config(&mut self) {
+        if !self.state.held_spaces.is_empty() {
+            self.import_make_room(&[], false);
+        }
         self.boosts = load_boosts();
         let (plugins, errors) = plugins::load_all();
         self.plugins = plugins;
@@ -8835,8 +8852,10 @@ impl App {
                 .spaces
                 .iter()
                 .enumerate()
+                // Spaces just brought from another browser stay here until they're kept.
+                .filter(|(_, s)| !self.state.held_spaces.contains(&s.name))
                 .map(|(i, s)| {
-                    let tab = |id: &TabId| self.state.tabs.get(id).map(|t| sync::SyncedTab { title: t.display_title().into(), url: t.url.clone() });
+                    let tab = |id: &TabId| self.state.tabs.get(id).filter(|_| !self.state.held_tabs.contains(id)).map(|t| sync::SyncedTab { title: t.display_title().into(), url: t.url.clone() });
                     let mut pinned_ids = Vec::new();
                     let all = self.state.order(i, false);
                     for id in &all {
@@ -9579,6 +9598,7 @@ impl App {
         }
         self.ask_programs_on_phone();
         self.ask_approvals_on_phone();
+        self.import_tick();
         let tabs = &self.state.tabs;
         self.tab_profiles.retain(|t, _| tabs.contains_key(t));
         self.page_sizes.retain(|t, _| tabs.contains_key(t));
@@ -11321,6 +11341,21 @@ impl App {
                 self.sync_problem_told = None;
                 self.start_sync()
             }
+            Command::UndoImport { source } => {
+                self.close_bar();
+                self.import_undo(source)
+            }
+            Command::KeepImport { source } => {
+                self.close_bar();
+                self.import_keep(source)
+            }
+            Command::ImportReceipt { source } => self.import_receipt(source),
+            Command::Import { source } if moving_ui::moves(&source) => {
+                if !self.for_agent {
+                    self.import_card(&source);
+                }
+                self.import_start(&source, Default::default(), false);
+            }
             Command::Import { source } => {
                 self.close_bar();
                 match import::import(&source) {
@@ -12746,6 +12781,7 @@ impl App {
             }
             UserEvent::Tick => self.tick(),
             UserEvent::Chromium(ev) => self.chromium_event(ev),
+            UserEvent::Moving(ev) => self.moving_event(ev),
             UserEvent::TabNumbersOff => self.show_tab_numbers(false),
             // Pages keep drawing while covered (pages.pause_when_covered: false), so they never hear they're hidden: tell
             // the tabs on show, so a playing video still pops out (tabs.picture_in_picture_on_leave).
@@ -12855,9 +12891,11 @@ impl App {
                         }
                         self.sync_problem_told = None;
                         let before = serde_json::to_vec(&self.state).ok();
+                        self.import_make_room(&out.devices, out.joined);
                         for id in self.state.apply_remote(&out.devices) {
                             self.drop_view(id);
                         }
+                        self.import_synced();
                         self.state.reconcile_spaces(&self.config);
                         self.remote = out.devices;
                         let came = if self.config.sync.encrypt && out.has_passphrase && !out.locked { self.tabs_came() } else { Vec::new() };
@@ -14598,6 +14636,7 @@ impl App {
             });
         }
         self.check_tasks(true);
+        self.import_resume();
         let p = std::sync::Mutex::new(self.proxy.clone());
         platform::notifications_init(move |action| {
             if let Ok(p) = p.lock() {
@@ -14823,7 +14862,7 @@ const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("File", &["new_tab", "new_window", "new_private_window", "share_page", "new_little_window", "open_command_bar", "open_file", "close_tab", "close_window", "move_to_little_window", "move_to_main_window", "save_page", "email_link", "print", "capture_page", "capture_full_page"]),
     ("Edit", &["copy_url", "copy_markdown_link", "copy_link_to_highlight", "paste_and_go", "search_selection", "find_in_page", "find_next", "find_previous"]),
     ("View", &["toggle_sidebar", "toggle_tab_bar_position", "cycle_sidebar_size", "reload", "hard_reload", "stop", "zoom_in", "zoom_out", "zoom_reset", "page_size", "reader_view", "toggle_dark_page", "translate_page", "split_view", "unsplit", "focus_next_pane", "focus_pane", "toggle_terminal", "new_terminal", "layout_gallery", "next_layout", "reset_layout", "duplicate_layout", "switch_layout", "toggle_streaming_mode", "dev_tools", "view_source", "copy_element", "hide_element", "show_hidden_elements", "forget_cookie_choice", "open_site_in_chromium", "open_site_in_webkit"]),
-    ("History", &["back", "forward", "reopen_closed_tab", "history", "clear_site_data", "clear_cache", "clear_cache_and_cookies", "clear_everything"]),
+    ("History", &["back", "forward", "reopen_closed_tab", "history", "import_receipt", "undo_import", "keep_import", "clear_site_data", "clear_cache", "clear_cache_and_cookies", "clear_everything"]),
     ("Bookmarks", &["toggle_favorite", "review_saved_tabs"]),
     ("Tabs", &["duplicate_tab", "send_tab", "snooze_tab", "snoozed_tabs", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
     ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "local_sites", "pull_requests", "same_page", "switch_site_and_pull_request", "delete_space", "rename_space", "space_colors"]),
@@ -17371,7 +17410,8 @@ impl App {
             "sync": self.config.sync.repo, "imports": crate::import::found(), "keys": self.keys_by_command(),
             "accent": self.theme_for(self.state.active_space).accent, "font": self.config.layout.font,
             "done": self.state.welcome_done,
-            "only": self.welcome_only,
+            "moving": self.import_cards(), "import_agent": self.config.import.agent_help && self.config.chats.enabled,
+            "only": self.welcome_only, "only_source": self.moving.card,
             "permission_step": self.config.welcome_permissions && crate::update::app_bundle().is_some(),
             "full_disk_access": crate::permission_tile::full_disk_access(),
             "access_drag": crate::permission_tile::can_drag_in(),
@@ -17476,7 +17516,7 @@ impl App {
                 }
                 platform::open_external("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
                 // Saved now: macOS may quit Valerie to apply the permission.
-                self.state.welcome_resume = "permissions".into();
+                self.state.welcome_resume = if m["step"] == "import" { "import" } else { "permissions" }.into();
                 self.save();
             }
             "check_access" => {
@@ -17592,6 +17632,7 @@ impl App {
                     }
                 });
             }
+            "moving" => self.import_message(m),
             "import" => {
                 let Some(source) = m["source"].as_str() else { return };
                 let ev = match crate::import::import(source) {
@@ -19452,12 +19493,12 @@ impl App {
 fn edit_config_spaces(why: &str, f: impl FnOnce(&mut Vec<serde_yaml::Value>)) -> anyhow::Result<()> {
     let text = std::fs::read_to_string(config::config_path()).unwrap_or_default();
     let user: serde_yaml::Value = serde_yaml::from_str(&text).unwrap_or_default();
-    let mut list = match user.get("spaces").and_then(|s| s.as_sequence()) {
+    let list = match user.get("spaces").and_then(|s| s.as_sequence()) {
         Some(s) => s.clone(),
         None => serde_yaml::from_str::<serde_yaml::Value>(config::DEFAULT_YAML)?.get("spaces").and_then(|s| s.as_sequence()).cloned().unwrap_or_default(),
     };
-    f(&mut list);
-    snapshot_config(why);
+    // Spaces of an import that isn't kept yet aren't in the file, and this doesn't put them there.
+    let Some(list) = crate::moving::edit_spaces(list, crate::moving::own_spaces(&text).is_some(), f)? else { return Ok(()) };
     config::set_setting(&["spaces"], &serde_json::to_string(&serde_json::to_value(&list)?)?)
 }
 

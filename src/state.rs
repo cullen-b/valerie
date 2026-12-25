@@ -48,6 +48,9 @@ pub struct Tab {
     /// The tab a link opened this one from, so several links from one page line up below it in order.
     #[serde(default, skip)]
     pub opener: Option<TabId>,
+    /// Brought from another browser and not opened yet, so it isn't archived for being unused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
 }
 
 impl Tab {
@@ -249,6 +252,12 @@ pub struct State {
     pub favorites: Vec<TabId>,
     #[serde(default)]
     pub active_space: usize,
+    /// Spaces that an import made and that aren't kept yet: they don't go to other devices (moving.rs).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub held_spaces: std::collections::BTreeSet<String>,
+    /// Tabs and folders of an import that isn't kept yet, wherever they are now: sync acts as if they weren't there.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub held_tabs: std::collections::BTreeSet<TabId>,
     #[serde(default)]
     pub archive: Vec<Archived>,
     #[serde(default)]
@@ -1143,6 +1152,11 @@ impl State {
         format!("Imported {n_tabs} tabs and {n_bm} bookmarks{pages} from {source}")
     }
 
+    /// An address as history keeps it.
+    pub fn kept_address(&self, url: &str) -> String {
+        if self.limits.hide_codes { without_codes(url).into_owned() } else { url.to_string() }
+    }
+
     /// Pages from another browser's history take their place among yours by date (history.import). How many were new.
     fn import_history(&mut self, pages: Vec<crate::import::Visited>) -> usize {
         if self.limits.no_imported_history {
@@ -1217,6 +1231,19 @@ fn flatten(nodes: &[ImportedNode], out: &mut Vec<ImportedTab>) {
     }
 }
 
+/// Puts nodes at the end of the folders they were in, as far as those are still there.
+fn put_back(nodes: &mut Vec<Node>, held: Vec<(Vec<String>, Node)>) {
+    fn put(nodes: &mut Vec<Node>, path: &[String], n: Node) {
+        if let Some((first, rest)) = path.split_first() {
+            if let Some(Node::Folder { children, .. }) = nodes.iter_mut().find(|x| matches!(x, Node::Folder { name, .. } if name == first)) {
+                return put(children, rest, n);
+            }
+        }
+        nodes.push(n);
+    }
+    held.into_iter().for_each(|(path, n)| put(nodes, &path, n));
+}
+
 fn tree_hash(nodes: &[SyncNode]) -> String {
     // Titles drift as pages load, so only structure, URLs and custom names count as edits.
     fn strip(n: &SyncNode) -> serde_json::Value {
@@ -1230,7 +1257,7 @@ fn tree_hash(nodes: &[SyncNode]) -> String {
 
 impl State {
     fn sync_tab(&self, id: TabId) -> Option<SyncNode> {
-        let t = self.tabs.get(&id)?;
+        let t = self.tabs.get(&id).filter(|_| !self.held_tabs.contains(&id))?;
         Some(SyncNode::Tab {
             title: t.title.clone(),
             url: t.pinned_url.clone().unwrap_or_else(|| t.url.clone()),
@@ -1243,9 +1270,52 @@ impl State {
             .iter()
             .filter_map(|n| match n {
                 Node::Tab { id } => self.sync_tab(*id),
-                Node::Folder { name, children, .. } => Some(SyncNode::Folder { name: name.clone(), children: self.sync_tree(children) }),
+                Node::Folder { id, name, children, .. } => {
+                    let children = self.sync_tree(children);
+                    // A held folder only goes along for something of the person's own in it.
+                    (!children.is_empty() || !self.held_tabs.contains(id)).then(|| SyncNode::Folder { name: name.clone(), children })
+                }
             })
             .collect()
+    }
+
+    /// Takes the held tabs and folders out of these nodes, each with the names of the folders it was in.
+    fn without_held(&self, nodes: Vec<Node>, path: &[String], held: &mut Vec<(Vec<String>, Node)>) -> Vec<Node> {
+        let mut rest = Vec::new();
+        for n in nodes {
+            match n {
+                Node::Tab { id } if self.held_tabs.contains(&id) => held.push((path.to_vec(), n)),
+                Node::Folder { id, .. } if self.held_tabs.contains(&id) && self.sync_tree(std::slice::from_ref(&n)).is_empty() => held.push((path.to_vec(), n)),
+                Node::Folder { id, name, open, children } => {
+                    let inside: Vec<String> = path.iter().chain([&name]).cloned().collect();
+                    let children = self.without_held(children, &inside, held);
+                    rest.push(Node::Folder { id, name, open, children });
+                }
+                n => rest.push(n),
+            }
+        }
+        rest
+    }
+
+    /// Imported spaces, tabs and folders are kept: where they are counts as edited now, so the other devices take them.
+    pub fn release(&mut self, names: &[String], ids: &std::collections::BTreeSet<TabId>) {
+        let ids: std::collections::BTreeSet<TabId> = ids.intersection(&self.held_tabs).copied().collect();
+        let changed: Vec<usize> = (0..self.spaces.len())
+            .filter(|&i| {
+                let s = &self.spaces[i];
+                (names.contains(&s.name) && self.held_spaces.contains(&s.name)) || all_ids(&s.pinned).iter().chain(&all_ids(&s.kept)).any(|id| ids.contains(id))
+            })
+            .collect();
+        self.held_spaces.retain(|n| !names.contains(n));
+        self.held_tabs.retain(|t| !ids.contains(t));
+        for i in changed {
+            let h = self.space_hash(i);
+            let s = &mut self.spaces[i];
+            (s.pinned_hash, s.pinned_modified) = (Some(h), now());
+        }
+        if self.favorites.iter().any(|t| ids.contains(t)) {
+            (self.favorites_hash, self.favorites_modified) = (Some(tree_hash(&self.favorites_tree())), now());
+        }
     }
 
     /// Pinned and kept together, for change detection (an edit to either counts as an edit to the space).
@@ -1360,7 +1430,7 @@ impl State {
         }
         for name in names {
             let Some(best) = devices.iter().flat_map(|d| d.spaces.iter()).filter(|s| s.name == name).max_by_key(|s| s.modified) else { continue };
-            if best.modified == 0 {
+            if best.modified == 0 || self.held_spaces.iter().any(|h| h.eq_ignore_ascii_case(&name)) {
                 continue;
             }
             let idx = match self.space_index(&name) {
@@ -1374,11 +1444,16 @@ impl State {
             if best.modified <= self.spaces[idx].pinned_modified {
                 continue;
             }
-            let mut old = std::mem::take(&mut self.spaces[idx].pinned);
-            old.extend(std::mem::take(&mut self.spaces[idx].kept));
+            let (mut held, mut held_kept) = (Vec::new(), Vec::new());
+            let old = std::mem::take(&mut self.spaces[idx].pinned);
+            let mut old = self.without_held(old, &[], &mut held);
+            let old_kept = std::mem::take(&mut self.spaces[idx].kept);
+            old.extend(self.without_held(old_kept, &[], &mut held_kept));
             let (mut pool, folders) = self.pool_of(&old);
-            let pinned = self.adopt(&best.tree, &mut pool, &folders);
-            let kept = self.adopt(&best.kept, &mut pool, &folders);
+            let mut pinned = self.adopt(&best.tree, &mut pool, &folders);
+            let mut kept = self.adopt(&best.kept, &mut pool, &folders);
+            put_back(&mut pinned, held);
+            put_back(&mut kept, held_kept);
             self.spaces[idx].pinned = pinned;
             self.spaces[idx].kept = kept;
             let h = self.space_hash(idx);
@@ -1395,10 +1470,11 @@ impl State {
         }
         if let Some(best) = devices.iter().max_by_key(|d| d.favorites_modified) {
             if best.favorites_modified > self.favorites_modified {
-                let old: Vec<Node> = self.favorites.iter().map(|id| Node::Tab { id: *id }).collect();
+                let (held, old): (Vec<TabId>, Vec<TabId>) = self.favorites.iter().partition(|id| self.held_tabs.contains(id));
+                let old: Vec<Node> = old.into_iter().map(|id| Node::Tab { id }).collect();
                 let (mut pool, _) = self.pool_of(&old);
                 let nodes = self.adopt(&best.favorites, &mut pool, &[]);
-                self.favorites = nodes.iter().filter_map(|n| if let Node::Tab { id } = n { Some(*id) } else { None }).collect();
+                self.favorites = nodes.iter().filter_map(|n| if let Node::Tab { id } = n { Some(*id) } else { None }).chain(held).collect();
                 self.favorites_hash = Some(tree_hash(&self.favorites_tree()));
                 self.favorites_modified = best.favorites_modified;
                 for (_, id) in pool {

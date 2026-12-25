@@ -35,6 +35,7 @@ pub struct Config {
     pub window: WindowConfig,
     pub peek: PeekConfig,
     pub history: HistoryConfig,
+    pub import: ImportConfig,
     pub downloads: DownloadsConfig,
     pub toast_seconds: f64,
     pub toast_seconds_long: f64,
@@ -1232,6 +1233,15 @@ pub struct HistoryConfig {
     pub import: bool,
     #[serde(default)]
     pub page: HistoryPage,
+}
+
+/// Moving over from another browser (`src/moving_ui.rs`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportConfig {
+    pub passwords: bool,
+    pub sign_ins: bool,
+    pub open_tabs: bool,
+    pub agent_help: bool,
 }
 
 /// The History page (valerie://page/history).
@@ -2624,6 +2634,9 @@ impl Config {
         if let Some(here) = std::fs::read_to_string(this_mac_path()).ok().and_then(|t| serde_yaml::from_str::<Value>(&t).ok()).filter(|v| v.is_mapping()) {
             merge(&mut base, here);
         }
+        // Spaces and profiles just brought from another browser, until they're kept.
+        #[cfg(not(test))]
+        crate::moving::onto(&crate::moving::overlays(), &mut base, crate::moving::own_spaces(text).is_some());
         // The look the chosen layout brings goes on top; it can't reach anything but the look (see window_layout.rs).
         #[cfg(not(test))]
         if let Some(over) = base.get("layout").and_then(|l| l.get("arrangement")).and_then(|a| a.as_str()).and_then(crate::window_layout::active).and_then(|l| l.overlay()) {
