@@ -13,6 +13,7 @@ extension Tab {
         customTitle = try c.decodeIfPresent(String.self, forKey: .customTitle)
         pinnedURL = try c.decodeIfPresent(String.self, forKey: .pinnedURL)
         desktopSite = try c.get(.desktopSite, false)
+        mobileSite = try? c.decodeIfPresent(Bool.self, forKey: .mobileSite)
         leaving = try? c.decodeIfPresent(Leaving.self, forKey: .leaving)
     }
 }
@@ -160,6 +161,8 @@ extension DeviceSettings {
         loginsStayFrom = try c.decodeIfPresent(String.self, forKey: .loginsStayFrom)
         opensLoginsOn = try? c.decodeIfPresent(String.self, forKey: .opensLoginsOn)
         reader = try? c.decodeIfPresent(ReaderStyle.self, forKey: .reader)
+        readerBook = try? c.decodeIfPresent(Bool.self, forKey: .readerBook)
+        leftHanded = try? c.decodeIfPresent(Bool.self, forKey: .leftHanded)
         usage = (try? c.get(.usage, usage)) ?? usage
         supporter = try c.get(.supporter, supporter)
         news = try? c.decodeIfPresent(WhatsNew.self, forKey: .news)

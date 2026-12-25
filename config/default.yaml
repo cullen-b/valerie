@@ -1678,6 +1678,8 @@ mobile:
   sidebar_side: right      # the side of the screen that sidebar is on. one of: right | left (on an open iPhone Duo held upright, left
                            # leaves the clock on the page side, where it floats over the page, and back, forward and reload stand
                            # at the top of the sidebar)
+  left_handed: false       # the phone's bar the other way round, with the tab count and the save button at the left, and the sidebar at the
+                           # left whatever sidebar_side says. true | false (Settings on the phone has a switch for it, which wins)
   sidebar_corner_radius: 24 # rounds the page's two corners where it meets that sidebar, as on a computer; 0 to 60 points, 0 = square
   sidebar_space_name: false # the line with the space's name at the top of that sidebar. true | false
   fill_tile_rows: true # Stretch favorites and pinned tiles to fill each row. true | false
@@ -1691,6 +1693,10 @@ mobile:
   unfolded_sideways: side  # an open iPhone Duo held sideways. one of: side (the controls in the strip at the side with the clock and the
                            # camera, a swipe left or right brings a sidebar with your tabs, and pages have the full height) |
                            # as_upright (the same as when you hold it upright: see bar.position, sidebar and clock_in_sidebar)
+  unfolded_desktop_sites: true # on an open iPhone Duo, sites load as they do on a computer (a page that's open already changes when it loads
+                           # again; the page's menu switches one tab back). true | false
+  reader_book: true        # on a wide screen (an open iPhone Duo held sideways, an iPad), the reader shows two pages next to each other, and
+                           # you swipe to turn them. true | false (false scrolls one column; the reader's Text Style menu has it too)
   unfolded_blank_swipe: both # in the sidebar that comes with unfolded_sideways: side, what a sideways swipe does in the list where
                            # space_swipe says it changes space. one of: both (it changes space, and off the first space it puts the
                            # sidebar away, with end_swipe_closes) | sidebar (it puts the sidebar away from any space) | space

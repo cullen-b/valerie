@@ -72,7 +72,7 @@ struct PageToolsSheet: View {
             .buttonStyle(.borderless)
         case .darkPage: Toggle("Dark Page", isOn: Binding(get: { browser.wantsDark(site) }, set: { browser.setDark($0) }))
         case .adBlocking: Toggle("Block Ads and Trackers", isOn: Binding(get: { browser.blocksAds(on: page.web.url?.host()) }, set: { browser.setBlocking($0) }))
-        case .desktopSite: Toggle("Desktop Site", isOn: Binding(get: { browser.state.tabs[id]?.desktopSite == true }, set: { browser.setDesktopSite($0, for: id) }))
+        case .desktopSite: Toggle("Desktop Site", isOn: Binding(get: { browser.isDesktop(id) }, set: { browser.setDesktopSite($0, for: id) }))
         default: EmptyView()
         }
     }

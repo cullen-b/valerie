@@ -88,7 +88,7 @@ extension Browser {
         Task {
             guard let a = await page.article() else { return say("There’s no article on this page") }
             reading = a
-            sheet = .reader
+            showReader()
         }
     }
 
@@ -115,7 +115,7 @@ extension Browser {
         readingList.mark(item.id, read: true)
         if item.hasText, let a = store.load(Article.self, item.file) {
             reading = a
-            sheet = .reader
+            showReader()
         } else {
             sheet = nil
             open(item.url, title: item.title)

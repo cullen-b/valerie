@@ -79,7 +79,7 @@ private struct TourLayer: View {
         (place.customizes, place.synced) = (m.customizes && m.customizeInTour, browser.sync.isOn)
         place.doubleTap = m.doubleTapPage == .commandBar
         place.short = browser.settingUp && m.firstTourShort
-        place.sidebarSwipes = browser.hasSidebar && (controls == .right || controls == .left) && (m.sidebar == .never || (m.sidebarSide == .right) == (controls == .right))
+        place.sidebarSwipes = browser.hasSidebar && (controls == .right || controls == .left) && (m.sidebar == .never || (browser.sidebarSide == .right) == (controls == .right))
         place.iconsSideways = m.iconsSwipeSideways(besideSidebar: place.sidebarSwipes)
         return place
     }

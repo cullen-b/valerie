@@ -535,7 +535,7 @@ private struct PageActions: View {
                 action("Find", "doc.text.magnifyingglass") { after { page.find() } }
                 if !browser.pageTools.isEmpty {
                     action("Tools", "wrench.and.screwdriver") { after { browser.sheet = .pageTools } }
-                } else { action(tab.desktopSite ? "Mobile Site" : "Desktop Site", tab.desktopSite ? "iphone" : "desktopcomputer") { browser.setDesktopSite(!tab.desktopSite, for: id) } }
+                } else { action(browser.isDesktop(id) ? "Mobile Site" : "Desktop Site", browser.isDesktop(id) ? "iphone" : "desktopcomputer") { browser.setDesktopSite(!browser.isDesktop(id), for: id) } }
             }
             .padding(8)
         }

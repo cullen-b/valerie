@@ -153,6 +153,12 @@ public struct MobileConfig: Sendable, Equatable {
     public var searchOpensKeyboard = false
     public var sidebar = Sidebar.never
     public var sidebarSide = Side.right
+    /// The bar mirrored, and the sidebar at the left.
+    public var leftHanded = false
+    /// On an open iPhone Duo, sites load as they do on a computer.
+    public var unfoldedDesktop = true
+    /// The reader shows two pages next to each other where the screen is wide.
+    public var readerBook = true
     /// The page's corners where it meets the sidebar.
     public var sidebarCornerRadius = 24.0
     public var sidebarSpaceName = false
@@ -395,6 +401,9 @@ public struct AppConfig: Sendable, Equatable {
         m.sideGrip = pick(["mobile", "side_grip"], \.bool) ?? m.sideGrip
         m.stripSwipe = pick(["mobile", "strip_space_swipe"]) { $0.string.flatMap(MobileConfig.StripSwipe.init) } ?? m.stripSwipe
         m.barGap = min(120, max(0, pick(["mobile", "bar", "bottom_gap"], \.double) ?? m.barGap))
+        m.leftHanded = pick(["mobile", "left_handed"], \.bool) ?? m.leftHanded
+        m.unfoldedDesktop = pick(["mobile", "unfolded_desktop_sites"], \.bool) ?? m.unfoldedDesktop
+        m.readerBook = pick(["mobile", "reader_book"], \.bool) ?? m.readerBook
         m.unfoldedAtTheSide = pick(["mobile", "unfolded_sideways"]) { $0.string.flatMap { ["side": true, "as_upright": false][$0] } } ?? m.unfoldedAtTheSide
         m.clockGlass = pick(["mobile", "clock_glass"]) { $0.string.flatMap(MobileConfig.ClockGlass.init) } ?? m.clockGlass
         m.clockHidesForButtons = pick(["mobile", "clock_hides_for_buttons"], \.bool) ?? m.clockHidesForButtons

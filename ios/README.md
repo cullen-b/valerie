@@ -382,6 +382,11 @@ GitHub), `VALERIE_ICLOUD_FOLDER` (a folder that stands in for iCloud, which a si
   decided as it starts, also when the finger turns back. The last space only stops softly, because the sidebar never slides against the finger.
   `mobile.unfolded_blank_swipe: sidebar` moves the sidebar from any space, `space` never. Up and down on the controls always changes space. A finger can catch the
   sidebar while it slides. It starts hidden, and the Duo remembers the choice. `as_upright` gives it the same layout as upright.
+- **Desktop sites on an open Duo** (`mobile.unfolded_desktop_sites`, `Browser.isDesktop`): a page loads as on a computer while the Duo is open.
+  Opening or closing it never reloads a page, so nothing you typed is lost. `Tab.mobileSite` remembers a tab that you switched back.
+- **The reader is a book** on a wide screen (`mobile.reader_book`): CSS columns, each half the window, turned by the scroll view's paging. With
+  that much room the reader covers the screen instead of being a sheet, whose size iOS picks on a Duo, so the middle of the book is the fold.
+- **Left-handed** (`mobile.left_handed`, a switch in Settings) mirrors the bar and puts the sidebar at the left. The strip at the side stays where iOS puts it.
 - **The controls at the side** are for an iPhone Duo with `mobile.bar.position: auto`: closed, they're in the strip with its clock
   and camera. So are those of an open one with `mobile.clock_in_sidebar: false` or `bar.position: beside`. `UIView.LayoutRegion.bar(onEdge:extent:)` (iOS 27.1) says where in that strip an app may put a bar. What doesn't
   fit goes in this order: Forward, New Tab, the row of all spaces, Reload (`StripPlan`). Each is also in a menu or the list.

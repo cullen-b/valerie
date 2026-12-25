@@ -44,6 +44,7 @@ import Testing
             .init(kind: "img", text: "https://a.com/\"onerror=\"x.png", alt: "\"><script>"), .init(kind: "img", text: "javascript:1"), .init(kind: "script", text: "x"),
         ])
         let h = a.html(ReaderStyle(), dark: false)
+        #expect(!h.contains("columns: 2") && a.html(ReaderStyle(), dark: false, book: true).contains("columns: 2"))
         #expect(!h.contains("<script") && !h.contains("\"onerror") && !h.contains("javascript:") && h.contains("One &amp; &lt;b&gt;two"))
         #expect(h.contains("<ul><li>a</li><li>b</li></ul><h2>Next</h2>") && h.contains("default-src 'none'"))
         #expect(a.minutes == 1)

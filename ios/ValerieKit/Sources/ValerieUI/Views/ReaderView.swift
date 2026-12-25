@@ -11,11 +11,12 @@ struct ReaderSheet: View {
     @State private var styling = false
 
     var body: some View {
-        let style = browser.device.reader ?? browser.config.web.reader
+        let style = browser.device.reader ?? browser.config.web.reader, fits = browser.roomy && browser.shape == "wide"
+        let book = fits && (browser.device.readerBook ?? browser.config.mobile.readerBook)
         NavigationStack {
             Group {
                 if let a = browser.reading {
-                    ReaderPage(html: a.html(style, dark: look.scheme == .dark)) { url in
+                    ReaderPage(html: a.html(style, dark: look.scheme == .dark, book: book), book: book) { url in
                         dismiss()
                         browser.open(url.absoluteString)
                     }
@@ -27,7 +28,8 @@ struct ReaderSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button("Text Style", systemImage: "textformat.size") { styling = true }
-                        .popover(isPresented: $styling) { StylePicker(style: Binding(get: { browser.device.reader ?? browser.config.web.reader }, set: { browser.device.reader = $0 })).presentationCompactAdaptation(.popover) }
+                        .popover(isPresented: $styling) { StylePicker(style: Binding(get: { browser.device.reader ?? browser.config.web.reader }, set: { browser.device.reader = $0 }),
+                                                                               book: fits ? Binding(get: { browser.device.readerBook ?? browser.config.mobile.readerBook }, set: { browser.device.readerBook = $0 }) : nil).presentationCompactAdaptation(.popover) }
                     if browser.config.mobile.readingList, let a = browser.reading, !browser.readingList.contains(a.url), browser.space.kind != .private {
                         Button("Read Later", systemImage: "eyeglasses") { browser.keepToRead(a.url, title: a.title, article: a) }
                     }
@@ -39,6 +41,8 @@ struct ReaderSheet: View {
 
     private struct StylePicker: View {
         @Binding var style: ReaderStyle
+        /// Nil where there's no room for two pages.
+        var book: Binding<Bool>?
         @Environment(\.look) private var look
 
         var body: some View {
@@ -63,6 +67,7 @@ struct ReaderSheet: View {
                     Text("Black").tag(ReaderStyle.Theme.black)
                 }
                 .pickerStyle(.menu)
+                if let book { Toggle("Two Pages", isOn: book).accessibilityIdentifier("reader-book") }
             }
             .padding(16).frame(width: 280).tint(look.accentText)
         }
@@ -72,15 +77,17 @@ struct ReaderSheet: View {
 /// Shows the article's own small page, which has no scripts. A new style keeps your place.
 private struct ReaderPage: UIViewRepresentable {
     var html: String
+    var book: Bool
     var open: (URL) -> Void
 
     final class Coordinator: NSObject, WKNavigationDelegate {
-        var html = "", place = 0.0
+        var html = "", place = 0.0, book = false
         var open: (URL) -> Void = { _ in }
 
         func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
-            let s = web.scrollView, most = s.contentSize.height - s.bounds.height
-            if place > 0, most > 0 { s.contentOffset.y = place * most }
+            let s = web.scrollView, most = book ? s.contentSize.width - s.bounds.width : s.contentSize.height - s.bounds.height
+            guard place > 0, most > 0 else { return }
+            if book { s.contentOffset.x = min(most, (place * most / s.bounds.width).rounded() * s.bounds.width) } else { s.contentOffset.y = place * most }
         }
 
         func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -109,7 +116,12 @@ private struct ReaderPage: UIViewRepresentable {
         c.open = open
         guard c.html != html else { return }
         c.html = html
-        c.place = s.contentSize.height > s.bounds.height ? s.contentOffset.y / (s.contentSize.height - s.bounds.height) : 0
+        let most = c.book ? s.contentSize.width - s.bounds.width : s.contentSize.height - s.bounds.height
+        c.place = most > 0 ? (c.book ? s.contentOffset.x : s.contentOffset.y) / most : 0
+        c.book = book
+        s.isPagingEnabled = book
+        s.alwaysBounceVertical = !book
+        s.contentInsetAdjustmentBehavior = book ? .never : .automatic
         web.loadHTMLString(html, baseURL: nil)
     }
 }

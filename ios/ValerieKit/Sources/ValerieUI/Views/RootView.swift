@@ -41,7 +41,10 @@ public struct RootView: View {
         .tint(look.tint)
         // Only the clock and the battery follow this: they can stand on the page.
         .preferredColorScheme(browser.gridOpen ? look.scheme : clock ?? look.scheme)
-        .sheet(item: $browser.sheet) { sheet in
+        .fullScreenCover(isPresented: Binding(get: { browser.sheet == .reader && browser.readerCovers }, set: { if !$0, browser.sheet == .reader { browser.sheet = nil } })) {
+            ReaderSheet().modifier(NoStrip()).background(Backdrop().ignoresSafeArea()).environment(browser).environment(\.look, look).tint(look.accentText).preferredColorScheme(look.scheme)
+        }
+        .sheet(item: Binding(get: { browser.sheet == .reader && browser.readerCovers ? nil : browser.sheet }, set: { browser.sheet = $0 })) { sheet in
             Group {
                 switch sheet {
                 case .settings: SettingsView()
@@ -120,6 +123,13 @@ enum LaunchClock {
         guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return }
         let t = info.kp_proc.p_starttime, start = Double(t.tv_sec) + Double(t.tv_usec) / 1e6
         Log.line("speed", "launch to first frame \(Int((Date().timeIntervalSince1970 - start) * 1000)) ms")
+    }
+}
+
+/// The clock and the buttons at the top, so that what's shown has the whole width of an open iPhone Duo.
+private struct NoStrip: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) { content.toolbarVerticalBehavior(.disabled) } else { content }
     }
 }
 
@@ -262,6 +272,7 @@ private struct Stage: View {
     @Environment(\.look) private var look
     @Environment(\.liquid) private var liquid
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.verticalSizeClass) private var tall
 
     /// What the window looks like apart from its size: only a change of this moves things by itself.
     private struct Arrangement: Equatable {
@@ -289,7 +300,7 @@ private struct Stage: View {
             // Half open, a sidebar would take one of the halves.
             w.hasSidebar = m.sidebar != .never || atSide && w.fold == nil
             (w.beside, w.edgeToEdge) = (m.bar == .beside, m.edgeToEdge)
-            w.sidebarEdge = (m.sidebarSide == .right) == (direction == .leftToRight) ? .trailing : .leading
+            w.sidebarEdge = (browser.sidebarSide == .right) == (direction == .leftToRight) ? .trailing : .leading
             if atSide, m.sidebar == .never { w.sidebarEdge = w.barEdge }
             return w
         }()
@@ -395,6 +406,7 @@ private struct Stage: View {
         .modifier(ButtonUnderClock(page: browser.visible.last.map(browser.page), spot: spot, found: $buttonUnderClock))
         .onChange(of: away && !l.sidebarShows && (floats || clockHidden)) { _, now in withAnimation(Motion.move) { clockHidden = now } }
         .onChange(of: floats || clockHidden, initial: true) { _, now in browser.clockHides = now }
+        .onChange(of: window.regular && tall == .regular, initial: true) { _, now in browser.roomy = now }
         .onChange(of: size.width > size.height, initial: true) { _, wide in browser.shape = wide ? "wide" : "tall" }
     }
 

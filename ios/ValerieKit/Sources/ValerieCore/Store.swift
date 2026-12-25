@@ -46,6 +46,9 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     public var opensLoginsOn: String?
     /// How you set the reader; nil: as the settings have it.
     public var reader: ReaderStyle?
+    /// Whether the reader is a book, and the bar is for a left hand; nil: as the settings have it.
+    public var readerBook: Bool?
+    public var leftHanded: Bool?
     /// Whether Valerie may count you, which it may not unless you opt in (Usage.swift).
     public var usage = Usage()
     /// You gave something once, so the supporter icons are yours.
@@ -53,7 +56,7 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     /// Which news you've had (WhatsNew.swift); nil before a version that has any.
     public var news: WhatsNew?
 
-    enum CodingKeys: CodingKey { case id, name, searchEngine, privateSearchEngine, askAI, repo, syncsThrough, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater, aiOff, noModelIn, sites, adLists, adListsOff, neverSave, loginsGoTo, loginsStayFrom, opensLoginsOn, reader, usage, news, supporter }
+    enum CodingKeys: CodingKey { case id, name, searchEngine, privateSearchEngine, askAI, repo, syncsThrough, lastSync, welcomed, sidebar, splitShare, opens, askedDefaultAtSetup, askedDefaultLater, aiOff, noModelIn, sites, adLists, adListsOff, neverSave, loginsGoTo, loginsStayFrom, opensLoginsOn, reader, readerBook, leftHanded, usage, news, supporter }
     public init() {}
 
     /// The time you open the app on which you're asked once more.

@@ -209,7 +209,7 @@ struct PageProblem: Equatable {
         }
     }
 
-    func setAgent() { web.customUserAgent = browser?.state.tabs[id]?.desktopSite == true ? Engine.desktopAgent : nil }
+    func setAgent() { web.customUserAgent = browser?.isDesktop(id) == true ? Engine.desktopAgent : nil }
 
     func load(_ url: String) {
         guard !url.lowercased().hasPrefix("view-source:") else { browser?.say("Valerie shows a page’s source only on a computer"); return }
@@ -349,7 +349,7 @@ extension Page: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         guard let browser, let url = action.request.url, browser.engine.taps.allows(self, action) else { return decisionHandler(.cancel, preferences) }
-        if browser.state.tabs[id]?.desktopSite == true { preferences.preferredContentMode = .desktop }
+        if browser.isDesktop(id) { preferences.preferredContentMode = .desktop }
         if action.shouldPerformDownload { return decisionHandler(.download, preferences) }
         let scheme = url.scheme?.lowercased() ?? ""
         // A part of the page that an extension put there.

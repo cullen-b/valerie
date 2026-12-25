@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import ValerieCore
 
@@ -128,12 +129,18 @@ struct LayoutTests {
     }
 
     /// Unfolded and held sideways: the controls stay in the strip, the sidebar comes in next to them, and the page has the full height.
-    @Test func unfoldedSideways() {
+    @Test func unfoldedSideways() throws {
         let away = StageLayout(Self.with(Self.duoOpen) { $0.sidebar = 0 }), out = StageLayout(Self.duoOpen)
         #expect(away.page == CGRect(x: 0, y: 0, width: 951, height: 669) && away.inset.top == 0 && away.covered == 0 && !away.sidebarShows)
         #expect(out.page.height == 669 && out.inset.top == 0 && out.sidebar!.maxX == out.bar!.minX && out.bar == away.bar)
         #expect(out.page.width == out.bar!.minX - 218 && out.sidebar!.width - out.rows.leading - out.rows.trailing == 204, "on a Duo, 26 points less than before")
         let m = MobileConfig(), sideways = AppConfig(yaml: "mobile: {strip_space_swipe: sideways, unfolded_sideways: as_upright, folded_full_screen: false, clock_hides_for_buttons: false}").mobile
+        let hand = AppConfig(yaml: "mobile: {left_handed: true, unfolded_desktop_sites: false, reader_book: false}").mobile
+        #expect(!m.leftHanded && m.unfoldedDesktop && m.readerBook && hand.leftHanded && !hand.unfoldedDesktop && !hand.readerBook)
+        // The switches for them on the phone, and a tab you switched back, are still there after a restart.
+        var d = DeviceSettings(), tab = Tab(id: 1, url: "https://a.example")
+        (d.leftHanded, d.readerBook, tab.mobileSite) = (true, false, true)
+        #expect(try JSONDecoder().decode(DeviceSettings.self, from: JSONEncoder().encode(d)) == d && JSONDecoder().decode(Tab.self, from: JSONEncoder().encode(tab)) == tab)
         #expect(m.unfoldedAtTheSide && m.foldedFullScreen && m.clockHidesForButtons && !m.iconsSwipeSideways(besideSidebar: true) && m.iconsSwipeSideways(besideSidebar: false))
         #expect(!sideways.unfoldedAtTheSide && !sideways.foldedFullScreen && !sideways.clockHidesForButtons && sideways.iconsSwipeSideways(besideSidebar: true))
     }

@@ -155,6 +155,7 @@ enum Defaults {
       tab_menu_after: 1.2
       sidebar: never
       sidebar_side: right
+      left_handed: false
       sidebar_corner_radius: 24
       sidebar_space_name: false
       fill_tile_rows: true
@@ -162,6 +163,8 @@ enum Defaults {
       hidden_sidebar_opens: sidebar
       clock_in_sidebar: true
       unfolded_sideways: side
+      unfolded_desktop_sites: true
+      reader_book: true
       unfolded_blank_swipe: both
       folded_full_screen: true
       unfolded_full_screen: true

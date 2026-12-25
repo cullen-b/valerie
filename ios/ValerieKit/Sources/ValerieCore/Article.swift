@@ -21,7 +21,8 @@ public struct Article: Codable, Sendable, Equatable {
     }
 
     /// A page without any scripts: everything from the site is only text here, and its pictures come over http(s).
-    public func html(_ s: ReaderStyle, dark systemDark: Bool) -> String {
+    /// As a book, each half of the screen is a page and the text goes on to the right, so that a page turn is one screen.
+    public func html(_ s: ReaderStyle, dark systemDark: Bool, book: Bool = false) -> String {
         let theme = s.theme == .auto ? (systemDark ? .dark : .light) : s.theme
         let (back, ink, soft) = switch theme {
         case .auto, .light: ("#fbf8f2", "#26231f", "#efe9de")
@@ -51,6 +52,13 @@ public struct Article: Codable, Sendable, Equatable {
             }
         }
         if inList { body += "</ul>" }
+        // The margins are the text's own, not a gap between columns, so any number of pages ends exactly at the fold or the edge.
+        let pages = !book ? "" : """
+         html { height: 100vh; overflow-y: hidden; background: linear-gradient(90deg, transparent calc(50% - 22px), rgba(0,0,0,.09) 50%, transparent calc(50% + 22px)) \(back); }
+        body { box-sizing: border-box; width: 100vw; max-width: none; height: 100vh; margin: 0; padding: 28px 0 44px; columns: 2; column-gap: 0; column-fill: auto; }
+        body > * { margin-left: 36px; margin-right: 36px; } body > img { max-width: calc(100% - 72px); max-height: 70vh; object-fit: contain; }
+        h1, h2, h3, h4 { break-after: avoid; } img, blockquote { break-inside: avoid; } p { orphans: 2; widows: 2; }
+        """
         return """
         <!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
         <meta http-equiv=Content-Security-Policy content="default-src 'none'; img-src http: https:; style-src 'unsafe-inline'">
@@ -62,7 +70,7 @@ public struct Article: Codable, Sendable, Equatable {
         p, li { margin: 0 0 1em; } ul { padding-left: 1.2em; } img { max-width: 100%; height: auto; border-radius: 8px; margin: .6em 0; }
         blockquote { margin: 1em 0; padding: .8em 1em; border-radius: 8px; background: \(soft); }
         pre { white-space: pre-wrap; font: .8em/1.5 ui-monospace, Menlo, monospace; padding: 12px; border-radius: 8px; background: \(soft); }
-        .caption { font-size: .8em; opacity: .75; }</style></head>
+        .caption { font-size: .8em; opacity: .75; }\(pages)</style></head>
         <body><div class=site>\(Self.escaped(Routing.site(url)))</div><h1>\(Self.escaped(title))</h1>\(body)</body></html>
         """
     }

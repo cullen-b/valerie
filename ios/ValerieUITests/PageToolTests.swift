@@ -5,6 +5,7 @@ import XCTest
     private var site: Site!
     private let phone = "<meta name=viewport content='width=device-width'>"
     private var words: XCUIElementQuery { app.webViews.staticTexts }
+    private var window: CGRect { app.windows.firstMatch.frame }
 
     private func begin(_ extra: String = "", settings: String? = nil, open: [String]? = nil, more: [String: String] = [:]) async throws {
         let long = String(repeating: "The river ran past the mill and on to the sea, as it had for years. ", count: 8)
@@ -47,6 +48,69 @@ import XCTest
         row.tap()
         until("the kept text didn’t open") { reader.staticTexts["Later on"].exists }
         check(site.asked.isEmpty, "the reading list needed the site: \(site.asked)")
+    }
+
+    /// The tab count and the save button change sides with back and reload.
+    func testLeftHanded() async throws {
+        try await begin(settings: "mobile: {unfolded_sideways: as_upright}")
+        until("the page didn’t open", 40) { self.words["The Mill"].exists }
+        let bar = app.otherElements["bar"], tabs = bar.buttons["tabs"], reload = bar.buttons["Reload"], save = bar.buttons["save-page"]
+        wait(tabs)
+        guard app.otherElements["bar"].frame.width > app.otherElements["bar"].frame.height else { throw XCTSkip("the controls are at the side") }
+        check(tabs.frame.minX > reload.frame.minX, "the tab count isn’t at the right to begin with")
+        openAllSettings()
+        pageSwitch(app.switches["left-handed"].firstMatch)
+        app.switches["left-handed"].firstMatch.switches.firstMatch.tap()
+        shot("left-handed-setting")
+        app.buttons["Done"].firstMatch.tap()
+        until("the bar didn’t turn round") { tabs.exists && tabs.frame.maxX < reload.frame.minX && save.frame.maxX < reload.frame.minX }
+        point(window.midX, 90).tap()
+        settle(1)
+        shot("left-handed")
+        check(tabs.isHittable && reload.isHittable, "the bar isn’t there")
+    }
+
+    /// Two pages next to each other where the screen is wide, and a swipe turns them.
+    func testReaderIsABook() async throws {
+        try await begin(settings: "mobile: {unfolded_sideways: as_upright}")
+        stand(wide: true)
+        guard window.width > window.height, window.height > 500 else { throw XCTSkip("only a wide screen with room") }
+        until("the page didn’t open", 40) { self.words["The Mill"].exists }
+        tools()
+        app.buttons["Reader"].tap()
+        let reader = app.webViews["reader"], later = reader.staticTexts["Later on"]
+        wait(later)
+        settle(1)
+        shot("reader-book")
+        check(abs(reader.frame.midX - window.midX) < 2 && reader.frame.width > window.width * 0.9, "the book doesn’t fill the screen: \(reader.frame)")
+        app.buttons["Text Style"].tap()
+        for _ in 0..<14 { app.buttons["Bigger text"].tap() }
+        shot("reader-book-style")
+        point(window.width / 2, window.height - 30).tap()
+        settle(1)
+        let before = later.frame.minX
+        drag(point(window.width * 0.8, window.height * 0.6), point(window.width * 0.2, window.height * 0.6), speed: 900, hold: 0)
+        settle(1)
+        shot("reader-book-turned")
+        check(before - later.frame.minX > reader.frame.width / 2 - 3, "a swipe didn’t turn the page: \(before) → \(later.frame.minX)")
+        app.buttons["Text Style"].tap()
+        pageSwitch(app.switches["reader-book"].firstMatch)
+        app.switches["reader-book"].firstMatch.switches.firstMatch.tap()
+        settle(1)
+        shot("reader-one-column")
+    }
+
+    /// An open iPhone Duo loads sites as a computer does, and one tab can go back to the phone's.
+    func testDesktopWhenOpen() async throws {
+        guard env["DEVICE"]?.hasPrefix("open") == true else { throw XCTSkip("only an open iPhone Duo") }
+        try await begin("<p id=w></p><script>document.getElementById('w').textContent = navigator.userAgent.includes('iPhone') ? 'Phone version' : 'Computer version'</script>", settings: "mobile: {unfolded_sideways: as_upright}")
+        until("not the computer’s version", 40) { self.words["Computer version"].exists }
+        shot("open-desktop")
+        tools()
+        pageSwitch(app.switches["Desktop Site"])
+        app.switches["Desktop Site"].switches.firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        until("not the phone’s version", 20) { self.words["Phone version"].exists }
     }
 
     func testTextSizeDarkAndHistory() async throws {

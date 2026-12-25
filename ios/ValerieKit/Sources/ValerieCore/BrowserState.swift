@@ -11,10 +11,12 @@ public struct Tab: Codable, Sendable, Equatable, Identifiable {
     public var pinnedURL: String?
     public var lastActive = 0
     public var desktopSite = false
+    /// You asked for the phone's version on an open iPhone Duo, where sites otherwise load as on a computer; nil = no.
+    public var mobileSite: Bool?
     /// Set on what's only left in a list until the other devices have it in the one it moved to.
     public var leaving: Leaving?
 
-    enum CodingKeys: CodingKey { case id, url, title, customTitle, pinnedURL, lastActive, desktopSite, leaving }
+    enum CodingKeys: CodingKey { case id, url, title, customTitle, pinnedURL, lastActive, desktopSite, mobileSite, leaving }
 
     public init(id: TabID, url: String, title: String = "", lastActive: Int = 0) {
         (self.id, self.url, self.title, self.lastActive) = (id, url, title, lastActive)

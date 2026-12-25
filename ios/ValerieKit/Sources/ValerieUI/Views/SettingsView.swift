@@ -43,6 +43,7 @@ struct SettingsView: View {
 
                 Section("This \(UIDevice.current.localizedModel)") {
                     LabeledContent("Name") { TextField(UIDevice.current.name, text: $browser.device.name).multilineTextAlignment(.trailing) }
+                    Toggle("Left-Handed", isOn: Binding(get: { browser.leftHanded }, set: { browser.device.leftHanded = $0 })).accessibilityIdentifier("left-handed")
                     Picker("Search with", selection: $browser.device.searchEngine) {
                         Text(browser.sync.isOn ? "Same as computer" : "Standard").tag("")
                         ForEach(Self.engines, id: \.url) { Text(verbatim: $0.name).tag($0.url) }

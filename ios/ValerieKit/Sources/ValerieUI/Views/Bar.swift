@@ -10,13 +10,23 @@ struct Bar: View {
     @State private var timer = HoverTimer()
 
     var body: some View {
-        let m = browser.config.mobile
+        let m = browser.config.mobile, left = browser.leftHanded
         HStack(spacing: 0) {
-            if m.spaceButton { SpaceButton() }
-            if m.reloadButton, browser.activeTab != nil { ZStack { ReloadButton(width: 52) }.frame(width: 52) }
+            if left {
+                TabCount()
+                OwnBarButtons()
+            } else {
+                if m.spaceButton { SpaceButton() }
+                if m.reloadButton, browser.activeTab != nil { ZStack { ReloadButton(width: 52) }.frame(width: 52) }
+            }
             Pill()
-            OwnBarButtons()
-            TabCount()
+            if left {
+                if m.reloadButton, browser.activeTab != nil { ZStack { ReloadButton(width: 52) }.frame(width: 52) }
+                if m.spaceButton { SpaceButton() }
+            } else {
+                OwnBarButtons()
+                TabCount()
+            }
         }
         .buttonStyle(.press)
         .foregroundStyle(look.text)
@@ -119,8 +129,9 @@ private struct Pill: View {
         // How much wider the buttons after the name are than those before it: the name stays in the middle of the bar.
         // With buttons of your own there's no room for that, and it takes what's left.
         let lean = browser.buttons(.bar).isEmpty ? (saves ? 96.0 : 52) - (m.spaceButton ? 52 : 0) - (reloads ? 52 : 0) - (id == nil ? 0 : 40) : 0
+        let left = browser.leftHanded
         HStack(spacing: 0) {
-            if id != nil { ZStack { BackButton(width: 40) }.frame(width: 40) }
+            if left { if saves { SaveButton(width: 44, height: 52).tourSpot(.save) } } else if id != nil { ZStack { BackButton(width: 40) }.frame(width: 40) }
             Button { browser.askAddress() } label: {
                 Group {
                     if id == nil, browser.between == nil {
@@ -130,11 +141,11 @@ private struct Pill: View {
                         SiteName()
                     }
                 }
-                .padding(lean > 0 ? .leading : .trailing, m.spaceButton && reloads ? 0 : abs(lean))
+                .padding((lean > 0) != left ? .leading : .trailing, m.spaceButton && reloads ? 0 : abs(lean))
                 .frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
             }
             .accessibilityIdentifier("search").contextMenu { PageMenu() }.tourSpot(.search)
-            if saves { SaveButton(width: 44, height: 52).tourSpot(.save) }
+            if left { if id != nil { ZStack { BackButton(width: 40) }.frame(width: 40) } } else if saves { SaveButton(width: 44, height: 52).tourSpot(.save) }
         }
     }
 
@@ -262,7 +273,7 @@ struct PageMenu: View {
             if !browser.pageTools.isEmpty { Button("Page Tools…", systemImage: "wrench.and.screwdriver") { browser.sheet = .pageTools } }
             if page.canGoForward { Button("Forward", systemImage: "chevron.forward") { page.web.goForward() } }
             Button("Reload", systemImage: "arrow.clockwise") { page.reload() }
-            Toggle("Desktop Site", systemImage: "desktopcomputer", isOn: Binding(get: { tab.desktopSite }, set: { browser.setDesktopSite($0, for: id) }))
+            Toggle("Desktop Site", systemImage: "desktopcomputer", isOn: Binding(get: { browser.isDesktop(id) }, set: { browser.setDesktopSite($0, for: id) }))
             OpenInWindow(id: id)
             Divider()
             TabMenu(id: id, link: false)

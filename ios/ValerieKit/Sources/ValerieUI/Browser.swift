@@ -107,6 +107,24 @@ import WebKit
     @ObservationIgnored private var sidebarMove = 0
     /// Whether the window is "wide" or "tall": each remembers its own choice.
     var shape = "wide"
+    /// The window has room both ways, as on an iPad or an open iPhone Duo.
+    var roomy = false { didSet { if oldValue != roomy { for p in pages.values { p.setAgent() } } } }
+    /// The same straight from the system: the first page loads before a view has said so.
+    private static var isRoomy: Bool {
+        let t = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.traitCollection
+        return t?.horizontalSizeClass == .regular && t?.verticalSizeClass == .regular
+    }
+    private var opensDesktop: Bool { config.mobile.unfoldedDesktop && UIDevice.current.userInterfaceIdiom == .phone && Self.isRoomy }
+    /// Whether the tab's pages load as they do on a computer.
+    func isDesktop(_ id: TabID) -> Bool { state.tabs[id].map { $0.desktopSite || opensDesktop && $0.mobileSite != true } ?? false }
+
+    /// The reader has the whole screen, so that the middle of a book is the fold. A sheet can't: iOS picks its size on an iPhone Duo.
+    /// Decided as it opens, so that turning or folding doesn't close it.
+    private(set) var readerCovers = false
+    func showReader() { (readerCovers, sheet) = (roomy, .reader) }
+
+    var leftHanded: Bool { device.leftHanded ?? config.mobile.leftHanded }
+    var sidebarSide: MobileConfig.Side { leftHanded ? .left : config.mobile.sidebarSide }
     /// The tab or folder you're dragging, and whether you took it from the page itself instead of a list.
     var dragging: TabID?
     /// Something you carry is over the spaces' icons: their row keeps still under it.
@@ -926,7 +944,7 @@ import WebKit
         case .home: home()
         case .savePage: savePage()
         case .share: activePage?.share()
-        case .desktopSite: if let id = activeTab, let t = state.tabs[id] { setDesktopSite(!t.desktopSite, for: id) }
+        case .desktopSite: if let id = activeTab { setDesktopSite(!isDesktop(id), for: id) }
         case .scan: sheet = .scanner
         case .speak: sheet = .voice
         case .clearToday: clearToday(in: state.activeSpace)
@@ -1147,7 +1165,11 @@ import WebKit
     }
 
     func setDesktopSite(_ on: Bool, for id: TabID) {
-        edit { $0.tabs[id]?.desktopSite = on }
+        let already = opensDesktop
+        edit {
+            $0.tabs[id]?.desktopSite = on && !already
+            $0.tabs[id]?.mobileSite = already && !on ? true : nil
+        }
         pages[id]?.setAgent()
         pages[id]?.reload()
     }
