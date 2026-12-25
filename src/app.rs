@@ -14,6 +14,9 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWi
 use tao::window::{Window, WindowBuilder, WindowId};
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder};
 
+/// Pages from history, and archived tabs, that the command bar opens with. It asks for older ones as you type.
+const BAR_HISTORY: usize = 3000;
+const BAR_ARCHIVE: usize = 500;
 const LITTLE_BAR: f64 = 36.0;
 /// Seconds the little window's bar takes to slide away (`little_window.top_bar: hover`).
 const LITTLE_BAR_SLIDE: f64 = 0.2;
@@ -59,6 +62,8 @@ pub enum Source {
     SplitHandle(usize),
     /// The card beside a tab the pointer rests on (sidebar.tab_preview).
     TabCard,
+    /// The list of shortcuts (`shortcut_list`).
+    Shortcuts,
 }
 
 pub enum UserEvent {
@@ -110,6 +115,8 @@ pub enum UserEvent {
     Tick,
     /// ⌘ (Ctrl elsewhere) was let go while tab numbers showed, wherever focus was (`sidebar.tab_numbers`).
     TabNumbersOff,
+    /// ⌘ was held long enough for the list of shortcuts (`on`), or it's time for that list to go. `run`: which list.
+    ShortcutList { run: u64, on: bool },
     /// The main window became fully covered or went to another desktop (true), or shows again (false).
     WindowCovered(bool),
     /// SIGTERM, SIGINT or SIGHUP (this number) arrived: save and quit.
@@ -738,6 +745,9 @@ pub struct App {
     /// The tab the card belongs to, in window points (x, y, w, h), and whether a `TabCardWatch` is on its way.
     tab_card_tab: (f64, f64, f64, f64),
     tab_card_watching: bool,
+    /// The list of shortcuts, made the first time; what it shows now, if it's up.
+    shortcut_view: Option<WebView>,
+    shortcut_list: Option<Value>,
     /// Small pictures of tabs for that card as data: URLs, oldest first (at most TAB_PICTURES).
     tab_pictures: Vec<(TabId, String)>,
     /// Saved logins offered to a page (or to a frame in it, by WebKit's number), keyed by the nonce the page must echo back to fill one.
@@ -1231,6 +1241,8 @@ struct AgentTab {
     from: Option<TabId>,
     /// The outside program whose tab it is ("" for Valerie's own agents), so Stop can close it.
     by: String,
+    /// Its page was let go to save memory: how large it was.
+    slept: Option<wry::Rect>,
 }
 
 /// Who gets the element that you pointed at.
@@ -1516,9 +1528,11 @@ fn download_rule(d: &config::DownloadsConfig, name: &str, url: &str, page: &str)
     d.rules.iter().find(|r| name_ok(&r.pattern) && site_ok(&r.site)).cloned()
 }
 
-/// `links.block_popups`, for pages already open when it changes.
+/// The list of shortcuts that is up or waited for; a higher number calls off the ones before it.
+static SHORTCUT_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Tab numbers are showing in the sidebar; their watcher thread runs while this is true.
 static TAB_NUMBERS_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// `links.block_popups`, for pages already open when it changes.
 static BLOCK_POPUPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// A URL's host without "www.", which is how boosts and per-site settings are keyed.
@@ -1702,6 +1716,7 @@ pub fn ui(name: &str) -> String {
         "answer.html" => include_str!("../ui/answer.html"),
         "split-handle.html" => include_str!("../ui/split-handle.html"),
         "tab-card.html" => include_str!("../ui/tab-card.html"),
+        "shortcuts.html" => include_str!("../ui/shortcuts.html"),
         "welcome.html" => include_str!("../ui/welcome.html"),
         "plugins.html" => include_str!("../ui/plugins.html"),
         "brief.html" => include_str!("../ui/brief.html"),
@@ -2257,6 +2272,8 @@ impl App {
             tab_card_at: (0.0, 0.0, false),
             tab_card_tab: (0.0, 0.0, 0.0, 0.0),
             tab_card_watching: false,
+            shortcut_view: None,
+            shortcut_list: None,
             tab_pictures: Vec::new(),
             fill_offers: HashMap::new(),
             code_offers: HashMap::new(),
@@ -2402,7 +2419,7 @@ impl App {
         let ai = json!({ "ask_in_find": c.ask_in_find, "find_question_words": c.find_question_words,
             "ask_when_no_results": c.ask_when_no_results, "find_ask_shortcut": c.find_ask_shortcut,
             "page_text_limit": c.page_text_limit, "find_agent": self.config.agent_for("find").0 });
-        json!({ "vim": self.config.vim, "accent": self.theme_for(self.state.active_space).accent, "boost_css": css, "plugin_css": plugin_css, "edge": edge, "peek": self.sidebar_peek, "split_grab": self.split_grab.is_some(), "links": self.config.links, "escape_hints": self.config.escape_hints, "find": self.config.find, "tab_numbers": self.config.sidebar.tab_numbers, "tab_numbers_delay_ms": self.config.sidebar.tab_numbers_delay_ms, "tabs": { "autoplay_in_background": self.config.tabs.autoplay_in_background, "picture_in_picture_on_leave": self.config.tabs.picture_in_picture_on_leave, "play_when_shown": self.config.tabs.play_when_shown, "live_icons": self.config.tabs.live_icons, "undo_close": self.config.tabs.undo_close }, "reader": self.config.reader_view,
+        json!({ "vim": self.config.vim, "accent": self.theme_for(self.state.active_space).accent, "boost_css": css, "plugin_css": plugin_css, "edge": edge, "peek": self.sidebar_peek, "split_grab": self.split_grab.is_some(), "links": self.config.links, "escape_hints": self.config.escape_hints, "find": self.config.find, "tab_numbers": self.config.sidebar.tab_numbers || self.config.shortcut_list.on_hold, "tab_numbers_delay_ms": self.config.sidebar.tab_numbers_delay_ms, "tabs": { "autoplay_in_background": self.config.tabs.autoplay_in_background, "picture_in_picture_on_leave": self.config.tabs.picture_in_picture_on_leave, "play_when_shown": self.config.tabs.play_when_shown, "live_icons": self.config.tabs.live_icons, "undo_close": self.config.tabs.undo_close }, "reader": self.config.reader_view,
             "privacy": self.config.privacy, "toast_seconds": self.config.toast_seconds, "toast_seconds_long": self.config.toast_seconds_long, "animations": animations_on(&self.config),
             "network_log": if self.config.mcp.enabled { self.config.mcp.network_log.as_str() } else { "never" },
             "page_tools": self.config.mcp.enabled && self.config.mcp.page_tools,
@@ -2827,7 +2844,7 @@ impl App {
                         send(&blocked_proxy, UserEvent::PopupOpened { target: opener, id });
                         let sign_in = sign_ins_come_back.then(|| local_sign_in::SignIn::opened_by(&platform::address(&*features.opener.webview)));
                         let proxy = blocked_proxy.clone();
-                        platform::on_popup_navigation(&*webview, move |url, main| {
+                        platform::on_popup_navigation(&*webview, &*features.opener.webview, move |url, main| {
                             if main && sign_in.as_ref().is_some_and(|s| !s.may_go(Target::Popup(id), &url, |ev| send(&proxy, ev))) {
                                 return false;
                             }
@@ -5032,7 +5049,7 @@ impl App {
             "agents": self.agents_running,
             "programs": self.agents_vm(),
             "peek": self.sidebar_peek,
-            "sidebar": self.config.sidebar,
+            "sidebar": self.config.sidebar, "shortcuts_on_hold": self.config.shortcut_list.on_hold,
             "extensions_button": self.config.sidebar.extensions_button && self.config.extensions.enabled && crate::extensions::supported(),
             "vim": { "enabled": self.config.vim.enabled, "bindings": self.config.vim.bindings, "key_timeout_ms": self.config.vim.key_timeout_ms },
             "start_page": self.config.start_page,
@@ -5123,6 +5140,109 @@ impl App {
                 }
             });
         }
+    }
+
+    /// Wait until ⌘ has been held for `held_ms` more, then show the list of shortcuts, and take it away when ⌘ is let go or
+    /// anything else is pressed. Without `held_ms` the list is up already (the command) and only the pressing counts.
+    fn watch_for_shortcut_list(&self, held_ms: Option<u64>) -> u64 {
+        use std::sync::atomic::Ordering::Relaxed;
+        let run = SHORTCUT_RUN.fetch_add(1, Relaxed) + 1;
+        let p = self.proxy.clone();
+        std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            let mut shown = held_ms.is_none();
+            while SHORTCUT_RUN.load(Relaxed) == run {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                let used = platform::used_within(start.elapsed().as_secs_f64()).unwrap_or(true);
+                if used || held_ms.is_some() && platform::primary_modifier_held() != Some(true) {
+                    if shown {
+                        send(&p, UserEvent::ShortcutList { run, on: false });
+                    }
+                    return;
+                }
+                if !shown && held_ms.is_some_and(|ms| start.elapsed().as_millis() as u64 >= ms) {
+                    shown = true;
+                    send(&p, UserEvent::ShortcutList { run, on: true });
+                }
+            }
+        });
+        run
+    }
+
+    fn show_shortcut_list(&mut self, run: u64) {
+        self.hide_tab_preview();
+        if self.shortcut_view.is_none() {
+            let p = self.proxy.clone();
+            let built = platform::ui_builder(&self.chrome)
+                .with_html(ui_page("shortcuts.html", &self.config))
+                .with_visible(false)
+                .with_transparent(true)
+                .with_focused(false)
+                .with_ipc_handler(move |r| send(&p, UserEvent::Ipc { from: Source::Shortcuts, msg: r.into_body() }))
+                .with_navigation_handler(|url| url.starts_with("about:") || url.starts_with("data:"))
+                .child_of(&self.window);
+            match built {
+                Ok(v) => self.shortcut_view = Some(v),
+                Err(e) => return crate::log::line("layout", format!("list of shortcuts: {e}")),
+            }
+        }
+        let z = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+        let data = json!({ "run": run, "groups": self.shortcut_groups(), "theme": self.theme_for(self.state.active_space), "w": z.width, "h": z.height });
+        if let Some(v) = &self.shortcut_view {
+            let _ = v.evaluate_script(&format!("window.shortcuts && shortcuts.show({data})"));
+        }
+        self.shortcut_list = Some(data);
+    }
+
+    fn hide_shortcut_list(&mut self) {
+        SHORTCUT_RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if self.shortcut_list.take().is_some() {
+            if let Some(v) = &self.shortcut_view {
+                let _ = v.set_visible(false);
+            }
+        }
+    }
+
+    /// The shortcuts as they are set now, by menu: one key for each command, one row for the keys of all tabs (or spaces).
+    fn shortcut_groups(&self) -> Vec<Value> {
+        let mut rows: Vec<(&str, usize, String, String, String)> = Vec::new();
+        // A key that somebody chose is named before Valerie's own for the same command.
+        let usual = config::Config::parse("").map(|c| c.keybindings).unwrap_or_default();
+        let best = |key: &str| (usual.contains_key(key), easier(key));
+        for (key, b) in &self.config.keybindings {
+            let Some(cmd) = b.as_ref().and_then(|b| b.command()) else { continue };
+            let name = serde_json::to_value(&cmd).ok().and_then(|v| v["cmd"].as_str().map(str::to_string)).unwrap_or_default();
+            if !on_this_system(&name) || matches!(&cmd, Command::SwitchSpace { index: Some(i), .. } if *i >= self.state.spaces.len() || self.state.spaces.len() < 2) {
+                continue;
+            }
+            let title = match &cmd {
+                Command::GoToTab { .. } => "Go to Tab".to_string(),
+                Command::SwitchSpace { index: Some(_), .. } => "Go to Space".to_string(),
+                c => self.command_label(c),
+            };
+            let title = self.translate(title.split(" (").next().unwrap_or_default());
+            let place = BROWSER_MENUS.iter().enumerate().find_map(|(i, (menu, names))| names.iter().position(|n| *n == name).map(|at| (*menu, i * 1000 + at)));
+            let (menu, at) = place.unwrap_or(("Valerie", 0));
+            let key = portable_accel(key, &cmd);
+            match rows.iter_mut().find(|r| r.0 == menu && r.2 == title) {
+                Some(r) if matches!(cmd, Command::GoToTab { .. } | Command::SwitchSpace { .. }) => r.4 = key,
+                Some(r) if best(&key) < best(&r.3) => r.3 = key,
+                Some(_) => {}
+                None => rows.push((menu, at, title, key, String::new())),
+            }
+        }
+        // By menu, then by place in it: "Valerie" (what no menu has) comes last.
+        rows.sort_by(|a, b| (a.0 == "Valerie", a.1, &a.2).cmp(&(b.0 == "Valerie", b.1, &b.2)));
+        let mut groups: Vec<Value> = Vec::new();
+        for (menu, _, title, key, to) in rows {
+            let row = json!({ "title": title, "key": key, "to": Some(to).filter(|t| !t.is_empty()) });
+            let name = self.translate(menu);
+            match groups.last_mut().filter(|g| g["name"] == name.as_str()).and_then(|g| g["rows"].as_array_mut()) {
+                Some(list) => list.push(row),
+                None => groups.push(json!({ "name": name, "rows": [row] })),
+            }
+        }
+        groups
     }
 
     /// `start_background` for the empty space, sent to the sidebar only when it changes.
@@ -5543,7 +5663,7 @@ impl App {
             self.tab_profiles.insert(id, p);
         }
         if agent {
-            self.agent_tabs.insert(id, AgentTab { used: std::time::Instant::now(), from: None, by: String::new() });
+            self.agent_tabs.insert(id, AgentTab { used: std::time::Instant::now(), from: None, by: String::new(), slept: None });
         }
         self.ensure_view(id);
         if let (Some((w, h)), Some(v)) = (size, self.views.get(&id)) {
@@ -5634,31 +5754,71 @@ impl App {
         self.render();
     }
 
-    /// Keep agents' hidden tabs under mcp.hidden_tabs_max by closing the ones unused longest. One used within the last
-    /// minute is being worked on (an agent may open many at once), so it only goes at four times that many.
+    /// Keep agents' hidden tabs under mcp.hidden_tabs_max by putting the ones unused longest to sleep, first of all those where
+    /// nothing was typed. One used within the last minute is being worked on (an agent may open many at once), so it only goes at
+    /// four times that many.
     fn make_room_for_agent_tab(&mut self) {
         let max = self.config.mcp.hidden_tabs_max.max(1);
-        while self.agent_tabs.len() >= max {
-            let full = self.agent_tabs.len() >= max * 4;
-            let goes = |a: &AgentTab| full || a.used.elapsed().as_secs() >= 60;
-            let Some(oldest) = self.agent_tabs.iter().filter(|(t, a)| !self.helping.contains_key(t) && goes(a)).min_by_key(|(_, a)| a.used).map(|(t, _)| *t) else { break };
-            crate::log::line("mcp", format!("closed hidden tab {oldest}: agents have mcp.hidden_tabs_max open"));
+        loop {
+            let awake: Vec<TabId> = self.agent_tabs.keys().copied().filter(|t| self.views.contains_key(t)).collect();
+            if awake.len() < max {
+                break;
+            }
+            let full = awake.len() >= max * 4;
+            let Some(oldest) = awake.into_iter().filter(|t| !self.helping.contains_key(t) && (full || self.agent_tabs[t].used.elapsed().as_secs() >= 60))
+                .min_by_key(|t| (self.unfinished(t), self.agent_tabs[t].used)) else { break };
+            crate::log::line("mcp", format!("hidden tab {oldest} sleeps: agents have mcp.hidden_tabs_max open"));
+            self.sleep_agent_tab(oldest);
+        }
+        while self.agent_tabs.len() >= max * 10 {
+            let Some(oldest) = self.agent_tabs.iter().filter(|(t, _)| !self.views.contains_key(t)).min_by_key(|(_, a)| a.used).map(|(t, _)| *t) else { break };
             self.close_web_tab(oldest);
         }
     }
 
-    /// Close agents' hidden tabs no one has used for mcp.hidden_tabs_close_after minutes.
+    /// Lets go of a hidden tab's page. It opens again, with the same logins and size, when an agent uses the tab.
+    fn sleep_agent_tab(&mut self, t: TabId) {
+        self.end_video(t);
+        let size = self.views.get(&t).and_then(|v| v.bounds().ok());
+        if let Some(p) = self.view_profiles.get(&t).cloned() {
+            self.tab_profiles.entry(t).or_insert(p);
+        }
+        self.unload(t);
+        if let Some(a) = self.agent_tabs.get_mut(&t) {
+            a.slept = size;
+        }
+    }
+
+    /// Whether an agent's hidden tab was asleep, and is open again now.
+    fn wake_agent_tab(&mut self, t: TabId) -> bool {
+        let Some(size) = self.agent_tabs.get_mut(&t).and_then(|a| a.slept.take()) else { return false };
+        if self.views.contains_key(&t) {
+            return false;
+        }
+        self.make_room_for_agent_tab();
+        self.load_view(t);
+        if let Some(v) = self.views.get(&t) {
+            let _ = v.set_bounds(size);
+        }
+        true
+    }
+
+    /// Agents' hidden tabs that no one has used for mcp.hidden_tabs_close_after minutes go to sleep, and close a good while later.
     fn close_idle_agent_tabs(&mut self) {
         let mins = self.config.mcp.hidden_tabs_close_after;
         if mins == 0 {
             return;
         }
-        let idle: Vec<TabId> = self.agent_tabs.iter()
-            .filter(|(t, a)| !self.helping.contains_key(t) && a.used.elapsed() > std::time::Duration::from_secs(mins * 60))
-            .map(|(t, _)| *t).collect();
-        for t in idle {
-            crate::log::line("mcp", format!("closed hidden tab {t}, unused for {mins} minutes"));
-            self.close_web_tab(t);
+        let idle: Vec<(TabId, u64)> = self.agent_tabs.iter().filter(|(t, _)| !self.helping.contains_key(t))
+            .map(|(t, a)| (*t, a.used.elapsed().as_secs() / 60)).filter(|(_, unused)| *unused >= mins).collect();
+        for (t, unused) in idle {
+            if unused >= mins * 24 {
+                crate::log::line("mcp", format!("closed hidden tab {t}, unused for {unused} minutes"));
+                self.close_web_tab(t);
+            } else if self.views.contains_key(&t) {
+                crate::log::line("mcp", format!("hidden tab {t} sleeps, unused for {unused} minutes"));
+                self.sleep_agent_tab(t);
+            }
         }
     }
 
@@ -6113,7 +6273,7 @@ impl App {
         for b in &self.state.bookmarks {
             items.push(json!({ "kind": "bookmark", "title": b.title, "url": b.url, "sub": b.folder.join(" / ") }));
         }
-        for h in self.state.history.iter().take(3000) {
+        for h in self.state.history.iter().take(BAR_HISTORY) {
             items.push(json!({ "kind": "history", "title": h.title, "url": h.url, "visits": h.visits }));
         }
         for d in &self.remote {
@@ -6123,7 +6283,7 @@ impl App {
                 }
             }
         }
-        for a in self.state.archive.iter().take(500) {
+        for a in self.state.archive.iter().take(BAR_ARCHIVE) {
             items.push(json!({ "kind": "archived", "title": a.title, "url": a.url, "sub": format!("Archived from {}", a.space) }));
         }
         for (name, a) in self.config.ai_actions.iter().filter_map(|(n, a)| a.as_ref().map(|a| (n, a))) {
@@ -6170,7 +6330,7 @@ impl App {
         } else {
             vec![]
         };
-        let data = json!({ "mode": mode, "query": query, "engine": engine, "plugin_search": plugin_search, "agent": self.config.agent_for("chat").0, "options": self.config.command_bar, "escape_hints": self.config.escape_hints, "font": self.config.layout.font, "sites": sites, "theme": self.theme_for(self.state.active_space), "items": items, "floating": self.bar_floating });
+        let data = json!({ "mode": mode, "query": query, "engine": engine, "plugin_search": plugin_search, "older": self.state.history.len() > BAR_HISTORY || self.state.archive.len() > BAR_ARCHIVE, "agent": self.config.agent_for("chat").0, "options": self.config.command_bar, "escape_hints": self.config.escape_hints, "font": self.config.layout.font, "sites": sites, "theme": self.theme_for(self.state.active_space), "items": items, "floating": self.bar_floating });
         if self.bar_floating {
             let script = format!("palette.open({data})");
             self.bar_open = true;
@@ -7309,12 +7469,27 @@ impl App {
         }
     }
 
+    /// The tab that a link from another app is for already (`links.switch_to_open_tab`): the best fit, then the one used last.
+    fn tab_showing(&self, url: &str) -> Option<TabId> {
+        let fits = |t: &crate::state::Tab| routing::shows_already(&self.config.links.switch_to_open_tab, url, &t.url);
+        let mine = |t: &crate::state::Tab| self.state.space_of(t.id).is_some() || self.state.favorites.contains(&t.id);
+        let shown = self.state.active_tab();
+        self.state.tabs.values().filter(|t| mine(t)).filter_map(|t| Some((fits(t)?, shown == Some(t.id), t.last_active, t.id))).max().map(|(.., id)| id)
+    }
+
+    fn little_showing(&self, url: &str) -> Option<WindowId> {
+        self.littles.iter().filter(|(_, l)| !l.private).find(|(_, l)| routing::shows_already(&self.config.links.switch_to_open_tab, url, &l.url).is_some()).map(|(id, _)| *id)
+    }
+
     /// Links that another app opened without bringing Valerie forward (`open -g`, "open in background"): tabs in the
     /// background. macOS brings an app forward before it hands over any other link.
     fn open_behind(&mut self, urls: Vec<String>, elwt: &EventLoopWindowTarget<UserEvent>) {
         let (pages, rest): (Vec<_>, Vec<_>) = urls.into_iter().partition(|u| u.starts_with("http") || u.starts_with("file:"));
         for url in pages {
             let url = self.clean(&url);
+            if self.tab_showing(&url).is_some() || self.little_showing(&url).is_some() {
+                continue;
+            }
             let space = routing::route(&self.config.routes, &url).and_then(|s| self.state.space_index(s));
             self.open_tab(&url, space, false);
         }
@@ -7350,6 +7525,17 @@ impl App {
                 continue;
             }
             let url = self.clean(&url);
+            if let Some(tab) = self.tab_showing(&url).filter(|_| !alone) {
+                self.activate(tab);
+                self.show_main();
+                continue;
+            }
+            if let Some(l) = self.little_showing(&url).and_then(|id| self.littles.get(&id)) {
+                l.window.set_minimized(false);
+                l.window.set_focus();
+                self.main_hidden |= alone;
+                continue;
+            }
             let routed = routing::route(&self.config.routes, &url).and_then(|s| self.state.space_index(s));
             if alone {
                 self.open_little(&url, routed.unwrap_or(self.state.active_space), elwt);
@@ -10962,6 +11148,12 @@ impl App {
                 }
                 self.show_terminal(true);
             }
+            Command::KeyboardShortcuts if self.shortcut_list.is_some() => self.hide_shortcut_list(),
+            Command::KeyboardShortcuts => {
+                self.show_main();
+                let run = self.watch_for_shortcut_list(None);
+                self.show_shortcut_list(run);
+            }
             Command::ReportProblem => {
                 let mut c = crate::ai::Chat::new(&self.config.agent_for("chat").0);
                 c.title = "Something isn't working".into();
@@ -11991,7 +12183,13 @@ impl App {
                     self.activate(from);
                 }
             }
-            (Source::Chrome, "mod_held") | (Source::Page(Target::Tab(_)), "mod_held") => self.show_tab_numbers(m["on"].as_bool() == Some(true)),
+            (Source::Chrome, "mod_held") | (Source::Page(Target::Tab(_)), "mod_held") => {
+                let on = m["on"].as_bool() == Some(true);
+                self.show_tab_numbers(on);
+                if on && self.config.shortcut_list.on_hold {
+                    self.watch_for_shortcut_list(Some(self.config.shortcut_list.after_ms.saturating_sub(self.config.sidebar.tab_numbers_delay_ms)));
+                }
+            }
             (Source::Chrome, "unpeek") | (Source::Page(Target::Tab(_)), "unpeek") => self.hide_sidebar_peek(),
             // The page left full screen a while ago. WebKit can keep it on its full screen window even so, when a site
             // asked for full screen twice in a row (a quick double click on a video's button).
@@ -12144,7 +12342,7 @@ impl App {
                         }
                     }
                     Source::Chrome | Source::Chat | Source::Terminal | Source::Answer | Source::Welcome | Source::Market | Source::Panel(_) => self.focused_little = None,
-                    Source::SplitHandle(_) | Source::TabCard => return,
+                    Source::SplitHandle(_) | Source::TabCard | Source::Shortcuts => return,
                     Source::Overlay | Source::FloatBar => {
                         if !matches!(cmd, Command::CloseCommandBar) {
                             let little = self.bar_little.filter(|id| floating_pick && self.littles.contains_key(id));
@@ -12487,6 +12685,11 @@ impl App {
                     let _ = bv.evaluate_script(&format!("palette.bang({}, {})", json!(word), json!(name)));
                 }
             }
+            (Source::Overlay, "older") => {
+                if let (Some(q), Some(bv)) = (m["query"].as_str(), self.bar_view()) {
+                    let _ = bv.evaluate_script(&format!("palette.older({}, {})", json!(q), json!(self.state.older_pages(q, BAR_HISTORY, BAR_ARCHIVE))));
+                }
+            }
             (Source::Overlay, "search") => {
                 if let Some(q) = m["query"].as_str() {
                     self.plugin_search(q);
@@ -12557,6 +12760,20 @@ impl App {
                 }
             }
             (Source::Chrome, "tab_preview_hide") => self.hide_tab_preview(),
+            (Source::Shortcuts, "ready") => {
+                if let (Some(v), Some(d)) = (&self.shortcut_view, &self.shortcut_list) {
+                    let _ = v.evaluate_script(&format!("window.shortcuts && shortcuts.show({d})"));
+                }
+            }
+            (Source::Shortcuts, "size") => {
+                let shown = self.shortcut_list.as_ref().filter(|d| d["run"] == m["run"]);
+                if let (Some(v), Some(_), Some(w), Some(h)) = (&self.shortcut_view, shown, m["w"].as_f64(), m["h"].as_f64()) {
+                    let z = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+                    let _ = v.set_bounds(rect(((z.width - w) / 2.0).round(), ((z.height - h) / 2.0).round(), w, h));
+                    let _ = v.set_visible(true);
+                    platform::bring_to_front(v);
+                }
+            }
             (Source::TabCard, "ready") => {
                 if let (Some(v), Some(d)) = (&self.tab_card, &self.tab_card_shown) {
                     let _ = v.evaluate_script(&format!("window.tabCard && tabCard.show({d})"));
@@ -12917,6 +13134,14 @@ impl App {
             UserEvent::Chromium(ev) => self.chromium_event(ev),
             UserEvent::Moving(ev) => self.moving_event(ev),
             UserEvent::TabNumbersOff => self.show_tab_numbers(false),
+            UserEvent::ShortcutList { run, on } if run == SHORTCUT_RUN.load(std::sync::atomic::Ordering::Relaxed) => {
+                if !on {
+                    self.hide_shortcut_list();
+                } else if self.window_focused {
+                    self.show_shortcut_list(run);
+                }
+            }
+            UserEvent::ShortcutList { .. } => {}
             // Pages keep drawing while covered (pages.pause_when_covered: false), so they never hear they're hidden: tell
             // the tabs on show, so a playing video still pops out (tabs.picture_in_picture_on_leave).
             UserEvent::WindowCovered(covered) => {
@@ -14068,7 +14293,7 @@ impl App {
                 Some(t) => {
                     self.make_room_for_agent_tab();
                     let by = by.as_ref().filter(|b| !b.own).map(|b| b.name.clone()).unwrap_or_default();
-                    self.agent_tabs.insert(t, AgentTab { used: std::time::Instant::now(), from: None, by });
+                    self.agent_tabs.insert(t, AgentTab { used: std::time::Instant::now(), from: None, by, slept: None });
                     Ok(json!({ "tab": t }))
                 }
                 None => Err("no such web tab".into()),
@@ -14133,13 +14358,16 @@ impl App {
                 }
                 Err(e) => Err(format!("bad command: {e}")),
             },
+            // A chat tab never gets a page, so nobody should wait for one.
+            "ensure_loaded" if self.target_tab(tab_arg).is_some_and(|t| self.chat_of_tab(t).is_some()) => Err("that tab is a chat, not a page".into()),
             "ensure_loaded" => match self.target_tab(tab_arg).filter(|t| self.state.tabs.contains_key(t)) {
                 Some(t) => {
                     // Whether it has shown a page already, which answers at once unless it's stuck.
                     let open = self.views.contains_key(&t) && self.committed_url.contains_key(&t);
+                    let slept = self.wake_agent_tab(t);
                     self.load_view(t);
                     self.layout();
-                    Ok(json!({ "tab": t, "open": open }))
+                    Ok(json!({ "tab": t, "open": open, "slept": slept }))
                 }
                 None => Err("no tab (open one first)".into()),
             },
@@ -14263,7 +14491,7 @@ impl App {
             }
             "search_history" => {
                 let words: Vec<String> = args["query"].as_str().unwrap_or("").to_lowercase().split_whitespace().map(str::to_string).collect();
-                let limit = args["limit"].as_u64().unwrap_or(50).min(5000) as usize;
+                let limit = args["limit"].as_u64().unwrap_or(50).min(50_000) as usize;
                 let mut hits: Vec<&crate::state::HistoryEntry> =
                     self.state.history.iter().filter(|h| words.iter().all(|w| h.title.to_lowercase().contains(w) || h.url.to_lowercase().contains(w))).collect();
                 hits.sort_by(|a, b| b.last.cmp(&a.last));
@@ -14532,6 +14760,9 @@ impl App {
         }
         match ev {
             WindowEvent::Focused(f) if main => {
+                if !f {
+                    self.hide_shortcut_list();
+                }
                 self.window_focused = f;
                 if f {
                     self.focused_little = None;
@@ -15034,7 +15265,7 @@ const BROWSER_MENUS: &[(&str, &[&str])] = &[
     ("Tabs", &["duplicate_tab", "send_tab", "snooze_tab", "snoozed_tabs", "toggle_pin", "toggle_keep", "new_folder", "clear_today_tabs", "next_tab", "prev_tab", "last_tab", "go_to_tab", "toggle_mute", "toggle_media", "skip_media", "close_duplicate_tabs", "close_other_tabs"]),
     ("Spaces", &["next_space", "prev_space", "switch_space", "new_space", "open_project", "local_sites", "pull_requests", "same_page", "switch_site_and_pull_request", "delete_space", "rename_space", "space_colors"]),
     ("Window", &["downloads", "show_downloads", "extensions", "task_manager", "show_agents"]),
-    ("Help", &["welcome", "whats_new", "make_icon", "usage_numbers", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
+    ("Help", &["welcome", "whats_new", "make_icon", "keyboard_shortcuts", "usage_numbers", "report_problem", "submit_issue", "check_for_updates", "toggle_test_builds"]),
 ];
 
 fn browser_menu(name: &str) -> Option<&'static str> {
@@ -15064,6 +15295,11 @@ fn place_test_window(window: &tao::window::Window, elwt: &EventLoopWindowTarget<
     if let Some((x, y, _, _)) = test_window_frame(elwt) {
         window.set_outer_position(tao::dpi::LogicalPosition::new(x, y));
     }
+}
+
+/// Which of two shortcuts for one command the list of shortcuts names: the lower one (no Page Up or Page Down, few keys).
+fn easier(accel: &str) -> (bool, usize, usize) {
+    (accel.contains("Page"), accel.matches('+').count() + accel.matches(' ').count(), accel.len())
 }
 
 /// The keys a shortcut really presses here, for telling whether two shortcuts are the same.
@@ -17671,6 +17907,7 @@ impl App {
                 crate::usage::chosen();
                 self.welcome_send(&json!({ "type": "usage", "usage": self.usage_for_guide() }));
             }
+            "pages_engine" => self.engine_from_guide(m["name"].as_str().unwrap_or("")),
             "shortcuts_like" => {
                 let Some(name) = m["name"].as_str().filter(|n| config::SHORTCUTS_LIKE.contains(n)) else { return };
                 match config::set_setting(&["shortcuts_like"], name) {
@@ -17684,6 +17921,7 @@ impl App {
                 if let Some(v) = &self.welcome_view {
                     let _ = v.evaluate_script(&format!("window.welcome && welcome.init({data})"));
                 }
+                self.tell_guide_the_engine();
                 if !self.state.welcome_resume.is_empty() {
                     self.state.welcome_resume.clear();
                     self.dirty = true;
@@ -18785,7 +19023,7 @@ impl App {
         if let Some((_, v)) = &self.float_bar {
             apply(v, "palette.html");
         }
-        for (v, page) in [(&self.chat_view, "chat.html"), (&self.terminal_view, "terminal.html"), (&self.answer_view, "answer.html"), (&self.market_view, "plugins.html"), (&self.welcome_view, "welcome.html"), (&self.tab_card, "tab-card.html")] {
+        for (v, page) in [(&self.chat_view, "chat.html"), (&self.terminal_view, "terminal.html"), (&self.answer_view, "answer.html"), (&self.market_view, "plugins.html"), (&self.welcome_view, "welcome.html"), (&self.tab_card, "tab-card.html"), (&self.shortcut_view, "shortcuts.html")] {
             if let Some(v) = v {
                 apply(v, page);
             }
