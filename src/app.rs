@@ -184,6 +184,8 @@ pub enum UserEvent {
     AppsChanged,
     DownloadStarted { target: Target, name: String, path: PathBuf, url: String },
     SyncSetup(crate::github::Step),
+    /// Setting up sync through a cloud (`through`: icloud or google) worked, or why it didn't.
+    CloudSetUp { through: &'static str, result: Result<(), String> },
     ChatEv { chat: String, ev: crate::ai::Ev },
     ChatDone { chat: String },
     /// A watched page or search was read: what its watched part says now ({ text, urls }).
@@ -8884,7 +8886,7 @@ impl App {
 
     fn start_sync(&mut self) {
         let repo = self.config.sync.repo.clone();
-        if repo.is_empty() {
+        if !self.config.sync.on() {
             return self.toast("Sync isn't set up yet: run \"Set Up Sync\" from the command bar");
         }
         if self.syncing {
@@ -8961,12 +8963,20 @@ impl App {
             old_names: [c.device.clone(), legacy_device_name()].into_iter().filter(|n| !n.is_empty()).collect(),
             ..Default::default()
         };
-        let (repo_key, device) = (c.repo_key, me.device.clone());
+        let (repo_key, device, settings) = (c.repo_key, me.device.clone(), c.clone());
         std::thread::spawn(move || {
             if lists_shortcuts {
                 me.shortcuts = platform::shortcut_names();
             }
             opt.key = crate::crypt::read_key_file(&dir).and_then(|kf| crate::crypt::stored_key(&kf));
+            if settings.through != "github" {
+                opt.remote = repo;
+                let done = crate::cloud::open(&settings).and_then(|store| crate::cloud::run(&dir, &me, &opt, &*store));
+                return send(&p, UserEvent::SyncDone(done.map_err(|e| format!("{e:#}"))));
+            }
+            if let Err(e) = crate::cloud::leave(&dir) {
+                return send(&p, UserEvent::SyncDone(Err(format!("{e:#}"))));
+            }
             // GitHub repos: this machine's own key for the sync repo (made the first time, from a sign-in that's then
             // dropped); without one, the GitHub sign-in itself.
             let ssh = (repo_key && crate::github::owner_repo(&repo).is_some())
@@ -9019,7 +9029,7 @@ impl App {
         if !c.send_tabs {
             return Err("Sending tabs is off (sync.send_tabs)");
         }
-        if c.repo.is_empty() {
+        if !c.on() {
             return Err("Sending tabs needs sync: run \"Set Up Sync\" from the command bar");
         }
         if !self.sync_checked {
@@ -9401,7 +9411,7 @@ impl App {
     /// An AI choice from the welcome guide: shared settings until sync is set up, then this machine's own (so a new
     /// machine's pick doesn't change the others). Remembered so the first sync can't replace it.
     fn set_ai_setting(&mut self, path: &[&str], value: &str) -> anyhow::Result<()> {
-        if self.config.sync.repo.is_empty() {
+        if !self.config.sync.on() {
             config::set_setting(path, value)?;
         } else {
             config::set_this_mac_setting(path, value)?;
@@ -9410,6 +9420,47 @@ impl App {
         let a = &self.config.agents;
         self.welcome_ai = Some((a.default.clone(), a.available.get(&a.default).cloned().flatten(), self.config.chats.effort.clone()));
         self.ai_picked_here = true;
+        Ok(())
+    }
+
+    fn set_up_github(&mut self) {
+        self.toast("Signing in to GitHub…");
+        let (p, id, name) = (self.proxy.clone(), self.config.sync.github_client_id.clone(), self.config.sync.repo_name.clone());
+        let (repo_key, device) = (self.config.sync.repo_key, self.config.device_name());
+        std::thread::spawn(move || {
+            let notify = |s: crate::github::Step| send(&p, UserEvent::SyncSetup(s));
+            let done = crate::github::set_up(&id, &name, repo_key, &device, &notify);
+            notify(done);
+        });
+    }
+
+    /// Set up sync through a cloud: nothing changes until it has answered once.
+    fn set_up_cloud(&mut self, way: &str) {
+        let Some(through) = crate::cloud::offered(&self.config.sync).into_iter().find(|w| *w == way) else { return };
+        let (p, config) = (self.proxy.clone(), self.config.sync.clone());
+        std::thread::spawn(move || {
+            let result = match through {
+                "icloud" => crate::cloud_icloud::ICloud::open().and_then(|c| c.check()),
+                _ => crate::cloud_google::set_up(&config),
+            };
+            if result.as_ref().is_err_and(|e| e.is::<crate::google::Replaced>()) {
+                return;
+            }
+            send(&p, UserEvent::CloudSetUp { through, result: result.map_err(|e| format!("{e:#}")) });
+        });
+    }
+
+    /// Sync goes another way from now on, on this computer only. What it knew about the last place no longer counts.
+    fn sync_through(&mut self, through: &str) -> anyhow::Result<()> {
+        if self.config.sync.through != through {
+            config::set_this_mac_setting(&["sync", "through"], through)?;
+            if self.config.sync.through == "google" {
+                crate::google::forget();
+            }
+            self.sync_checked = false;
+            self.sync_problem_told = None;
+        }
+        self.reload_config();
         Ok(())
     }
 
@@ -9441,7 +9492,7 @@ impl App {
 
     /// Sync a little after a change (sync.on_change), so a burst of edits goes up as one commit.
     fn schedule_sync(&mut self) {
-        if self.config.sync.repo.is_empty() || !self.config.sync.on_change {
+        if !self.config.sync.on() || !self.config.sync.on_change {
             return;
         }
         self.sync_gen += 1;
@@ -9772,7 +9823,7 @@ impl App {
             }
         }
         let interval = (self.config.sync.interval_minutes * 60.0) as u64;
-        if !self.config.sync.repo.is_empty() && interval > 0 && t.saturating_sub(self.last_sync) >= interval {
+        if self.config.sync.on() && interval > 0 && t.saturating_sub(self.last_sync) >= interval {
             self.start_sync();
         }
         let every = (self.config.updates.every_hours.max(1.0) * 3600.0) as u64;
@@ -9787,7 +9838,7 @@ impl App {
         self.check_watches();
         self.check_tasks(false);
         self.tend_chats();
-        if (self.dirty || !self.config.sync.repo.is_empty()) && self.state.track_changes() {
+        if (self.dirty || self.config.sync.on()) && self.state.track_changes() {
             self.dirty = true;
         }
         if self.dirty {
@@ -10719,18 +10770,15 @@ impl App {
             Command::ShowDownloads => {
                 platform::open_external(&self.config.downloads.dir().to_string_lossy());
             }
-            Command::SetUpSync => {
-                self.toast("Signing in to GitHub…");
-                let (p, id, name) = (self.proxy.clone(), self.config.sync.github_client_id.clone(), self.config.sync.repo_name.clone());
-                let (repo_key, device) = (self.config.sync.repo_key, self.config.device_name());
-                std::thread::spawn(move || {
-                    let notify = |s: crate::github::Step| send(&p, UserEvent::SyncSetup(s));
-                    let done = crate::github::set_up(&id, &name, repo_key, &device, &notify);
-                    notify(done);
-                });
+            // With more than one way, the guide has the choice.
+            Command::SetUpSync if !crate::cloud::offered(&self.config.sync).is_empty() => {
+                self.open_welcome();
+                self.welcome_only = Some("sync".into());
+                self.welcome_send(&json!({ "type": "only", "step": "sync" }));
             }
+            Command::SetUpSync => self.set_up_github(),
             Command::SyncPassphrase => {
-                if self.config.sync.repo.is_empty() {
+                if !self.config.sync.on() {
                     return self.toast("Set up sync first: run \"Set Up Sync\" from the command bar");
                 }
                 self.open_sync_passphrase();
@@ -12947,7 +12995,7 @@ impl App {
                         self.toast(&format!("Paste the code {code} on GitHub (it's on your clipboard)"));
                     }
                 }
-                crate::github::Step::Done { login, repo } => match sync::write_repo_setting(&repo) {
+                crate::github::Step::Done { login, repo } => match sync::write_repo_setting(&repo).and_then(|()| self.sync_through("github")) {
                     Ok(()) => {
                         self.welcome_send(&json!({ "type": "sync", "step": "done", "login": login, "repo": repo }));
                         self.reload_config();
@@ -12961,6 +13009,17 @@ impl App {
                     self.toast(&format!("Sync setup: {e}"))
                 }
                 crate::github::Step::Replaced => {}
+            },
+            UserEvent::CloudSetUp { through, result } => match result.and_then(|()| self.sync_through(through).map_err(|e| format!("{e:#}"))) {
+                Ok(()) => {
+                    self.welcome_send(&json!({ "type": "sync", "step": "done", "through": through, "repo": self.config.sync.place() }));
+                    self.toast(&format!("Syncing through {}", self.config.sync.place()));
+                    self.start_sync();
+                }
+                Err(e) => {
+                    self.welcome_send(&json!({ "type": "sync", "step": "failed", "through": through, "detail": e }));
+                    self.toast(&format!("Sync setup: {e}"));
+                }
             },
             UserEvent::SyncDone(r) => {
                 self.syncing = false;
@@ -13039,7 +13098,7 @@ impl App {
             UserEvent::ProgramAsks => self.program_asks(),
             UserEvent::PhoneLook => {
                 self.phone_looking = false;
-                if self.config.agents.phone_requests && !self.config.sync.repo.is_empty() && !self.syncing {
+                if self.config.agents.phone_requests && self.config.sync.on() && !self.syncing {
                     self.start_sync();
                 }
                 self.look_again_soon();
@@ -17523,7 +17582,8 @@ impl App {
             "layouts": window_layout::gallery(), "on_screen": self.win_layout_name,
             "version": crate::update::current(), "agents": agents, "default_agent": self.config.agents.default,
             "models": self.agent_models(), "free_models": crate::ai::FREE_MODELS, "effort": self.config.chats.effort,
-            "sync": self.config.sync.repo, "imports": crate::import::found(), "keys": self.keys_by_command(),
+            "sync": if self.config.sync.on() { self.config.sync.place() } else { "" }, "sync_through": self.config.sync.through, "sync_ways": crate::cloud::offered(&self.config.sync),
+            "imports": crate::import::found(), "keys": self.keys_by_command(),
             "accent": self.theme_for(self.state.active_space).accent, "font": self.config.layout.font,
             "done": self.state.welcome_done,
             "moving": self.import_cards(), "import_agent": self.config.import.agent_help && self.config.chats.enabled,
@@ -17763,11 +17823,14 @@ impl App {
                 self.welcome_send(&ev);
             }
             "sync" => {
-                if !self.config.sync.repo.is_empty() {
-                    return self.welcome_send(&json!({ "type": "sync", "step": "done", "repo": self.config.sync.repo }));
+                let way = m["through"].as_str().unwrap_or("github");
+                // `again`: another Google account, or the same one when its sign-in ran out.
+                if self.config.sync.on() && self.config.sync.through == way && m["again"] != true {
+                    return self.welcome_send(&json!({ "type": "sync", "step": "done", "through": way, "repo": self.config.sync.place() }));
                 }
-                self.dispatch(Command::SetUpSync, elwt);
+                if way == "github" { self.set_up_github() } else { self.set_up_cloud(way) }
             }
+            "sync_cancel" => crate::google::stop_waiting(),
             "make_icon" => {
                 let request: String = m["request"].as_str().unwrap_or("").chars().take(2000).collect();
                 if request.trim().is_empty() || self.agents_running.iter().any(|n| n == ICON_RUN) {

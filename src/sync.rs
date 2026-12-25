@@ -86,7 +86,7 @@ pub struct DeviceTabs {
 }
 
 /// How to reach the repo and what to sync.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Options {
     /// The address git uses (the SSH one with a repo key).
     pub remote: String,
@@ -189,13 +189,14 @@ fn safe_name(s: &str) -> String {
 }
 
 /// Files in the config folder that are this machine's own (regenerated each launch) or secret: never synced.
-const GITIGNORE: &[&str] = &[
+pub(crate) const GITIGNORE: &[&str] = &[
     "# Valerie writes these on every launch for this machine; they aren't synced.",
     "AGENTS.md",
     "reference/",
     "plugins/.installed",
     "layouts/*.error",
     "*.before-sync.yaml",
+    ".sync/",
     "# This computer's own settings.",
     "this-mac.yaml",
     "# Chats travel encrypted (chats/*.enc); the readable copies stay on each machine.",
@@ -254,17 +255,7 @@ fn arrivals(g: &Git, since: Option<&str>, rev: &str) -> (Vec<(String, Vec<(Strin
         })
         .collect();
     let programs = if changed.iter().any(|p| p == "config.yaml") {
-        let cmds = |text: Option<Vec<u8>>| -> Vec<String> {
-            let v: serde_yaml::Value = text.and_then(|t| serde_yaml::from_slice(&t).ok()).unwrap_or_default();
-            v.get("agents")
-                .and_then(|a| a.get("available"))
-                .and_then(|a| a.as_mapping())
-                .into_iter()
-                .flatten()
-                .filter_map(|(_, d)| d.get("command")?.as_sequence().map(|s| s.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" ")))
-                .filter(|c| !c.is_empty())
-                .collect()
-        };
+        let cmds = |text: Option<Vec<u8>>| agent_commands(&text.unwrap_or_default());
         let theirs = cmds(g.show(rev, "config.yaml"));
         let mine = since.map(|b| cmds(g.show(b, "config.yaml"))).unwrap_or_default();
         theirs.into_iter().filter(|c| !mine.contains(c)).collect()
@@ -274,25 +265,50 @@ fn arrivals(g: &Git, since: Option<&str>, rev: &str) -> (Vec<(String, Vec<(Strin
     (plugins, programs)
 }
 
+/// The programs that a config.yaml has agents run (`agents.available.*.command`), each joined with spaces.
+pub(crate) fn agent_commands(config: &[u8]) -> Vec<String> {
+    let v: serde_yaml::Value = serde_yaml::from_slice(config).unwrap_or_default();
+    v.get("agents")
+        .and_then(|a| a.get("available"))
+        .and_then(|a| a.as_mapping())
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, d)| d.get("command")?.as_sequence().map(|s| s.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" ")))
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
 /// What this machine last wrote, so unchanged things aren't re-encrypted (fresh ciphertext every time would make a
 /// commit on every sync).
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
-struct State {
+pub(crate) struct State {
     written: BTreeMap<String, String>,
     passwords: String,
     /// This machine is new here, and hasn't read what the others wrote yet. Until then it keeps its tabs to itself: the others
     /// would take its spaces for the ones that had those names before a phone renamed or removed them.
     joining: bool,
     /// The passphrase (by salt) whose chats have all been read here.
-    chats_read: String,
+    pub(crate) chats_read: String,
+}
+
+impl State {
+    pub(crate) fn load() -> State {
+        std::fs::read_to_string(state_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    pub(crate) fn save(&self) {
+        if let Ok(s) = serde_json::to_string(self) {
+            let _ = std::fs::write(state_path(), s);
+        }
+    }
 }
 
 fn state_path() -> PathBuf {
     crate::config::data_dir().join("sync-state.json")
 }
 
-fn digest(b: &[u8]) -> String {
+pub(crate) fn digest(b: &[u8]) -> String {
     use sha2::Digest;
     crate::crypt::hex(&sha2::Sha256::digest(b)[..16])
 }
@@ -317,7 +333,7 @@ struct ChatFile {
 }
 
 /// This machine's own files: its tabs, and (encrypted) its passwords and chats.
-fn write_mine(dir: &Path, me: &DeviceTabs, opt: &Options, st: &mut State) -> Result<()> {
+pub(crate) fn write_mine(dir: &Path, me: &DeviceTabs, opt: &Options, st: &mut State) -> Result<()> {
     let devices = dir.join("devices");
     std::fs::create_dir_all(&devices)?;
     for old in &opt.old_names {
@@ -381,8 +397,16 @@ fn write_mine(dir: &Path, me: &DeviceTabs, opt: &Options, st: &mut State) -> Res
                 let p = e.path();
                 let Some(id) = p.file_stem().and_then(|s| s.to_str()).filter(|_| p.extension().is_some_and(|x| x == "json")) else { continue };
                 let Some(chat) = std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else { continue };
+                let time = |c: &serde_json::Value| c["updated"].as_u64().unwrap_or(0);
+                let mine = time(&chat);
                 let body = serde_json::to_vec(&ChatFile { closed, chat })?;
-                put(st, dir, &format!("chats/{}.enc", safe_name(id)), &body, key)?;
+                let path = format!("chats/{}.enc", safe_name(id));
+                // A newer one from another device that hasn't been read in yet: `read_theirs` does that, so don't write over it.
+                let newer = st.written.get(&path) != Some(&digest(&body))
+                    && std::fs::read(dir.join(&path)).ok().and_then(|b| crate::crypt::open(key, &b).ok()).and_then(|b| serde_json::from_slice::<ChatFile>(&b).ok()).is_some_and(|f| time(&f.chat) > mine);
+                if !newer {
+                    put(st, dir, &path, &body, key)?;
+                }
             }
         }
     }
@@ -477,6 +501,12 @@ fn ensure_repo(g: &Git, remote: &str, opt: &Options, out: &mut Outcome) -> Resul
         }
         return Ok(false);
     }
+    // Half a start would count as a checkout next time, and then this folder's files as changes to the repo.
+    join_repo(g, remote, opt, out).inspect_err(|_| _ = std::fs::remove_dir_all(dir.join(".git")))
+}
+
+fn join_repo(g: &Git, remote: &str, opt: &Options, out: &mut Outcome) -> Result<bool> {
+    let dir = g.dir;
     g.run(&["init", "-q", "-b", "main"])?;
     g.run(&["remote", "add", "origin", remote])?;
     let heads = g.run(&["ls-remote", "--heads", "origin"])?;
@@ -489,11 +519,17 @@ fn ensure_repo(g: &Git, remote: &str, opt: &Options, out: &mut Outcome) -> Resul
         let (p, c) = arrivals(g, None, &rev);
         (out.held_plugins, out.held_programs) = crate::trust::hold_arrivals(&p, &c);
     }
+    if let Some(key_file) = g.show(&rev, crate::crypt::KEY_FILE) {
+        crate::cloud::set_sealed_aside(dir, &key_file)?;
+    }
     let cfg = dir.join("config.yaml");
     if cfg.exists() && g.ok(&["cat-file", "-e", &format!("{rev}:config.yaml")]) {
         std::fs::copy(&cfg, dir.join("config.before-sync.yaml"))?;
         out.joined = true;
     }
+    g.run(&["read-tree", &rev])?;
+    let differ = g.run(&["diff", "--name-only", "-z", "--no-ext-diff"])?;
+    crate::cloud::set_all_aside(dir, differ.split('\0').filter(|p| !p.is_empty()))?;
     g.run(&["checkout", "-q", "-f", "-B", "main", &rev])?;
     Ok(true)
 }
@@ -520,7 +556,7 @@ pub fn run(dir: &Path, me: &DeviceTabs, opt: &Options) -> Result<Outcome> {
         starts_to_join(false);
     }
     let mut out = Outcome::default();
-    let mut st: State = std::fs::read_to_string(state_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let mut st = State::load();
     let fresh = ensure_repo(&g, &opt.remote, opt, &mut out)?;
     if fresh {
         st = starts_to_join(true);
@@ -606,6 +642,12 @@ pub fn run(dir: &Path, me: &DeviceTabs, opt: &Options) -> Result<Outcome> {
             }
         }
     }
+    finish(dir, me, opt, &mut st, changed.as_deref(), &mut out);
+    Ok(out)
+}
+
+/// The end of every sync, whichever way: read what the others wrote, and remember what this machine did.
+pub(crate) fn finish(dir: &Path, me: &DeviceTabs, opt: &Options, st: &mut State, changed: Option<&[String]>, out: &mut Outcome) {
     out.has_passphrase = crate::crypt::read_key_file(dir).is_some();
     let kf = crate::crypt::read_key_file(dir);
     let key = opt.key.filter(|k| kf.as_ref().is_some_and(|kf| crate::crypt::fits(kf, k)));
@@ -615,11 +657,8 @@ pub fn run(dir: &Path, me: &DeviceTabs, opt: &Options) -> Result<Outcome> {
     out.sync_again = out.fresh && !st.joining;
     out.readable_counts = !opt.encrypt;
     let opt = &Options { key, chats: opt.chats.clone(), vaults: opt.vaults.clone(), old_names: opt.old_names.clone(), ..Default::default() };
-    read_theirs(dir, me, opt, &mut st, changed.as_deref(), &mut out);
-    if let Ok(s) = serde_json::to_string(&st) {
-        let _ = std::fs::write(state_path(), s);
-    }
-    Ok(out)
+    read_theirs(dir, me, opt, st, changed, out);
+    st.save();
 }
 
 /// Change the sync passphrase. With this machine's key for the current one, everything encrypted in the repo is
@@ -708,6 +747,9 @@ pub fn setup() -> Result<()> {
     match step {
         crate::github::Step::Done { login, repo } => {
             write_repo_setting(&repo)?;
+            if config.sync.through != "github" {
+                crate::config::set_this_mac_setting(&["sync", "through"], "github")?;
+            }
             println!("Signed in as {login}. Valerie syncs settings and tabs with {repo}.");
             Ok(())
         }

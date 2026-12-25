@@ -96,9 +96,9 @@ struct SendTabSheet: View {
                         if browser.sync.status == .locked {
                             note("Enter your sync passphrase first, in Settings under Sync.")
                         } else if browser.sync.needsPassphrase {
-                            note("Sent tabs travel encrypted, so sync needs a passphrase. Set one in Valerie on your computer.")
+                            note(browser.sync.route?.startsHere == true ? "Sent tabs travel encrypted, so sync needs a passphrase. Choose one in Settings under Sync." : "Sent tabs travel encrypted, so sync needs a passphrase. Set one in Valerie on your computer.")
                         } else if places.isEmpty {
-                            note("No other device has synced yet. Your computers and phones show up here once they sync with the same repo.")
+                            note("No other device has synced yet. Your computers and phones show up here once they sync through the same account.")
                         } else {
                             ForEach(places, id: \.id) { d in row(d, id) }
                         }

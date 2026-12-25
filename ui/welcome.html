@@ -152,11 +152,12 @@ select:focus { border-color: color-mix(in srgb, var(--accent) 60%, transparent);
 .code { font: 700 34px ui-monospace, Menlo, monospace; letter-spacing: 4px; padding: 14px 20px; border-radius: 14px; background: var(--card2); display: inline-block; margin: 6px 0 10px; user-select: text; }
 .noacct { margin-top: 22px; padding: 14px 16px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
 .noacct .hint { margin: 4px 0 12px; color: var(--dim); font-size: 13.5px; line-height: 1.5; } .noacct .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.sync .retry { display: flex; gap: 8px; margin-top: 12px; } .sync .hint + button { margin-top: 18px; }
 .done-line { display: flex; align-items: center; gap: 10px; color: var(--ok); font-weight: 600; }
 h2.section { font-size: 22px; letter-spacing: -.4px; margin: 34px 0 6px; font-weight: 680; text-wrap: balance; }
 .err { color: var(--bad); font-size: 13.5px; margin-top: 8px; }
 .sync > div > .hint { margin: 12px 0 0; max-width: 52ch; color: var(--dim); font-size: 13.5px; line-height: 1.5; }
-.key { margin-top: 22px; } .key h3 { margin: 0 0 6px; font-size: 17px; } .key .hint { margin: 0 0 12px; color: var(--dim); font-size: 13.5px; line-height: 1.5; }
+.key { margin-top: 22px; } .key .done-line + button { margin-top: 10px; } .key h3 { margin: 0 0 6px; font-size: 17px; } .key .hint { margin: 0 0 12px; color: var(--dim); font-size: 13.5px; line-height: 1.5; }
 .keyrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .keyrow input { flex: 1 1 100%; width: auto; min-width: 0; font: 15px ui-monospace, Menlo, monospace; }
 /* make it yours */
 .q { font-size: 26px; font-weight: 700; letter-spacing: -.5px; margin: 0 0 6px; }
@@ -600,41 +601,83 @@ function tuneCard() {
   return c;
 }
 
+// The ways to sync. GitHub always works; Valerie says which of the others do on this computer (W.sync_ways).
+const SYNC_WAYS = {
+  icloud: { name: "iCloud", start: "Sync through iCloud", busy: "Asking iCloud…",
+    hint: "One click: it uses the iCloud account that this Mac is signed in to. Your other Macs and your iPhone need the same one." },
+  google: { name: "Google Drive", start: "Sign in with Google", busy: "Signing in to Google…",
+    hint: "Valerie keeps its files in a hidden folder of its own in Google Drive and can't see the rest. Google can read your settings and plugins there, but not your tabs, chats or passwords." },
+  github: { name: "GitHub", start: "Sign in with GitHub", busy: "Signing in to GitHub…",
+    hint: "GitHub may say that Valerie gets access to all your repos, because it has no smaller choice. For sync, Valerie only uses the one that it makes." },
+};
+function syncWay() { return (S.sync && S.sync.through) || (W.sync && W.sync_through) || "github"; }
+function startSync(way, again) { S.sync = { step: "waiting", through: way, was: again ? S.sync : null }; draw(); send({ t: "sync", through: way, again: !!again }); }
+function wayButton(way, cls, text) { const b = btn(text || SYNC_WAYS[way].start, cls, () => startSync(way)); b.dataset.way = way; return b; }
+
 function syncStep(root) {
   root.append(el("div", "kicker", S.only ? "Sync" : "Step 3 · Sync"), el("h1", null, "Your Valerie on every computer"));
-  const wrap = el("div", "sync"), left = el("div");
-  left.append(el("p", "lead", "Settings, spaces, pinned tabs and folders follow you to every computer. They live in a private GitHub repo that only you can see, and change history comes free."));
-  const s = S.sync || (W.sync ? { step: "done", repo: W.sync } : null);
-  if (!s) {
-    left.append(btn("Sign in with GitHub", "primary", () => { S.sync = { step: "waiting" }; draw(); send({ t: "sync" }); }),
-      el("p", "hint", "GitHub may say that Valerie gets access to all your repos, because it has no smaller choice. For sync, Valerie only uses the one that it makes."));
-    const none = el("div", "noacct");
-    none.append(el("b", null, "No GitHub account?"),
-      el("p", "hint", "Making one is free and takes about a minute, and it's worth it: a new computer or a fresh install picks up right where you left off. Or skip sync for now and turn it on later with Set Up Sync in the command bar."));
+  const wrap = el("div", "sync"), left = el("div"), ways = (W.sync_ways || []).filter((w) => SYNC_WAYS[w]);
+  left.append(el("p", "lead", ways.length
+    ? "Settings, spaces, pinned tabs and folders follow you to every computer, through an account that only you can open."
+    : "Settings, spaces, pinned tabs and folders follow you to every computer. They live in a private GitHub repo that only you can see, and change history comes free."));
+  const s = S.sync || (W.sync ? { step: "done", repo: W.sync, through: W.sync_through } : null), way = SYNC_WAYS[syncWay()] || SYNC_WAYS.github;
+  const first = ways.includes("icloud") ? "icloud" : "github";
+  const github = (box) => {
     const row = el("div", "row");
+    if (first !== "github") row.append(wayButton("github", "small"));
     row.append(btn("Make a free account", "small", () => send({ t: "open", url: "https://github.com/signup" })),
       btn("Skip sync for now", "small ghost", () => S.only ? send({ t: "done" }) : go(S.step + 1)));
-    none.append(row); left.append(none);
-  } else if (s.step === "waiting") { const w = el("div", "working"); w.append(el("div", "spinner"), el("span", null, "Signing in to GitHub…")); left.append(w); }
-  else if (s.step === "code") {
+    box.append(row); left.append(box);
+  };
+  if (!s) {
+    const none = el("div", "noacct");
+    left.append(wayButton(first, "primary"), el("p", "hint", SYNC_WAYS[first].hint));
+    for (const w of ways.filter((w) => w !== first)) left.append(wayButton(w, "small"), el("p", "hint", SYNC_WAYS[w].hint));
+    if (first !== "github") none.append(el("b", null, "Rather use GitHub?"), el("p", "hint", "Your settings go to a private repo, with their whole history, and Windows and Linux can read it too. " + SYNC_WAYS.github.hint));
+    else none.append(el("b", null, "No GitHub account?"),
+      el("p", "hint", "Making one is free and takes about a minute, and it's worth it: a new computer or a fresh install picks up right where you left off. Or skip sync for now and turn it on later with Set Up Sync in the command bar."));
+    github(none);
+  } else if (s.step === "waiting") {
+    const w = el("div", "working"); w.setAttribute("role", "status"); w.append(el("div", "spinner"), el("span", null, way.busy)); left.append(w);
+    if (way === SYNC_WAYS.google) {
+      const row = el("div", "row retry"); row.append(btn("Cancel", "small", () => { send({ t: "sync_cancel" }); S.sync = s.was || null; draw(); }));
+      left.append(el("p", "hint", "Go on in the Google page that opened in your browser. This screen updates by itself."), row);
+    }
+  } else if (s.step === "code") {
     left.append(el("div", null, "Paste this code in the GitHub window (it's already on your clipboard):"), el("div", "code", s.code),
       el("div", "note", "When GitHub says you're done, come back here. This screen updates by itself."));
   } else if (s.step === "done") {
-    const d = el("div", "done-line"); d.append("✓ ", el("span", null, "Syncing with " + String(s.repo || "").replace(/^https:\/\//, "").replace(/\.git$/, ""))); left.append(d);
+    const d = el("div", "done-line"), at = String(s.repo || "").replace(/^https:\/\//, "").replace(/\.git$/, "");
+    d.append("✓ ", el("span", null, (way === SYNC_WAYS.github ? "Syncing with " : "Syncing through ") + at)); left.append(d);
+    if (way === SYNC_WAYS.google) { const row = el("div", "row retry"); row.append(btn("Sign in to Google again", "small", () => startSync("google", true))); left.append(row); }
     left.append(passphrase());
-  } else if (s.step === "failed") { left.append(el("div", "err", s.detail || "Sign-in didn't finish."), btn("Try again", "small", () => { S.sync = { step: "waiting" }; draw(); send({ t: "sync" }); })); }
+    const others = ways.length ? [...ways, "github"].filter((w) => SYNC_WAYS[w] !== way) : [];
+    if (others.length) {
+      const box = el("div", "noacct"), row = el("div", "row");
+      for (const w of others) row.append(wayButton(w, "small", "Use " + SYNC_WAYS[w].name));
+      box.append(el("b", null, "Sync another way"), el("p", "hint", `This computer changes over, and what's in ${way.name} stays there. Do the same on your other devices, because two ways don't meet. If the new place has settings already, they replace the ones here.`), row);
+      left.append(box);
+    }
+  } else if (s.step === "failed") {
+    const why = el("div", "err", s.detail ? s.detail[0].toUpperCase() + s.detail.slice(1) + (/[.!?)]$/.test(s.detail) ? "" : ".") : "Sign-in didn't finish.");
+    why.setAttribute("role", "alert");
+    const row = el("div", "row retry");
+    row.append(btn("Try again", "small", () => startSync(syncWay(), syncWay() === "google" && W.sync_through === "google")));
+    if (ways.length || W.sync) row.append(btn("Back", "small ghost", () => { S.sync = null; draw(); }));
+    left.append(why, row);
+  }
   const macs = el("div", "macs"); macs.append(el("div", "wire"));
   for (let i = 0; i < 2; i++) { const m = el("div", "mac"); m.append(el("i")); macs.append(m); }
   wrap.append(left, macs); root.append(wrap);
 }
 
-// The sync passphrase: tabs, chats and passwords are encrypted with it before they reach GitHub. `mode` is change (a new
+// The sync passphrase: tabs, chats and passwords are encrypted with it before they leave this computer. `mode` is change (a new
 // one, re-encrypting with this computer's key) or reset (forgotten everywhere: start over).
 function passphrase() {
   const box = el("div", "key"), k = S.key || {};
-  if (!k.state || k.state === "checking") { const w = el("div", "working"); w.append(el("div", "spinner"), el("span", null, "Looking at your sync repo…")); box.append(w); return box; }
+  if (!k.state || k.state === "checking") { const w = el("div", "working"); w.append(el("div", "spinner"), el("span", null, syncWay() === "github" ? "Looking at your sync repo…" : `Looking at your ${SYNC_WAYS[syncWay()].name}…`)); box.append(w); return box; }
   if (k.state === "off") return box;
-  const mode = k.mode || "";
+  const mode = k.mode || "", hub = syncWay() === "github", at = (SYNC_WAYS[syncWay()] || SYNC_WAYS.github).name;
   if (k.state === "done" && !mode) {
     const d = el("div", "done-line");
     d.append("✓ ", el("span", null, k.changed ? "Passphrase changed. Type the new one once on each of your other computers." : "Tabs, chats and passwords are encrypted with your passphrase"));
@@ -643,16 +686,16 @@ function passphrase() {
   }
   const kind = mode || (k.state === "new" || (k.state === "failed" && k.was === "new") ? "new" : "enter");
   const text = {
-    new: ["Choose a sync passphrase", "It encrypts your tabs, chats and passwords before they reach GitHub. You'll type it once on each computer. Nobody can recover it, so keep it somewhere safe, like your password manager.", "Use this passphrase"],
+    new: ["Choose a sync passphrase", `It encrypts your tabs, chats and passwords before they reach ${at}. ` + "You'll type it once on each computer. Nobody can recover it, so keep it somewhere safe, like your password manager.", "Use this passphrase"],
     enter: ["Enter your sync passphrase", "The one you chose on your other computer. It unlocks your tabs, chats and passwords here.", "Unlock"],
-    change: ["Choose a new sync passphrase", "Everything in your sync repo is encrypted again with it, and the repo's history starts over so nothing stays under the old one. Each of your other computers asks for the new one once.", "Change passphrase"],
-    reset: ["Start over with a new passphrase", "Valerie removes the encrypted copies in your sync repo. Every computer keeps its own tabs, chats and passwords and sends them again once you type the new passphrase there. Only what came from a computer you no longer have is lost.", "Start over"],
+    change: ["Choose a new sync passphrase", (hub ? "Everything in your sync repo is encrypted again with it, and the repo's history starts over so nothing stays under the old one. " : `Everything that is encrypted in ${at} is encrypted again with it. `) + "Each of your other computers asks for the new one once.", "Change passphrase"],
+    reset: ["Start over with a new passphrase", `Valerie removes the encrypted copies in ${hub ? "your sync repo" : at}. ` + "Every computer keeps its own tabs, chats and passwords and sends them again once you type the new passphrase there. Only what came from a computer you no longer have is lost.", "Start over"],
   }[kind];
   const fresh = kind !== "enter";
   box.append(el("h3", null, text[0]), el("p", "hint", text[1]));
   const row = el("div", "keyrow"), input = el("input");
   input.type = fresh ? "text" : "password"; input.spellcheck = false; input.autocomplete = "off";
-  input.placeholder = fresh ? "at least 12 characters" : "your sync passphrase";
+  input.placeholder = fresh ? "at least 12 characters" : "your sync passphrase"; input.setAttribute("aria-label", text[0]);
   if (fresh) input.value = S.typed != null ? S.typed : (k.suggestion || "");
   input.oninput = () => { S.typed = input.value; };
   const msg = { new: "sync_passphrase", enter: "sync_passphrase", change: "sync_passphrase_change", reset: "sync_passphrase_reset" }[kind];
@@ -1156,7 +1199,7 @@ window.welcome = {
     else if (ev.type === "imported") S.imported[ev.source] = ev;
     else if (ev.type === "keys") { W.keys = ev.keys; W.keys_like = ev.like; }
     else if (ev.type === "models") { W.models = ev.models; if (document.activeElement && document.activeElement.tagName === "SELECT") return; }
-    else if (ev.type === "sync") { S.sync = ev; if (ev.step === "done") W.sync = ev.repo; }
+    else if (ev.type === "sync") { S.sync = ev; if (ev.step === "done") { W.sync = ev.repo; W.sync_through = ev.through || "github"; } }
     else if (ev.type === "sync_key") {
       if (ev.state === "failed") { ev.was = (S.key && S.key.was) || "enter"; ev.mode = (S.key && S.key.mode) || ""; }
       if (!ev.suggestion && S.key) ev.suggestion = S.key.suggestion;

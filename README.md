@@ -329,14 +329,24 @@ GitHub, or anyone who gets the repo, sees only scrambled files. Files Valerie re
   pick while setting up a new machine stays that machine's, and if a machine doesn't have the AI the others use,
   Valerie uses one it has (`agents.fallback`).
 
+**Google Drive instead of GitHub** is built and waits for Valerie's registration with Google. Until then it works with a
+Google client of your own: put its ID and secret in `this-mac.yaml` (`sync.google_client_id`, `sync.google_client_secret`)
+and run Set Up Sync. The files go to a hidden folder that only Valerie can open, and Valerie sees nothing else in your
+Drive. As on GitHub, settings and plugins are readable to Google, and tabs, chats and passwords aren't.
+
+**Through iCloud instead of GitHub** (Macs, iPhones and iPads; still being tried out, so turn on `sync.offer_icloud` first): Set Up Sync
+offers iCloud first, and it takes one click, with no GitHub account and no Git. The same files go into the private part of your own
+iCloud, with the same passphrase. A Mac needs the Valerie from its website, because only that one is signed for iCloud. Each
+device syncs one way at a time. Change it in Set Up Sync, on all your devices: what's in the old place stays there.
+
 **New machine:** install Valerie, run Set Up Sync and type your sync passphrase: it finds your repo and pulls
 everything down (your old `config.yaml` is kept as `config.before-sync.yaml`). Or have your assistant clone the repo into the config folder
 (`valerie paths` prints where that is) before first launch.
 
 Pinned tabs, folders, favorites and spaces sync for real (the newest edit to a space wins). Today tabs stay on their
 device and show up in the command bar as "Synced". If two machines change the same line of a setting, the one that
-syncs last wins. Saved passwords: the newest change wins, deletions included. `⌘⇧Y` syncs now. Nothing but GitHub is
-involved.
+syncs last wins. Saved passwords: the newest change wins, deletions included. `⌘⇧Y` syncs now. Nothing but the service
+that you sync through is involved.
 
 **Links:** middle-, ⌘- or ⇧-click opens a background tab, ⌥-click opens it in split view, ⌥⇧-click Peeks at it
 (`esc` closes, `⌘O` keeps it as a tab), and right-click gives Valerie's link menu (⇧-right-click for the system

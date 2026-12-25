@@ -4,6 +4,7 @@ import Security
 /// Generic passwords named as the desktop names them (src/passwords.rs), so the sync key arrives through iCloud Keychain.
 public struct Keychain: SecretStore {
     public static let githubService = "Valerie GitHub"
+    public static let googleService = "Valerie Google"
 
     public init() {}
 

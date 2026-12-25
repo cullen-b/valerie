@@ -42,7 +42,7 @@ struct PasswordsView: View {
 
             if words.isEmpty, waits {
                 Section { Button("Sync Passwords") { Task { await browser.sync.syncLogins() } }.accessibilityIdentifier("sync-passwords") } footer: {
-                    Text("These passwords never went to \(browser.sync.repo ?? ""), so they stay on this device until you show that it’s you.")
+                    Text("These passwords never went to \(browser.sync.home ?? ""), so they stay on this device until you show that it’s you.")
                 }
                 .listRowBackground(look.tile)
             }

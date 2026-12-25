@@ -16,8 +16,9 @@ mod webkit_storage;
 mod early_zone;
 #[cfg(target_os = "macos")]
 mod client_certs;
-#[allow(dead_code)]
 mod cloud;
+mod cloud_icloud;
+mod cloud_google;
 mod bangs;
 mod blocking;
 mod filter_regex;
@@ -88,6 +89,7 @@ mod trust;
 mod video;
 mod window_layout;
 mod github;
+mod google;
 mod ai;
 mod update;
 mod usage;
@@ -720,6 +722,10 @@ fn check_new_settings(c: &Config) -> Vec<String> {
         if let Err(e) = serde_yaml::from_str::<std::collections::HashMap<String, String>>(&std::fs::read_to_string(&path).unwrap_or_default()) {
             p.push(format!("strings/{lang}.yaml: {e} (it should be \"English\": \"yours\" pairs)"));
         }
+    }
+    one_of(&mut p, "sync: through".into(), &c.sync.through, &["github", "icloud", "google"]);
+    if c.sync.through == "icloud" && !cfg!(target_os = "macos") {
+        p.push("sync: through is icloud, which only works on a Mac".into());
     }
     one_of(&mut p, "window: vibrancy".into(), &c.window.vibrancy, &["none", "sidebar", "window"]);
     one_of(&mut p, "window: traffic_lights".into(), &c.window.traffic_lights, &["auto", "show", "hide"]);

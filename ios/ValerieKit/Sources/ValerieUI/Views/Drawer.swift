@@ -33,7 +33,7 @@ struct Drawer: View {
 
     /// How tall the sheet is when it's open, or how wide at the side.
     private var extent: CGFloat {
-        side ? min(340 + layout.strip, size.width - 44) : Self.grip + shown + (browser.sync.status == .locked ? 44 : 0) + Self.footer + bottom
+        side ? min(340 + layout.strip, size.width - 44) : Self.grip + shown + (browser.sync.asksPassphrase ? 44 : 0) + Self.footer + bottom
     }
 
     var body: some View {
@@ -357,9 +357,9 @@ struct SyncNotice: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        if browser.sync.status == .locked {
+        if browser.sync.asksPassphrase {
             Button { browser.sheet = .sync } label: {
-                Label("Enter your sync passphrase", systemImage: "key").font(.footnote.weight(.semibold)).foregroundStyle(look.accentText)
+                Label(browser.sync.status == .locked ? "Enter your sync passphrase" : "Choose a sync passphrase", systemImage: "key").font(.footnote.weight(.semibold)).foregroundStyle(look.accentText)
                     .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.press)

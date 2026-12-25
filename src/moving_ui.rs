@@ -835,7 +835,7 @@ impl App {
 
     /// Whether other devices share these settings.
     fn syncs(&self) -> bool {
-        !self.config.sync.repo.is_empty()
+        self.config.sync.on()
     }
 
     fn import_apply(&mut self, browser: &str, found: &Found, choices: &Choices, used: BTreeSet<String>) -> anyhow::Result<()> {

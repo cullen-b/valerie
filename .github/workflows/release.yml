@@ -97,6 +97,8 @@ jobs:
       VALERIE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
       VALERIE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
       VALERIE_NOTARY_TEAM: 69JL3L3WVB
+      # Google's client secret for sync through Google Drive (src/google.rs). Not set yet: then Google isn't offered.
+      VALERIE_GOOGLE_CLIENT_SECRET: ${{ secrets.VALERIE_GOOGLE_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

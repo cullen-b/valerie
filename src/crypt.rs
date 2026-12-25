@@ -121,6 +121,12 @@ fn remember(kf: &KeyFile, key: &Key) {
     *REMEMBERED.lock().unwrap() = Some((kf.salt.clone(), *key));
 }
 
+/// Tests that stand for several devices: none may know another's key.
+#[cfg(test)]
+pub fn forget_remembered() {
+    *REMEMBERED.lock().unwrap() = None;
+}
+
 /// Whether `key` is the one for this key file (a key that doesn't open the check value belongs to another, perhaps
 /// older, passphrase).
 pub fn fits(kf: &KeyFile, key: &Key) -> bool {

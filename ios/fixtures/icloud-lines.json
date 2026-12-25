@@ -1,0 +1,8 @@
+[
+  {"in": {"op": "sync-look"}, "out": {"event": "sync", "files": {}, "place": "me/"}},
+  {"in": {"op": "sync-put", "files": {"config.yaml": "YTogMQpiOiAyCg==", "never/there": null}}, "out": {"event": "sync", "files": {"config.yaml": "d02b8bb58aa82e872f709035f39b734b"}, "place": "me/r1"}},
+  {"in": {"op": "sync-get", "paths": ["config.yaml", "not there"]}, "out": {"event": "sync", "data": {"config.yaml": {"data": "YTogMQpiOiAyCg==", "version": "d02b8bb58aa82e872f709035f39b734b"}}}},
+  {"faster": true, "in": {"op": "sync-put", "files": {"a": "aGk="}}, "out": {"event": "sync", "moved": true}},
+  {"in": {"op": "sync-look"}, "out": {"event": "sync", "files": {"config.yaml": "d02b8bb58aa82e872f709035f39b734b", "other": "8f434346648f6b96df89dda901c5176b"}, "place": "me/r1"}},
+  {"trouble": true, "in": {"op": "sync-look"}, "out": {"error": "full", "event": "sync", "words": "full"}}
+]

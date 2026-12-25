@@ -141,8 +141,8 @@ pub(crate) mod keychain {
     static ICLOUD: AtomicBool = AtomicBool::new(true);
     /// Whether this build may use the modern store: 0 not checked yet, 1 yes, 2 no.
     static ENTITLED: AtomicU8 = AtomicU8::new(0);
-    /// Stays on this Mac even with iCloud Keychain on: each machine signs in to GitHub with its own key.
-    const THIS_MAC_ONLY: &[&str] = &["Valerie GitHub"];
+    /// Stays on this Mac even with iCloud Keychain on: each machine has a sign-in of its own for sync.
+    const THIS_MAC_ONLY: &[&str] = &["Valerie GitHub", "Valerie Google"];
 
     pub fn configure(modern: bool, icloud: bool) {
         WANT_MODERN.store(modern, Ordering::Relaxed);

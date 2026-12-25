@@ -114,8 +114,9 @@ struct Welcome: View {
         symbol("laptopcomputer.and.iphone")
         head("Valerie on your computer, too?", "Sync your spaces, saved tabs and colors, and pick up here what you left open there. What’s on this \(UIDevice.current.localizedModel) stays.")
         Choices {
-            ForEach(SyncRoute.available) { r in Choice(r.title, r.detail, symbol: r.symbol) { route = r } }
+            ForEach(browser.sync.routes) { r in Choice(r.title, r.detail, symbol: r.symbol) { route = r } }
         }
+        .task { await browser.sync.lookForWays() }
         skip("Not Now") { go(on: .sync) }.accessibilityIdentifier("setup-skip")
     }
 

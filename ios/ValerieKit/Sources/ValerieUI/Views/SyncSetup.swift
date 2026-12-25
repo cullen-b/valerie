@@ -5,10 +5,34 @@ import ValerieCore
 
 /// How the setup names each way to sync.
 extension SyncRoute {
-    var title: LocalizedStringKey { switch self { case .gitHub: "Sync Through GitHub" } }
-    var detail: LocalizedStringKey { switch self { case .gitHub: "Brings your spaces and tabs from Valerie on your computer. Needs a free GitHub account." } }
-    var symbol: String { switch self { case .gitHub: "arrow.triangle.2.circlepath" } }
-    @ViewBuilder func form(done: @escaping () -> Void) -> some View { switch self { case .gitHub: GitHubForm(done: done) } }
+    var title: LocalizedStringKey {
+        switch self {
+        case .iCloud: "Sync Through iCloud"
+        case .gitHub: "Sync Through GitHub"
+        case .google: "Sync Through Google Drive"
+        }
+    }
+    var detail: LocalizedStringKey {
+        switch self {
+        case .iCloud: "With your Macs and your other iPhones and iPads. Uses the iCloud account that’s on this device."
+        case .gitHub: "Brings your spaces and tabs from Valerie on your computer. Needs a free GitHub account."
+        case .google: "With your computers, iPhones and iPads that use the same Google account."
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .iCloud: "icloud"
+        case .gitHub: "arrow.triangle.2.circlepath"
+        case .google: "externaldrive"
+        }
+    }
+    @ViewBuilder func form(done: @escaping () -> Void) -> some View {
+        switch self {
+        case .iCloud: ICloudForm(done: done)
+        case .gitHub: GitHubForm(done: done)
+        case .google: GoogleForm(done: done)
+        }
+    }
 }
 
 /// Setting up sync, the same on the first run and later from Settings: which way, when there's more than one, and then
@@ -16,13 +40,145 @@ extension SyncRoute {
 struct SyncForm: View {
     var done: () -> Void
     @Environment(Browser.self) private var browser
-    @State private var route = SyncRoute.available.count == 1 ? SyncRoute.available[0] : nil
+    @State private var route: SyncRoute?
+    @State private var looked = false
 
     var body: some View {
-        if let route = route ?? (browser.sync.isOn ? .gitHub : nil) {
-            route.form(done: done)
-        } else {
-            Choices { ForEach(SyncRoute.available) { r in Choice(r.title, r.detail, symbol: r.symbol) { route = r } } }
+        let ways = browser.sync.routes
+        Group {
+            if let route = browser.sync.route ?? route ?? (browser.sync.isOn || looked && ways.count == 1 ? ways.last : nil) {
+                VStack(alignment: .leading, spacing: 14) {
+                    route.form(done: done)
+                    if !browser.sync.isOn, ways.count > 1 { WideButton("Sync Another Way") { self.route = nil } }
+                }
+            } else if looked {
+                Choices { ForEach(ways) { r in Choice(r.title, r.detail, symbol: r.symbol) { route = r } } }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 76)
+            }
+        }
+        .task {
+            await browser.sync.lookForWays()
+            looked = true
+        }
+    }
+}
+
+/// What every way to sync has in common: its own first steps, then the passphrase, then how it went.
+struct SyncSteps<Start: View>: View {
+    @Binding var problem: String?
+    var busy = false
+    /// What the button beside Try Again says. It leaves this account, and nothing on the device is lost.
+    var again: LocalizedStringKey
+    var done: () -> Void
+    /// Shown while sync is off.
+    @ViewBuilder var start: Start
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+    @State private var passphrase = ""
+    /// Waiting for the passphrase. A sync that runs by itself meanwhile doesn't take the field away while you type.
+    @State private var asking: SyncController.Status?
+
+    var body: some View {
+        let sync = browser.sync!
+        VStack(alignment: .leading, spacing: 14) {
+            switch sync.status {
+            case .off: start
+            case .locked: unlock
+            case .choosing: choose
+            case .working where asking == .locked && !sync.unlocking: unlock
+            case .working where asking == .choosing: choose
+            default: connected
+            }
+            if let problem {
+                Label { Text(verbatim: problem).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "exclamationmark.circle") }
+                    .font(.subheadline.weight(.medium)).foregroundStyle(look.accentText).accessibilityElement(children: .combine)
+            }
+        }
+        .disabled(busy)
+        .animation(Motion.fade, value: sync.status)
+        .onChange(of: sync.status, initial: true) { was, now in
+            if now == .working || now == asking { return }
+            // What was typed for a new one doesn't go into the field that asks for another device's.
+            if asking != nil { passphrase = "" }
+            (asking, problem) = (now == .locked || now == .choosing ? now : nil, nil)
+        }
+        .onChange(of: problem) { if let problem { browser.feel(.failed); UIAccessibility.post(notification: .announcement, argument: problem) } }
+    }
+
+    private func field(_ go: @escaping () -> Void) -> some View {
+        SecureField("Passphrase", text: $passphrase).textContentType(.password).submitLabel(.go).onSubmit(go)
+            .padding(.horizontal, 16).frame(minHeight: 50).background(look.tile, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    @ViewBuilder private var unlock: some View {
+        Text("Your tabs are encrypted").font(.headline)
+        Text(browser.sync.route?.startsHere == true ? "Type the sync passphrase you chose on your other device. You only do this once." : "Type the sync passphrase you chose on your computer. You only do this once.")
+            .font(.subheadline).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
+        field(tryPassphrase)
+        WideButton(browser.sync.unlocking ? "Unlocking…" : "Unlock", prominent: true, busy: browser.sync.unlocking, action: tryPassphrase).disabled(passphrase.isEmpty)
+    }
+
+    private func tryPassphrase() {
+        Task {
+            if await browser.sync.unlock(passphrase) { passphrase = ""; problem = nil; if browser.sync.status == .idle { done() } } else { problem = String(localized: "That’s not the passphrase. Forgot it? Choose Sync Passphrase in Valerie’s command bar on your computer to set a new one.") }
+        }
+    }
+
+    @ViewBuilder private var choose: some View {
+        Text("Choose a sync passphrase").font(.headline)
+        Text("It encrypts your tabs and passwords before they reach \(browser.sync.home ?? ""). You’ll type it once on each device. Nobody can recover it, so keep it somewhere safe, like your password manager.")
+            .font(.subheadline).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
+        // Readable while you choose it: a typo here would lock out every other device.
+        TextField("At least 12 characters", text: $passphrase).textContentType(.newPassword).textInputAutocapitalization(.never).autocorrectionDisabled()
+            .submitLabel(.go).onSubmit(create).accessibilityLabel("New passphrase").accessibilityIdentifier("new-passphrase")
+            .padding(.horizontal, 16).frame(minHeight: 50).background(look.tile, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        WideButton("Use This Passphrase", prominent: true, busy: browser.sync.unlocking, action: create).disabled(!isPassphraseLongEnough(passphrase) || browser.sync.unlocking)
+    }
+
+    private func create() {
+        guard isPassphraseLongEnough(passphrase), !browser.sync.unlocking else { return }
+        Task {
+            problem = nil
+            problem = await browser.sync.create(passphrase)
+            if browser.sync.status == .idle { passphrase = ""; done() }
+        }
+    }
+
+    @ViewBuilder private var connected: some View {
+        switch browser.sync.status {
+        case .working:
+            HStack(spacing: 12) { ProgressView(); Text("Getting your spaces and tabs…").font(.headline) }.frame(minHeight: 52)
+        case .failed(let words):
+            Text(verbatim: words).font(.headline).fixedSize(horizontal: false, vertical: true)
+            WideButton("Try Again", prominent: true) { Task { await browser.sync.runByHand(); if browser.sync.status == .idle { done() } } }
+            WideButton(again) { browser.sync.signOut() }
+        default:
+            Label { Text(verbatim: browser.sync.home ?? "") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(look.accentText) }.font(.headline)
+            WideButton("Done", prominent: true) { done() }
+        }
+    }
+}
+
+private struct ICloudForm: View {
+    var done: () -> Void
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+    @State private var problem: String?
+    @State private var busy = false
+
+    var body: some View {
+        SyncSteps(problem: $problem, busy: busy, again: "Sync Another Way", done: done) {
+            Text("Your spaces, tabs and passwords go into the private part of your iCloud, encrypted with a passphrase that only you know. On a Mac, choose **Set Up Sync** in Valerie’s command bar and pick iCloud there too.")
+                .font(.body).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
+            WideButton("Use iCloud", prominent: true, busy: busy) {
+                Task {
+                    busy = true
+                    await browser.sync.connect(.iCloud)
+                    busy = false
+                    if browser.sync.status == .idle { done() }
+                }
+            }
         }
     }
 }
@@ -65,35 +221,13 @@ private struct GitHubForm: View {
     @State private var sheet = GitHubSheet()
     /// The steps for a token, for people who'd rather not let Valerie reach all their repos.
     @State private var byToken = false
-    @State private var passphrase = ""
     @State private var busy = false
     @State private var problem: String?
     @State private var guide = false
     @State private var pasted: Int?
-    /// Waiting for the passphrase. A sync that runs by itself meanwhile doesn't take the field away while you type.
-    @State private var asking = false
 
     var body: some View {
-        let sync = browser.sync!
-        VStack(alignment: .leading, spacing: 14) {
-            switch sync.status {
-            case .off: signIn
-            case .locked: unlock
-            case .working where asking && !sync.unlocking: unlock
-            default: connected
-            }
-            if let problem {
-                Label { Text(verbatim: problem).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "exclamationmark.circle") }
-                    .font(.subheadline.weight(.medium)).foregroundStyle(look.accentText).accessibilityElement(children: .combine)
-            }
-        }
-        .disabled(busy)
-        .animation(Motion.fade, value: sync.status)
-        .onChange(of: sync.status, initial: true) { _, now in
-            if now == .working || now == .locked && asking { return }
-            (asking, problem) = (now == .locked, nil)
-        }
-        .onChange(of: problem) { if let problem { browser.feel(.failed); UIAccessibility.post(notification: .announcement, argument: problem) } }
+        SyncSteps(problem: $problem, busy: busy, again: browser.sync.gitHubToken.map(GitHubAPI.isAppSignIn) == true ? "Sign In Again" : "Use Another Token", done: done) { signIn }
         .onDisappear(perform: stopSigningIn)
         .sheet(isPresented: $guide, onDismiss: { if pasted != nil { Task { await check() } } }) {
             GitHubGuide { (token, pasted) = ($0, $1) }.environment(browser).environment(\.look, look).tint(look.tint)
@@ -279,36 +413,6 @@ private struct GitHubForm: View {
     private func startOver() { (token, repos, problem) = ("", nil, nil) }
 
     private func say(_ error: any Error) { problem = (error as? any LocalizedError)?.errorDescription ?? String(localized: "GitHub’s answer made no sense to Valerie. Try again in a moment.") }
-
-    // MARK: the passphrase
-
-    @ViewBuilder private var unlock: some View {
-        Text("Your tabs are encrypted").font(.headline)
-        Text("Type the sync passphrase you chose on your computer. You only do this once.").font(.subheadline).foregroundStyle(look.dim).fixedSize(horizontal: false, vertical: true)
-        SecureField("Passphrase", text: $passphrase).textContentType(.password).submitLabel(.go).onSubmit(tryPassphrase)
-            .padding(.horizontal, 16).frame(minHeight: 50).background(look.tile, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        WideButton(browser.sync.unlocking ? "Unlocking…" : "Unlock", prominent: true, busy: browser.sync.unlocking, action: tryPassphrase).disabled(passphrase.isEmpty)
-    }
-
-    private func tryPassphrase() {
-        Task {
-            if await browser.sync.unlock(passphrase) { passphrase = ""; problem = nil; if browser.sync.status == .idle { done() } } else { problem = String(localized: "That’s not the passphrase. Forgot it? Choose Sync Passphrase in Valerie’s command bar on your computer to set a new one.") }
-        }
-    }
-
-    @ViewBuilder private var connected: some View {
-        switch browser.sync.status {
-        case .working:
-            HStack(spacing: 12) { ProgressView(); Text("Getting your spaces and tabs…").font(.headline) }.frame(minHeight: 52)
-        case .failed(let words):
-            Text(verbatim: words).font(.headline).fixedSize(horizontal: false, vertical: true)
-            WideButton("Try Again", prominent: true) { Task { await browser.sync.runByHand(); if browser.sync.status == .idle { done() } } }
-            WideButton(browser.sync.gitHubToken.map(GitHubAPI.isAppSignIn) == true ? "Sign In Again" : "Use Another Token") { browser.sync.signOut() }
-        default:
-            Label { Text(verbatim: browser.sync.repo ?? "") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(look.accentText) }.font(.headline)
-            WideButton("Done", prominent: true) { done() }
-        }
-    }
 }
 
 extension Theme {

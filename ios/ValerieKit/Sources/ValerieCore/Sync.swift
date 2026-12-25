@@ -4,14 +4,33 @@ import Foundation
 /// The files sync reads, by path: `config.yaml`, `sync-key.json` and everything in `devices/`.
 public typealias SyncFiles = [String: Data]
 
-/// Where synced files live. GitHub today; a CloudKit one can be added without touching the engine.
+/// Where synced files live: a GitHub repo or a cloud of your own.
 public protocol SyncBackend: Sendable {
     /// `passwords`: also the (sealed) files with other devices' logins.
     func read(passwords: Bool) async throws -> SyncFiles
+    /// Replaces what's there, but a passphrase's file (`Crypt.keyFileName`) is everybody's: when there is one, this throws.
     func write(_ path: String, _ data: Data, message: String) async throws
+    /// Which account and which filling of it the last read saw. Another answer than before is a cloud that this phone meets for
+    /// the first time. nil: the backend can't tell.
+    var place: String? { get async }
+}
+
+/// What a way to sync says about its own trouble, in `errorDescription`.
+public protocol SyncTrouble: LocalizedError {
+    /// Only you can fix it, so trying again by itself is no use.
+    var needsYou: Bool { get }
+}
+
+enum SyncPaths {
+    static func isSecret(_ path: String) -> Bool { path.hasSuffix(".passwords.enc") }
+    /// The files that a phone reads.
+    static func reads(_ path: String, passwords: Bool) -> Bool {
+        ["config.yaml", Crypt.keyFileName].contains(path) || path.hasPrefix("devices/") && (passwords || !isSecret(path))
+    }
 }
 
 extension SyncBackend {
+    public var place: String? { get async { nil } }
     func read() async throws -> SyncFiles { try await read(passwords: false) }
 }
 
@@ -32,7 +51,8 @@ public enum SyncProblem: Error, Equatable, LocalizedError {
 
     /// How many seconds to wait before another try by itself, longer after each failure in a row; nil when only you can fix it.
     public static func retry(after error: any Error, failures: Int) -> Double? {
-        switch error as? SyncProblem {
+        if let e = error as? any SyncTrouble, e.needsYou { return nil }
+        return switch error as? SyncProblem {
         case .signedOut, .notFound, .readOnly: nil
         case .rateLimited: 300
         default: min(300, 15 * pow(2, Double(max(0, min(failures, 10) - 1))))
@@ -56,6 +76,7 @@ public struct FolderSyncBackend: SyncBackend {
 
     public func write(_ path: String, _ data: Data, message: String) async throws {
         let file = folder.appending(path: path)
+        if path == Crypt.keyFileName, FileManager.default.fileExists(atPath: file.path) { throw SyncProblem.busy }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: file, options: .atomic)
     }
@@ -85,6 +106,8 @@ public struct SyncReading: Sendable {
     var passwords: SyncFiles = [:]
     /// Whether those files were asked for: without it, "none" says nothing about what's there.
     public internal(set) var readPasswords = false
+    /// `SyncBackend.place` at that moment.
+    public internal(set) var place: String?
     /// This repo with this key, which logins only go to after you agreed to it; nil without the key.
     public func home(in repo: String) -> String? { key == nil ? nil : keyFile.map { "\(repo)\n\($0.salt)\n\($0.check)" } }
     /// This phone's own file as it's there now.
@@ -112,6 +135,7 @@ public actor SyncEngine {
         let files = try await backend.read(passwords: passwords)
         var out = SyncReading()
         out.readPasswords = passwords
+        out.place = await backend.place
         out.config = files["config.yaml"].map { String(decoding: $0, as: UTF8.self) }
         out.keyFile = files[Crypt.keyFileName].flatMap { try? JSONDecoder().decode(Crypt.KeyFile.self, from: $0) }
         if let kf = out.keyFile { out.key = key(for: kf) }
@@ -155,6 +179,14 @@ public actor SyncEngine {
     /// (`passwords.icloud_keychain: false`).
     public func unlock(_ kf: Crypt.KeyFile, passphrase: String, iCloud: Bool) throws {
         let key = try Crypt.unlock(kf, passphrase: passphrase)
+        known = key
+        secrets.set(Crypt.keyService, kf.salt, Crypt.hex(key), synced: iCloud)
+    }
+
+    /// The first passphrase of a cloud that has none. When another device was faster, this throws and the next reading is locked.
+    public func create(passphrase: String, iCloud: Bool) async throws {
+        let (kf, key) = try Crypt.newKeyFile(passphrase)
+        try await backend.write(Crypt.keyFileName, JSONEncoder().encode(kf), message: "Sync passphrase")
         known = key
         secrets.set(Crypt.keyService, kf.salt, Crypt.hex(key), synced: iCloud)
     }

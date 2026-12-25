@@ -1,13 +1,25 @@
 import Foundation
 
-/// The ways to sync that the setup offers, in the order it shows them. Another one is another case, and the compiler then
-/// lists what it needs. One that only works on some devices goes in `available` when it does.
+/// The ways to sync, in the order the setup shows them. Another one is another case, and the compiler then lists what it needs.
+/// `SyncController.routes` says which of them this device can use. The names are saved in `DeviceSettings.syncsThrough`.
 public enum SyncRoute: String, Codable, Sendable, CaseIterable, Identifiable {
-    case gitHub
+    case iCloud, gitHub, google
 
     public var id: Self { self }
-    public static var available: [SyncRoute] { allCases }
+    /// The name that people know it by.
+    public var service: String {
+        switch self {
+        case .iCloud: "iCloud"
+        case .gitHub: "GitHub"
+        case .google: "Google Drive"
+        }
+    }
+    /// A cloud of your own can start on a phone. The GitHub repo is made by Valerie on a computer.
+    public var startsHere: Bool { self != .gitHub }
 }
+
+/// Whether `text` will do as a new sync passphrase: as long as Valerie on a computer wants it.
+public func isPassphraseLongEnough(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 12 }
 
 /// Where you are on GitHub's page for a new token. The page's address says most of it, so the steps follow along without
 /// reading the page itself.

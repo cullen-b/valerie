@@ -1,0 +1,20 @@
+{
+  "about": "How synced files lie in Google Drive: src/cloud_google.rs explains it. The tests of both the Mac and the phone read this file.",
+  "name": "index-00000012-1firstIndexOfTheChain",
+  "config": "spaces: [{name: Personal}]\n",
+  "index": {
+    "valerie": 1,
+    "seq": 12,
+    "first": "1firstIndexOfTheChain",
+    "next": "1theIndexAfterThisOne",
+    "by": "00112233445566778899aabbccddeeff",
+    "files": {
+      "config.yaml": { "id": "1config", "sha256": "507d72403ad3714038960ec83a681c3d15da085456e865073d27fb27c95c41cd" },
+      "devices/0123456789ab.json.enc": { "id": "1device", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" }
+    },
+    "old": [["1indexEleven", 1800000000], ["1configBefore", 1800000000]],
+    "swept": 1799900000
+  },
+  "names": ["index-00000002-b", "index-00000010-c", "index-00000010-a", "file", "index-", "index-x-a", "index-00000009-a"],
+  "best_first": ["index-00000010-a", "index-00000010-c", "index-00000009-a", "index-00000002-b"]
+}

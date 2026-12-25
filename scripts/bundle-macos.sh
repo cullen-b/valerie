@@ -28,6 +28,10 @@ fi
 cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # The icon in layers, for the dark, clear and tinted icons of macOS 26 and later (ios/scripts/make-icons.py makes it).
 cp assets/Assets.car "$APP/Contents/Resources/Assets.car"
+# What Google wants to hear from a desktop app beside its client ID (src/google.rs). Without it Google isn't offered for sync.
+if [ -n "${VALERIE_GOOGLE_CLIENT_SECRET:-}" ]; then
+  printf '%s' "$VALERIE_GOOGLE_CLIENT_SECRET" > "$APP/Contents/Resources/google-client-secret"
+fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -138,7 +142,7 @@ if [[ "$IDENTITY" == Developer\ ID* ]] && [ -f "$PROFILE" ] && [ -z "${VALERIE_N
   echo "Provisioning profile: $PROFILE ($APP_ID)"
 fi
 
-# The small app that carries agents' requests to your iPhone through iCloud (src/phone_asks.rs). Its iCloud permission needs a
+# The small app that carries agents' requests to your iPhone (src/phone_asks.rs) and sync (src/cloud_icloud.rs) through iCloud. Its iCloud permission needs a
 # profile of its own, so it's a separate app: macOS refuses to open an app whose permissions don't fit its profile, and this way
 # that could never be Valerie itself. Only in Developer ID builds; without it Valerie asks on the computer alone.
 PHONE_PROFILE="${VALERIE_PHONE_PROFILE:-assets/ValeriePhone.provisionprofile}"
@@ -147,7 +151,7 @@ if [[ "$IDENTITY" == Developer\ ID* ]] && [ -f "$PHONE_PROFILE" ] && [ -z "${VAL
   mkdir -p "$PHONE/Contents/MacOS"
   SLICES=()
   for ARCH in $(lipo -archs "$APP/Contents/MacOS/valerie"); do
-    xcrun swiftc -swift-version 6 -O -target "$ARCH-apple-macos14.0" -o "target/valerie-phone-$ARCH" mac/phone-helper/main.swift
+    xcrun swiftc -swift-version 6 -O -target "$ARCH-apple-macos14.0" -o "target/valerie-phone-$ARCH" mac/phone-helper/main.swift ios/ValerieKit/Sources/ValerieCore/CloudFiles.swift
     SLICES+=("target/valerie-phone-$ARCH")
   done
   lipo -create -output "$PHONE/Contents/MacOS/valerie-phone" "${SLICES[@]}"

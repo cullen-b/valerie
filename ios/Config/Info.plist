@@ -8,6 +8,8 @@
 	<true/>
 	<key>ValerieGitHubClientID</key>
 	<string>$(VALERIE_GITHUB_CLIENT_ID)</string>
+	<key>ValerieGoogleClientID</key>
+	<string>$(VALERIE_GOOGLE_CLIENT_ID)</string>
 	<key>ValerieDefaultBrowser</key>
 	<string>$(VALERIE_DEFAULT_BROWSER)</string>
 	<key>CFBundleURLTypes</key>

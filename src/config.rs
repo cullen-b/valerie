@@ -1938,6 +1938,10 @@ impl UpdatesConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncConfig {
+    /// github, icloud or google (`src/cloud.rs` has the last two).
+    pub through: String,
+    /// Show iCloud among the ways to set up sync.
+    pub offer_icloud: bool,
     pub repo: String,
     pub device: String,
     pub interval_minutes: f64,
@@ -1946,12 +1950,34 @@ pub struct SyncConfig {
     pub delay_seconds: f64,
     pub repo_name: String,
     pub github_client_id: String,
+    pub google_client_id: String,
+    pub google_client_secret: String,
     pub encrypt: bool,
     pub passwords: bool,
     /// Send tabs to other devices, and open the ones they send here.
     pub send_tabs: bool,
     pub ask_before_plugins: bool,
     pub repo_key: bool,
+}
+
+impl SyncConfig {
+    /// Whether this computer syncs. A way that Valerie doesn't know is none at all.
+    pub fn on(&self) -> bool {
+        match self.through.as_str() {
+            "github" => !self.repo.is_empty(),
+            "icloud" | "google" => true,
+            _ => false,
+        }
+    }
+
+    /// Where it syncs, for people.
+    pub fn place(&self) -> &str {
+        match self.through.as_str() {
+            "icloud" => "iCloud",
+            "google" => "Google Drive",
+            _ => &self.repo,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

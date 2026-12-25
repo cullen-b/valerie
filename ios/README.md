@@ -91,7 +91,7 @@ Debug builds read these environment variables: `VALERIE_PROFILE` (its own data),
 `VALERIE_WELCOMED` (skip the first screens), `VALERIE_SPACE` (the space to start in; the UI tests use Personal),
 `VALERIE_SETTINGS` (YAML that takes the place of the synced settings), `VALERIE_OPEN` (addresses to open, with spaces between them),
 `VALERIE_UNDO_STAYS` (seconds that a message with a button stays), `VALERIE_ADD_EXTENSION` (a .zip file to add, as if you had picked it), `VALERIE_SYNC_FOLDER` (sync through a folder instead of
-GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for GitHub's API and website).
+GitHub), `VALERIE_ICLOUD_FOLDER` (a folder that stands in for iCloud, which a simulator isn't signed in to), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for GitHub's API and website).
 
 ## What's where
 
@@ -117,12 +117,15 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   Until the lists are here, [StevenBlack/hosts](https://github.com/StevenBlack/hosts) blocks: it comes with the app, because its licence allows that.
   `scripts/build-blocklist.sh` refreshes it. A page that you open yourself is blocked only by a filter for pages (`$document`).
   Not on the phone: scriptlets, hiding by a page's text, hiding by a list on Google's own sites and `youtube_ads`, which need a script in every page.
-- **The first run** (`Views/Welcome.swift`) offers each way to sync in `SyncRoute.available` (`ValerieCore/FirstRun.swift`), and
-  starting without. Another way to sync is a case there with its words and its form in `Views/SyncSetup.swift`; with more than
-  one, Settings asks which too. The steps on GitHub follow the page's address only, never what is on the page. With sync on, it then asks for
+- **The first run** (`Views/Welcome.swift`) offers each way to sync that works on this device (`routes` in `SyncController.swift`), and
+  starting without. Another way to sync is a case of `SyncRoute` (`ValerieCore/FirstRun.swift`) with its words and its form in
+  `Views/SyncSetup.swift`, around `SyncSteps`, which has the passphrase and how it went; with more than one, Settings asks which too. The steps on GitHub follow the page's address only, never what is on the page. With sync on, it then asks for
   notifications (`mobile.ask_notifications`, `NotifyAsk`): iOS asks once per install, so the step says why first and leads to nothing else.
 - **The tour** runs once after the first setup (`mobile.tour`), and again only from Settings. Everything it says is in
   `ValerieCore/Tour.swift`, by the shape of the device and whether sync is on. It points at views marked with `.tourSpot(…)`.
+- **Sync through iCloud** (`ValerieCore/ICloudSync.swift`) has the same files. How they lie there is in `ValerieCore/CloudFiles.swift`, which the
+  Mac's helper compiles too, and `fixtures/icloud-lines.json` holds the helper and `src/cloud_icloud.rs` to the same words. iCloud shows only
+  with `sync.offer_icloud` and an iCloud account on the device. When nothing is there yet, the phone chooses the passphrase.
 - **Sync** reads the repo that the desktop writes and only ever writes this phone's own `devices/<id>.json.enc`. The key
   comes from iCloud Keychain, or from the passphrase typed once. The first sync joins the phone's tabs with the
   computer's instead of replacing them.
@@ -336,6 +339,12 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
 - **Sign In With GitHub** uses the OAuth app "Valerie" of the account `cullen-b` (GitHub, Settings, Developer settings). Its client ID is
   `VALERIE_GITHUB_CLIENT_ID` in `Config/Valerie.xcconfig`; empty hides the button. It needs "Enable Device Flow" on and "Token expiration"
   off, because Valerie can't renew a sign-in that expires. There is no client secret.
+- **Sync through Google Drive** (`ValerieCore/GoogleSync.swift`, `Views/GoogleForm.swift`) is offered once `VALERIE_GOOGLE_CLIENT_ID` in
+  `Config/Valerie.xcconfig` has the ID of an "iOS" client at Google. It has to be in the same Google Cloud project as the Mac's client
+  (`OWN_CLIENT_ID` in `src/google.rs`), because Google gives every project a hidden folder of its own. The page opens in the
+  system's sign-in sheet and only asks for `drive.appdata`. How the files lie there is written in `src/cloud_google.rs`, and the
+  tests of both sides read `fixtures/google-index.json`. Stop Syncing forgets the sign-in on this device and doesn't revoke it:
+  Google would sign out your other devices too and delete the synced files.
 
 ## Where things are
 

@@ -41,7 +41,7 @@ impl App {
             })
             .collect();
         let m = &self.config.mobile.space;
-        if m.enabled && !self.config.sync.repo.is_empty() {
+        if m.enabled && self.config.sync.on() {
             spaces.push(json!({ "name": m.name, "icon": m.icon, "mobile": true, "pick": named(&m.theme), "theme": self.config.theme(Some(&m.theme)) }));
         }
         let themes: Vec<Value> = self.config.theme_names().into_iter().map(|n| json!({ "theme": self.config.theme(Some(&ThemeRef::Named(n.clone()))), "name": n })).collect();

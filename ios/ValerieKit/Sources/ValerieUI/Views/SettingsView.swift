@@ -23,9 +23,9 @@ struct SettingsView: View {
             Form {
                 Section {
                     if browser.sync.isOn {
-                        LabeledContent("Repo") { Text(verbatim: browser.sync.repo ?? "") }
+                        LabeledContent(browser.sync.route?.startsHere == true ? "Through" : "Repo") { Text(verbatim: browser.sync.home ?? "") }
                         LabeledContent("Last synced") { status }
-                        if browser.sync.status == .locked { row("Enter Passphrase") }
+                        if browser.sync.asksPassphrase { row(browser.sync.status == .locked ? "Enter Passphrase" : "Choose a Passphrase") }
                         if case .failed = browser.sync.status { row("Fix Sync") }
                         Button("Sync Now") { Task { await browser.sync.runByHand() } }.disabled(browser.sync.status == .working)
                         Button("Stop Syncing", role: .destructive) { leaving = true }

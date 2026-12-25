@@ -150,7 +150,7 @@ pub struct Post {
     jobs: Sender<Job>,
 }
 
-fn helper() -> Option<PathBuf> {
+pub(crate) fn helper() -> Option<PathBuf> {
     let p = match std::env::var_os("VALERIE_PHONE_HELPER") {
         Some(p) => PathBuf::from(p),
         None => std::env::current_exe().ok()?.parent()?.parent()?.join("Helpers/ValeriePhone.app/Contents/MacOS/valerie-phone"),

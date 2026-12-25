@@ -496,6 +496,13 @@ pushes it by itself a few seconds after any change: don't run git here yourself 
 To move the user's setup to a new machine: quit Valerie, move this folder aside, `git clone <repo URL> "{dir}"`,
 start Valerie. Device-specific files (`AGENTS.md`, `reference/`) are regenerated and not synced.
 
+- `sync.through` in this-mac.yaml says where this computer syncs: `github`, `icloud` or `google`. "Set Up Sync" changes it, not
+  you. With `icloud` (only on a Mac, the user's own iCloud) or `google` this folder is no git checkout, and Valerie sends and fetches
+  the files itself. No history is kept then, but files that sync replaced or deleted here are in `before-sync/` in Valerie's data
+  folder for 30 days. `sync.offer_icloud: true` shows iCloud in "Set Up Sync" (off for now: it's still being tried out).
+- "Sync through Google Drive": Valerie has no Google client of its own yet, so "Set Up Sync" offers Google only when the user
+  has made a "Desktop app" client in their own Google Cloud project, with the Drive API on. Its ID and secret go in
+  `sync.google_client_id` and `sync.google_client_secret` in this-mac.yaml. Let the user type the secret there: never ask for it.
 - `config.yaml` and `plugins/` are shared by every machine. For a setting on this computer only (a different AI,
   downloads folder, `sync.device` name), write it in `this-mac.yaml` here: same shape as config.yaml, it wins over
   it and never syncs. If the user's machines have different AI apps, keep `agents.default` in config.yaml for most

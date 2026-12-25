@@ -9,6 +9,10 @@
 //                              {"event":"watch","id":…,"data":base64}   while the phone watches a tab of work-…
 //                              {"event":"unsaved","id":name,"error":…}
 // When the input ends (Valerie quit), everything still asked is taken back.
+//
+// Sync through iCloud goes through here too, in a process of its own (src/cloud_icloud.rs): lines that start with "sync-", with
+// ios/ValerieKit/Sources/ValerieCore/CloudFiles.swift behind them, which is compiled into this app. Those files have a zone of
+// their own that nothing in this file touches, so what's taken back when the input ends is never one of them.
 import CloudKit
 import Foundation
 
@@ -147,10 +151,24 @@ actor Post {
 
 setvbuf(stdout, nil, _IOLBF, 0)
 signal(SIGPIPE, SIG_IGN)
+// Tests that use a real account name another zone, and take it away at the end.
+let syncZone = ProcessInfo.processInfo.environment["VALERIE_SYNC_ZONE"] ?? "Sync"
+let sync = CloudLines(CloudFiles(ICloudShelf(zone: syncZone) { try? FileHandle.standardOutput.write(contentsOf: CloudLines<ICloudShelf>.busy + [10]) }))
+if CommandLine.arguments.contains("--forget-test-zone") {
+    guard syncZone != "Sync" else { print("name a test zone in VALERIE_SYNC_ZONE"); exit(1) }
+    Task.detached {
+        do { try await ICloudShelf(zone: syncZone).forget(); print("forgot \(syncZone)"); exit(0) } catch { print("\(error)"); exit(1) }
+    }
+    dispatchMain()
+}
 let post = Post(CKContainer(identifier: "iCloud.dev.valerie.browser").privateCloudDatabase)
 Task.detached {
     do {
         for try await text in FileHandle.standardInput.bytes.lines {
+            if let said = await sync.answer(Data(text.utf8)) {
+                try? FileHandle.standardOutput.write(contentsOf: said + [10])
+                continue
+            }
             guard let l = try? JSONDecoder().decode(Line.self, from: Data(text.utf8)) else { continue }
             switch l.op {
             case "ask": if let d = l.data { await post.ask(l.id, d) }

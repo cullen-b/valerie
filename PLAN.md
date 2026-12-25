@@ -188,9 +188,8 @@ Chats good enough to replace a separate coding-agent app (T3 Code, Conductor…)
   notary secrets are set. Passkeys still blocked: Apple grants their entitlement only to organization accounts.
 - Modern keychain + iCloud Keychain (`passwords.mac_keychain`, `passwords.icloud_keychain`): built and tested in a signed
   test app; turns on by itself with the first Developer ID release (`assets/Valerie.provisionprofile`, valid to 2044).
-- iCloud sync of tabs, spaces and settings (Mac only, no GitHub or passphrase): CloudKit works with Developer ID. Needs
-  the iCloud capability and container `iCloud.dev.valerie.browser` on the App ID, a new profile, and a CKSyncEngine
-  backend (macOS 14+, like Valerie) beside the GitHub one (`sync.backend: github | icloud`).
+- iCloud sync beside GitHub (`sync.through`, Mac and iPhone): built, and tried with real iCloud from one Mac.
+  Still to try: a Mac and a phone together. `src/cloud.rs` merges, `CloudFiles.swift` has the layout.
 - Updates: done. Every push to main is a release (website, Homebrew tap `cullen-b/homebrew-valerie`, GitHub
   Releases, `site/install.sh`) and installed copies update themselves. Still to do: a Developer ID ($99/year,
   individual account is enough) to notarize releases, so downloads and Homebrew open without "Open Anyway"; switching

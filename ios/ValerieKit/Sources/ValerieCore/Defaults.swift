@@ -85,6 +85,8 @@ enum Defaults {
       allow: ["docs.google.com", "drive.google.com", "mail.google.com", "calendar.google.com", "meet.google.com"]
       refresh_days: 3
     sync:
+      through: github
+      offer_icloud: false
       repo: ""
       device: ""
       encrypt: true
@@ -98,6 +100,8 @@ enum Defaults {
       start_over_after_commits: 2000
       repo_name: valerie-sync
       github_client_id: Ov23liNW1MBixzeG54Xs
+      google_client_id: ""
+      google_client_secret: ""
     mobile:
       open_in: mobile
       edge_to_edge: true

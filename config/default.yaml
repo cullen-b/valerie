@@ -1462,6 +1462,10 @@ agents:
 # `valerie sync-setup`): it signs you in to GitHub, makes a private repo and fills in `repo` below. This config folder
 # becomes a git checkout of that repo, so on a new machine you can also just clone the repo into the config folder.
 sync:
+  through: github          # where this computer syncs. one of: github (a private repo) | icloud (your own iCloud, only on a Mac) |
+                           # google (a hidden folder in your Google Drive; needs a Google client ID, see below). "Set Up Sync"
+                           # writes it to this-mac.yaml, so each computer keeps its own. icloud and google turn sync on by themselves
+  offer_icloud: false      # show iCloud in "Set Up Sync", here and on the phone (still being tried out). true | false
   repo: ""                 # the sync repo's address, e.g. https://github.com/you/valerie-sync.git; empty = sync off
   device: ""               # this machine's name as other machines show it; empty = the computer's name (set it in
                            # this-mac.yaml, since config.yaml is shared by every machine)
@@ -1484,6 +1488,10 @@ sync:
   repo_name: valerie-sync  # name of the private GitHub repo "Set Up Sync" creates or reuses
   github_client_id: Ov23liNW1MBixzeG54Xs # the GitHub app that "Sign in with GitHub" uses (Valerie's own; the ID is public).
                            # If the GitHub CLI (`gh`) is already signed in, Valerie uses that. empty = only the GitHub CLI
+  google_client_id: ""     # to sync through Google Drive with a Google app of your own: the ID of its "Desktop app" client. Your
+                           # computers must all use the same one, and Valerie on a phone can't use it. empty = Valerie's own, which
+                           # doesn't exist yet: until then "Set Up Sync" doesn't offer Google
+  google_client_secret: "" # what Google shows with that ID. Set both in this-mac.yaml: config.yaml syncs, and is readable there
 
 # Updates: Valerie looks for a newer version now and then and installs it quietly; it starts the next time you open
 # Valerie (or right away with "Restart Valerie"). Updates must be signed with Valerie's release key.

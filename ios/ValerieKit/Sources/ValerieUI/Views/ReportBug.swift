@@ -33,7 +33,7 @@ extension Browser {
         let syncs = switch sync.status {
         case .off: "off"
         case .idle, .working: "on"
-        case .locked: "waits for the passphrase"
+        case .locked, .choosing: "waits for the passphrase"
         case .failed(let why): "failed (\(why))"
         }
         return ["Valerie \(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))", "\(d.model) (\(model)), \(d.systemName) \(d.systemVersion)", "Sync: \(syncs)"]
