@@ -139,6 +139,7 @@ extension DeviceSettings {
         name = try c.get(.name, name)
         searchEngine = try c.get(.searchEngine, searchEngine)
         repo = try c.decodeIfPresent(String.self, forKey: .repo)
+        syncsThrough = try? c.decodeIfPresent(SyncRoute.self, forKey: .syncsThrough)
         lastSync = try c.decodeIfPresent(Int.self, forKey: .lastSync)
         welcomed = try c.get(.welcomed, welcomed)
         sidebar = try c.get(.sidebar, sidebar)

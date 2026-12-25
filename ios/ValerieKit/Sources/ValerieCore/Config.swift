@@ -263,6 +263,7 @@ public struct AppConfig: Sendable, Equatable {
     /// Your own `rules:` that block or hide something.
     public private(set) var rules: [SiteRule]
     public private(set) var syncEncrypted: Bool
+    public private(set) var offersICloud: Bool
     public private(set) var syncDelaySeconds: Double
     public private(set) var sendTabs: Bool
     public private(set) var mobile: MobileConfig
@@ -315,6 +316,7 @@ public struct AppConfig: Sendable, Equatable {
         allowsFraudChecks = pick(["content_blocking", "allow_fraud_checks"], \.bool) ?? true
         rules = (raw["rules"].list ?? []).compactMap(SiteRule.init)
         syncEncrypted = pick(["sync", "encrypt"], \.bool) ?? true
+        offersICloud = pick(["sync", "offer_icloud"], \.bool) ?? false
         syncDelaySeconds = max(1, pick(["sync", "delay_seconds"], \.double) ?? 10)
         sendTabs = pick(["sync", "send_tabs"], \.bool) ?? true
 

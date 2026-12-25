@@ -7,8 +7,11 @@ public struct DeviceSettings: Codable, Sendable, Equatable {
     public var name = ""
     /// A search address with %s for this phone only; empty = the one in the synced settings.
     public var searchEngine = ""
-    /// The sync repo as "owner/name"; nil = sync off.
+    /// The sync repo as "owner/name", when this phone syncs through GitHub.
     public var repo: String?
+    /// The way that this phone syncs; nil = as before there were several: GitHub with a repo, off without.
+    public var syncsThrough: SyncRoute?
+    public var route: SyncRoute? { syncsThrough == nil || syncsThrough == .gitHub ? repo.map { _ in .gitHub } : syncsThrough }
     public var lastSync: Int?
     public var welcomed = false
     /// Whether you left the sidebar showing, for a "wide" and a "tall" window; empty = as the settings start it.
