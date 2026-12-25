@@ -90,7 +90,7 @@ pub struct Change {
     pub to: Value,
 }
 
-/// The color of a space that somebody picked on their phone, as the phone's file has it.
+/// The color or icon of a space that somebody picked on their phone, or the Mobile space's name, as the phone's file has it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PhoneColor {
@@ -124,6 +124,8 @@ pub struct Desk {
     kept: Vec<Kept>,
     /// The newest color taken from each phone for each space, so that an old one doesn't come back.
     colors: std::collections::HashMap<String, u64>,
+    /// The newest of each phone's changes to the spaces that this computer has taken.
+    pub took_spaces: std::collections::BTreeMap<String, u64>,
     /// Ids this computer is working on now.
     #[serde(skip)]
     running: Vec<String>,
@@ -148,7 +150,7 @@ impl Desk {
         d
     }
 
-    fn save(&mut self) {
+    pub fn save(&mut self) {
         let n = self.answers.len().saturating_sub(200);
         self.answers.drain(..n);
         let n = self.kept.len().saturating_sub(20);
@@ -232,7 +234,7 @@ impl Desk {
     /// The colors in phones' files that this computer hasn't dealt with yet and that still fit its settings, oldest first.
     pub fn colors_to_take(&mut self, devices: &[DeviceTabs], c: &Config) -> Vec<Change> {
         let mut all: Vec<(&str, &PhoneColor)> = devices.iter().flat_map(|d| d.colors.iter().map(|x| (d.id.as_str(), x))).collect();
-        all.retain(|(id, x)| is_color(&x.set) && self.colors.get(&format!("{id} {}", x.set.join("."))).is_none_or(|t| x.at > *t));
+        all.retain(|(id, x)| is_look(&x.set, c) && self.colors.get(&format!("{id} {}", x.set.join("."))).is_none_or(|t| x.at > *t));
         if all.is_empty() {
             return Vec::new();
         }
@@ -242,7 +244,7 @@ impl Desk {
         for (id, x) in all {
             self.colors.insert(format!("{id} {}", x.set.join(".")), x.at);
             let is = plain(out.iter().rev().find(|o| o.set == x.set).map(|o| &o.to).or(at(&now, &x.set)));
-            if is != plain(Some(&x.to)) && x.from.iter().any(|f| plain(Some(f)) == is) && color_ok(&x.to, c) {
+            if is != plain(Some(&x.to)) && x.from.iter().any(|f| plain(Some(f)) == is) && look_ok(&x.set, &x.to, c) {
                 out.push(Change { set: x.set.clone(), to: x.to.clone() });
             }
         }
@@ -348,8 +350,23 @@ fn allowed(path: &[String]) -> bool {
     }
 }
 
-fn is_color(set: &[String]) -> bool {
-    matches!(set.iter().map(String::as_str).collect::<Vec<_>>().as_slice(), ["mobile", "space", "theme"] | ["spaces", _, "theme"])
+/// What a phone can pick for a space, where the settings let it.
+fn is_look(set: &[String], c: &Config) -> bool {
+    match set.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["mobile", "space", "theme"] | ["spaces", _, "theme"] => c.mobile.space_colors,
+        ["mobile", "space", "icon" | "name"] | ["spaces", _, "icon"] => c.mobile.space_editing,
+        _ => false,
+    }
+}
+
+fn look_ok(set: &[String], to: &Value, c: &Config) -> bool {
+    let text = |most: usize| to.as_str().is_some_and(|s| s.chars().count() <= most && !s.chars().any(char::is_control));
+    match set.last().map(String::as_str) {
+        // One emoji can be a dozen characters.
+        Some("icon") => text(16),
+        Some("name") => text(60) && to.as_str().is_some_and(|n| !n.trim().is_empty() && !c.spaces.iter().any(|s| s.name.eq_ignore_ascii_case(n))),
+        _ => color_ok(to, c),
+    }
 }
 
 /// A theme's name, or colors of your own as `#rrggbb`: they end up in style sheets, so nothing else passes.
@@ -854,9 +871,14 @@ mod tests {
             // As the phone writes it.
             let file = r##"{"device":"p","updated":1,"spaces":[],"colors":[5,{"at":30,"from":[null],"set":["spaces","Home","theme"],"to":"x"},{"at":30,"from":[{"accent":"#aa5500","background":["#ffeedd","#eeddcc"],"mode":"light"}],"set":["spaces","Work","theme"],"to":{"accent":"#ffffff","background":["#000000","#111111"],"mode":"dark"}}]}"##;
             assert_eq!(d.colors_to_take(&[serde_json::from_str(file).unwrap()], &c).len(), 1);
-            // Nothing but colors, and nothing that could get out of a style sheet.
-            for (set, to) in [("mobile.tour", "false"), ("spaces.Home.icon", "x"), ("spaces.Home.theme", "nope"), ("spaces.Home.theme", "{ background: ['red;}'], accent: '#aa5500' }"), ("spaces.Home.theme", "null")] {
-                assert!(d.colors_to_take(&phone(vec![color(set, to, "[midnight, true, null]", 20)]), &c).is_empty(), "{set} {to}");
+            // An icon, and what the Mobile space is called.
+            let new = d.colors_to_take(&phone(vec![color("spaces.Home.icon", "🏡", "[null]", 40), color("mobile.space.name", "Pocket", "[Mobile]", 41)]), &c);
+            write_changes(&new).unwrap();
+            let c = Config::load().unwrap();
+            assert_eq!((c.spaces[0].icon.as_deref(), c.mobile.space.name.as_str()), (Some("🏡"), "Pocket"));
+            // Nothing else, and nothing that could get out of a style sheet.
+            for (set, to) in [("mobile.tour", "false"), ("spaces.Home.name", "x"), ("spaces.Work.icon", "a word that is no icon"), ("mobile.space.name", "home"), ("spaces.Home.theme", "nope"), ("spaces.Home.theme", "{ background: ['red;}'], accent: '#aa5500' }"), ("spaces.Home.theme", "null")] {
+                assert!(d.colors_to_take(&phone(vec![color(set, to, "[midnight, true, null, Pocket, Home]", 50)]), &c).is_empty(), "{set} {to}");
             }
         });
     }

@@ -66,6 +66,12 @@ pub struct DeviceTabs {
     /// Colors that you picked for spaces on this phone, until a computer has them in the settings (`mobile.space_colors`).
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sent_tabs::each")]
     pub colors: Vec<crate::phone_requests::PhoneColor>,
+    /// Spaces that somebody made, renamed or removed on this phone (`mobile.space_editing`), and in a computer's file the newest of
+    /// them that it has taken, by phone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sent_tabs::each")]
+    pub space_edits: Vec<crate::space_edits::SpaceEdit>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty", deserialize_with = "crate::sent_tabs::or_nothing")]
+    pub took_space_edits: std::collections::BTreeMap<String, u64>,
     /// Tabs this device sends to others (`src/sent_tabs.rs`), and whether it opens what is sent to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::sent_tabs::each")]
     pub sent: Vec<crate::sent_tabs::SentTab>,
@@ -122,6 +128,14 @@ pub struct Outcome {
     pub has_passphrase: bool,
     pub passwords_changed: usize,
     pub chats_changed: bool,
+    /// This machine just joined a repo that others use already, and until now couldn't read what they wrote.
+    pub fresh: bool,
+    /// It has read that now, so the next sync sends its tabs.
+    pub sync_again: bool,
+    /// Whether what phones did to spaces counts in files that aren't encrypted.
+    pub(crate) readable_counts: bool,
+    /// The spaces in the settings as the others had them, before this machine's changes went on top.
+    pub settings_before: Option<Vec<serde_yaml::Value>>,
 }
 
 struct Git<'a> {
@@ -267,6 +281,9 @@ fn arrivals(g: &Git, since: Option<&str>, rev: &str) -> (Vec<(String, Vec<(Strin
 struct State {
     written: BTreeMap<String, String>,
     passwords: String,
+    /// This machine is new here, and hasn't read what the others wrote yet. Until then it keeps its tabs to itself: the others
+    /// would take its spaces for the ones that had those names before a phone renamed or removed them.
+    joining: bool,
     /// The passphrase (by salt) whose chats have all been read here.
     chats_read: String,
 }
@@ -310,6 +327,10 @@ fn write_mine(dir: &Path, me: &DeviceTabs, opt: &Options, st: &mut State) -> Res
     let mut tabs = serde_json::to_value(me)?;
     tabs["updated"] = serde_json::json!(0);
     let plain = |v: &serde_json::Value| serde_json::to_vec_pretty(v).unwrap_or_default();
+    let waits = st.joining && (opt.encrypt || !dir.join(crate::crypt::KEY_FILE).exists());
+    if !opt.encrypt && waits {
+        return Ok(());
+    }
     if !opt.encrypt {
         let file = devices.join(format!("{}.json", me.id));
         let mut old: serde_json::Value = std::fs::read_to_string(&file).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -327,7 +348,7 @@ fn write_mine(dir: &Path, me: &DeviceTabs, opt: &Options, st: &mut State) -> Res
     // The tabs file only changes when the tabs do (the time inside it is set fresh when it's written).
     let d = digest(&plain(&tabs));
     let path = format!("devices/{}.json.enc", me.id);
-    if st.written.get(&path) != Some(&d) || !dir.join(&path).exists() {
+    if !waits && (st.written.get(&path) != Some(&d) || !dir.join(&path).exists()) {
         std::fs::write(dir.join(&path), crate::crypt::seal(key, &serde_json::to_vec(me)?))?;
         st.written.insert(path, d);
     }
@@ -397,6 +418,11 @@ fn read_theirs(dir: &Path, me: &DeviceTabs, opt: &Options, st: &mut State, chang
                 d.sent.clear();
                 d.takes_tabs = false;
                 d.usage_id = None;
+                // Without encryption that person could change the settings themselves.
+                if !out.readable_counts {
+                    d.space_edits.clear();
+                    d.took_space_edits.clear();
+                }
                 out.devices.push(d);
             }
         }
@@ -478,15 +504,26 @@ fn drop_old_commits(g: &Git) {
     let _ = g.run(&["gc", "-q", "--prune=now"]);
 }
 
+/// Kept until a sync has read what the others wrote: this one may fail, before anything came too, or miss the passphrase.
+fn starts_to_join(anew: bool) -> State {
+    let saved = std::fs::read_to_string(state_path()).ok().filter(|_| !anew);
+    let st = State { joining: true, ..saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() };
+    let _ = serde_json::to_string(&st).map(|s| std::fs::write(state_path(), s));
+    st
+}
+
 /// Sync the config folder with the repo: write this machine's files, commit, take in the other machines' changes
 /// (this machine wins a clash on the same line), push, then read what the others wrote.
 pub fn run(dir: &Path, me: &DeviceTabs, opt: &Options) -> Result<Outcome> {
     let g = Git { dir, token: opt.token.as_deref(), ssh: opt.ssh.as_deref() };
+    if !dir.join(".git").exists() || g.run(&["remote", "get-url", "origin"]).unwrap_or_default().trim() != opt.remote {
+        starts_to_join(false);
+    }
     let mut out = Outcome::default();
     let mut st: State = std::fs::read_to_string(state_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let fresh = ensure_repo(&g, &opt.remote, opt, &mut out)?;
     if fresh {
-        st = State::default();
+        st = starts_to_join(true);
     }
     ignore_files(&g)?;
     let commit = |g: &Git| -> Result<()> {
@@ -499,7 +536,20 @@ pub fn run(dir: &Path, me: &DeviceTabs, opt: &Options) -> Result<Outcome> {
     write_mine(dir, me, opt, &mut st)?;
     commit(&g)?;
     let mut changed: Option<Vec<String>> = if fresh { None } else { Some(Vec::new()) };
-    if g.ok(&["fetch", "-q", "origin"]) && g.ok(&["rev-parse", "--verify", "-q", "origin/main"]) {
+    let fetched = g.ok(&["fetch", "-q", "origin"]);
+    if st.joining {
+        if !fetched {
+            bail!("couldn't read the sync repo");
+        }
+        // Nobody was here before.
+        if g.run(&["for-each-ref", "refs/remotes/origin"])?.trim().is_empty() {
+            st.joining = false;
+            write_mine(dir, me, opt, &mut st)?;
+            commit(&g)?;
+        }
+    }
+    if fetched && g.ok(&["rev-parse", "--verify", "-q", "origin/main"]) {
+        out.settings_before = g.show("origin/main", "config.yaml").and_then(|t| crate::space_edits::spaces_in(&String::from_utf8_lossy(&t)));
         let has_head = g.ok(&["rev-parse", "--verify", "-q", "HEAD"]);
         if has_head && !g.ok(&["merge-base", "HEAD", "origin/main"]) {
             // Another machine started the history over (after turning on encryption): take its copy, keep this
@@ -560,6 +610,10 @@ pub fn run(dir: &Path, me: &DeviceTabs, opt: &Options) -> Result<Outcome> {
     let kf = crate::crypt::read_key_file(dir);
     let key = opt.key.filter(|k| kf.as_ref().is_some_and(|kf| crate::crypt::fits(kf, k)));
     out.locked = opt.encrypt && out.has_passphrase && key.is_none();
+    out.fresh = st.joining;
+    st.joining &= out.has_passphrase && key.is_none();
+    out.sync_again = out.fresh && !st.joining;
+    out.readable_counts = !opt.encrypt;
     let opt = &Options { key, chats: opt.chats.clone(), vaults: opt.vaults.clone(), old_names: opt.old_names.clone(), ..Default::default() };
     read_theirs(dir, me, opt, &mut st, changed.as_deref(), &mut out);
     if let Ok(s) = serde_json::to_string(&st) {
@@ -723,10 +777,81 @@ mod tests {
 
         on(&b);
         let out = run(&b.join("config"), &tabs("bbbb", "Mac B", "https://b.example"), &opt(5)).unwrap();
+        assert!(!out.fresh, "a new history isn't a new machine");
         assert!(out.devices.iter().any(|d| d.device == "Mac A" && d.spaces[0].tabs[0].url == "https://a.example/last"));
         on(&a);
         let out = run(&a.join("config"), &tabs("aaaa", "Mac A", "https://a.example/last"), &opt(5)).unwrap();
         assert!(out.devices.iter().any(|d| d.device == "Mac B"), "B's tabs came back after the restart");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Two machines change the same line of the settings. The later one wins, and hears what the line was before.
+    #[test]
+    fn tells_what_the_settings_were() {
+        let _g = crate::config::TEST_DIRS.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("valerie-sync-test-{}", crate::crypt::hex(&crate::crypt::random::<4>())));
+        let bare = root.join("remote.git");
+        std::fs::create_dir_all(&bare).unwrap();
+        git(&bare, &["init", "-q", "--bare", "-b", "main"]);
+        let remote = format!("file://{}", bare.display());
+        let sync = |m: &str, config: Option<&str>| {
+            let dir = root.join(m).join("config");
+            std::fs::create_dir_all(root.join(m).join("data")).unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            std::env::set_var("VALERIE_CONFIG_DIR", &dir);
+            std::env::set_var("VALERIE_DATA_DIR", root.join(m).join("data"));
+            if let Some(c) = config {
+                std::fs::write(dir.join("config.yaml"), c).unwrap();
+            }
+            let out = run(&dir, &tabs(m, m, "https://a.example"), &Options { remote: remote.clone(), ..Default::default() }).unwrap();
+            (out.fresh, out.settings_before.map(|l| l.iter().map(crate::space_edits::name_of).collect::<Vec<_>>().join(" ")), std::fs::read_to_string(dir.join("config.yaml")).unwrap())
+        };
+        let (first, renamed, icon) = ("spaces: [{ name: Home }, { name: Work }]\n", "spaces: [{ name: Home }, { name: Job }]\n", "spaces: [{ name: Home }, { name: Work, icon: W }]\n");
+        assert!(!sync("aaaa", Some(first)).0, "the first one starts it");
+        assert_eq!(sync("bbbb", Some("spaces: [{ name: Own }]\n")), (true, Some("Home Work".into()), first.into()));
+        let sent = |id: &str| git(&bare, &["ls-tree", "-r", "--name-only", "main"]).contains(id);
+        assert!(!sent("bbbb"), "it sends its tabs once it knows what the others did");
+        assert_eq!(sync("bbbb", Some(renamed)).0, false);
+        assert!(sent("bbbb"));
+        assert_eq!(sync("aaaa", Some(icon)), (false, Some("Home Job".into()), icon.into()));
+        std::env::remove_var("VALERIE_CONFIG_DIR");
+        std::env::remove_var("VALERIE_DATA_DIR");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The first try finds no network: the next one still knows that this machine is new here.
+    #[test]
+    fn a_failed_first_sync_still_joins() {
+        let _g = crate::config::TEST_DIRS.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("valerie-sync-test-{}", crate::crypt::hex(&crate::crypt::random::<4>())));
+        let (bare, away) = (root.join("remote.git"), root.join("away.git"));
+        std::fs::create_dir_all(&bare).unwrap();
+        git(&bare, &["init", "-q", "--bare", "-b", "main"]);
+        let sync = |m: &str, remote: &Path| {
+            let dir = root.join(m).join("config");
+            std::fs::create_dir_all(root.join(m).join("data")).unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            std::env::set_var("VALERIE_CONFIG_DIR", &dir);
+            std::env::set_var("VALERIE_DATA_DIR", root.join(m).join("data"));
+            run(&dir, &tabs(m, m, "https://a.example"), &Options { remote: format!("file://{}", remote.display()), ..Default::default() }).map(|o| (o.fresh, o.sync_again))
+        };
+        assert_eq!(sync("aaaa", &bare).unwrap(), (false, false));
+        std::fs::rename(&bare, &away).unwrap();
+        assert!(sync("bbbb", &bare).is_err() && sync("bbbb", &bare).is_err());
+        std::fs::rename(&away, &bare).unwrap();
+        assert_eq!(sync("bbbb", &bare).unwrap(), (true, true));
+        assert_eq!(sync("bbbb", &bare).unwrap(), (false, false));
+        // The first one of all can fail too, and then nobody is here.
+        let other = root.join("other.git");
+        assert!(sync("cccc", &other).is_err());
+        std::fs::create_dir_all(&other).unwrap();
+        git(&other, &["init", "-q", "--bare", "-b", "main"]);
+        assert_eq!(sync("cccc", &other).unwrap(), (false, false));
+        assert!(git(&other, &["ls-tree", "-r", "--name-only", "main"]).contains("cccc"));
+        // Another repo is a new place.
+        assert_eq!(sync("cccc", &bare).unwrap(), (true, true));
+        std::env::remove_var("VALERIE_CONFIG_DIR");
+        std::env::remove_var("VALERIE_DATA_DIR");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -796,7 +921,7 @@ mod tests {
         // Machine B joins: it has the settings, but can't read tabs or chats without the passphrase.
         on(&b);
         let out = run(&b.join("config"), &me_b, &opt(&b, None, false)).unwrap();
-        assert!(out.locked && out.has_passphrase);
+        assert!(out.locked && out.has_passphrase && out.fresh);
         assert!(out.devices.is_empty());
         assert_eq!(out.held_plugins, vec!["evil".to_string()]);
         assert!(std::fs::read_to_string(b.join("config/config.yaml")).unwrap().contains("search_engine: x"));
@@ -805,6 +930,8 @@ mod tests {
         assert!(!created && kb == key);
         let out = run(&b.join("config"), &me_b, &opt(&b, Some(kb), false)).unwrap();
         assert!(out.devices.iter().any(|d| d.device == "Mac A" && d.spaces[0].tabs[0].url.contains("secret-a")));
+        assert!(out.fresh, "the first look at the others' files counts as joining");
+        assert!(!run(&b.join("config"), &me_b, &opt(&b, Some(kb), false)).unwrap().fresh);
         assert!(out.chats_changed);
         assert!(std::fs::read_to_string(b.join("data/chats/c1.json")).unwrap().contains("Packing list"));
         let names: Vec<String> = crate::plugins::load_all().0.into_iter().map(|p| p.name).collect();
@@ -859,11 +986,15 @@ mod tests {
         // The same goes for tabs it sends.
         phone.sent = vec![crate::sent_tabs::SentTab { id: "t1".into(), to: "bbbb".into(), url: "https://sent.example".into(), title: "Sent".into(), at: 1 }];
         phone.takes_tabs = true;
+        phone.space_edits = vec![crate::space_edits::SpaceEdit { kind: "remove".into(), name: "Personal".into(), at: 1, ..Default::default() }];
+        phone.took_space_edits = [("cccc".to_string(), 1)].into();
         std::fs::write(b.join("config/devices/dddd.json"), serde_json::to_vec(&DeviceTabs { id: "dddd".into(), device: "Stranger".into(), ..phone.clone() }).unwrap()).unwrap();
         std::fs::write(b.join("config/devices/cccc.json.enc"), crate::crypt::seal(&k3, &serde_json::to_vec(&phone).unwrap())).unwrap();
         let out = run(&b.join("config"), &me_b, &opt(&b, Some(k3), false)).unwrap();
         let asks = |name: &str| out.devices.iter().find(|d| d.device == name).unwrap().asks.len();
         assert_eq!((asks("Phone"), asks("Stranger")), (1, 0));
+        let spaces = |name: &str| out.devices.iter().find(|d| d.device == name).map(|d| (d.space_edits.len(), d.took_space_edits.len())).unwrap();
+        assert_eq!((spaces("Phone"), spaces("Stranger")), ((1, 1), (0, 0)));
         let mut state = crate::state::State::default();
         state.spaces.push(crate::state::Space { name: "Personal".into(), ..Default::default() });
         assert_eq!(crate::sent_tabs::places(&out.devices, "bbbb").iter().map(|p| (p.id.as_str(), p.label.as_str())).collect::<Vec<_>>(), [("cccc", "Phone")]);

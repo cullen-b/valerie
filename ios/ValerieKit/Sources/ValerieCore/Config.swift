@@ -190,6 +190,8 @@ public struct MobileConfig: Sendable, Equatable {
     public var askDefaultBrowser = true
     /// Pick the spaces' colors on the phone, and while setting it up.
     public var spaceColors = true
+    /// Make, rename and remove spaces on the phone, and give them icons.
+    public var spaceEditing = true
     public var asksSpaceColors = true
     /// Ask your computer's AI for changes to Valerie, and from the menus of what you want changed.
     public var customizes = true
@@ -435,6 +437,7 @@ public struct AppConfig: Sendable, Equatable {
         m.askNotifications = pick(["mobile", "ask_notifications"], \.bool) ?? m.askNotifications
         m.askDefaultBrowser = pick(["mobile", "ask_default_browser"], \.bool) ?? m.askDefaultBrowser
         m.spaceColors = pick(["mobile", "space_colors"], \.bool) ?? m.spaceColors
+        m.spaceEditing = pick(["mobile", "space_editing"], \.bool) ?? m.spaceEditing
         m.asksSpaceColors = pick(["mobile", "ask_space_colors"], \.bool) ?? m.asksSpaceColors
         m.customizes = pick(["mobile", "customize", "enabled"], \.bool) ?? m.customizes
         m.customizeInMenus = pick(["mobile", "customize", "hold_menu"], \.bool) ?? m.customizeInMenus

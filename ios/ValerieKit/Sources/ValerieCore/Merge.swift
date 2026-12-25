@@ -421,12 +421,7 @@ extension BrowserState {
                     }
                 }
                 // The place is that of the space, not of another one that had the name before.
-                order = Self.once(order.filter { !Self.sameName($0, new.name) || Self.sameName($0, s.name) }.map { Self.sameName($0, s.name) ? new.name : $0 })
-                for id in tabs.keys where tabs[id]?.leaving.map({ Self.sameList($0.to, s.name) }) == true { tabs[id]?.leaving?.to = new.name }
-                for m in moved.indices {
-                    if Self.sameList(moved[m].from, s.name) { moved[m].from = new.name }
-                    if Self.sameList(moved[m].to, s.name) { moved[m].to = new.name }
-                }
+                followName(s.name, to: new.name)
                 (spaces[i].name, spaces[i].inSettings) = (at.map { spaces[$0].name } ?? new.name, at.flatMap { spaces[$0].inSettings })
                 if let at {
                     let other = spaces[activeSpace].name

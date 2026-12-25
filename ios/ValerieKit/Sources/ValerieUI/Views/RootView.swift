@@ -44,6 +44,7 @@ public struct RootView: View {
                 switch sheet {
                 case .settings: SettingsView()
                 case .spaceColors: SpaceColorsSheet()
+                case .space: SpaceSheet()
                 case .downloads: DownloadsSheet()
                 case .sync: SyncSetup()
                 case .scanner: CodeScanner()
@@ -65,9 +66,11 @@ public struct RootView: View {
                 case .usage: ListSheet { UsageNumbersView() }
                 }
             }
+            .modifier(SpaceQuestions(inSheet: true))
             .environment(browser).environment(\.look, look).tint(look.accentText)
             .preferredColorScheme(browser.coloring == nil ? look.scheme : browser.coloredSpace.map { browser.theme(at: $0).scheme } ?? look.scheme)
         }
+        .modifier(SpaceQuestions(inSheet: false)).environment(browser)
         .quickLookPreview($browser.preview)
         .alert("Rename", isPresented: Binding(get: { browser.renaming != nil }, set: { if !$0 { browser.renaming = nil } }), presenting: browser.renaming) { id in
             RenameFields(browser: browser, id: id)

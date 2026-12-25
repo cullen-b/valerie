@@ -4,8 +4,12 @@ import ValerieCore
 
 extension Browser {
     /// The space's color as you pick it: here at once, and in the settings all your devices share at a computer's next sync.
-    func color(space i: Int, _ to: ThemeValue) {
-        guard state.spaces.indices.contains(i), let set = SpaceColors.setting(state.spaces[i]) else { return }
+    func color(space i: Int, _ to: ThemeValue) { pick(to, "theme", for: i) }
+
+    func setIcon(_ icon: String, for i: Int) { pick(.named(icon), "icon", for: i) }
+
+    private func pick(_ to: ThemeValue, _ key: String, for i: Int) {
+        guard state.spaces.indices.contains(i), let set = SpaceColors.setting(state.spaces[i], key) else { return }
         withAnimation(Motion.fade) { colors.pick(to, for: set, in: config, now: BrowserState.now()) }
         sync.soon(after: 2)
     }
@@ -34,7 +38,6 @@ struct SpaceColorPicker: View {
     @Binding var chosen: Int
     @Environment(Browser.self) private var browser
     @Environment(\.look) private var look
-    @ScaledMetric(relativeTo: .footnote) private var width = 62.0
 
     var body: some View {
         let i = min(chosen, browser.state.spaces.count - 1)
@@ -48,27 +51,54 @@ struct SpaceColorPicker: View {
                 .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).scrollClipDisabled()
                 .onAppear { reader.scrollTo(i) }
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: 6, alignment: .top)], spacing: 14) {
-                ForEach(browser.config.themeNames, id: \.self) { swatch($0, i) }
-            }
-            own(i)
+            SpaceSwatches(space: i)
         }
     }
 
     private func space(_ n: Int, _ s: Space, _ on: Bool) -> some View {
-        let t = browser.theme(at: n)
-        return Button { chosen = n; browser.feel(.snap) } label: {
+        Button { chosen = n; browser.feel(.snap) } label: {
             VStack(spacing: 7) {
-                SpaceIcon(icon: browser.icon(at: n), name: s.name, size: 22).foregroundStyle(t.accentText).frame(width: 58, height: 58)
-                    .background(LinearGradient(colors: [Color(t.bg1), Color(t.bg2)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-                    .overlay { RoundedRectangle(cornerRadius: 17, style: .continuous).strokeBorder(look.text.opacity(0.16)) }
-                    .padding(5)
+                SpaceTile(space: n, size: 58).padding(5)
                     .overlay { if on { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(look.accentText, lineWidth: 2.5) } }
                 Text(verbatim: s.name).font(.footnote).fontWeight(on ? .semibold : .regular).foregroundStyle(on ? look.text : look.dim).lineLimit(1)
             }
             .frame(width: 76).contentShape(Rectangle())
         }
         .buttonStyle(.press).accessibilityLabel(Text(verbatim: s.name)).accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("color-space-\(s.name)")
+    }
+}
+
+/// A space's icon on its own colors.
+struct SpaceTile: View {
+    var space: Int
+    var size: CGFloat
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let t = browser.theme(at: space), shape = RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
+        SpaceIcon(icon: browser.icon(at: space), name: browser.state.spaces.indices.contains(space) ? browser.state.spaces[space].name : "", size: size * 0.38)
+            .foregroundStyle(t.accentText).frame(width: size, height: size)
+            .background(LinearGradient(colors: [Color(t.bg1), Color(t.bg2)], startPoint: .top, endPoint: .bottom), in: shape)
+            .overlay { shape.strokeBorder(look.text.opacity(0.16)) }
+            .accessibilityHidden(true)
+    }
+}
+
+/// The colors a space can have: every theme, and one of your own.
+struct SpaceSwatches: View {
+    var space: Int
+    @Environment(Browser.self) private var browser
+    @Environment(\.look) private var look
+    @ScaledMetric(relativeTo: .footnote) private var width = 62.0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: 6, alignment: .top)], spacing: 14) {
+                ForEach(browser.config.themeNames, id: \.self) { swatch($0, space) }
+            }
+            own(space)
+        }
     }
 
     private func swatch(_ name: String, _ i: Int) -> some View {

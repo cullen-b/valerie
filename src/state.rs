@@ -622,8 +622,10 @@ impl State {
         let old: Vec<String> = self.spaces.iter().map(|s| s.name.clone()).collect();
         let mut ordered: Vec<Space> = Vec::new();
         for sc in &config.spaces {
-            let s = match self.spaces.iter().position(|s| s.name == sc.name) {
-                Some(i) => self.spaces.remove(i),
+            // One whose name only changed its capitals is the same space.
+            let same = |s: &Space| s.name.eq_ignore_ascii_case(&sc.name) && !config.spaces.iter().any(|c| c.name == s.name);
+            let s = match self.spaces.iter().position(|s| s.name == sc.name).or_else(|| self.spaces.iter().position(same)) {
+                Some(i) => Space { name: sc.name.clone(), ..self.spaces.remove(i) },
                 None => Space { name: sc.name.clone(), ..Default::default() },
             };
             ordered.push(s);
@@ -1328,6 +1330,54 @@ impl State {
 
     pub fn favorites_tree(&self) -> Vec<SyncNode> {
         self.favorites.iter().filter_map(|id| self.sync_tab(*id)).collect()
+    }
+
+    /// The pages of a space's saved tabs.
+    pub fn pages(&self, i: usize) -> std::collections::BTreeSet<String> {
+        let mut ids = all_ids(&self.spaces[i].pinned);
+        ids.extend(all_ids(&self.spaces[i].kept));
+        ids.iter().filter_map(|id| self.tabs.get(id)).map(|t| t.pinned_url.clone().unwrap_or_else(|| t.url.clone())).collect()
+    }
+
+    /// Everything in the space at `from` goes into the one at `to` as well, as an edit that's newer than both. Returns the saved
+    /// tabs that were there already, which are gone.
+    pub fn join_spaces(&mut self, from: usize, to: usize) -> Vec<TabId> {
+        fn new(nodes: Vec<Node>, twice: &[TabId]) -> Vec<Node> {
+            nodes
+                .into_iter()
+                .filter_map(|n| match n {
+                    Node::Tab { id } => (!twice.contains(&id)).then_some(Node::Tab { id }),
+                    Node::Folder { id, name, open, children } => {
+                        let was = children.is_empty();
+                        let children = new(children, twice);
+                        (was || !children.is_empty()).then_some(Node::Folder { id, name, open, children })
+                    }
+                })
+                .collect()
+        }
+        let there = self.pages(to);
+        let mut s = std::mem::take(&mut self.spaces[from]);
+        let twice: Vec<TabId> = all_ids(&s.pinned)
+            .into_iter()
+            .chain(all_ids(&s.kept))
+            .filter(|id| self.tabs.get(id).is_some_and(|t| there.contains(t.pinned_url.as_ref().unwrap_or(&t.url))))
+            .collect();
+        (s.pinned, s.kept) = (new(s.pinned, &twice), new(s.kept, &twice));
+        for split in &mut s.splits {
+            split.retain(|id| !twice.contains(id));
+        }
+        s.splits.retain(|l| l.len() > 1);
+        self.tabs.retain(|id, _| !twice.contains(id));
+        let t = &mut self.spaces[to];
+        t.pinned.extend(s.pinned);
+        t.kept.extend(s.kept);
+        t.today.extend(s.today);
+        t.splits.extend(s.splits);
+        let after = s.pinned_modified.max(t.pinned_modified) + 1;
+        let h = self.space_hash(to);
+        let t = &mut self.spaces[to];
+        (t.pinned_hash, t.pinned_modified) = (Some(h), now().max(after));
+        twice
     }
 
     /// Note local edits to pinned trees and favorites. The first observation only records a baseline.

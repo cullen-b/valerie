@@ -7,7 +7,7 @@ import WebKit
 /// The app's model: the tabs and spaces, the pages that are loaded, and what's open on top of them.
 @Observable public final class Browser {
     enum Sheet: Identifiable, Equatable {
-        case settings, spaceColors, sync, scanner, voice, downloads, defaultBrowser, customize, filter, compare, askPage, pageTools, reader, readingList, history, passwords, extensions, sendTab, watching, report, usage
+        case settings, spaceColors, space, sync, scanner, voice, downloads, defaultBrowser, customize, filter, compare, askPage, pageTools, reader, readingList, history, passwords, extensions, sendTab, watching, report, usage
         var id: Self { self }
     }
 
@@ -20,7 +20,12 @@ import WebKit
     }
 
     private(set) var state = BrowserState()
+    /// The settings, with what you changed about the spaces here on top.
     private(set) var config = AppConfig.standard
+    /// The settings as a computer wrote them.
+    private(set) var base = AppConfig.standard
+    /// The spaces you made, renamed and removed here, until the settings that sync have them.
+    private(set) var edits = SpaceEdits() { didSet { if edits != oldValue { store.save(edits, "spaces.json") } } }
     private(set) var history = History()
     /// Other devices' tabs as last read, so they're there before the first sync of the day.
     private(set) var devices: [DeviceTabs] = []
@@ -29,8 +34,11 @@ import WebKit
     var asks = Asks() { didSet { if asks != oldValue { store.save(asks, "asks.json") } } }
     /// The colors you picked for spaces here, until the settings that sync have them.
     var colors = SpaceColors() { didSet { if colors != oldValue { store.save(colors, "colors.json") } } }
-    /// The space whose color you asked for in its menu.
+    /// The space whose look you're changing: what's around it wears that.
     var coloring: String?
+    /// The name you're asked for, and the space you're asked about before it goes.
+    var naming: SpaceNaming?
+    var removingSpace: String?
     /// What you held for "Change This…", in words.
     var askAbout = ""
     /// A message for the usage numbers is on its way (Views/UsageNumbers.swift).
@@ -56,7 +64,7 @@ import WebKit
     /// Sites that you opened although a filter list blocks them, until Valerie closes.
     @ObservationIgnored var passed: Set<String> = []
 
-    var sheet: Sheet? { didSet { if sheet != nil { endWait() } else { logins?.lock(); tellCameSoon() } } }
+    var sheet: Sheet? { didSet { if sheet != nil { endWait() } else { coloring = nil; logins?.lock(); tellCameSoon() } } }
     var commandBar: CommandBarMode? { didSet { if commandBar != nil { endWait() } else if oldValue != nil { tellCameSoon() } } }
     /// The control you just tapped, for a quick second tap.
     @ObservationIgnored var tapped: FirstTap?
@@ -201,16 +209,19 @@ import WebKit
     }
 
     private func readSaved() {
-        config = AppConfig(yaml: store.text("config.yaml") ?? "")
+        base = AppConfig(yaml: store.text("config.yaml") ?? "")
+        edits = store.load(SpaceEdits.self, "spaces.json") ?? SpaceEdits()
+        colors = store.load(SpaceColors.self, "colors.json") ?? SpaceColors()
+        config = withEdits
         downloads.load()
         extensions.load()
         var s = store.load(BrowserState.self, "state.json") ?? BrowserState()
         s.recoverMail(from: store.load(Mail.self, "sent-tabs.json"))
+        edits.syncs(with: s.syncedWith)
         history = store.load(History.self, "history.json") ?? History()
         devices = store.load([DeviceTabs].self, "devices.json") ?? []
         device = store.load(DeviceSettings.self, "device.json") ?? DeviceSettings()
         asks = store.load(Asks.self, "asks.json") ?? Asks()
-        colors = store.load(SpaceColors.self, "colors.json") ?? SpaceColors()
         readingList = store.load(ReadingList.self, "reading.json") ?? ReadingList()
         s.reconcile(with: config)
         _ = s.archiveOldTabs(config: config)
@@ -241,6 +252,7 @@ import WebKit
     func icon(at i: Int) -> String {
         guard state.spaces.indices.contains(i) else { return "" }
         let s = state.spaces[i]
+        if let set = SpaceColors.setting(s, "icon"), case .named(let picked) = colors[set] { return picked }
         return switch s.kind {
         case .mobile: config.mobile.spaceIcon
         case .private: "◐"
@@ -326,20 +338,28 @@ import WebKit
     }
 
     func applied(config yaml: String?, devices: [DeviceTabs], own: DeviceTabs?, from repo: String, locked: Bool) {
+        var next = base
         if let yaml, yaml != store.text("config.yaml") {
             store.write(Data(yaml.utf8), "config.yaml")
-            let next = AppConfig(yaml: yaml)
-            if next != config {
-                config = next
-                colors.settle(with: next)
-                // Turned off again later, it takes your yes again.
-                if next.logins.needsFaceID { device.opensLoginsOn = nil }
-                applyScripts()
-                extensions.refresh()
-                updateBlocking()
-                eachPage { $0.setLook(for: $0.web.url?.host(), live: true) }
-                withAnimation(Motion.move) { edit { $0.reconcile(with: next) } }
-            }
+            next = AppConfig(yaml: yaml)
+        }
+        var mine = edits
+        mine.meet(repo, was: config, base: base, next: next, now: BrowserState.now())
+        mine.hear(devices, me: device.id, now: BrowserState.now())
+        edits = mine
+        let isNew = next != base
+        if isNew {
+            base = next
+            colors.settle(with: next)
+        }
+        useSettings()
+        if isNew {
+            // Turned off again later, it takes your yes again.
+            if config.logins.needsFaceID { device.opensLoginsOn = nil }
+            applyScripts()
+            extensions.refresh()
+            updateBlocking()
+            eachPage { $0.setLook(for: $0.web.url?.host(), live: true) }
         }
         if devices != self.devices {
             self.devices = devices
@@ -348,7 +368,7 @@ import WebKit
         // Without the key there's nothing to read yet, which isn't the same as nothing being there.
         guard !locked else { return }
         var s = state
-        let gone = s.applyRemote(devices, own: own, from: repo)
+        let gone = s.applyRemote(edits.follow(devices, me: device.id, base: base), own: own.map { edits.follow(own: $0, in: state) }, from: repo)
         if s != state {
             state = s
             save()
@@ -362,10 +382,13 @@ import WebKit
         store.write(nil, "devices.json")
     }
 
-    /// On disk before it goes up: the app may be stopped before the answer comes.
-    func sending(_ file: DeviceTabs) {
+    /// On disk before it goes up: the app may be stopped before the answer comes. Returns the file as computers know the spaces.
+    func sending(_ file: DeviceTabs) -> DeviceTabs {
         state.sending(file)
         saveNow()
+        var up = edits.asComputersKnow(file)
+        if base.mobile.spaceEditing { edits.sending(edits.outgoing) } else { up.space_edits = nil }
+        return up
     }
 
     func uploaded(_ file: DeviceTabs) {
@@ -374,9 +397,79 @@ import WebKit
     }
 
     func forgetSync() {
+        edits.forgetSync()
         guard state.syncedWith != nil else { return }
         state.forgetSync()
         save()
+    }
+
+    // MARK: your spaces
+
+    private var withEdits: AppConfig {
+        base.with(edits, mobileName: colors[SpaceColors.mobileName].flatMap { if case .named(let n) = $0 { n } else { nil } })
+    }
+
+    private func useSettings() {
+        let next = withEdits
+        guard next != config else { return }
+        config = next
+        withAnimation(Motion.move) { edit { $0.reconcile(with: next) } }
+    }
+
+    /// Whether a name can go to the space at `i`, or to a new one.
+    func canName(_ name: String, at i: Int? = nil) -> Bool {
+        let n = BrowserState.cleanName(name)
+        return !n.isEmpty && !state.hasSpace(n, besides: i)
+    }
+
+    /// Makes a space with the sign-ins of the one you're in, and returns its place. Nil: it can't have that name.
+    @discardableResult
+    func addSpace(_ name: String) -> Int? {
+        guard canName(name) else { return nil }
+        let name = BrowserState.cleanName(name), from = space.kind == .private ? state.spaces.first { $0.kind == .shared } ?? space : space
+        edits.add(name, profile: profile(of: from), now: BrowserState.now())
+        useSettings()
+        feel(.snap)
+        sync.soon(after: 2)
+        return state.sharedSpace(named: name)
+    }
+
+    /// False: it can't have that name.
+    @discardableResult
+    func renameSpace(_ i: Int, to name: String) -> Bool {
+        guard state.spaces.indices.contains(i), state.spaces[i].kind != .private, canName(name, at: i) else { return false }
+        let name = BrowserState.cleanName(name), old = state.spaces[i].name, now = BrowserState.now()
+        guard name != old else { return true }
+        edit { $0.renameSpace(i, to: name) }
+        if state.spaces[i].kind == .mobile {
+            colors.pick(.named(name), for: SpaceColors.mobileName, in: base, now: now)
+        } else {
+            edits.rename(old, to: name, in: config, now: now)
+            colors.rename(old, to: name)
+        }
+        vpn.renamed(old, to: name)
+        if coloring == old { coloring = name }
+        useSettings()
+        sync.soon(after: 2)
+        return true
+    }
+
+    /// The Mobile space isn't removed here, and one shared space always stays.
+    func canRemoveSpace(_ i: Int) -> Bool { state.canRemoveSpace(i) && (config.spaces.count > 1 || !config.hasSpace(state.spaces[i].name)) }
+
+    func removeSpace(_ i: Int) {
+        guard canRemoveSpace(i) else { return }
+        let name = state.spaces[i].name, here = i == state.activeSpace, before = Set(state.tabs.keys)
+        if here { leave() }
+        withAnimation(Motion.move) { edit { $0.removeSpace(i) } }
+        before.subtracting(state.tabs.keys).forEach(forget)
+        edits.remove(name, now: BrowserState.now())
+        colors.remove(name)
+        vpn.renamed(name, to: nil)
+        useSettings()
+        feel(.heavy)
+        if here { arrived() }
+        sync.soon(after: 2)
     }
 
     @discardableResult

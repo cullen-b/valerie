@@ -77,6 +77,7 @@ mod skills;
 mod routing;
 mod saved_settings;
 mod sent_tabs;
+mod space_edits;
 mod state;
 mod sync;
 mod trust;

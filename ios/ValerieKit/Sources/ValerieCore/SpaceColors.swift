@@ -41,7 +41,7 @@ public enum ThemeValue: Codable, Sendable, Equatable {
     }
 }
 
-/// A color you picked, in this phone's file for computers (`PhoneColor` in src/phone_requests.rs).
+/// A color you picked for a space, or its icon, or the Mobile space's name, in this phone's file for computers (`PhoneColor` in src/phone_requests.rs).
 public struct SpaceColor: Codable, Sendable, Equatable {
     public var set: [String]
     public var to: ThemeValue
@@ -50,7 +50,7 @@ public struct SpaceColor: Codable, Sendable, Equatable {
     public var at: Int
 }
 
-/// The colors you picked on this phone. Each one shows here at once, and stays until the settings that sync say the same or
+/// The colors, icons and Mobile space's name that you picked on this phone. Each one shows here at once, and stays until the settings that sync say the same or
 /// somebody changed them on a computer. Without sync it stays for good.
 public struct SpaceColors: Codable, Sendable, Equatable {
     struct Pick: Codable, Sendable, Equatable {
@@ -63,13 +63,26 @@ public struct SpaceColors: Codable, Sendable, Equatable {
     public init() {}
 
     public static let mobile = ["mobile", "space", "theme"]
-    public static func setting(_ space: Space) -> [String]? {
+    public static let mobileName = ["mobile", "space", "name"]
+    /// `key`: `theme` or `icon`.
+    public static func setting(_ space: Space, _ key: String = "theme") -> [String]? {
         switch space.kind {
-        case .mobile: mobile
-        case .shared: ["spaces", space.name, "theme"]
+        case .mobile: ["mobile", "space", key]
+        case .shared: ["spaces", space.name, key]
         case .private: nil
         }
     }
+
+    private static func isOf(_ set: [String], _ name: String) -> Bool { set.first == "spaces" && set[1] == name }
+
+    /// A space got another name on this phone, and its picks go along.
+    public mutating func rename(_ name: String, to new: String) {
+        guard name != new else { return }
+        remove(new)
+        for i in picks.indices where Self.isOf(picks[i].color.set, name) { picks[i].color.set[1] = new }
+    }
+
+    public mutating func remove(_ name: String) { picks.removeAll { Self.isOf($0.color.set, name) } }
 
     public subscript(_ set: [String]) -> ThemeValue? { picks.first { $0.color.set == set }?.color.to }
 
@@ -93,7 +106,7 @@ public struct SpaceColors: Codable, Sendable, Equatable {
 
     /// What this phone's file says: only spaces that are in the settings can take a color there.
     public func outgoing(_ config: AppConfig) -> [SpaceColor] {
-        config.mobile.spaceColors ? picks.map(\.color).filter { config.themeValue($0.set) != nil } : []
+        picks.map(\.color).filter { ($0.set.last == "theme" ? config.mobile.spaceColors : config.mobile.spaceEditing) && config.themeValue($0.set) != nil }
     }
 
     public mutating func sending(_ colors: [SpaceColor]) {
@@ -104,9 +117,9 @@ public struct SpaceColors: Codable, Sendable, Equatable {
 extension AppConfig {
     /// The setting as it's written; nil for a space that the settings don't have.
     func themeValue(_ set: [String]) -> ThemeValue? {
-        if set == SpaceColors.mobile { return ThemeValue(raw["mobile"]["space"]["theme"]) }
-        guard set.count == 3, set[0] == "spaces" else { return nil }
-        if let s = raw["spaces"].list?.first(where: { $0["name"].string == set[1] }) { return ThemeValue(s["theme"]) }
+        guard set.count == 3 else { return nil }
+        if set[0] == "mobile" { return ThemeValue(raw["mobile"]["space"][set[2]]) }
+        if let s = raw["spaces"].list?.first(where: { $0["name"].string == set[1] }) { return ThemeValue(s[set[2]]) }
         return nil
     }
 

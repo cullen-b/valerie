@@ -223,15 +223,15 @@ import ValerieCore
             var me = browser.state.deviceTabs(name: deviceName, id: browser.device.id)
             let asks = sealed ? browser.asks.outgoing() : []
             if !asks.isEmpty { me.asks = asks }
-            let colors = browser.colors.outgoing(browser.config)
+            let colors = browser.colors.outgoing(browser.base)
             if !colors.isEmpty { me.colors = colors }
             let sent = sends ? browser.state.mail.outgoing() : []
             if !sent.isEmpty { me.sent = sent }
             if sends { me.takes_tabs = true }
             if sealed { me.usage_id = browser.device.usage.idToSync }
             browser.colors.sending(colors)
-            browser.sending(me)
-            let published = try await engine.publish(me, after: found, encrypted: browser.config.syncEncrypted)
+            let file = browser.sending(me), edits = browser.edits.outgoing
+            let published = try await engine.publish(file, after: found, encrypted: browser.config.syncEncrypted)
             guard engine === self.engine else { return }
             if published != .withheld {
                 browser.uploaded(me)
@@ -259,7 +259,7 @@ import ValerieCore
             }
             lookForAnswers()
             // Asked, called off, picked or sent while this was on its way.
-            if sealed && browser.asks.outgoing() != asks || sends && browser.state.mail.outgoing() != sent || browser.colors.outgoing(browser.config) != colors { soon(after: 0.5) }
+            if sealed && browser.asks.outgoing() != asks || sends && browser.state.mail.outgoing() != sent || browser.colors.outgoing(browser.base) != colors || browser.edits.outgoing != edits { soon(after: 0.5) }
             browser.device.lastSync = BrowserState.now()
             failures = 0
             status = .idle

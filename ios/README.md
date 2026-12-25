@@ -178,6 +178,15 @@ GitHub), `VALERIE_GITHUB_API` and `VALERIE_GITHUB_SITE` (other addresses for Git
   it goes to the first space.
   The phone never sends saved tabs for a space that the settings dropped. A computer makes a space again when another
   device's file still has pinned tabs in it, so one that was just deleted or renamed can come back there.
+- **Spaces can be made, renamed and removed on the phone** (`mobile.space_editing`; `SpaceEdits.swift`, and `src/space_edits.rs` on computers). It
+  shows on the phone at once. The phone still never writes `config.yaml`: it lists what you did as `space_edits` in its own file, a computer
+  writes that into the settings, once, and says in `took_space_edits` of its file how far it got. Until then the phone puts its edits on top of
+  the settings, and its file keeps the names that computers know, because one with an older Valerie would take a new name for another space. A
+  computer that slept still lists the old spaces, so both sides read its file as if it had heard of the edits already. They stay in the phone's
+  file for 30 days for that. If a computer has made a space of its own by the new name meanwhile, that one gets the tabs of both. When a clash in
+  `config.yaml` brings an old name back, the computer whose lines won repairs it (`plan` in `src/space_edits.rs`). Without sync they just stay on the phone. When the phone meets a repo for the first time, the spaces that only it has join
+  the ones there, and what you renamed or removed before stays out of it. A new space shares the sign-ins of the one you were in. A removed
+  one's tabs go in the list of closed tabs. `SpaceEditTests.swift` plays random histories of this with one or two Macs.
 - **A name can be used again for another space.** A computer's numbers for a list only go up. If one shows a lower number than
   before, or the same one with other tabs, another space has the name now, or the computer is back from a backup. With one
   computer, the phone follows the space that got the name. Where it can't tell, it keeps the tabs of both, so tabs that were
@@ -516,7 +525,9 @@ Everything that moves follows the finger, can be taken back halfway, and finishe
   (measured: 0 of 12 drags). Closing it as the finger moves doesn't help, because the system then starts no drag.
   Before iOS 17.4 it's still that menu. Private tabs can't be dragged, so theirs is too.
 - **Without dragging**: every tab has "Move to…" in its menu, and VoiceOver has the same moves as actions.
-- **The order of spaces** is this device's own, because the phone never writes `config.yaml`.
+- **The order of spaces** is this device's own, because the phone never writes `config.yaml`. Drag them in Settings, Spaces, or in the row of icons.
+- **Changing a space:** hold its name above the tabs, or its icon, or open Settings, Spaces (`SpacesView.swift`). Names and icons go to computers
+  the way colors do. The Mobile space can get another name, icon and color, but only a computer's settings can turn it off. One shared space always stays.
 - **Keyboard shortcuts** are the desktop's, from `keybindings` in the synced settings, for the commands the phone has.
 
 ## Searching and saving

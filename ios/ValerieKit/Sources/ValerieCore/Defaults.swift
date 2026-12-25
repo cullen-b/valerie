@@ -195,6 +195,7 @@ enum Defaults {
       ask_default_browser: true
       space_colors: true
       ask_space_colors: true
+      space_editing: true
       customize:
         enabled: true
         hold_menu: true

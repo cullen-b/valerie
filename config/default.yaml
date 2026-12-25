@@ -1735,6 +1735,8 @@ mobile:
   space_colors: true       # "Space Colors" in Settings and in the menu of a space's icon: pick a color for each space on the phone.
                            # Your computers take it over, so it's the same everywhere. true | false
   ask_space_colors: true   # pick those colors while setting up the phone, too. true | false
+  space_editing: true      # make, rename and remove spaces on the phone and give them icons: "Spaces" in Settings, or hold a space's name or
+                           # icon. Your computers take it over. Their order on the phone stays its own. true | false
   customize:               # ask your computer's AI to change Valerie from the phone: type "!" and what you want in the search field ("!make the
                            # bar smaller"). It needs sync with a passphrase and a computer that's on (see agents.phone_requests)
     enabled: true          # true | false

@@ -102,7 +102,7 @@ struct Drawer: View {
         Capsule().fill(side && !browser.config.mobile.sideGrip ? .clear : look.text.opacity(0.24)).frame(width: side ? 5 : 36, height: side ? 36 : 5)
             .padding(side ? .horizontal : .vertical, 8)
             .frame(maxWidth: side ? 20 : .infinity, maxHeight: side ? 120 : 44, alignment: side ? .center : .top)
-            .contentShape(Rectangle()).gesture(pulling).accessibilityHidden(true)
+            .contentShape(GripShape(side: side, above: Self.grip)).gesture(pulling).accessibilityHidden(true)
             // It lies over the list's first line, which is a place to drop.
             .allowsHitTesting(browser.dragging == nil)
     }
@@ -116,6 +116,19 @@ struct Drawer: View {
     private func outwards(_ s: CGSize) -> CGFloat {
         guard side else { return s.height }
         return (edge == .trailing) == (direction == .leftToRight) ? s.width : -s.width
+    }
+}
+
+/// Where the grip takes a finger: a strip along the top and more below its middle, but not on the space's name, which you can hold.
+private nonisolated struct GripShape: Shape {
+    var side: Bool
+    var above: CGFloat
+
+    func path(in r: CGRect) -> Path {
+        guard !side else { return Path(r) }
+        var p = Path(CGRect(x: r.minX, y: r.minY, width: r.width, height: above))
+        p.addRect(CGRect(x: r.midX - 60, y: r.minY + above, width: 120, height: r.height - above))
+        return p
     }
 }
 
@@ -243,7 +256,7 @@ struct SpaceIcons: View {
             } else {
                 if i > 0 { Button("Move Earlier", systemImage: "arrow.backward") { shift(i, -1) } }
                 if i < count - 1 { Button("Move Later", systemImage: "arrow.forward") { shift(i, 1) } }
-                if browser.config.mobile.spaceColors { Button("Color…", systemImage: "paintpalette") { browser.pickColors(for: i) } }
+                ForEach(browser.menu(forSpace: i)) { m in Button(m.title, systemImage: m.symbol ?? "", role: m.destructive ? .destructive : nil, action: m.run) }
                 ChangeThis("the space \(s.name): its icon, colors or look")
             }
         }

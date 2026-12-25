@@ -8843,6 +8843,8 @@ impl App {
             shortcuts: Vec::new(),
             mobile: None,
             colors: Vec::new(),
+            space_edits: Vec::new(),
+            took_space_edits: self.phone_desk.took_spaces.clone(),
             answers: self.phone_sent.clone(),
             device: self.config.device_name(),
             id: config::device_id(),
@@ -10319,24 +10321,9 @@ impl App {
                     },
                     None => self.state.active_space,
                 };
-                if name.is_empty() || self.state.space_index(&name).is_some() {
-                    return;
+                if let Err(e) = self.rename_space(i, &name) {
+                    self.toast(&e);
                 }
-                let old = self.state.spaces[i].name.clone();
-                if self.space_cfg(i).is_some() {
-                    let new = name.clone();
-                    if let Err(e) = edit_config_spaces(&format!("rename space {old}"), |list| {
-                        for s in list.iter_mut().filter(|s| s.get("name").and_then(|n| n.as_str()) == Some(old.as_str())) {
-                            s["name"] = serde_yaml::Value::String(new.clone());
-                        }
-                    }) {
-                        return self.toast(&format!("Couldn't rename it in config.yaml: {e:#}"));
-                    }
-                }
-                self.state.spaces[i].name = name;
-                self.dirty = true;
-                self.reload_config();
-                self.render();
             }
             Command::MoveSpace { to, name } => {
                 if self.no_space_called(name.as_deref()) {
@@ -10404,22 +10391,9 @@ impl App {
                         }
                     });
                 }
-                // A space from config.yaml comes out of the user's list (the built-in list if they had none).
-                if self.space_cfg(i).is_some() {
-                    if let Err(e) = edit_config_spaces(&format!("remove space {sname}"), |list| list.retain(|s| s.get("name").and_then(|n| n.as_str()) != Some(sname.as_str()))) {
-                        return self.toast(&format!("Couldn't take it out of config.yaml: {e:#}"));
-                    }
+                if let Err(e) = self.remove_space(i) {
+                    return self.toast(&e);
                 }
-                for id in self.state.order(i, false) {
-                    self.state.archive_tab(id);
-                    self.drop_view(id);
-                }
-                self.state.spaces.remove(i);
-                self.state.active_space = self.state.active_space.min(self.state.spaces.len() - 1);
-                crate::log::event("spaces", format!("removed space {sname}"));
-                self.reload_config();
-                let a = self.state.active_space;
-                self.switch_space(a);
                 self.toast(&format!("Removed {sname}"));
             }
             Command::SetSpaceTheme { theme, space } => {
@@ -12885,11 +12859,13 @@ impl App {
                     crate::log::line("sync", format!("failed: {e}"));
                 }
                 match r {
-                    Ok(out) => {
+                    Ok(mut out) => {
                         if self.fresh_in_flight {
                             self.fresh_history = false;
                         }
                         self.sync_problem_told = None;
+                        self.take_phone_spaces(&mut out.devices, out.fresh, out.settings_before.as_deref());
+                        self.resync |= out.sync_again;
                         let before = serde_json::to_vec(&self.state).ok();
                         self.import_make_room(&out.devices, out.joined);
                         for id in self.state.apply_remote(&out.devices) {
@@ -19491,6 +19467,11 @@ impl App {
 
 /// Change the user's `spaces:` list in config.yaml (starting from the built-in list when they haven't set their own).
 fn edit_config_spaces(why: &str, f: impl FnOnce(&mut Vec<serde_yaml::Value>)) -> anyhow::Result<()> {
+    snapshot_config(why);
+    write_config_spaces(f)
+}
+
+fn write_config_spaces(f: impl FnOnce(&mut Vec<serde_yaml::Value>)) -> anyhow::Result<()> {
     let text = std::fs::read_to_string(config::config_path()).unwrap_or_default();
     let user: serde_yaml::Value = serde_yaml::from_str(&text).unwrap_or_default();
     let list = match user.get("spaces").and_then(|s| s.as_sequence()) {

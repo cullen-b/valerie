@@ -304,8 +304,9 @@ extension TabList: UICollectionViewDelegate {
         }
     }
 
-    /// What holding New Tab, or the line above it, offers.
+    /// What holding the space's name, New Tab, or the line above it, offers.
     private func entries(for item: ListItem) -> [MenuEntry] {
+        if item == .title { return browser.menu(forSpace: space) }
         guard item == .newTab || item == .divider, browser.state.spaces.indices.contains(space) else { return [] }
         var out: [MenuEntry] = []
         if item == .newTab, !browser.state.spaces.contains(where: { $0.kind == .private }) {
@@ -562,6 +563,7 @@ private struct ListCell: View {
         }
         .padding(.horizontal, 10).frame(minHeight: 40)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader).accessibilityIdentifier("space-title")
+        .accessibilityActions { ForEach(browser.menu(forSpace: space)) { m in Button(m.title, action: m.run) } }
     }
 
     @ViewBuilder private var divider: some View {

@@ -82,6 +82,10 @@ public struct DeviceTabs: Codable, Sendable, Equatable {
     public var answers: [Answer]?
     /// Colors that you picked for spaces on this phone (SpaceColors.swift).
     public var colors: [SpaceColor]?
+    /// The spaces that you made, renamed or removed on this phone (SpaceEdits.swift), and in a computer's file the newest of them that
+    /// it has taken, by phone.
+    public var space_edits: [SpaceEdit]?
+    public var took_space_edits: [String: Int]?
     /// The names of this Mac's shortcuts. Only computers write it.
     public var shortcuts: [String]?
     /// The random ID that your devices share, if you opted in to one (Usage.swift). Only in encrypted files.
@@ -108,6 +112,8 @@ public struct DeviceTabs: Codable, Sendable, Equatable {
         asks = (try? c.decodeIfPresent([Ask].self, forKey: .asks)) ?? nil
         answers = (try? c.decodeIfPresent([Answer].self, forKey: .answers)) ?? nil
         colors = (try? c.decodeIfPresent([SpaceColor].self, forKey: .colors)) ?? nil
+        space_edits = (try? c.decodeIfPresent(Each<SpaceEdit>.self, forKey: .space_edits))?.all
+        took_space_edits = (try? c.decodeIfPresent([String: Int].self, forKey: .took_space_edits)) ?? nil
         shortcuts = (try? c.decodeIfPresent([String].self, forKey: .shortcuts)) ?? nil
         usage_id = (try? c.decodeIfPresent(String.self, forKey: .usage_id)) ?? nil
         sent = (try? c.decodeIfPresent(Each<SentTab>.self, forKey: .sent))?.all

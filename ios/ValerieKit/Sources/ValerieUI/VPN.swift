@@ -284,6 +284,12 @@ import WebKit
 
     func setShortcuts(_ s: VPNShortcuts, in space: String) { device.shortcuts[space] = s }
 
+    /// The space got another name here, or was removed.
+    func renamed(_ space: String, to new: String?) {
+        guard let s = device.shortcuts.removeValue(forKey: space), let new else { return }
+        device.shortcuts[new] = s
+    }
+
     var listsShortcuts: Bool { config.listsShortcuts }
     /// From your computers and from this device itself.
     var shortcutNames: [String] { VPNSwitch.list((browser?.devices ?? []).flatMap { $0.shortcuts ?? [] } + (device.names ?? [])) }

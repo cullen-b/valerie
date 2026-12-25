@@ -164,6 +164,7 @@ pub struct MobileConfig {
     pub ask_default_browser: bool,
     pub space_colors: bool,
     pub ask_space_colors: bool,
+    pub space_editing: bool,
     pub customize: MobileCustomizeConfig,
     pub on_device_ai: MobileOnDeviceAiConfig,
     pub ask_page: bool,
