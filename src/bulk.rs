@@ -214,7 +214,9 @@ window.__vgBulk = (() => {
       page.url = g.final || g.url; page.requested = g.url; page.status = g.status;
       const lang = d.documentElement.getAttribute('lang'); if (lang) page.language = lang;
       if (o.raw) page.rawHtml = g.html;
-      const text = (page.content || '').trim().length;
+      // Words of the page's own: a menu, or the addresses of links and pictures, don't make up for a story that a script writes.
+      const own = o.main_only || !d.querySelector('script') ? page : window.__vgMd({ main_only: true, links: false, max_chars: 2000000, unrendered: true }, d, { href: at }, () => ({}), { getEntriesByType: () => [] });
+      const text = (own.content || '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\]\([^)]*\)/g, ']').trim().length;
       if (text < 200 && (d.querySelector('script[src]') || /enable javascript|requires? javascript|javascript is (disabled|required)/i.test(g.html.slice(0, 300000)))) { page.browser = true; page.why = 'it needs JavaScript'; }
       if ([401, 403, 429, 503].includes(g.status) && text < 2000) { page.browser = true; page.why = 'the site answered ' + g.status + ' to a plain fetch'; }
       return page;
@@ -253,6 +255,7 @@ impl Site {
         let tab = mcp::call(&self.proxy, "web_open", json!({ "url": format!("{}/robots.txt", self.origin) }))?["tab"].as_i64();
         // Closed again (with its slot) if anything below fails.
         self.tabs.push((tab, slot));
+        mcp::answered(&self.proxy, tab, &self.origin)?;
         mcp::wait_ready(&self.proxy, tab)?;
         mcp::eval(&self.proxy, tab, &format!("if (!window.__vgBulk) {{\nwindow.__vgMd = function (A, document, location, getComputedStyle, performance) {{\n{}\n}};\n{BULK_JS}\n}}\nreturn true;", mcp::MARKDOWN_JS))?;
         Ok(tab)
@@ -281,6 +284,30 @@ fn open_site(proxy: &EventLoopProxy<UserEvent>, at: &str, o: &Opts) -> Result<Si
         site.rules = robots_rules(txt.as_str().unwrap_or(""));
     }
     Ok(site)
+}
+
+/// Tabs of its own that a crawl reads pages in: leaves hidden-tab slots for other agents.
+const TABS_AT_ONCE: usize = 4;
+
+/// `f` on every item, `at_once` at a time, with the answers in the items' order.
+fn each<T: Sync>(items: &[T], at_once: usize, f: impl Fn(&T) -> Result<Value, String> + Sync) -> Vec<Result<Value, String>> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::Mutex::new(items.iter().map(|_| Err("failed".to_string())).collect::<Vec<_>>());
+    std::thread::scope(|s| {
+        let helpers: Vec<_> = (0..at_once.clamp(1, items.len().max(1))).map(|_| mcp::carry()).map(|whose| s.spawn(|| {
+            let whose = whose;
+            let _by = whose.on();
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(item) = items.get(i) else { break };
+                let r = f(item);
+                done.lock().unwrap_or_else(|e| e.into_inner())[i] = r;
+            }
+        })).collect();
+        // One that panicked loses its own page, not the crawl.
+        helpers.into_iter().for_each(|h| drop(h.join()));
+    });
+    done.into_inner().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Crawl from `start` (following its links) or read `urls`, handing each page read to `page` as it comes:
@@ -410,35 +437,27 @@ pub fn run(proxy: &EventLoopProxy<UserEvent>, start: Option<&str>, urls: &[Strin
                 }
             }
         }
-        // Pages that need a browser: a few tabs at once.
-        for chunk in in_tab.chunks(3) {
-            let got: Vec<Result<Value, String>> = std::thread::scope(|s| {
-                let jobs: Vec<_> = chunk.iter().map(|(u, _, _)| (u, mcp::carry())).map(|(u, whose)| s.spawn(move || {
-                    let _by = whose.on();
-                    mcp::fetch_one(proxy, u, &json!({ "links": true, "main_only": o.main_only, "max_chars": 2_000_000, "format": "markdown" }))
-                })).collect();
-                jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("failed".into()))).collect()
-            });
-            for (r, (u, d, why)) in got.into_iter().zip(chunk) {
-                match r {
-                    Ok(mut p) if p["blocked"].is_null() => {
-                        p["requested"] = json!(u);
-                        p["via"] = json!("tab");
-                        if !why.is_empty() {
-                            p["why_tab"] = json!(why);
-                        }
-                        out.in_tabs += 1;
-                        read.push((p, *d));
+        // Pages that need a browser: a few tabs at once, the next as soon as one is free.
+        let read_in_tab = |(u, _, _): &(String, usize, String)| mcp::fetch_one(proxy, u, &json!({ "links": true, "main_only": o.main_only, "max_chars": 2_000_000, "format": "markdown" }));
+        for (r, (u, d, why)) in each(&in_tab, o.at_once.min(TABS_AT_ONCE), read_in_tab).into_iter().zip(&in_tab) {
+            match r {
+                Ok(mut p) if p["blocked"].is_null() => {
+                    p["requested"] = json!(u);
+                    p["via"] = json!("tab");
+                    if !why.is_empty() {
+                        p["why_tab"] = json!(why);
                     }
-                    Ok(p) => {
-                        // Nobody will hand this tab to a person here, so it doesn't wait for ask_user.
-                        if p["tab"].is_i64() {
-                            let _ = mcp::call(proxy, "web_close", json!({ "tab": p["tab"] }));
-                        }
-                        out.failed.push(json!({ "url": u, "error": format!("the page wanted a person ({})", p["blocked"].as_str().unwrap_or("")) }))
-                    }
-                    Err(e) => out.failed.push(json!({ "url": u, "error": e })),
+                    out.in_tabs += 1;
+                    read.push((p, *d));
                 }
+                Ok(p) => {
+                    // Nobody will hand this tab to a person here, so it doesn't wait for ask_user.
+                    if p["tab"].is_i64() {
+                        let _ = mcp::call(proxy, "web_close", json!({ "tab": p["tab"] }));
+                    }
+                    out.failed.push(json!({ "url": u, "error": format!("the page wanted a person ({})", p["blocked"].as_str().unwrap_or("")) }))
+                }
+                Err(e) => out.failed.push(json!({ "url": u, "error": e })),
             }
         }
         // The links worth following from each page (only in a crawl, and only so deep).
@@ -769,6 +788,21 @@ pub fn api(method: &str, path: &str, a: &Value, port: u16, proxy: &EventLoopProx
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slow_page_holds_up_only_its_own_tab() {
+        let began = Instant::now();
+        let ms = [300u64, 50, 50, 50, 50, 50, 50];
+        let got = each(&ms, 3, |ms| {
+            std::thread::sleep(std::time::Duration::from_millis(*ms));
+            if *ms == 300 { Err("slow".into()) } else { Ok(json!(ms)) }
+        });
+        assert_eq!(got.len(), 7);
+        assert!(got[0].is_err() && got[1..].iter().all(|r| r == &Ok(json!(50))));
+        // Threes would take 400.
+        assert!(began.elapsed().as_millis() < 390, "{:?}", began.elapsed());
+        assert!(each(&[] as &[u64], 3, |_| Ok(json!(1))).is_empty());
+    }
 
     #[test]
     fn robots_rules_pick_the_longest_match() {

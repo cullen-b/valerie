@@ -14384,6 +14384,10 @@ impl App {
                     let size = args["width"].as_f64().zip(args["height"].as_f64());
                     self.place_for(by.as_deref(), &args).map(|(_, profile)| {
                         let id = self.open_web_tab(&url, false, size, profile);
+                        // Counted from its first request, so a reader knows when the page has all it asked for.
+                        if let Some(v) = self.views.get(&id) {
+                            crate::action_wait::begin(v);
+                        }
                         self.agent_works_in(id);
                         json!({ "tab": id, "url": url })
                     })
@@ -14522,7 +14526,7 @@ impl App {
                 })
             }
             "load_state" => Ok(match self.target_tab(tab_arg).and_then(|t| self.views.get(&t)) {
-                Some(v) => json!({ "loading": platform::is_loading(v), "status": platform::status(v) }),
+                Some(v) => json!({ "loading": platform::is_loading(v), "status": platform::status(v), "leaving": platform::leaving(v) }),
                 None => Value::Null,
             }),
             "real_click" => {

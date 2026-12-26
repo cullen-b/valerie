@@ -84,6 +84,15 @@ pub fn over(kind: Kind, page: &Page, requests: Option<Requests>, since: f64) -> 
     settled || (page.quiet >= calm && requests.is_none_or(|r| r.started == 0 || r.idle >= CALM))
 }
 
+/// Whether a page that loaded `since` milliseconds ago can be read: its text (`chars`) has been the same for `steady`
+/// milliseconds. `bare`: what it shows may only be the start (hardly a word of its own, a spinner). A page that has every
+/// answer it asked for is done sooner, and a bare one that still waits for one gets longer.
+pub fn readable(chars: u64, steady: f64, bare: bool, requests: Option<Requests>, since: f64) -> bool {
+    let answered = requests.is_some_and(|r| r.running == 0 && (r.started == 0 || r.idle >= CALM));
+    let waits = bare && requests.is_some_and(|r| r.running > 0) && since < REQUEST_MAX;
+    chars > 0 && !waits && (steady >= 500.0 || (steady >= 150.0 && !bare && answered))
+}
+
 /// Whether an action's error may be because the page is still drawing what it needs.
 pub fn not_there_yet(error: &str) -> bool {
     ["nothing clickable says", "no element matches", "is disabled, so "].iter().any(|s| error.contains(s))
@@ -244,6 +253,22 @@ mod tests {
         assert!(!over(Kind::Act, &fresh(50.0), NONE, 500.0) && over(Kind::Act, &fresh(130.0), NONE, 500.0));
         // A page that never stops changing.
         assert!(over(Kind::Act, &fresh(5.0), NONE, 1600.0) && over(Kind::Act, &Page { changed: true, quiet: 5.0, ..still() }, NONE, 1600.0));
+    }
+
+    #[test]
+    fn a_page_is_read_once_it_has_what_it_asked_for() {
+        let asked = |running, idle| Some(Requests { started: 3, running, idle });
+        assert!(readable(900, 160.0, false, asked(0, 200.0), 200.0) && readable(900, 160.0, false, NONE, 200.0));
+        assert!(!readable(900, 100.0, false, asked(0, 200.0), 200.0));
+        // An answer that has just come is still to be drawn, and one may be under way.
+        assert!(!readable(900, 160.0, false, asked(0, 20.0), 200.0) && !readable(900, 160.0, false, asked(1, 200.0), 200.0));
+        // A page that says enough isn't kept waiting by a request that never ends; a bare one is, for a while.
+        assert!(readable(900, 510.0, false, asked(1, 200.0), 600.0));
+        assert!(!readable(20, 900.0, true, asked(1, 200.0), 1000.0) && readable(20, 2500.0, true, asked(1, 200.0), 2600.0));
+        // Hardly a word yet, or no word on requests: the longer wait. Nothing at all isn't a page yet.
+        assert!(!readable(20, 400.0, true, asked(0, 200.0), 450.0) && readable(20, 510.0, true, asked(0, 200.0), 600.0));
+        assert!(!readable(900, 400.0, false, None, 450.0) && readable(900, 510.0, false, None, 600.0));
+        assert!(!readable(0, 5000.0, false, asked(0, 200.0), 5000.0));
     }
 
     #[test]

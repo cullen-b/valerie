@@ -4901,15 +4901,86 @@ fn settle(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, wait_for: Option<
             return !!(document.body && document.body.innerText.includes(A.w));");
         poll(proxy, tab, &js, 15, |v| v == &Value::Bool(true))?;
     }
-    let last = std::cell::Cell::new(-1i64);
-    let steady = std::cell::Cell::new(0);
-    poll(proxy, tab, "return document.body ? document.body.innerText.length : 0", 6, |v| {
-        let n = v.as_i64().unwrap_or(0);
-        steady.set(if n > 0 && n == last.get() { steady.get() + 1 } else { 0 });
-        last.set(n);
-        steady.get() >= 2
-    })?;
-    Ok(())
+    // `own`: the page's words without its menus, which are often there long before the story.
+    let js = "const b = document.body, size = (e) => (e.innerText || '').trim().length, n = b ? b.innerText.length : 0; if (!n) return { n }; \
+        const main = document.querySelector('main,[role=main],article'); \
+        const own = main ? size(main) : n - [...document.querySelectorAll('nav,header,footer,aside')].filter((e) => !e.parentElement.closest('nav,header,footer,aside')).reduce((t, e) => t + size(e), 0); \
+        const asked = () => performance.getEntriesByType('resource').some((e) => /^(fetch|xmlhttprequest)$/.test(e.initiatorType)); \
+        return { n, bare: !!document.querySelector('[aria-busy=true],[role=progressbar]') \
+            || (own < 200 && document.scripts.length > 0 && (!!main || n >= 200 || !asked() || /^\\s*(loading|please wait|one moment)/i.test(b.innerText))) };";
+    let start = Instant::now();
+    let (mut last, mut since) = (0, Instant::now());
+    loop {
+        let asked = Instant::now();
+        let v = eval(proxy, tab, js);
+        let over = start.elapsed() > Duration::from_secs(6);
+        match v {
+            Ok(v) => {
+                let n = v["n"].as_u64().unwrap_or(0);
+                if n != last {
+                    (last, since) = (n, Instant::now());
+                }
+                let r = call(proxy, "requests", json!({ "tab": tab })).unwrap_or(Value::Null);
+                let requests = r["started"].as_u64().map(|started| action_wait::Requests { started, running: r["running"].as_u64().unwrap_or(0), idle: r["idle"].as_f64().unwrap_or(f64::MAX) });
+                if over || action_wait::readable(n, since.elapsed().as_secs_f64() * 1000.0, v["bare"] == true, requests, start.elapsed().as_secs_f64() * 1000.0) {
+                    return Ok(());
+                }
+            }
+            Err(e) if over || e.starts_with("timed out") || e == "no tab" || e == CANCELLED => return Err(e),
+            Err(_) if cancelled() => return Err(CANCELLED.into()),
+            Err(_) => {}
+        }
+        // Measuring the text of a huge page takes a while: leave it time for its own work.
+        std::thread::sleep(asked.elapsed().clamp(Duration::from_millis(50), Duration::from_millis(250)));
+    }
+}
+
+/// Wait for a site's first answer to a tab just sent there. One that can't be reached is given up after about 10 seconds
+/// instead of half a minute; one that is reached but says nothing gets 30.
+pub(crate) fn answered(proxy: &EventLoopProxy<UserEvent>, tab: Option<i64>, url: &str) -> Result<(), String> {
+    let site = url::Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https"));
+    let host = site.as_ref().and_then(|u| u.host_str()).unwrap_or("the site").to_string();
+    let start = Instant::now();
+    let mut unreachable: Option<std::sync::mpsc::Receiver<bool>> = None;
+    let mut pause = 10;
+    loop {
+        if call(proxy, "load_state", json!({ "tab": tab }))?["leaving"] != true {
+            return Ok(());
+        }
+        if start.elapsed() > Duration::from_secs(30) {
+            return Err(format!("{host} hasn't answered in 30 seconds: it may be down or very slow"));
+        }
+        if unreachable.is_none() && start.elapsed() > Duration::from_secs(4) {
+            let (tx, rx) = channel();
+            unreachable = Some(rx);
+            if let Some(u) = site.clone() {
+                std::thread::spawn(move || tx.send(cant_reach(&u, Duration::from_secs(6))));
+            }
+        }
+        if unreachable.as_ref().is_some_and(|r| r.try_recv() == Ok(true)) {
+            return Err(format!("{host} can't be reached: it didn't take a connection in 10 seconds, so it's probably down"));
+        }
+        if cancelled() {
+            return Err(CANCELLED.into());
+        }
+        std::thread::sleep(Duration::from_millis(pause));
+        pause = (pause * 3 / 2).min(100);
+    }
+}
+
+/// None of the site's addresses takes a connection within `wait`. False behind a proxy, which may reach what we can't.
+fn cant_reach(site: &url::Url, wait: Duration) -> bool {
+    let Ok(at) = site.socket_addrs(|| None) else { return false };
+    let reached = std::thread::scope(|s| {
+        let tries: Vec<_> = at.iter().map(|a| s.spawn(move || std::net::TcpStream::connect_timeout(a, wait))).collect();
+        tries.into_iter().any(|t| t.join().is_ok_and(|r| r.is_ok()))
+    });
+    !at.is_empty() && !reached && !uses_a_proxy()
+}
+
+fn uses_a_proxy() -> bool {
+    cfg!(target_os = "macos")
+        && crate::platform::command("scutil").arg("--proxy").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.contains("Enable : 1")))
 }
 
 /// A path or address the way a browser wants it: "/Users/me/r.html" and "~/r.html" become file:// addresses.
@@ -5013,7 +5084,9 @@ pub(crate) fn fetch_one(proxy: &EventLoopProxy<UserEvent>, url: &str, a: &Value)
             return Ok(page);
         }
     }
+    let mut dead = None;
     let read = in_web_tab(proxy, json!({ "url": as_address(url) }), |tab| {
+        answered(proxy, tab, url).inspect_err(|e| dead = Some(e.clone()))?;
         let tab = wait_ready(proxy, tab)?;
         if eval(proxy, tab, "return document.contentType")? == "application/pdf" {
             // Valerie's PDF viewer downloads it and loads it first.
@@ -5065,6 +5138,9 @@ pub(crate) fn fetch_one(proxy: &EventLoopProxy<UserEvent>, url: &str, a: &Value)
         Ok(page)
     })
     .map_err(|e| if e.contains("timed out") { format!("{url} didn't finish loading in time: it may be down or very slow, or this computer is busy. Try once more before giving up on it.") } else { e });
+    if let Some(e) = dead {
+        return Err(e);
+    }
     // A browser downloads what it can't show (raw .md, .ps1 and .json files) instead of opening it.
     let mut page = match read {
         Ok(p) if p["content"].is_string() => p,
