@@ -65,11 +65,11 @@ impl App {
         out
     }
 
-    /// WebContent process IDs backing open tabs, little windows, parked peeks, and Valerie's own UI views.
+    /// WebContent process IDs backing open tabs, little windows, parked peeks, pop-ups, and Valerie's own UI views.
     pub(super) fn tm_known_web_pids(&self) -> Vec<u32> {
-        let mut out = Vec::new();
+        let mut out = crate::platform::popup_processes();
         let mut push = |v: &WebView| {
-            if let Some(pid) = sys::web_pid(v) {
+            for pid in sys::web_pid(v).into_iter().chain(crate::platform::processes_of(v)) {
                 if !out.contains(&pid) {
                     out.push(pid);
                 }

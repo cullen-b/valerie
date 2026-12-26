@@ -274,6 +274,8 @@ mod mac {
     thread_local! {
         /// Pop-up windows by the id agents use for them. Weak: the window owns its page, and closing it frees both.
         static POPUPS: std::cell::RefCell<Vec<(u64, objc2::rc::Weak<AnyObject>)>> = const { std::cell::RefCell::new(Vec::new()) };
+        /// The web processes of closed pages, and when each closed.
+        static CLOSED_PAGES: std::cell::RefCell<Vec<(u32, std::time::Instant)>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
     pub fn next_popup_id() -> u64 {
@@ -1249,6 +1251,7 @@ mod mac {
                 }
             }
             None => {
+                note_closing(v);
                 STATUS.with_borrow_mut(|s| s.remove(&(v as usize)));
                 QUIET.with_borrow_mut(|q| q.remove(&(v as usize)));
                 if let Some(b) = BEHIND.with_borrow_mut(|b| b.remove(&(v as usize))) {
@@ -1257,6 +1260,52 @@ mod mac {
             }
         }
         false
+    }
+
+    /// WebKit's web processes for a view: the page's own, and the one a page on its way here loads in.
+    fn page_processes(v: *mut AnyObject) -> Vec<u32> {
+        let mut out = Vec::new();
+        unsafe {
+            if msg_send![v, respondsToSelector: objc2::sel!(_webProcessIdentifier)] {
+                let pid: i32 = msg_send![v, _webProcessIdentifier];
+                out.push(pid);
+            }
+            if msg_send![v, respondsToSelector: objc2::sel!(_provisionalWebProcessIdentifier)] {
+                let pid: i32 = msg_send![v, _provisionalWebProcessIdentifier];
+                out.push(pid);
+            }
+        }
+        out.into_iter().filter(|p| *p > 0).map(|p| p as u32).collect()
+    }
+
+    pub fn processes_of(wv: &WebView) -> Vec<u32> {
+        page_processes(ptr(wv))
+    }
+
+    pub fn popup_processes() -> Vec<u32> {
+        POPUPS.with_borrow(|p| p.iter().filter_map(|(_, v)| v.load()).flat_map(|v| page_processes(objc2::rc::Retained::as_ptr(&v) as *mut AnyObject)).collect())
+    }
+
+    /// A site's page is about to close: remember its process (an extension's page may share one with its background, so not those).
+    fn note_closing(v: *mut AnyObject) {
+        let site = unsafe {
+            let url: *mut AnyObject = msg_send![v, URL];
+            let s: *mut NSString = if url.is_null() { std::ptr::null_mut() } else { msg_send![url, absoluteString] };
+            !s.is_null() && (*s).to_string().starts_with("http")
+        };
+        if site {
+            let at = std::time::Instant::now();
+            CLOSED_PAGES.with_borrow_mut(|c| c.extend(page_processes(v).into_iter().map(|p| (p, at))));
+        }
+    }
+
+    /// The processes of pages that closed at least `after` ago, each given once.
+    pub fn closed_pages(after: std::time::Duration) -> Vec<u32> {
+        CLOSED_PAGES.with_borrow_mut(|c| {
+            let (due, wait): (Vec<_>, Vec<_>) = c.drain(..).partition(|(_, at)| at.elapsed() >= after);
+            *c = wait;
+            due.into_iter().map(|(p, _)| p).collect()
+        })
     }
 
     /// Ask WebKit to collect freed JS objects and clear its unused WebProcess cache in this view's process pool.
@@ -4868,6 +4917,24 @@ pub fn page_configuration(
         crate::blocking::mac::prepare(&c);
     }
     Some(config)
+}
+
+#[cfg(target_os = "macos")]
+pub use mac::{closed_pages, popup_processes, processes_of};
+
+#[cfg(not(target_os = "macos"))]
+pub fn closed_pages(_after: std::time::Duration) -> Vec<u32> {
+    vec![]
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn popup_processes() -> Vec<u32> {
+    vec![]
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn processes_of(_wv: &WebView) -> Vec<u32> {
+    vec![]
 }
 
 pub fn reclaim_memory(wv: &WebView) {

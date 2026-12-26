@@ -1476,13 +1476,13 @@ impl Drop for InnerWebView {
       self.webview.setUIDelegate(None);
       self.manager.removeAllUserScripts();
       self.manager.removeAllContentRuleLists();
+      #[cfg(target_os = "macos")]
+      navigation::showing(&self.webview, None);
       let has_close: bool = objc2::msg_send![&self.webview, respondsToSelector: objc2::sel!(_close)];
       if has_close {
         let _: () = objc2::msg_send![&self.webview, _close];
       }
 
-      #[cfg(target_os = "macos")]
-      navigation::showing(&self.webview, None);
       // Remove webview from window's NSView before dropping.
       self.webview.removeFromSuperview();
       self.webview.retain();

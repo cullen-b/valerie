@@ -9887,6 +9887,24 @@ impl App {
         true
     }
 
+    /// macOS runs a closed page's process at background priority, so on a busy Mac it can take hours to finish closing, with all
+    /// its memory. End those that aren't done after 20 seconds and that no open page uses.
+    fn end_closed_pages(&self) {
+        let closed = platform::closed_pages(std::time::Duration::from_secs(20));
+        if closed.is_empty() {
+            return;
+        }
+        // Only WebKit page processes of ours: a pid may belong to another program by now.
+        let left: Vec<(i32, u64)> = platform::extension_memory_candidates(&self.tm_known_web_pids()).into_iter().filter(|(p, _)| closed.contains(&(*p as u32))).collect();
+        for (pid, _) in &left {
+            platform::stop_process(*pid);
+        }
+        if !left.is_empty() {
+            let mb = left.iter().map(|(_, b)| b).sum::<u64>() / (1024 * 1024);
+            crate::log::line("memory", format!("ended {} closed pages that were still using {mb} MB", left.len()));
+        }
+    }
+
     /// Safety net for runaway extension background processes (extensions.memory_limit_mb): if a non-tab WebContent
     /// process exceeds the limit while no extension popup or side panel is open, restart it so WebKit starts fresh.
     fn check_extension_memory(&mut self, t: u64) {
@@ -9907,14 +9925,12 @@ impl App {
         }
         let known = self.tm_known_web_pids();
         let limit_bytes = limit_mb.saturating_mul(1024 * 1024);
-        for (pid, bytes) in platform::extension_memory_candidates(&known) {
-            if bytes >= limit_bytes {
-                self.ext_mem_restarted = t;
-                let mb = bytes / (1024 * 1024);
-                crate::log::line("memory", format!("restarted extension process {pid} using {mb} MB (extensions.memory_limit_mb {limit_mb})"));
-                platform::stop_process(pid);
-                break;
-            }
+        let biggest = platform::extension_memory_candidates(&known).into_iter().max_by_key(|(_, bytes)| *bytes);
+        if let Some((pid, bytes)) = biggest.filter(|(_, bytes)| *bytes >= limit_bytes) {
+            self.ext_mem_restarted = t;
+            let mb = bytes / (1024 * 1024);
+            crate::log::line("memory", format!("restarted extension process {pid} using {mb} MB (extensions.memory_limit_mb {limit_mb})"));
+            platform::stop_process(pid);
         }
     }
 
@@ -9966,6 +9982,7 @@ impl App {
         let t = now();
         self.free_memory_when_closed(t);
         self.check_graphics_buffers(t);
+        self.end_closed_pages();
         self.check_extension_memory(t);
         self.quit_if_unused_by_anyone(t);
         self.restore_next();
