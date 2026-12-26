@@ -1288,9 +1288,12 @@ mcp:
                            # calls in the log, for the Agents page. true | false
   install_skill: true      # `valerie connect` also gives AI apps a short note on when and how to use Valerie (a skill), kept
                            # up to date. Yours if you edit it; stays gone if you delete it. true | false
-  hidden_tabs_close_after: 30 # agents can open tabs only they see (open_tab with hidden: true); one unused this many
+  hidden_tabs_close_after: 10 # agents can open tabs only they see (open_tab with hidden: true); one unused this many
                            # minutes goes to sleep: its page opens again when the agent comes back, and it closes after 24 times
                            # as long (0 = only when the agent closes it or Valerie quits)
+  finished_agents_tabs_close_after: 10 # when an agent ends without closing its hidden tabs, their pages are let go at once
+                           # and the tabs close after this many minutes (it may come back). Tabs it opened in your sidebar
+                           # stay there, asleep if you never looked at them. 0 = off: they wait like any unused hidden tab
   hidden_tabs_max: 10      # most hidden tabs that agents keep awake at once; opening one more puts the one unused longest to
                            # sleep (one used in the last minute stays awake, up to four times as many)
   popup_windows: true      # let agents see and use the small windows sites open ("Sign in with Google"), so they can

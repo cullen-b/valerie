@@ -535,9 +535,15 @@ impl Caller {
         }
     }
 
+    /// The stdio bridge's process, which it puts in its session's name ("bridge-<pid>-<random>").
+    fn bridge(&self) -> Option<i32> {
+        let pid = self.session.strip_prefix("bridge-").filter(|_| self.machine.is_empty())?.split_once('-')?.0;
+        pid.parse().ok().filter(|p| *p > 1)
+    }
+
     fn by(&self) -> Option<std::sync::Arc<programs::By>> {
         let space = if self.own { String::new() } else { programs::space_of(&self.program) };
-        Some(std::sync::Arc::new(programs::By { name: self.shown(), own: self.own, elsewhere: !self.machine.is_empty(), space, site: Default::default() }))
+        Some(std::sync::Arc::new(programs::By { name: self.shown(), own: self.own, elsewhere: !self.machine.is_empty(), space, site: Default::default(), bridge: self.bridge() }))
     }
 }
 
@@ -7212,6 +7218,8 @@ mod tests {
         assert_eq!(own_tab("own-a", t0 + OWN_TAB_FOR), None, "later it's the user's page again");
         let seat = |session: &str| Caller { session: session.into(), ..Default::default() }.seat();
         assert_eq!((seat("vg.1").as_str(), seat("stream-1").as_str(), seat("").as_str()), ("vg.1", "", ""));
+        let bridge = |session: &str, machine: &str| Caller { session: session.into(), machine: machine.into(), ..Default::default() }.bridge();
+        assert_eq!((bridge("bridge-4242-ab12", ""), bridge("bridge-4242-ab12", "box"), bridge("bridge-0-ab", ""), bridge("vg.1", "")), (Some(4242), None, None, None));
         assert!(on_a_tab("click", &json!({})) && on_a_tab("navigate", &json!({ "url": "https://a.com" })));
         assert!(!on_a_tab("list_tabs", &json!({})) && !on_a_tab("record_video", &json!({ "action": "stop" })));
     }
@@ -7570,7 +7578,8 @@ pub fn stdio_bridge(mcp: &crate::config::McpConfig, access: Option<String>, chat
     set_web_tools(mcp.web_tools);
     set_ask_user(mcp.ask_user);
     // This bridge's own name for its calls, so its cancels reach them and not another app's with the same request id.
-    std::env::set_var("VALERIE_SESSION", &random_hex()[..16]);
+    // It holds this process's id, so Valerie sees when the agent is gone and lets go of its tabs.
+    std::env::set_var("VALERIE_SESSION", format!("bridge-{}-{}", std::process::id(), &random_hex()[..16]));
     let who = Caller { access: "full".into(), chat: std::env::var("VALERIE_CHAT").unwrap_or_default(), tools: std::env::var("VALERIE_TOOLS").unwrap_or_default(), ..Default::default() };
     let token = std::sync::Arc::new(load_or_create_token());
     let (port, start) = (mcp.port, mcp.start_when_needed);

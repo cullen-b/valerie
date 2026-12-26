@@ -1718,8 +1718,10 @@ pub struct McpConfig {
     pub web_tools: bool,
     /// "ask" | "always" | "never"
     pub connect_ai_apps: String,
-    /// Minutes before an unused hidden agent tab closes (0 = never).
+    /// Minutes before an unused hidden agent tab goes to sleep; it closes after 24 times as long (0 = never).
     pub hidden_tabs_close_after: u64,
+    /// Minutes after an agent ends until its hidden tabs close (0 = they wait as long as any other).
+    pub finished_agents_tabs_close_after: u64,
     pub hidden_tabs_max: usize,
     /// Agents can see and use the small windows sites open ("Sign in with Google").
     #[serde(default = "yes")]

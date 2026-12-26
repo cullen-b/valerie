@@ -276,6 +276,7 @@ mod mac {
         static POPUPS: std::cell::RefCell<Vec<(u64, objc2::rc::Weak<AnyObject>)>> = const { std::cell::RefCell::new(Vec::new()) };
         /// The web processes of closed pages, and when each closed.
         static CLOSED_PAGES: std::cell::RefCell<Vec<(u32, std::time::Instant)>> = const { std::cell::RefCell::new(Vec::new()) };
+        static ON_CLOSED: std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
     }
 
     pub fn next_popup_id() -> u64 {
@@ -1282,6 +1283,25 @@ mod mac {
         page_processes(ptr(wv))
     }
 
+    /// `then` runs on the main thread once a page that closed has had its time to finish.
+    pub fn when_pages_close(then: impl Fn() + 'static) {
+        ON_CLOSED.with_borrow_mut(|c| *c = Some(std::rc::Rc::new(then)));
+    }
+
+    /// These processes' page has closed.
+    fn note_closed(pids: Vec<u32>) {
+        if pids.is_empty() {
+            return;
+        }
+        let at = std::time::Instant::now();
+        CLOSED_PAGES.with_borrow_mut(|c| c.extend(pids.into_iter().map(|p| (p, at))));
+        later(super::CLOSING_TIME.as_millis() as i64 + 500, || {
+            if let Some(then) = ON_CLOSED.with_borrow(|c| c.clone()) {
+                then();
+            }
+        });
+    }
+
     pub fn popup_processes() -> Vec<u32> {
         POPUPS.with_borrow(|p| p.iter().filter_map(|(_, v)| v.load()).flat_map(|v| page_processes(objc2::rc::Retained::as_ptr(&v) as *mut AnyObject)).collect())
     }
@@ -1294,15 +1314,14 @@ mod mac {
             !s.is_null() && (*s).to_string().starts_with("http")
         };
         if site {
-            let at = std::time::Instant::now();
-            CLOSED_PAGES.with_borrow_mut(|c| c.extend(page_processes(v).into_iter().map(|p| (p, at))));
+            note_closed(page_processes(v));
         }
     }
 
-    /// The processes of pages that closed at least `after` ago, each given once.
-    pub fn closed_pages(after: std::time::Duration) -> Vec<u32> {
+    /// The processes of pages that have had their time to close, each given once.
+    pub fn closed_pages() -> Vec<u32> {
         CLOSED_PAGES.with_borrow_mut(|c| {
-            let (due, wait): (Vec<_>, Vec<_>) = c.drain(..).partition(|(_, at)| at.elapsed() >= after);
+            let (due, wait): (Vec<_>, Vec<_>) = c.drain(..).partition(|(_, at)| at.elapsed() >= super::CLOSING_TIME);
             *c = wait;
             due.into_iter().map(|(p, _)| p).collect()
         })
@@ -4919,11 +4938,18 @@ pub fn page_configuration(
     Some(config)
 }
 
+/// How long a closed page's process gets to finish by itself.
 #[cfg(target_os = "macos")]
-pub use mac::{closed_pages, popup_processes, processes_of};
+const CLOSING_TIME: std::time::Duration = std::time::Duration::from_secs(10);
+
+#[cfg(target_os = "macos")]
+pub use mac::{closed_pages, popup_processes, processes_of, when_pages_close};
 
 #[cfg(not(target_os = "macos"))]
-pub fn closed_pages(_after: std::time::Duration) -> Vec<u32> {
+pub fn when_pages_close(_then: impl Fn() + 'static) {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn closed_pages() -> Vec<u32> {
     vec![]
 }
 

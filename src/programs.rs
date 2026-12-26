@@ -393,6 +393,27 @@ pub struct By {
     pub space: String,
     /// The site of the tab it last touched, for the log.
     pub site: Mutex<String>,
+    /// The `valerie mcp-stdio` process that it calls through on this computer: that ends when the agent does.
+    pub bridge: Option<i32>,
+}
+
+/// Whether a process on this computer still runs. One that ended but that its parent hasn't collected yet (a zombie) doesn't.
+pub fn still_runs(pid: i32) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{c_int, c_void};
+        unsafe extern "C" {
+            fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
+        }
+        // PROC_PIDTBSDINFO, a struct proc_bsdinfo. Another user's process may not be read, but it's there.
+        let mut info = [0u64; 17];
+        unsafe { proc_pidinfo(pid, 3, 0, info.as_mut_ptr().cast(), 136) > 0 || std::io::Error::last_os_error().kind() == std::io::ErrorKind::PermissionDenied }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+        true
+    }
 }
 
 thread_local! {
@@ -839,6 +860,22 @@ mod tests {
 
     fn p(exe: &str, args: &[&str]) -> Proc {
         Proc { exe: exe.into(), args: args.iter().map(|a| a.to_string()).collect() }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_ended_process_doesnt_run_even_before_its_parent_collects_it() {
+        let mut child = std::process::Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let pid = child.id() as i32;
+        assert!(still_runs(pid) && still_runs(1));
+        child.kill().unwrap();
+        let ended = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            !still_runs(pid)
+        });
+        assert!(ended, "a zombie doesn't run");
+        child.wait().unwrap();
+        assert!(!still_runs(pid));
     }
 
     #[cfg(target_os = "macos")]

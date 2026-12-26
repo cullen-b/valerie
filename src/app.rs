@@ -67,6 +67,8 @@ pub enum Source {
 }
 
 pub enum UserEvent {
+    /// Pages that closed have had their time to finish (platform::closed_pages).
+    PagesClosed,
     Ipc { from: Source, msg: String },
     PageLoad { target: Target, url: String, finished: bool },
     /// The system ended a page's process (often to free memory while it was hidden); it's blank until reloaded.
@@ -511,6 +513,8 @@ pub struct App {
     approval_shown: Option<String>,
     approval_phone_asks: HashMap<String, String>,
     agent_tabs: HashMap<TabId, AgentTab>,
+    /// Tabs that agents opened in the sidebar, with the process that each agent calls through.
+    agents_opened: HashMap<TabId, i32>,
     helping: HashMap<TabId, Help>,
     /// The user's answers to ask_user that the agent stopped waiting for, handed over when it asks again.
     help_answers: HashMap<TabId, Value>,
@@ -1243,6 +1247,42 @@ struct AgentTab {
     by: String,
     /// Its page was let go to save memory: how large it was.
     slept: Option<wry::Rect>,
+    /// The process that its agent calls through (programs::By), and since when that has been gone.
+    bridge: Option<i32>,
+    gone: Option<std::time::Instant>,
+}
+
+impl AgentTab {
+    fn new(by: Option<&crate::programs::By>) -> Self {
+        AgentTab {
+            used: std::time::Instant::now(),
+            from: None,
+            by: by.filter(|b| !b.own).map(|b| b.name.clone()).unwrap_or_default(),
+            slept: None,
+            bridge: by.and_then(|b| b.bridge),
+            gone: None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Idle {
+    Keep,
+    Sleep,
+    Close,
+}
+
+/// What happens to an agent's hidden tab: `unused` and `gone` (since its agent ended) in seconds, the settings in minutes.
+fn idle_agent_tab(unused: u64, gone: Option<u64>, sleep_after: u64, finished_after: u64) -> Idle {
+    if let Some(gone) = gone.filter(|_| finished_after > 0) {
+        return if gone.min(unused) >= finished_after * 60 { Idle::Close } else { Idle::Sleep };
+    }
+    match unused / 60 {
+        _ if sleep_after == 0 => Idle::Keep,
+        m if m >= sleep_after * 24 => Idle::Close,
+        m if m >= sleep_after => Idle::Sleep,
+        _ => Idle::Keep,
+    }
 }
 
 /// Who gets the element that you pointed at.
@@ -2132,6 +2172,7 @@ impl App {
             approval_shown: None,
             approval_phone_asks: HashMap::new(),
             agent_tabs: HashMap::new(),
+            agents_opened: HashMap::new(),
             helping: HashMap::new(),
             help_answers: HashMap::new(),
             phone_asks: HashMap::new(),
@@ -5663,7 +5704,7 @@ impl App {
             self.tab_profiles.insert(id, p);
         }
         if agent {
-            self.agent_tabs.insert(id, AgentTab { used: std::time::Instant::now(), from: None, by: String::new(), slept: None });
+            self.agent_tabs.insert(id, AgentTab::new(None));
         }
         self.ensure_view(id);
         if let (Some((w, h)), Some(v)) = (size, self.views.get(&id)) {
@@ -5803,21 +5844,49 @@ impl App {
         true
     }
 
-    /// Agents' hidden tabs that no one has used for mcp.hidden_tabs_close_after minutes go to sleep, and close a good while later.
+    /// Agents' hidden tabs that no one has used for mcp.hidden_tabs_close_after minutes go to sleep, and close a good while
+    /// later. Those of an agent that has ended sleep at once and close after mcp.finished_agents_tabs_close_after minutes.
     fn close_idle_agent_tabs(&mut self) {
-        let mins = self.config.mcp.hidden_tabs_close_after;
-        if mins == 0 {
-            return;
+        let (sleep_after, finished_after) = (self.config.mcp.hidden_tabs_close_after, self.config.mcp.finished_agents_tabs_close_after);
+        for a in self.agent_tabs.values_mut() {
+            if a.gone.is_none() && a.bridge.is_some_and(|p| !crate::programs::still_runs(p)) {
+                a.gone = Some(std::time::Instant::now());
+            }
         }
-        let idle: Vec<(TabId, u64)> = self.agent_tabs.iter().filter(|(t, _)| !self.helping.contains_key(t))
-            .map(|(t, a)| (*t, a.used.elapsed().as_secs() / 60)).filter(|(_, unused)| *unused >= mins).collect();
-        for (t, unused) in idle {
-            if unused >= mins * 24 {
-                crate::log::line("mcp", format!("closed hidden tab {t}, unused for {unused} minutes"));
-                self.close_web_tab(t);
-            } else if self.views.contains_key(&t) {
-                crate::log::line("mcp", format!("hidden tab {t} sleeps, unused for {unused} minutes"));
-                self.sleep_agent_tab(t);
+        let idle: Vec<(TabId, u64, bool, Idle)> = self.agent_tabs.iter().filter(|(t, _)| !self.helping.contains_key(t)).map(|(t, a)| {
+            let unused = a.used.elapsed().as_secs();
+            (*t, unused / 60, a.gone.is_some(), idle_agent_tab(unused, a.gone.map(|g| g.elapsed().as_secs()), sleep_after, finished_after))
+        }).collect();
+        for (t, unused, gone, what) in idle {
+            let why = if gone { "its agent has ended".to_string() } else { format!("unused for {unused} minutes") };
+            match what {
+                Idle::Close => {
+                    crate::log::line("mcp", format!("closed hidden tab {t}, {why}"));
+                    self.close_web_tab(t);
+                }
+                Idle::Sleep if self.views.contains_key(&t) => {
+                    crate::log::line("mcp", format!("hidden tab {t} sleeps, {why}"));
+                    self.sleep_agent_tab(t);
+                }
+                _ => {}
+            }
+        }
+        if finished_after > 0 {
+            self.sleep_tabs_of_finished_agents();
+        }
+    }
+
+    /// Tabs that an agent opened in the sidebar are the user's to close, but one nobody has looked at needs no page once the
+    /// agent has ended.
+    fn sleep_tabs_of_finished_agents(&mut self) {
+        let left: Vec<TabId> = self.agents_opened.iter().filter(|(_, p)| !crate::programs::still_runs(**p)).map(|(t, _)| *t).collect();
+        for t in left {
+            self.agents_opened.remove(&t);
+            let keep = self.state.tabs.get(&t).is_none_or(|tab| self.site_settings(&tab.url).unload == Some(false));
+            if !keep && self.views.contains_key(&t) && self.never_looked_at(t) && !self.panes().contains(&t) && !self.unfinished(&t) && !self.helping.contains_key(&t) {
+                crate::log::line("mcp", format!("tab {t} sleeps: its agent has ended and nobody looked at it"));
+                self.unload(t);
+                self.render();
             }
         }
     }
@@ -9888,9 +9957,9 @@ impl App {
     }
 
     /// macOS runs a closed page's process at background priority, so on a busy Mac it can take hours to finish closing, with all
-    /// its memory. End those that aren't done after 20 seconds and that no open page uses.
+    /// its memory. End those that aren't done after a few seconds and that no open page uses.
     fn end_closed_pages(&self) {
-        let closed = platform::closed_pages(std::time::Duration::from_secs(20));
+        let closed = platform::closed_pages();
         if closed.is_empty() {
             return;
         }
@@ -9983,6 +10052,9 @@ impl App {
         self.free_memory_when_closed(t);
         self.check_graphics_buffers(t);
         self.end_closed_pages();
+        if !self.market_open {
+            self.market_view = None;
+        }
         self.check_extension_memory(t);
         self.quit_if_unused_by_anyone(t);
         self.restore_next();
@@ -13068,10 +13140,11 @@ impl App {
                 // A hidden tab's pop-ups stay hidden: the agent's opens beside it, a page being read has none.
                 if self.agent_tabs.contains_key(&from) {
                     let id = self.open_web_tab(&self.clean(&url), true, None, self.tab_profiles.get(&from).cloned());
-                    let by = self.agent_tabs.get(&from).map(|a| a.by.clone()).unwrap_or_default();
+                    let (by, bridge) = self.agent_tabs.get(&from).map(|a| (a.by.clone(), a.bridge)).unwrap_or_default();
                     if let Some(a) = self.agent_tabs.get_mut(&id) {
                         a.from = Some(from);
                         a.by = by;
+                        a.bridge = bridge;
                     }
                 }
             }
@@ -13147,6 +13220,7 @@ impl App {
                 self.for_agent = false;
             }
             UserEvent::Tick => self.tick(),
+            UserEvent::PagesClosed => self.end_closed_pages(),
             UserEvent::SaveTabs => self.save_tabs(),
             UserEvent::Chromium(ev) => self.chromium_event(ev),
             UserEvent::Moving(ev) => self.moving_event(ev),
@@ -14166,6 +14240,11 @@ impl App {
         }
         if let Some(a) = tab_arg.and_then(|t| self.agent_tabs.get_mut(&t)) {
             a.used = std::time::Instant::now();
+            // Another agent may carry on with it.
+            if let Some(pid) = by.as_ref().and_then(|b| b.bridge) {
+                a.bridge = Some(pid);
+                a.gone = None;
+            }
         }
         let result: Result<Value, String> = match op.as_str() {
             "list_chats" => Ok(json!(self.chats.iter().map(|c| json!({ "id": c.id, "title": c.title, "agent": c.agent, "updated": c.updated, "messages": c.messages.len() })).collect::<Vec<_>>())),
@@ -14243,9 +14322,7 @@ impl App {
                 } else {
                     place.map(|(_, profile)| {
                         let id = self.open_web_tab(&url, true, size, profile);
-                        if let (Some(a), Some(b)) = (self.agent_tabs.get_mut(&id), by.as_ref().filter(|b| !b.own)) {
-                            a.by.clone_from(&b.name);
-                        }
+                        self.agent_tabs.insert(id, AgentTab::new(by.as_deref()));
                         self.agent_works_in(id);
                         json!({ "tab": id, "url": url, "hidden": true })
                     })
@@ -14261,6 +14338,9 @@ impl App {
                         if let Some(size) = args["width"].as_f64().zip(args["height"].as_f64()) {
                             self.page_sizes.insert(id, size);
                             self.layout();
+                        }
+                        if let Some(pid) = by.as_ref().and_then(|b| b.bridge) {
+                            self.agents_opened.insert(id, pid);
                         }
                         self.agent_works_in(id);
                         Ok(json!({ "tab": id, "url": url }))
@@ -14309,8 +14389,7 @@ impl App {
             "web_keep" => match tab_arg.filter(|t| self.state.web_tabs.contains(t)) {
                 Some(t) => {
                     self.make_room_for_agent_tab();
-                    let by = by.as_ref().filter(|b| !b.own).map(|b| b.name.clone()).unwrap_or_default();
-                    self.agent_tabs.insert(t, AgentTab { used: std::time::Instant::now(), from: None, by, slept: None });
+                    self.agent_tabs.insert(t, AgentTab::new(by.as_deref()));
                     Ok(json!({ "tab": t }))
                 }
                 None => Err("no such web tab".into()),
@@ -15608,6 +15687,8 @@ pub fn run(config: Config, base_config: serde_yaml::Value, urls: Vec<String>) ->
         crate::remote::keep_up(config.mcp.port);
         crate::mcp::spawn(config.mcp.port, crate::mcp::load_or_create_token(), config.mcp.answer_in_background, proxy.clone());
     }
+    let p = proxy.clone();
+    platform::when_pages_close(move || send(&p, UserEvent::PagesClosed));
     let p = proxy.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(30));
@@ -20493,6 +20574,24 @@ mod custom_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn agents_tabs_sleep_and_close_when_forgotten() {
+        use super::{idle_agent_tab, Idle};
+        let min = 60;
+        // Its agent still runs: asleep after 10 unused minutes, closed after 24 times as long.
+        assert_eq!(idle_agent_tab(9 * min, None, 10, 10), Idle::Keep);
+        assert_eq!(idle_agent_tab(10 * min, None, 10, 10), Idle::Sleep);
+        assert_eq!(idle_agent_tab(240 * min, None, 10, 10), Idle::Close);
+        assert_eq!(idle_agent_tab(9999 * min, None, 0, 10), Idle::Keep);
+        // Its agent ended: asleep at once, closed 10 minutes later.
+        assert_eq!(idle_agent_tab(30, Some(0), 10, 10), Idle::Sleep);
+        assert_eq!(idle_agent_tab(60 * min, Some(9 * min), 10, 10), Idle::Sleep);
+        assert_eq!(idle_agent_tab(60 * min, Some(10 * min), 10, 10), Idle::Close);
+        assert_eq!(idle_agent_tab(1, Some(60 * min), 10, 10), Idle::Sleep, "a script used it just now");
+        // Switched off: it waits like any other.
+        assert_eq!(idle_agent_tab(5 * min, Some(5 * min), 10, 0), Idle::Keep);
+    }
 
     #[test]
     fn drawn_icons_are_checked() {

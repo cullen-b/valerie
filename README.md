@@ -289,7 +289,8 @@ service, in a real browser with your logins and no rate limits, in hidden tabs t
   responses), to debug the app you're building.
 
 Agents can work out of your sight in **hidden tabs** of their own (`open_tab` with `hidden: true`): every page tool
-works on them, pop-ups they open stay hidden, and unused ones close after `mcp.hidden_tabs_close_after` minutes. When an
+works on them, pop-ups they open stay hidden, and unused ones go to sleep after `mcp.hidden_tabs_close_after` minutes, and an agent that
+ends without closing its tabs has them closed for it (`mcp.finished_agents_tabs_close_after`). When an
 agent gets stuck (a CAPTCHA, a sign-in, a two-factor code, a button it can't find) it calls `ask_user`: the tab comes to
 the front of your sidebar with its note, a box to answer and a **Done** button, and goes back to the agent when you press
 it. **Point at Something** lets you click the part of the page that you mean. `fetch_page` and `web_search` say when a page wants a person, so agents know to ask (`mcp.ask_user: false` turns

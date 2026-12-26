@@ -277,7 +277,7 @@ impl App {
     }
 
     /// Nobody has seen this tab's page: its players wait until somebody does.
-    fn never_looked_at(&self, tab: TabId) -> bool {
+    pub(super) fn never_looked_at(&self, tab: TabId) -> bool {
         self.background_opened.contains(&tab) || self.agent_tabs.contains_key(&tab)
     }
 
