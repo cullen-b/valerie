@@ -422,6 +422,8 @@ pub struct App {
     chrome: WebView,
     overlay: Option<WebView>,
     overlay_ready: bool,
+    /// When the command bar last closed: `free_closed_bar` lets its view go a while later.
+    overlay_closed: Option<std::time::Instant>,
     overlay_pending: Option<String>,
     /// When pages last opened a link in another app: one that keeps doing it is stopped.
     apps_opened: Vec<std::time::Instant>,
@@ -1733,6 +1735,9 @@ fn cannot_write(dir: &Path) -> Option<std::io::Error> {
     }
 }
 
+/// How long the closed command bar is kept, so that opening it again is instant.
+const CLOSED_BAR_KEPT: std::time::Duration = std::time::Duration::from_secs(300);
+
 /// UI files are compiled in; set VALERIE_UI_DIR to load them from disk while iterating on the design.
 pub fn ui(name: &str) -> String {
     if let Ok(dir) = std::env::var("VALERIE_UI_DIR") {
@@ -2113,6 +2118,7 @@ impl App {
             chrome,
             overlay: None,
             overlay_ready: false,
+            overlay_closed: None,
             overlay_pending: None,
             apps_opened: Vec::new(),
             bringing_back: None,
@@ -6459,6 +6465,7 @@ impl App {
             return;
         }
         self.bar_open = true;
+        self.overlay_closed = None;
         if self.overlay_ready {
             if let Some(ov) = &self.overlay {
                 let _ = ov.evaluate_script(&script);
@@ -7023,9 +7030,20 @@ impl App {
         if let Some(ov) = &self.overlay {
             let _ = ov.evaluate_script("palette.hide()");
             let _ = ov.set_visible(false);
+            self.overlay_closed = Some(std::time::Instant::now());
         }
         self.repaint_under_bar();
         self.focus_active();
+    }
+
+    /// A hidden command bar still holds a picture as big as the window (35 MB on a Mac), so one that nobody has opened for a while goes.
+    /// `ensure_overlay` makes it again.
+    fn free_closed_bar(&mut self) {
+        if !self.bar_open && self.overlay_closed.is_some_and(|t| t.elapsed() >= CLOSED_BAR_KEPT) {
+            self.overlay = None;
+            self.overlay_ready = false;
+            self.overlay_closed = None;
+        }
     }
 
     /// Linux: what the command bar uncovers stays black until it's told to draw again (X11 has no copy of it to put back).
@@ -10052,6 +10070,7 @@ impl App {
         self.free_memory_when_closed(t);
         self.check_graphics_buffers(t);
         self.end_closed_pages();
+        self.free_closed_bar();
         if !self.market_open {
             self.market_view = None;
         }
