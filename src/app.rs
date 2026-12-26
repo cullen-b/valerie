@@ -2086,6 +2086,7 @@ impl App {
             chrome_builder.with_html(ui_page("chrome.html", &config)).child_of(&window)?
         };
         trace("  sidebar view");
+        platform::draw_only_inside(&chrome);
         platform::install_page_dialogs(&chrome);
         platform::watch_scroll_phases(&chrome);
         platform::watch_key_repeats();

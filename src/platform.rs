@@ -1449,6 +1449,17 @@ mod mac {
         }
     }
 
+    /// WebKit draws a page's gradient 512 points past the window's edges, for pages that bounce when scrolled. That costs 21 MB in a
+    /// full-screen window, and the sidebar's page never scrolls.
+    pub fn draw_only_inside(wv: &WebView) {
+        let v = ptr(wv);
+        unsafe {
+            if msg_send![v, respondsToSelector: objc2::sel!(_setBackgroundExtendsBeyondPage:)] {
+                let _: () = msg_send![v, _setBackgroundExtendsBeyondPage: false];
+            }
+        }
+    }
+
     /// Re-adding a subview moves it to the top of its siblings.
     pub fn bring_to_front(wv: &WebView) {
         let v = ptr(wv);
@@ -5148,6 +5159,14 @@ pub fn silence(wv: &WebView) {
             let _ = page.SetIsMuted(true);
         }
     }
+}
+
+/// Don't keep a picture of what lies outside the view (for a page that never scrolls).
+pub fn draw_only_inside(wv: &WebView) {
+    #[cfg(target_os = "macos")]
+    mac::draw_only_inside(wv);
+    #[cfg(not(target_os = "macos"))]
+    let _ = wv;
 }
 
 pub fn bring_to_front(wv: &WebView) {
