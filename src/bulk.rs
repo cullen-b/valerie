@@ -791,16 +791,25 @@ mod tests {
 
     #[test]
     fn a_slow_page_holds_up_only_its_own_tab() {
-        let began = Instant::now();
-        let ms = [300u64, 50, 50, 50, 50, 50, 50];
-        let got = each(&ms, 3, |ms| {
-            std::thread::sleep(std::time::Duration::from_millis(*ms));
-            if *ms == 300 { Err("slow".into()) } else { Ok(json!(ms)) }
+        // The slow page ends once the six others have. In threes, the last four would wait for it.
+        let read = std::sync::atomic::AtomicUsize::new(0);
+        let got = each(&[true, false, false, false, false, false, false], 3, |slow| {
+            if !*slow {
+                read.fetch_add(1, Ordering::Relaxed);
+                return Ok(json!("read"));
+            }
+            let began = Instant::now();
+            while read.load(Ordering::Relaxed) < 6 {
+                if began.elapsed().as_secs() > 20 {
+                    return Ok(json!("the others waited for it"));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err("slow".into())
         });
         assert_eq!(got.len(), 7);
-        assert!(got[0].is_err() && got[1..].iter().all(|r| r == &Ok(json!(50))));
-        // Threes would take 400.
-        assert!(began.elapsed().as_millis() < 390, "{:?}", began.elapsed());
+        assert_eq!(got[0], Err("slow".to_string()));
+        assert!(got[1..].iter().all(|r| r == &Ok(json!("read"))));
         assert!(each(&[] as &[u64], 3, |_| Ok(json!(1))).is_empty());
     }
 
