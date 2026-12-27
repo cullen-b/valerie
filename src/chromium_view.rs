@@ -4,6 +4,8 @@
 //! few C functions that take JSON); it's loaded when the first such page opens.
 #[path = "chromium_gestures.rs"]
 pub mod gestures;
+#[path = "chromium_drops.rs"]
+mod drops;
 
 use crate::app::chromium_ui::from_page;
 use crate::app::local_sign_in::SignIn;
@@ -189,6 +191,7 @@ pub fn start(profile: &str) -> bool {
                         FILTERS_READ.store(true, Relaxed);
                     });
                     gestures::watch();
+                    drops::watch();
                     Some(l)
                 }
                 Err(e) => {

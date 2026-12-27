@@ -1,4 +1,5 @@
 [
+  { "id": "photos-into-chromium", "date": "2026-12-27", "on": ["mac"], "title": "Drag from Photos into Chromium pages", "text": "Drag a picture out of Photos, or an attachment out of Mail, and drop it on a page in Chromium to upload it. No need to save it to a folder first." },
   { "id": "firebase-logins-in-chromium", "date": "2026-12-27", "on": ["mac"], "title": "Chromium keeps you signed in on more sites", "text": "When you open a site in Chromium, your login now comes along on sites that keep it with Google’s Firebase, as many newer web apps do. No need to sign in there again." },
   { "id": "agents-read-faster", "date": "2026-12-26", "on": ["mac"], "title": "Agents read the web faster", "text": "When an agent looks something up, most pages reach it sooner, and pages that fill in late are read more fully. A site that’s down is given up on after about 10 seconds, not 50." },
   { "id": "lighter-after-closing", "date": "2026-12-26", "on": ["mac"], "title": "Closed means closed", "text": "Pages give their memory back within seconds of closing, even on a busy Mac. And when an AI agent finishes but leaves its hidden tabs open, Valerie closes them for it." },
