@@ -222,6 +222,8 @@ pub enum Ask {
     FocusWindow,
     /// Show this extension's popup (by folder name).
     Popup(String),
+    /// Its popup closed and nothing in that window has the keyboard: give it back to the page.
+    PopupClosed,
     /// chrome.notifications: show this as a notice.
     Notify { name: String, title: String, message: String },
     /// chrome.sidePanel: show this page of the extension in a panel.
@@ -278,6 +280,9 @@ mod mac {
         static LOADED: RefCell<Vec<(String, Retained<AnyObject>)>> = const { RefCell::new(Vec::new()) };
         /// Weak handle to the most recently shown action popover, so memory watchdogs never interrupt an open popup.
         static LAST_POPOVER: RefCell<Weak<AnyObject>> = RefCell::new(Weak::default());
+        /// The window it showed in.
+        static POPOVER_OVER: RefCell<Weak<AnyObject>> = RefCell::new(Weak::default());
+        static HEARS_CLOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     /// extensions.logins_from: the profile whose cookies and site data extensions use. Set before the first one loads.
@@ -492,7 +497,7 @@ mod mac {
             }
         }
 
-        fn ask(a: Ask) {
+        pub(super) fn ask(a: Ask) {
             SEND.with_borrow(|s| match s {
                 Some(f) => f(a),
                 None => crate::log::line("extensions", format!("nobody to ask: {a:?}")),
@@ -1013,6 +1018,30 @@ mod mac {
         }
     }
 
+    /// macOS leaves the keyboard with nothing once a popup closes, so keys did nothing until you clicked.
+    fn hear_closing() {
+        if HEARS_CLOSING.replace(true) {
+            return;
+        }
+        let closed = block2::RcBlock::new(|_: *mut AnyObject| {
+            let Some(w) = POPOVER_OVER.with_borrow(|w| w.load()) else { return };
+            let has: *mut AnyObject = unsafe { msg_send![&*w, firstResponder] };
+            if has.is_null() || std::ptr::eq(has, &*w) {
+                bridge::ask(super::Ask::PopupClosed);
+            }
+        });
+        let none = std::ptr::null_mut::<AnyObject>();
+        unsafe {
+            let center: *mut AnyObject = msg_send![objc2::class!(NSNotificationCenter), defaultCenter];
+            let name = NSString::from_str("NSPopoverDidCloseNotification");
+            let _: *mut AnyObject = msg_send![center, addObserverForName: &*name, object: none, queue: none, usingBlock: &*closed];
+        }
+    }
+
+    /// As in Chrome and Safari, unless the popup's page uses the key itself. The timer lets the page's own listeners go first.
+    const ESCAPE_CLOSES: &str = "window.__valerieEscape || (window.__valerieEscape = 1, addEventListener('keydown', (e) => { \
+        if (e.key === 'Escape' && !e.isComposing) setTimeout(() => e.defaultPrevented || window.close()); }, true)), 0";
+
     fn context(name: &str) -> Option<Retained<AnyObject>> {
         LOADED.with(|l| l.borrow().iter().find(|(n, _)| n == name).map(|(_, c)| c.clone()))
     }
@@ -1123,6 +1152,13 @@ mod mac {
             let _: () = msg_send![popover, showRelativeToRect: rect, ofView: view, preferredEdge: 1usize];
             if let Some(p) = Retained::retain(popover) {
                 LAST_POPOVER.set(Weak::from_retained(&p));
+            }
+            let over: *mut AnyObject = msg_send![view, window];
+            POPOVER_OVER.set(Retained::retain(over).map(|w| Weak::from_retained(&w)).unwrap_or_default());
+            hear_closing();
+            let page: *mut AnyObject = msg_send![action, popupWebView];
+            if !page.is_null() {
+                let _: () = msg_send![page, evaluateJavaScript: &*NSString::from_str(ESCAPE_CLOSES), completionHandler: std::ptr::null_mut::<AnyObject>()];
             }
         }
         Ok(())

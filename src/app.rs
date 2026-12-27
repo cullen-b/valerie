@@ -19399,6 +19399,12 @@ impl App {
             }
             Ask::FocusWindow => self.show_main(),
             Ask::Popup(name) => self.show_extension_popup(&name, false),
+            Ask::PopupClosed => match self.focused_little.and_then(|id| self.littles.get(&id)).map(|l| &l.view).or_else(|| self.peek.as_ref().map(|p| &p.view)) {
+                Some(v) => {
+                    let _ = focus_view(v);
+                }
+                None => self.focus_active(),
+            },
             Ask::Notify { name, title, message } => {
                 let who = if title.is_empty() { self.extension_title(&name) } else { title };
                 self.toast(&if message.is_empty() { who } else { format!("{who}: {message}") });

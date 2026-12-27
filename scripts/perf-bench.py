@@ -14,7 +14,7 @@ import argparse, ctypes, http.server, json, os, shutil, statistics, subprocess, 
 PORT, PAGE_PORT = 7795, 9462
 PAGE = """<!doctype html><meta charset=utf-8><title>bench</title><style>.b{display:inline-block;width:80px;height:40px;margin:4px;
 background:#8ad}</style><body><div id=t>0</div>%s%s<script>let n=0;setInterval(()=>{document.getElementById('t').textContent=++n},1000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)requestAnimationFrame(()=>{window.__shown=performance.timeOrigin+performance.now()})});
+window.__shown=[];document.addEventListener('visibilitychange',()=>{const t=Date.now();if(!document.hidden)requestAnimationFrame(()=>requestAnimationFrame(()=>__shown.push([t,Date.now()])))});
 </script>""" % ("<div class=b></div>" * 60, "".join(f"<p>Paragraph {i} with some text to lay out across the line.</p>" for i in range(120)))
 
 # ---------------------------------------------------------------- process accounting (proc_pid_rusage, V4)
@@ -175,32 +175,27 @@ def bench_launch(c, rounds, url):
     return out
 
 def bench_tabs(c, rounds, url):
-    c.fresh(); c.start(wait=("window shown",)); c.wait_mcp(); c.call("open_tab", {"url": url, "activate": True}); time.sleep(3)
-    new, switch = [], []
+    """As Ardia's benchmark does it: 20 tabs, 16 switches (visible, then two frames), then 5 new tabs. A script in a hidden tab
+    wakes it, so nothing touches a tab before its switch: the page notes the times itself, and they are read afterwards."""
+    new, switch, missed = [], [], 0
     for _ in range(rounds):
-        t0 = time.time() * 1000
-        tid = c.call("open_tab", {"url": url, "activate": True})["tab"]
-        for _ in range(500):
-            fcp = eval_js(c, tid, "const e=performance.getEntriesByName('first-contentful-paint')[0];return e?performance.timeOrigin+e.startTime:null")
-            if fcp:
-                break
-            time.sleep(0.01)
-        new.append(fcp - t0)
-        time.sleep(1)
-    ids = tab_ids(c)
-    for i in range(rounds):
-        target = ids[i % (len(ids) - 1)]
-        eval_js(c, target, "window.__shown=null;return 1")
-        t0 = time.time() * 1000
-        c.call("activate_tab", {"tab": target})
-        for _ in range(500):
-            shown = eval_js(c, target, "return window.__shown||null")
-            if shown:
-                break
-            time.sleep(0.005)
-        switch.append(shown - t0)
-        c.call("activate_tab", {"tab": ids[-1]}); time.sleep(1)
-    c.stop()
+        c.fresh(); c.start(wait=("window shown",)); c.wait_mcp()
+        tabs = [c.call("open_tab", {"url": f"{url}?{n}", "activate": True})["tab"] for n in range(20)]
+        time.sleep(5)
+        for k in range(16):
+            tab = tabs[(k * 7 + 3) % 20]
+            t0 = time.time() * 1000
+            c.call("activate_tab", {"tab": tab}); time.sleep(0.4)
+            at = [t[1] for t in eval_js(c, tab, "return __shown") if t[0] >= t0 - 1]
+            switch.extend(t - t0 for t in at[:1]); missed += not at
+        for k in range(5):
+            t0 = time.time() * 1000
+            tab = c.call("open_tab", {"url": f"{url}?n{k}", "activate": True})["tab"]; time.sleep(0.8)
+            new.append(eval_js(c, tab, "return performance.timeOrigin+performance.getEntriesByName('first-contentful-paint')[0].startTime") - t0)
+            c.call("close_tab", {"tab": tab}); time.sleep(0.4)
+        c.stop()
+    if missed:
+        print(f"{missed} of {16 * rounds} tab switches were not seen")
     return {"New tab → first paint": new, "Tab switch → shown": switch}
 
 def idle(pid, secs):
