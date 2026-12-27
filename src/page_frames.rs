@@ -265,7 +265,7 @@ mod mac {
         let answered = block2::RcBlock::new(move |result: *mut AnyObject, _error: *mut AnyObject| {
             let Some(done) = done.borrow_mut().take() else { return };
             let text: bool = !result.is_null() && msg_send![result, isKindOfClass: class!(NSString)];
-            done(if text { (*(result as *mut NSString)).to_string() } else { String::new() });
+            done(if text { wry::text(&*(result as *mut NSString)) } else { String::new() });
         });
         let world: *mut AnyObject = msg_send![class!(WKContentWorld), pageWorld];
         let _: () = msg_send![view, evaluateJavaScript: &*NSString::from_str(js), inFrame: info, inContentWorld: world, completionHandler: &*answered];

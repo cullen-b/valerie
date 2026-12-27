@@ -73,7 +73,7 @@ pub(crate) fn download_policy(
 ) {
   unsafe {
     let url = address(download);
-    let suggested_filename = suggested_filename.to_string();
+    let suggested_filename = super::text(suggested_filename);
     let mut download_destination =
       dirs::download_dir().unwrap_or_else(|| current_dir().unwrap_or_default());
 

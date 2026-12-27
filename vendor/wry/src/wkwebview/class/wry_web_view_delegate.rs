@@ -8,11 +8,11 @@ use http::Request;
 use objc2::{
   define_class, msg_send,
   rc::Retained,
-  runtime::{NSObject, ProtocolObject},
+  runtime::{AnyObject, NSObject, ProtocolObject},
   DeclaredClass, MainThreadOnly,
 };
-use objc2_foundation::{ns_string, MainThreadMarker, NSObjectProtocol, NSString};
-use objc2_web_kit::{WKScriptMessage, WKScriptMessageHandler, WKUserContentController};
+use objc2_foundation::{ns_string, MainThreadMarker, NSObjectProtocol, NSString, NSURLRequest};
+use objc2_web_kit::{WKFrameInfo, WKScriptMessage, WKScriptMessageHandler, WKUserContentController};
 
 pub const IPC_MESSAGE_HANDLER_NAME: &str = "ipc";
 
@@ -43,20 +43,22 @@ define_class!(
         let _span = tracing::info_span!(parent: None, "wry::ipc::handle").entered();
 
         let ipc_handler = &this.ivars().ipc_handler;
-        let body = msg.body();
-        if let Ok(body) = body.downcast::<NSString>() {
-          let js_utf8 = body.UTF8String();
+        // Valerie: any page can send `undefined` (no body), and a panic in here ends the app.
+        let body: Option<Retained<AnyObject>> = msg_send![msg, body];
+        if let Some(Ok(body)) = body.map(|b| b.downcast::<NSString>()) {
+          let js = crate::wkwebview::text(&body);
 
-          let frame_info = msg.frameInfo();
-          let request = frame_info.request();
+          let frame_info: Option<Retained<WKFrameInfo>> = msg_send![msg, frameInfo];
+          let Some(frame_info) = frame_info else { return };
+          let request: Option<Retained<NSURLRequest>> = msg_send![&*frame_info, request];
           // Valerie: an empty frame's request can come without an address.
-          let absolute_url = request.URL().and_then(|u| u.absoluteString()).unwrap_or_default();
+          let absolute_url = request.and_then(|r| r.URL()).and_then(|u| u.absoluteString()).unwrap_or_default();
           let url_utf8 = absolute_url.UTF8String();
+          if url_utf8.is_null() {
+            return;
+          }
 
-          if let (Ok(url), Ok(js)) = (
-            CStr::from_ptr(url_utf8).to_str(),
-            CStr::from_ptr(js_utf8).to_str(),
-          ) {
+          if let Ok(url) = CStr::from_ptr(url_utf8).to_str() {
             // Valerie: a pop-up shares its opener's handler, so say which web view sent this.
             let mut builder = Request::builder().uri(url);
             if let Some(view) = msg.webView() {
@@ -66,11 +68,11 @@ define_class!(
             if !frame_info.isMainFrame() {
               builder = builder.header("valerie-frame", Retained::as_ptr(&frame_info) as usize);
             }
-            if let Ok(r) = builder.body(js.to_string()) {
+            if let Ok(r) = builder.body(js) {
               ipc_handler(r);
             } else {
               #[cfg(feature = "tracing")]
-              tracing::warn!("WebView received invalid IPC request: {}", js);
+              tracing::warn!("WebView received invalid IPC request");
             }
             return;
           }

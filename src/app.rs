@@ -2090,6 +2090,7 @@ impl App {
         platform::install_page_dialogs(&chrome);
         platform::watch_scroll_phases(&chrome);
         platform::watch_key_repeats();
+        platform::watch_presses();
         {
             let p = proxy.clone();
             platform::on_video_return(&chrome, move |id| send(&p, UserEvent::VideoReturn(id)));
@@ -8563,6 +8564,18 @@ impl App {
         self.password_message(target, None, origin, kind, m);
     }
 
+    /// The page's own scripts can claim that a login was clicked, so the click has to be one that Valerie saw as well.
+    fn login_clicked(&self, target: Target) -> bool {
+        let clicked = match target {
+            Target::Popup(id) => platform::popup(id).is_some_and(|p| p.take_press()),
+            t => self.view_for(t).is_some_and(platform::take_press),
+        };
+        if !clicked {
+            crate::log::line("passwords", "not filling: the page asked for a login, but nobody clicked in it");
+        }
+        clicked
+    }
+
     /// `frame`: the message came from this frame in the page, and `origin` is the frame's.
     fn password_message(&mut self, target: Target, frame: Option<u64>, origin: String, kind: &str, m: &Value) {
         match kind {
@@ -8616,6 +8629,13 @@ impl App {
                 let e = e.clone();
                 // Filling by itself (a remembered pick) never makes the system ask; a pick the user made is remembered.
                 let auto = m["auto"].as_bool() == Some(true);
+                let picked = || self.state.password_choice.get(&self.password_choice_key(target, &origin)).is_some_and(|c| c.vault == e.vault && c.username == e.username);
+                if auto && !(frame.is_none() && self.config.passwords.remember_choice && picked()) {
+                    return crate::log::line("passwords", "not filling by itself: that isn't the login picked here");
+                }
+                if !auto && !self.login_clicked(target) {
+                    return;
+                }
                 if !auto && frame.is_none() && self.config.passwords.remember_choice && !self.is_private(target) {
                     let pick = crate::state::PasswordChoice { vault: e.vault.clone(), username: e.username.clone() };
                     if self.state.password_choice.insert(self.password_choice_key(target, &origin), pick.clone()) != Some(pick) {
@@ -8658,6 +8678,9 @@ impl App {
                     return crate::log::line("passwords", "not filling a code: that login isn't for this site");
                 };
                 let e = e.clone();
+                if !self.login_clicked(target) {
+                    return;
+                }
                 let proxy = self.proxy.clone();
                 std::thread::spawn(move || {
                     // Only the digits leave this thread; the key stays in the store and this launch's memory.

@@ -3,6 +3,9 @@
 //!
 //! A profile's data store is `~/Library/WebKit/<app>/WebsiteDataStore/<id>/Origins/<hash>/<hash>/`: a file `origin` with the
 //! site in the address bar and the site whose data it is, and `LocalStorage/localstorage.sqlite3`.
+//!
+//! Sites that sign in with Firebase keep the login in IndexedDB (`IndexedDB/<hash>/IndexedDB.sqlite3`). Firebase also looks
+//! for it in localStorage and moves what it finds there to IndexedDB by itself, so that's where it comes along.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -11,6 +14,8 @@ use std::time::{Duration, SystemTime};
 
 /// Chromium keeps 10 MB for a site, in letters of two bytes.
 const MOST_LETTERS: usize = 4_500_000;
+/// More than any Firebase login has. A site can write anything there.
+const MOST_IN_LOGIN: usize = 100_000;
 
 struct Found {
     /// When a site was last added to the profile, as far as this knows.
@@ -137,17 +142,143 @@ pub fn script_for(profile: &str, origin: &str) -> Option<(String, usize)> {
         return None;
     }
     let origins = store(profile)?;
-    let file = slot(profile, &origins).get_or_init(|| look(&origins)).sites.get(origin)?.join("LocalStorage/localstorage.sqlite3");
-    if !file.is_file() {
-        return None;
-    }
-    match items(&file) {
-        Ok(all) if all.is_empty() => None,
-        Ok(all) => Some((script(origin, &all), all.len())),
-        Err(e) => {
-            crate::log::line("chromium", format!("couldn't read what a site keeps in WebKit: {e}"));
-            None
+    let site = slot(profile, &origins).get_or_init(|| look(&origins)).sites.get(origin)?.clone();
+    let file = site.join("LocalStorage/localstorage.sqlite3");
+    let kept = if file.is_file() { items(&file) } else { Ok(vec![]) };
+    let mut all = kept.unwrap_or_else(|e| {
+        crate::log::line("chromium", format!("couldn't read what a site keeps in WebKit: {e}"));
+        vec![]
+    });
+    for (key, login) in firebase_logins(&site) {
+        if all.iter().all(|(k, _)| *k != key) {
+            all.push((key, login));
         }
+    }
+    (!all.is_empty()).then(|| (script(origin, &all), all.len()))
+}
+
+/// The logins that Firebase keeps in a site's IndexedDB, the way it writes them to localStorage.
+fn firebase_logins(site: &Path) -> Vec<(String, String)> {
+    let databases = std::fs::read_dir(site.join("IndexedDB")).into_iter().flatten().flatten();
+    let files = databases.map(|d| d.path().join("IndexedDB.sqlite3")).filter(|f| f.is_file());
+    files.flat_map(|f| firebase_logins_in(&f).unwrap_or_default()).collect()
+}
+
+fn firebase_logins_in(file: &Path) -> rusqlite::Result<Vec<(String, String)>> {
+    let db = rusqlite::Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.busy_timeout(Duration::from_millis(100))?;
+    let mut rows = db.prepare("SELECT value FROM Records WHERE objectStoreID IN (SELECT id FROM ObjectStoreInfo WHERE name = 'firebaseLocalStorage') AND length(value) < ?1 LIMIT 20")?;
+    let all = rows.query_map([MOST_IN_LOGIN as i64], |r| r.get::<_, Vec<u8>>(0))?;
+    Ok(all
+        .flatten()
+        .filter_map(|b| {
+            let record = Kept::read(&b)?;
+            let key = record["fbase_key"].as_str().filter(|k| k.starts_with("firebase:authUser:"))?;
+            record["value"].is_object().then(|| (key.to_string(), record["value"].to_string()))
+        })
+        .collect())
+}
+
+/// A plain value as WebKit writes it down (its StructuredCloneTags.h). None for anything that JSON can't say.
+struct Kept<'a> {
+    b: &'a [u8],
+    at: usize,
+    /// Every text is written once, and later only as its number.
+    texts: Vec<String>,
+    letters: usize,
+}
+
+impl Kept<'_> {
+    const END: u32 = u32::MAX;
+    const TEXT_AGAIN: u32 = u32::MAX - 1;
+    const NAMED: u32 = u32::MAX - 2;
+
+    fn read(b: &[u8]) -> Option<serde_json::Value> {
+        // The first four bytes are the version.
+        Kept { b, at: 4, texts: vec![], letters: 0 }.value(0)?
+    }
+
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let out = self.b.get(self.at..self.at.checked_add(N)?)?.try_into().ok()?;
+        self.at += N;
+        Some(out)
+    }
+
+    fn number(&mut self) -> Option<u32> {
+        self.take().map(u32::from_le_bytes)
+    }
+
+    fn text(&mut self, len: u32) -> Option<String> {
+        if len == Self::TEXT_AGAIN {
+            let n = match self.texts.len() {
+                0..=0xFF => self.take::<1>()?[0] as usize,
+                0x100..=0xFFFF => u16::from_le_bytes(self.take()?) as usize,
+                _ => self.number()? as usize,
+            };
+            self.letters += self.texts.get(n)?.len();
+            return (self.letters < MOST_IN_LOGIN).then(|| self.texts[n].clone());
+        }
+        let (narrow, n) = (len >> 31 == 1, (len & 0x7FFF_FFFF) as usize);
+        let to = self.at.checked_add(if narrow { n } else { n.checked_mul(2)? })?;
+        let letters = self.b.get(self.at..to)?;
+        self.at = to;
+        let text = if narrow {
+            letters.iter().map(|c| *c as char).collect()
+        } else {
+            String::from_utf16(&letters.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()).ok()?
+        };
+        self.texts.push(text);
+        self.texts.last().cloned()
+    }
+
+    fn named(&mut self, deep: usize) -> Option<serde_json::Map<String, serde_json::Value>> {
+        let mut out = serde_json::Map::new();
+        loop {
+            let len = self.number()?;
+            if len == Self::END {
+                return Some(out);
+            }
+            let name = self.text(len)?;
+            if let Some(v) = self.value(deep + 1)? {
+                out.insert(name, v);
+            }
+        }
+    }
+
+    /// Some(None): undefined.
+    fn value(&mut self, deep: usize) -> Option<Option<serde_json::Value>> {
+        use serde_json::{json, Value};
+        if deep > 40 {
+            return None;
+        }
+        Some(Some(match self.take::<1>()?[0] {
+            1 => {
+                let _length = self.number()?;
+                let mut out = vec![];
+                while self.number()? != Self::END {
+                    out.push(self.value(deep + 1)?.unwrap_or(Value::Null));
+                }
+                if self.number()? == Self::NAMED {
+                    self.named(deep)?;
+                }
+                Value::Array(out)
+            }
+            2 => Value::Object(self.named(deep)?),
+            3 => return Some(None),
+            4 => Value::Null,
+            5 => json!(i32::from_le_bytes(self.take()?)),
+            6 => json!(0),
+            7 => json!(1),
+            8 => json!(false),
+            9 => json!(true),
+            10 => json!(f64::from_le_bytes(self.take()?)),
+            16 => {
+                let len = self.number()?;
+                Value::String(self.text(len)?)
+            }
+            17 => json!(""),
+            _ => return None,
+        }))
     }
 }
 
@@ -230,5 +361,64 @@ mod tests {
         assert!(script("https://example.com", &all).contains(r#"[["token","a\"</script>b"],["name","Zoë 🐑"]]"#));
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn name(s: &str) -> Vec<u8> {
+        [(s.len() as u32 | 1 << 31).to_le_bytes().to_vec(), s.as_bytes().to_vec()].concat()
+    }
+
+    fn login() -> Vec<u8> {
+        let text = |s: &str| [vec![16], name(s)].concat();
+        let end = u32::MAX.to_le_bytes().to_vec();
+        [
+            vec![15, 0, 0, 0, 2],
+            [name("fbase_key"), text("firebase:authUser:abc:[DEFAULT]"), name("value"), vec![2]].concat(),
+            [name("uid"), text("u1"), name("emailVerified"), vec![9], name("displayName"), vec![3]].concat(),
+            // A list with one object, whose "uid" is a text that was there before (number 3), as is its value (4).
+            [name("providerData"), vec![1, 1, 0, 0, 0, 0, 0, 0, 0, 2], (u32::MAX - 1).to_le_bytes().to_vec(), vec![3, 16]].concat(),
+            [(u32::MAX - 1).to_le_bytes().to_vec(), vec![4], end.clone(), end.clone(), end.clone()].concat(),
+            [name("expires"), vec![10], 1766666666666f64.to_le_bytes().to_vec(), end.clone(), end].concat(),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_firebase_login_comes_out_of_indexeddb() {
+        let dir = std::env::temp_dir().join(format!("valerie-webkit-firebase-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("IndexedDB/abc")).unwrap();
+        let db = rusqlite::Connection::open(dir.join("IndexedDB/abc/IndexedDB.sqlite3")).unwrap();
+        db.execute_batch("CREATE TABLE ObjectStoreInfo (id INTEGER, name TEXT); CREATE TABLE Records (objectStoreID INTEGER, key TEXT, value NOT NULL); INSERT INTO ObjectStoreInfo VALUES (1, 'firebaseLocalStorage'), (2, 'notes');").unwrap();
+        db.execute("INSERT INTO Records VALUES (1, 'a', ?1), (2, 'b', ?1), (1, 'c', x'0f000000ff')", [login()]).unwrap();
+        let found = firebase_logins(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "firebase:authUser:abc:[DEFAULT]");
+        let v: serde_json::Value = serde_json::from_str(&found[0].1).unwrap();
+        assert_eq!(v, serde_json::json!({ "uid": "u1", "emailVerified": true, "providerData": [{ "uid": "u1" }], "expires": 1766666666666f64 }));
+    }
+
+    #[test]
+    fn a_text_repeated_without_end_is_refused() {
+        let repeats = |n: usize| {
+            let again = [vec![0, 0, 0, 0, 16], (u32::MAX - 1).to_le_bytes().to_vec(), vec![0]].concat();
+            let first = [vec![0, 0, 0, 0, 16], name(&"x".repeat(1000))].concat();
+            [vec![15, 0, 0, 0, 1, 9, 0, 0, 0], first, again.repeat(n), vec![255; 8]].concat()
+        };
+        assert_eq!(Kept::read(&repeats(50)).unwrap().as_array().unwrap().len(), 51);
+        assert!(Kept::read(&repeats(5000)).is_none());
+    }
+
+    #[test]
+    fn half_a_value_or_nonsense_is_nothing() {
+        let whole = login();
+        assert!(Kept::read(&whole).is_some());
+        for n in 0..whole.len() {
+            assert!(Kept::read(&whole[..n]).is_none(), "{n}");
+        }
+        for n in 4..whole.len() {
+            let mut b = whole.clone();
+            b[n] ^= 0xFF;
+            let _ = Kept::read(&b);
+        }
     }
 }

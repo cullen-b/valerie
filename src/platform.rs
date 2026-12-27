@@ -475,9 +475,20 @@ mod mac {
             match self {
                 PopupPage::Web(p) => real_click(p, x, y, right, clicks),
                 PopupPage::Chromium(id) => {
+                    if clicks > 0 && !right {
+                        note_press(std::ptr::null_mut(), objc2_foundation::NSPoint::new(0.0, 0.0));
+                    }
                     crate::chromium_view::popup_click(*id, x, y, right, clicks);
                     Ok(())
                 }
+            }
+        }
+
+        /// As `take_press`. Chromium keeps its pop-ups' windows to itself, so there a press in any window counts.
+        pub fn take_press(&self) -> bool {
+            match self {
+                PopupPage::Web(p) => take_press(p),
+                PopupPage::Chromium(_) => pressed(None),
             }
         }
 
@@ -532,7 +543,7 @@ mod mac {
         pub fn title(&self) -> String {
             unsafe {
                 let title: *mut objc2_foundation::NSString = msg_send![self.raw(), title];
-                if title.is_null() { String::new() } else { (*title).to_string() }
+                if title.is_null() { String::new() } else { wry::text(&*title) }
             }
         }
 
@@ -547,7 +558,7 @@ mod mac {
                         return done((code == 4).then(String::new)); // WKErrorJavaScriptExceptionOccurred
                     }
                     let is_text = !value.is_null() && msg_send![value, isKindOfClass: objc2::class!(NSString)];
-                    done(Some(if is_text { (*(value as *mut objc2_foundation::NSString)).to_string() } else { String::new() }))
+                    done(Some(if is_text { wry::text(&*(value as *mut objc2_foundation::NSString)) } else { String::new() }))
                 }
             });
             let js = objc2_foundation::NSString::from_str(js);
@@ -593,13 +604,20 @@ mod mac {
             let bounds: NSRect = msg_send![v, bounds];
             let flipped: bool = msg_send![v, isFlipped];
             let (px, py) = (x * zoom, y * zoom);
+            let press = |local: NSPoint| {
+                if clicks > 0 && !right {
+                    note_press(window, msg_send![v, convertPoint: local, toView: std::ptr::null_mut::<AnyObject>()]);
+                }
+            };
             if crate::chromium_view::click_beside_devtools(v, px, py, right, clicks) {
+                press(NSPoint::new(bounds.size.width / 2.0, bounds.size.height / 2.0));
                 return Ok(());
             }
             if px < 0.0 || py < 0.0 || px > bounds.size.width || py > bounds.size.height {
                 return Err("the point is outside the tab's visible area".into());
             }
             let local = NSPoint::new(px, if flipped { py } else { bounds.size.height - py });
+            press(local);
             let at: NSPoint = msg_send![v, convertPoint: local, toView: std::ptr::null_mut::<AnyObject>()];
             let number: isize = msg_send![window, windowNumber];
             let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
@@ -839,6 +857,60 @@ mod mac {
             let _: *mut AnyObject = msg_send![objc2::class!(NSEvent), addLocalMonitorForEventsMatchingMask: 1u64 << 10, handler: &*watch];
         }
         std::mem::forget(watch);
+    }
+
+    thread_local! {
+        /// The last press of the mouse button: when, in which window (0: unknown) and where in it.
+        static PRESSED: std::cell::Cell<Option<(std::time::Instant, usize, objc2_foundation::NSPoint)>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Notes each press of the mouse button, for `take_press`.
+    pub fn watch_presses() {
+        let watch = block2::RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
+            unsafe { note_press(msg_send![event, window], msg_send![event, locationInWindow]) };
+            event
+        });
+        unsafe {
+            // NSEventMaskLeftMouseDown
+            let _: *mut AnyObject = msg_send![objc2::class!(NSEvent), addLocalMonitorForEventsMatchingMask: 1u64 << 1, handler: &*watch];
+        }
+        std::mem::forget(watch);
+    }
+
+    /// An agent's click goes straight to the page, so `watch_presses` doesn't see it.
+    fn note_press(window: *mut AnyObject, at: objc2_foundation::NSPoint) {
+        PRESSED.set(Some((std::time::Instant::now(), window as usize, at)));
+    }
+
+    /// Whether this page was pressed just now. A press counts once. `page` None: any window will do.
+    fn pressed(page: Option<*mut AnyObject>) -> bool {
+        use objc2_foundation::{NSPoint, NSRect};
+        // VoiceOver and Switch Control press without a mouse.
+        let helped: bool = unsafe {
+            let ws: *mut AnyObject = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+            let voice: bool = msg_send![ws, isVoiceOverEnabled];
+            let switch: bool = msg_send![ws, isSwitchControlEnabled];
+            voice || switch
+        };
+        if helped {
+            return true;
+        }
+        // A busy page can take a while to notice a press.
+        let Some((_, window, at)) = PRESSED.get().filter(|(t, ..)| t.elapsed().as_secs() < 5) else { return false };
+        let here = page.is_none_or(|v| unsafe {
+            let own: *mut AnyObject = msg_send![v, window];
+            let p: NSPoint = msg_send![v, convertPoint: at, fromView: std::ptr::null_mut::<AnyObject>()];
+            let b: NSRect = msg_send![v, bounds];
+            own as usize == window && p.x >= 0.0 && p.y >= 0.0 && p.x <= b.size.width && p.y <= b.size.height
+        });
+        if here {
+            PRESSED.set(None);
+        }
+        here
+    }
+
+    pub fn take_press(page: &impl PageView) -> bool {
+        pressed(Some(ptr(page)))
     }
 
     /// Whether what's running now comes from a key that's being held down, not from a new press.
@@ -1787,7 +1859,7 @@ mod mac {
                 if out_of_sight(wv, msg) {
                     return done.call((std::ptr::null_mut(),));
                 }
-                let d = if default.is_null() { String::new() } else { (*default).to_string() };
+                let d = if default.is_null() { String::new() } else { wry::text(&*default) };
                 let done = done.copy();
                 page_dialog(wv, msg, frame, None, &["OK", "Cancel"], Some(&d), move |r, text| match text.filter(|_| r == 1000) {
                     Some(t) => done.call((objc2::rc::Retained::autorelease_ptr(objc2_foundation::NSString::from_str(&t)),)),
@@ -2735,7 +2807,7 @@ mod mac {
     unsafe fn out_of_sight(webview: *mut AnyObject, msg: *mut objc2_foundation::NSString) -> bool {
         let hidden: bool = super::out_of_view(webview);
         if hidden {
-            let text = if msg.is_null() { String::new() } else { (*msg).to_string() };
+            let text = if msg.is_null() { String::new() } else { wry::text(&*msg) };
             crate::log::line("page", format!("dismissed a dialog from a tab out of sight: {}", text.chars().take(120).collect::<String>()));
         }
         hidden
@@ -2782,7 +2854,7 @@ mod mac {
         let alert: *mut AnyObject = msg_send![class!(NSAlert), new];
         let title = heading.map(str::to_string).unwrap_or_else(|| host.map_or("This page says".to_string(), |h| format!("{} says", h.trim_start_matches("www."))));
         let _: () = msg_send![alert, setMessageText: &*NSString::from_str(&title)];
-        let body = if msg.is_null() { String::new() } else { (*msg).to_string() };
+        let body = if msg.is_null() { String::new() } else { wry::text(&*msg) };
         let _: () = msg_send![alert, setInformativeText: &*NSString::from_str(&body)];
         for b in buttons {
             let _: *mut AnyObject = msg_send![alert, addButtonWithTitle: &*NSString::from_str(b)];
@@ -4692,6 +4764,23 @@ pub fn watch_key_repeats() {
     mac::watch_key_repeats();
 }
 
+/// Watches for presses of the mouse button, for `take_press`.
+pub fn watch_presses() {
+    #[cfg(target_os = "macos")]
+    mac::watch_presses();
+}
+
+/// Whether the user (or an agent's click) pressed the mouse button in this page just now. A press counts once.
+pub fn take_press(wv: &WebView) -> bool {
+    #[cfg(target_os = "macos")]
+    return mac::take_press(wv);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = wv;
+        true
+    }
+}
+
 pub fn key_held() -> bool {
     #[cfg(target_os = "macos")]
     return mac::key_held();
@@ -5972,6 +6061,7 @@ impl PopupPage {
     pub fn raise(&self) { match *self {} }
     pub fn close(&self) { match *self {} }
     pub fn real_click(&self, _x: f64, _y: f64, _right: bool, _clicks: isize) -> Result<(), String> { match *self {} }
+    pub fn take_press(&self) -> bool { match *self {} }
     pub fn snapshot(&self, _width: f64, _done: impl FnOnce(Result<Vec<u8>, String>) + 'static) { match *self {} }
     pub fn snapshot_full(&self, _done: impl FnOnce(Result<Vec<u8>, String>) + 'static) { match *self {} }
     pub fn page_pdf(&self, _done: impl FnOnce(Result<Vec<u8>, String>) + 'static) { match *self {} }
@@ -6969,6 +7059,17 @@ mod error_page_tests {
 
 #[cfg(all(test, target_os = "macos"))]
 mod command_tests {
+    #[test]
+    fn half_a_character_from_a_page_is_no_crash() {
+        use objc2_foundation::NSString;
+        let made = |units: &[u16]| -> objc2::rc::Retained<NSString> {
+            unsafe { objc2::msg_send![objc2::class!(NSString), stringWithCharacters: units.as_ptr(), length: units.len()] }
+        };
+        assert_eq!(wry::text(&made(&[0x61, 0xd800, 0x62])), "a\u{fffd}b");
+        assert_eq!(wry::text(&made(&[0xd83d, 0xde00])), "\u{1f600}");
+        assert_eq!(wry::text(&NSString::from_str("Zoë")), "Zoë");
+    }
+
     #[test]
     fn programs_start_by_their_full_path() {
         let full = |p: &str| super::full_path(p.as_ref(), "relative:/nowhere:/bin:/usr/bin").to_string_lossy().into_owned();

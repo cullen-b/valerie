@@ -584,7 +584,7 @@ fn next(mut names: Vec<String>, details: String, answer: Box<dyn FnOnce(Option<(
             }
             let text = unsafe {
                 let is_text: bool = !result.is_null() && msg_send![result, isKindOfClass: class!(NSString)];
-                if is_text { (*(result as *mut NSString)).to_string() } else { String::new() }
+                if is_text { wry::text(&*(result as *mut NSString)) } else { String::new() }
             };
             let v: Value = serde_json::from_str(&text).unwrap_or_default();
             let c = &v["authCredentials"];

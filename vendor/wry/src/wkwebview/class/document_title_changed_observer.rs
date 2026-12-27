@@ -41,8 +41,8 @@ define_class!(
           if key_path.isEqualToString(ns_string!("title")) {
             let handler = &self.ivars().handler;
             // if !handler.is_null() {
-            let title: *const NSString = msg_send![object, title];
-            handler((*title).to_string());
+            let title: Option<Retained<NSString>> = msg_send![object, title];
+            handler(title.map(|t| crate::wkwebview::text(&t)).unwrap_or_default());
             // }
           }
         }
