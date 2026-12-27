@@ -5094,6 +5094,7 @@ impl App {
             "splits": s.splits,
             "split_dividers": self.split_dividers(window_size.width, window_size.height),
             "url": active.and_then(|a| self.state.tabs.get(&a)).map(|t| t.url.clone()),
+            "extension": active.and_then(|a| self.state.tabs.get(&a)).and_then(|t| self.extension_of(&t.url)),
             "chat_tab": active.is_some_and(|a| self.chat_of_tab(a).is_some()),
             "agents": self.agents_running,
             "programs": self.agents_vm(),
@@ -10349,10 +10350,8 @@ impl App {
                     self.show_main();
                 }
                 let space = space.and_then(|s| self.state.space_index(&s));
-                let url = url.or_else(|| Some(self.config.new_tab_url.clone()).filter(|u| !u.is_empty()));
-                match url {
+                match url.map(|u| self.address(&u)).or_else(|| self.new_tab_page()) {
                     Some(u) => {
-                        let u = self.address(&u);
                         self.open_tab(&u, space, !background);
                     }
                     None => {
@@ -12096,7 +12095,7 @@ impl App {
                 }
             }
             Command::NewWindow { url } => {
-                let url = url.map(|u| self.address(&u)).or_else(|| Some(self.config.new_tab_url.clone()).filter(|u| !u.is_empty()));
+                let url = url.map(|u| self.address(&u)).or_else(|| self.new_tab_page());
                 let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
                 self.open_window(&url.unwrap_or_else(|| "about:blank".into()), self.state.active_space, Some((size.width * 0.9, size.height * 0.9)), false, elwt);
             }
@@ -17560,6 +17559,7 @@ impl App {
                              "market_version": crate::market::installed_version(&p.dir), "matches": p.manifest.matches }))
             .collect();
         let loaded = crate::extensions::loaded();
+        let for_new_tabs = crate::extensions::for_new_tabs(&self.config.new_tab_url).and_then(|n| self.new_tab_extension(n));
         // Then a switch would do nothing.
         let off_because = if !crate::extensions::supported() {
             Some(crate::extensions::unsupported_reason())
@@ -17571,6 +17571,7 @@ impl App {
         out.extend(crate::extensions::find(&crate::extensions::dir(&self.config.extensions)).into_iter().map(|e| {
             json!({ "kind": crate::market::EXTENSION, "name": e.name, "title": e.title, "description": e.description, "running": loaded.contains(&e.name),
                     "enabled": self.extension_on(&e.name), "off_because": off_because, "version": e.version, "button": e.button, "options": e.options,
+                    "new_tab": e.new_tab, "in_new_tabs": for_new_tabs.as_ref() == Some(&e.name),
                     "limits": e.limits, "waiting": self.extension_on(&e.name) && !self.ext_denied.contains(&e.name),
                     "market_version": crate::market::installed_version(&e.dir), "matches": e.wants })
         }));
@@ -17698,6 +17699,14 @@ impl App {
             "ext_open" | "ext_options" => {
                 self.close_market();
                 self.extension_action(&name, m["t"] == "ext_options");
+            }
+            "ext_new_tabs" => {
+                let value = if m["on"] == true { json!(format!("extension:{name}")) } else { json!("") };
+                match crate::config::set_setting(&["new_tab_url"], &value.to_string()) {
+                    Ok(()) => self.reload_config(),
+                    Err(e) => self.toast(&format!("Couldn't change new tabs: {e:#}")),
+                }
+                self.market_send(&json!({ "type": "local", "plugins": self.market_installed(), "layouts": window_layout::gallery(), "on_screen": self.win_layout_name }));
             }
             "add_app_ext" => self.dispatch(Command::AddExtension { app: name }, elwt),
             "chrome_store" => {
@@ -19443,6 +19452,30 @@ impl App {
     fn page_for_extensions(&self) -> Option<u64> {
         let little = self.focused_little.and_then(|id| self.littles.get(&id)).filter(|l| !l.private && l.url.starts_with("http"));
         little.map(|l| extension_page(&l.view)).or_else(|| self.peek.as_ref().map(|p| extension_page(&p.view))).or_else(|| self.state.active_tab())
+    }
+
+    /// The name of the extension that a page belongs to.
+    fn extension_of(&self, url: &str) -> Option<String> {
+        let name = crate::extensions::of(url).or_else(|| crate::chromium_extensions::of(url))?;
+        Some(self.extension_title(&name))
+    }
+
+    /// The page new tabs show (new_tab_url); None = the command bar opens instead.
+    fn new_tab_page(&self) -> Option<String> {
+        let want = self.config.new_tab_url.trim();
+        let Some(name) = crate::extensions::for_new_tabs(want) else {
+            return (!want.is_empty()).then(|| self.address(want));
+        };
+        let e = self.new_tab_extension(name)?;
+        let in_chromium = self.config.pages.engine == "chromium";
+        in_chromium.then(|| crate::chromium_extensions::new_tab_url(&e)).flatten().or_else(|| crate::extensions::new_tab_url(&e))
+    }
+
+    /// The folder name of the extension that `extension:<name>` means ("" = the first with a page for new tabs), if it's on.
+    fn new_tab_extension(&self, name: &str) -> Option<String> {
+        let c = &self.config.extensions;
+        let found = if c.enabled { crate::extensions::find(&crate::extensions::dir(c)) } else { vec![] };
+        found.into_iter().find(|e| e.new_tab && self.extension_on(&e.name) && (name.is_empty() || e.name == name)).map(|e| e.name)
     }
 
     fn extension_action(&mut self, name: &str, options: bool) {

@@ -23,6 +23,8 @@ pub struct Found {
     pub appex: bool,
     /// What it uses that Valerie can't do (see `limits`).
     pub limits: Vec<String>,
+    /// It has a page of its own for new tabs.
+    pub new_tab: bool,
 }
 
 /// Permissions WebKit's extension engine provides; an extension asking for any other (most are Chrome-only) won't get it.
@@ -57,10 +59,18 @@ pub fn limits(m: &Value, shimmed: bool) -> Vec<String> {
     if m.get("devtools_page").is_some() {
         out.push("developer tools panels".into());
     }
-    if m.get("chrome_url_overrides").is_some() {
-        out.push("replacing Chrome pages (new tab, history)".into());
+    if m["chrome_url_overrides"].as_object().is_some_and(|o| o.keys().any(|k| k != "newtab")) {
+        out.push("replacing the history or bookmarks page".into());
     }
     out
+}
+
+/// `new_tab_url: extension` or `extension:<folder>`: which extension's page new tabs show ("" = the first that has one).
+pub fn for_new_tabs(setting: &str) -> Option<&str> {
+    match setting.trim().strip_prefix("extension")? {
+        "" => Some(""),
+        rest => rest.strip_prefix(':').filter(|r| !r.starts_with("//")).map(str::trim),
+    }
 }
 
 /// A manifest field that may be a `__MSG_key__` placeholder, looked up in the extension's default-language messages.
@@ -190,7 +200,8 @@ pub fn find(root: &Path) -> Vec<Found> {
             if !appex && !from_store && wants.iter().any(|w| w == "nativeMessaging") {
                 limits.push("talking to its desktop app (that takes the Chrome Web Store's copy)".into());
             }
-            Some(Found { name, dir, title, description, version: m["version"].as_str().unwrap_or("").to_string(), wants, print: crate::blocking::hash(&text), button, options, appex, limits })
+            let new_tab = m["chrome_url_overrides"]["newtab"].is_string();
+            Some(Found { new_tab, name, dir, title, description, version: m["version"].as_str().unwrap_or("").to_string(), wants, print: crate::blocking::hash(&text), button, options, appex, limits })
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1021,24 +1032,42 @@ mod mac {
 
     /// The configuration a page of a loaded extension must be built with (WebKit refuses extension pages in any other).
     pub fn page_configuration_for(url: &str) -> Option<Retained<AnyObject>> {
+        let (_, ctx) = owner(url)?;
+        unsafe { msg_send![&*ctx, webViewConfiguration] }
+    }
+
+    /// The folder name of the extension that an address belongs to.
+    pub fn of(url: &str) -> Option<String> {
+        owner(url).map(|(name, _)| name)
+    }
+
+    fn owner(url: &str) -> Option<(String, Retained<AnyObject>)> {
         let host = super::extension_host(url)?;
-        let ctx = LOADED.with(|l| {
+        LOADED.with(|l| {
             l.borrow().iter().find(|(_, c)| unsafe {
                 let id: *mut NSString = msg_send![&**c, uniqueIdentifier];
                 !id.is_null() && (*id).to_string().eq_ignore_ascii_case(&host)
-            }).map(|(_, c)| c.clone())
-        })?;
-        unsafe { msg_send![&*ctx, webViewConfiguration] }
+            }).cloned()
+        })
     }
 
     /// The extension's options page address, if it has one.
     pub fn options_url(name: &str) -> Option<String> {
         let ctx = context(name)?;
+        address(unsafe { msg_send![&*ctx, optionsPageURL] })
+    }
+
+    /// The page it shows in new tabs, if it has one.
+    pub fn new_tab_url(name: &str) -> Option<String> {
+        let ctx = context(name)?;
+        address(unsafe { msg_send![&*ctx, overrideNewTabPageURL] })
+    }
+
+    fn address(url: *mut AnyObject) -> Option<String> {
+        if url.is_null() {
+            return None;
+        }
         unsafe {
-            let url: *mut AnyObject = msg_send![&*ctx, optionsPageURL];
-            if url.is_null() {
-                return None;
-            }
             let s: *mut NSString = msg_send![url, absoluteString];
             (!s.is_null()).then(|| (*s).to_string())
         }
@@ -1117,6 +1146,12 @@ mod other {
     pub fn options_url(_name: &str) -> Option<String> {
         None
     }
+    pub fn new_tab_url(_name: &str) -> Option<String> {
+        None
+    }
+    pub fn of(_url: &str) -> Option<String> {
+        None
+    }
     pub fn connect(_send: impl Fn(super::Ask) + 'static) {}
     pub fn opened(_reply: u64, _tab: u64) {}
     pub fn sync(_seen: &[super::Seen], _active: Option<u64>) {}
@@ -1147,6 +1182,18 @@ mod tests {
         assert_eq!(limits(&auth, false), ["Chrome-only features (idle, webRequestAuthProvider, privacy, sidePanel)", "a side panel"]);
         let ok: Value = serde_json::from_str(r#"{"permissions":["tabs","scripting","storage","webRequest"],"host_permissions":["<all_urls>"]}"#).unwrap();
         assert!(limits(&ok, false).is_empty());
+        let page = |k: &str| serde_json::json!({ "chrome_url_overrides": { k: "p.html" } });
+        assert!(limits(&page("newtab"), true).is_empty(), "new_tab_url can show it");
+        assert_eq!(limits(&page("history"), true), ["replacing the history or bookmarks page"]);
+    }
+
+    #[test]
+    fn new_tabs_can_be_an_extensions() {
+        assert_eq!(for_new_tabs("extension"), Some(""));
+        assert_eq!(for_new_tabs(" extension: daily-dev "), Some("daily-dev"));
+        for no in ["", "https://example.com", "extensions.example.com", "extension://abc/x.html"] {
+            assert_eq!(for_new_tabs(no), None, "{no}");
+        }
     }
 
     #[test]

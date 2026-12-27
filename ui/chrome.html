@@ -1898,8 +1898,8 @@ function render(state) {
     const h = host(S.url), secure = !S.url.startsWith("http:") || onThisComputer(new URL(S.url).hostname);
     if (!secure) u.append(el("span", "insecure", "Not secure"));
     else if (O.url_lock_icon) u.append(el("span", "lock", "🔒"));
-    u.append(el("b", null, h));
-    if (O.url_path) u.append(el("span", "path", S.url.replace(/^https?:\/\/(www\.)?/, "").slice(h.length)));
+    u.append(el("b", null, S.extension || h));
+    if (O.url_path && !S.extension) u.append(el("span", "path", S.url.replace(/^https?:\/\/(www\.)?/, "").slice(h.length)));
   } else u.append(el("span", null, "Search or enter URL…"));
 
   // Favorites (a row shared by every space) are optional; when off, any existing ones show among the pinned tiles.

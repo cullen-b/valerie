@@ -745,6 +745,12 @@ fn check_new_settings(c: &Config) -> Vec<String> {
     } else {
         one_of(&mut p, "start_page".into(), &c.start_page, &["logo", "wordmark", "blank"]);
     }
+    if let Some(name) = extensions::for_new_tabs(&c.new_tab_url) {
+        if !extensions::find(&extensions::dir(&c.extensions)).iter().any(|e| e.new_tab && (name.is_empty() || e.name == name)) {
+            let which = if name.is_empty() { "no extension here".to_string() } else { format!("no extension called {name:?}") };
+            p.push(format!("new_tab_url: {which} has a page for new tabs, so the command bar opens instead"));
+        }
+    }
     if let Some(f) = config::start_background_file(&c.start_background).filter(|f| !f.is_file()) {
         p.push(format!("start_background: there's no picture at {}", f.display()));
     }

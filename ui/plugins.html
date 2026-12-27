@@ -47,6 +47,7 @@ main { position: relative; flex: 1; min-height: 0; overflow-y: auto; }
 .chip.kind { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
 .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
 .foot .grow { flex: 1; }
+.opt { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 button.b { all: unset; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 10px; font-size: 13.5px; font-weight: 650; background: var(--card2); }
 button.b:hover { background: rgba(255,255,255,.13); } button.b:active { transform: scale(.97); }
 button.b.primary { background: var(--accent); color: #0b0a10; } button.b.primary:hover { filter: brightness(1.08); }
@@ -304,19 +305,26 @@ function mineCard(p) {
 function extStatus(p) {
   return p.off_because || (p.running ? "running" : !p.enabled ? "off" : p.waiting ? "waiting for you to allow it" : "not loaded (you said Not Now)");
 }
+function extSwitch(on, label, press) {
+  const sw = el("button", "switch" + (on ? " on" : "")); sw.title = on ? "On" : "Off";
+  sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", String(!!on)); sw.setAttribute("aria-label", label);
+  sw.onclick = press;
+  return sw;
+}
 function extCard(p) {
   const c = el("div", "card"), name = p.title || pretty(p.name);
   const head = el("div", "head"), title = el("div", "title");
   title.append(el("b", null, name), el("small", null, (p.version ? p.version + " · " : "") + extStatus(p)));
   head.append(el("div", "ico", name[0]), title);
   if (!p.off_because) {
-    const sw = el("button", "switch" + (p.enabled ? " on" : "")); sw.title = p.enabled ? "On" : "Off";
-    sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", String(!!p.enabled));
-    sw.setAttribute("aria-label", "Turn " + name + (p.enabled ? " off" : " on"));
-    sw.onclick = () => send({ ...msg("toggle", p), enabled: !p.enabled });
-    head.append(sw);
+    head.append(extSwitch(p.enabled, "Turn " + name + (p.enabled ? " off" : " on"), () => send({ ...msg("toggle", p), enabled: !p.enabled })));
   }
   c.append(head, el("div", "desc", p.description || "(no description)"));
+  if (p.running && p.new_tab) {
+    const row = el("div", "opt");
+    row.append(el("span", null, "Show in new tabs"), extSwitch(p.in_new_tabs, "Show " + name + " in new tabs", () => send({ t: "ext_new_tabs", name: p.name, on: !p.in_new_tabs })));
+    c.append(row);
+  }
   if (p.limits && p.limits.length) { const chips = el("div", "chips"), w = el("span", "chip warn", "won't work here: " + p.limits.join(", ")); chips.append(w); c.append(chips); }
   const foot = el("div", "foot");
   foot.append(btn("Remove", "ghost", () => send(msg("remove", p))), el("span", "grow"));

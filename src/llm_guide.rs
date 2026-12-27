@@ -877,6 +877,9 @@ Valerie runs web extensions on Safari's engine (WebKit), on macOS 15.4 or later;
 
 Valerie asks the user once before loading each one. `"{exe}" extensions` lists them with what won't work in each.
 
+An extension with a page of its own for new tabs (daily.dev, Momentum) shows it with `new_tab_url: extension`, or `extension:<folder name>` when
+several have one; "Show in new tabs" in "Manage Extensions" sets it. `new_tab_url: ""` brings the command bar back.
+
 **In pages that Chromium shows** (`engine: chromium`, "Chromium for some sites" above), unpacked extensions and those from the Chrome
 Web Store run as they do in Chrome, with the Chrome-only parts that the list below leaves out for WebKit. Popups and options open the
 same way, and a tab that an extension opens is one of Valerie's. Each extension runs apart from its copy in WebKit, with its own

@@ -79,6 +79,24 @@ pub fn options_url(name: &str) -> Option<String> {
     Some(format!("chrome-extension://{}/{}", r.id, page.trim_start_matches('/')))
 }
 
+/// The folder name of the extension that an address in Chromium belongs to.
+pub fn of(url: &str) -> Option<String> {
+    let id = url.strip_prefix("chrome-extension://")?.split('/').next()?;
+    RUNNING.get()?.iter().find(|r| r.id == id).map(|r| r.name.clone())
+}
+
+/// The page it shows in new tabs, if it has one.
+pub fn new_tab_url(name: &str) -> Option<String> {
+    let (dir, id) = match RUNNING.get() {
+        Some(all) => all.iter().find(|r| r.name == name).map(|r| (r.dir.clone(), r.id.clone()))?,
+        // Chromium starts with the first page, which may be this one.
+        None if crate::chromium::installed().is_some() && !crate::chromium_view::running() => ready(WANTED.lock().ok()?.iter().find(|e| e.name == name)?).ok()?,
+        None => return None,
+    };
+    let m = manifest(&dir).ok()?;
+    Some(format!("chrome-extension://{id}/{}", m["chrome_url_overrides"]["newtab"].as_str()?.trim_start_matches('/')))
+}
+
 /// What to open for a page that Chromium wanted to show itself: its own settings stand for an extension's options.
 pub fn page(url: &str) -> Option<String> {
     if !url.starts_with("chrome://") {

@@ -20,7 +20,8 @@
 # --------------------------------------------------------------------------------------------------------------
 
 search_engine: "https://www.google.com/search?q=%s"   # %s is replaced by what you type
-new_tab_url: ""            # page for a new tab; empty = open the command bar instead
+new_tab_url: ""            # page for a new tab; empty = open the command bar instead. "extension" = the page of an
+                           # extension that has one for new tabs (daily.dev, Momentum); "extension:<folder name>" picks which
 user_agent: ""             # empty = Safari's user agent, so sites serve their full pages
 editor: default            # what "Open Config File" opens your settings in. one of: default (the app your computer
                            # opens .yaml files with) | textedit | an app's name ("Visual Studio Code", Zed, Cursor,
