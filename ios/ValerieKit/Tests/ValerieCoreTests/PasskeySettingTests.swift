@@ -6,4 +6,9 @@ struct PasskeySettingTests {
     func offerPasskeys(written: String, means: Bool?) {
         #expect(AppConfig(yaml: "passwords: {offer_passkeys: \(written)}").offerPasskeys == means)
     }
+
+    @Test func passkeyNote() {
+        #expect(AppConfig.standard.passkeyNote)
+        #expect(!AppConfig(yaml: "passwords: {passkey_note: false}").passkeyNote)
+    }
 }

@@ -173,7 +173,7 @@ changed in plain words. Some translations:
 | "Open my settings in VS Code" / "in vim" | `editor: "Visual Studio Code"` (any app's name), or `editor: vim` with `terminal: Ghostty` (or Terminal, iTerm, WezTerm, kitty, Alacritty) |
 | "I need to sign in with a passkey" | On a Mac, click the site's passkey button and scan the code with your phone's camera (`passwords.phone_passkeys: true`, the default; needs Bluetooth on both). A passkey that's only on this Mac: "Sign In with Safari" in the command bar, or "Use Safari Instead" once the phone didn't work (`passwords.passkey_safari_button: always` shows it from the start; `passwords.passkeys_through_safari: true`; needs Full Disk Access for Valerie) |
 | "Stop showing the passkey code" / "sites should ask for my password" | `passwords.phone_passkeys: false` (new pages follow) |
-| "Stop the note about passkeys on sign-in pages" | `passwords.passkey_note: false` |
+| "Stop the note about passkeys on sign-in pages" / "stop saying that passkeys don't work on my iPhone" | `passwords.passkey_note: false` |
 | "Sites ask for a passkey and it never works" | leave `passwords.offer_passkeys: auto` (on a Mac passkeys come from your phone; Apple hasn't given Valerie the permission for its own passkeys yet, on computers or on the phone) |
 | "Stop explaining the Keychain window" / "stop the Always Allow message" | `passwords.explain_keychain_prompt: false` |
 | "Stop asking about the WebCrypto Master Key" | `passwords.webcrypto_key: valerie` (the default: Valerie keeps that key in its data folder, so the Mac never asks); `keychain` keeps it in the Keychain, which asks after every update |

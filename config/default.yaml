@@ -1193,8 +1193,9 @@ passwords:
                            # phone didn't work, e.g. Bluetooth is off) | always | never
   passkeys_through_safari: true  # when a site asks for a passkey, offer to sign in through Safari (where this Mac's own
                            # passkeys work) and bring the login back. Also "Sign In with Safari" in the command bar. true | false
-  passkey_note: true       # on a sign-in page that takes passkeys, show a small note offering Safari, once per site until
-                           # Valerie quits (only with phone_passkeys off and passkeys_through_safari on). true | false
+  passkey_note: true       # show a small note offering Safari where passkeys don't work in Valerie. On Mac: on a sign-in page
+                           # that takes them, once per site until Valerie quits (only with phone_passkeys off and
+                           # passkeys_through_safari on). On iPhone: when a site asks for one. true | false
   explain_keychain_prompt: true  # on Mac, when the system asks for permission to use a saved password, explain why
                            # and to click Always Allow ("Don't Show Again" turns this off). true | false
   fewer_keychain_prompts: true  # on Mac, after an update the system asks again before Valerie reads each saved

@@ -296,6 +296,8 @@ public struct AppConfig: Sendable, Equatable {
     public private(set) var logins: LoginConfig
     /// nil is `auto`: only when they work.
     public private(set) var offerPasskeys: Bool?
+    /// Say so when a site asks for a passkey that this device can't give it.
+    public private(set) var passkeyNote: Bool
     public private(set) var shortcuts: [Shortcut]
     public private(set) var web: WebConfig
     public private(set) var reports: ReportConfig
@@ -349,6 +351,7 @@ public struct AppConfig: Sendable, Equatable {
         logins = LoginConfig(raw)
         // YAML reads a bare `on` or `off` as true or false.
         offerPasskeys = raw["passwords"]["offer_passkeys"].bool ?? raw["passwords"]["offer_passkeys"].string.flatMap { ["on": true, "off": false][$0] }
+        passkeyNote = raw["passwords"]["passkey_note"].bool ?? true
         closedTabGoesHome = raw["sidebar"]["closed_tab_goes_home"].bool ?? true
         shortcuts = Shortcut.all(raw["keybindings"])
         web = WebConfig(raw)

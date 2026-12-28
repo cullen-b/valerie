@@ -1306,11 +1306,11 @@ import WebKit
     @ObservationIgnored public var undoStays = 4.5
 
     /// A message in Valerie's own words, which a literal is: those are in the catalog of translations.
-    func say(_ text: LocalizedStringResource, action: (label: LocalizedStringResource, run: () -> Void)? = nil) { say(ready: String(localized: text), action) }
+    func say(_ text: LocalizedStringResource, action: (label: LocalizedStringResource, run: () -> Void)? = nil, stays: Double? = nil) { say(ready: String(localized: text), action, stays) }
     /// Words that are finished already, such as an answer from a computer.
     @_disfavoredOverload func say(_ text: String, action: (label: LocalizedStringResource, run: () -> Void)? = nil) { say(ready: text, action) }
 
-    private func say(ready text: String, _ action: (label: LocalizedStringResource, run: () -> Void)?) {
+    private func say(ready text: String, _ action: (label: LocalizedStringResource, run: () -> Void)?, _ stays: Double? = nil) {
         toast = Toast(text: text, label: action.map { String(localized: $0.label) }) { [weak self] in
             // The key stays English in every language.
             if action?.label.key == "Undo" { self?.feel(.snap) }
@@ -1319,7 +1319,7 @@ import WebKit
         UIAccessibility.post(notification: .announcement, argument: text)
         toastEnds?.cancel()
         toastEnds = Task {
-            try? await Task.sleep(for: .seconds(action == nil ? 2.2 : undoStays))
+            try? await Task.sleep(for: .seconds(max(stays ?? 0, action == nil ? 2.2 : undoStays)))
             if !Task.isCancelled { dismissToast() }
         }
     }

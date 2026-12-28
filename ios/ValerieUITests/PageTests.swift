@@ -87,6 +87,35 @@ import XCTest
         until("offer_passkeys: on didn’t offer them", 10) { self.shows("Passkeys offered") }
     }
 
+    /// As AWS does it: the page asks for a passkey and shows an error of its own that explains nothing.
+    func testAPasskeyThatCantWorkOffersSafari() async throws {
+        let asks = """
+        <p><button onclick="ask()">Use a passkey</button></p><p id=got></p><script>
+        const ask = mediation => navigator.credentials.get({ mediation, publicKey: { challenge: new Uint8Array(16) } }).catch(e => { got.textContent = e.name; });
+        ask('conditional');
+        </script>
+        """
+        try await begin(asks)
+        let safari = app.buttons["Open in Safari"]
+        until("the page wasn’t refused", 10) { self.shows("NotSupportedError") }
+        settle(1)
+        check(!safari.exists, "a message before anybody asked for a passkey")
+        app.webViews.buttons["Use a passkey"].firstMatch.tap()
+        wait(safari)
+        check(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Passkeys don’t work'")).count > 0, "no word about passkeys")
+        shot("passkey-note")
+        safari.tap()
+        check(XCUIApplication(bundleIdentifier: "com.apple.mobilesafari").wait(for: .runningForeground, timeout: 20), "Safari didn’t open")
+        // Without a tap, as right after a password.
+        try await begin(asks.replacingOccurrences(of: "ask('conditional')", with: "setTimeout(ask, 3000)"))
+        wait(safari)
+        try await begin(asks, settings: "passwords: {passkey_note: false}")
+        until("the page didn’t load", 10) { self.shows("NotSupportedError") }
+        app.webViews.buttons["Use a passkey"].firstMatch.tap()
+        settle(2)
+        check(!safari.exists, "a message with the setting off")
+    }
+
     func testUndoBringsBackEveryTab() async throws {
         try await begin("", open: ["/", "/two", "/two"])
         check(tabs == 3, "\(tabs) tabs")

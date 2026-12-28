@@ -134,6 +134,7 @@ struct PageProblem: Equatable {
         pinch = PinchToGrid(self)
         browser.engine.taps.watch(self)
         browser.logins.watch(self)
+        Passkeys.watch(self)
     }
 
     private func watch() {

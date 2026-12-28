@@ -628,7 +628,8 @@ Each feel means one thing everywhere. Code says what happened, `browser.feel(.sn
 ## Next
 
 - Being the default browser and passkeys: both wait for Apple's `com.apple.developer.web-browser` entitlement. Until `VALERIE_DEFAULT_BROWSER`
-  is YES, `passwords.offer_passkeys: auto` hides passkeys from sites (`Web/Passkeys.swift`), so they offer another way to sign in
+  is YES, `passwords.offer_passkeys: auto` hides passkeys from sites (`Web/Passkeys.swift`), so they offer another way to sign in.
+  When a site asks for one anyway, a message says so and offers Safari (`passwords.passkey_note`)
 - One-time codes from Valerie's own logins; AutoFill from iCloud Keychain works through the system
 - A CloudKit backend behind `SyncBackend`
 - Changing `config.yaml` from the phone, reading chats

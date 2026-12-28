@@ -20455,6 +20455,46 @@
         }
       }
     },
+    "Open in Safari" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "In Safari öffnen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Abrir en Safari"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ouvrir dans Safari"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Safariで開く"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Abrir no Safari"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在 Safari 中打开"
+          }
+        }
+      }
+    },
     "Open Link" : {
       "localizations" : {
         "de" : {
@@ -22491,6 +22531,46 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "锁屏密码"
+          }
+        }
+      }
+    },
+    "Passkeys don’t work in Valerie on this %@ yet" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Passkeys funktionieren in Valerie auf diesem %@ noch nicht"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Las llaves de acceso aún no funcionan en Valerie en este %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Les clés d’identification ne fonctionnent pas encore dans Valerie sur cet %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "この%@のValerieでは、パスキーはまだ使えません"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "As chaves de acesso ainda não funcionam no Valerie neste %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Valerie 在这台 %@ 上还不支持通行密钥"
           }
         }
       }
